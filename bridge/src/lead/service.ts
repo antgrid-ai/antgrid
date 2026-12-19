@@ -93,6 +93,7 @@ import {
   withdrawStoppedWorkerQuestions,
 } from "./commands/questions";
 import { fileUnreadAsDiscussion, makeTaskFrom, notThis } from "./commands/triage";
+import { declaredWaitEnded } from "./slots";
 import { cancelWake, fireDueWakes, clearWakesOffUnfinished, nextWakeAt } from "./commands/wake";
 import {
   addGoalAction,
@@ -490,15 +491,30 @@ export class LeadService implements LeadServiceHost {
         const r = fn(d);
         clearWakesOffUnfinished(d, this.nowMs);
         // A held-task reason means nothing once the task is no longer paused.
-        for (const t of d.tasks) if (t.state !== "paused") delete t.waitingOn;
+        for (const t of d.tasks) {
+          if (t.state === "paused") continue;
+          delete t.waitingOn;
+          delete t.waitingOnTaskId;
+        }
         return r;
       }, opts.durable ? { durable: true } : {});
     });
     this.armTimers();
+    this.requeueEndedWaits();
     const failing = this.store.writeFailing;
     if (!opts.silent || failing !== this.lastWriteFailing) this.notify();
     this.lastWriteFailing = failing;
     return out;
+  }
+
+  /** A declared wait whose task finished while the waiter was busy is skipped by assignSlots, and
+   *  clearing busy does not always run it again; every write checks, so one pass always follows. */
+  private requeueEndedWaits(): void {
+    if (this.disposed || this.store.unreadable) return;
+    const s = this.store.state();
+    if (s.lead?.status !== "running") return;
+    if (!s.tasks.some((t) => !t.busy && declaredWaitEnded(s, t))) return;
+    void assignSlots(this.ctx).catch((err) => this.deps.reportError(err, "lead:requeueEndedWaits"));
   }
 
   private canDeliver(id: string): boolean {

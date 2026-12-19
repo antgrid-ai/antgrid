@@ -1038,6 +1038,8 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     if (!d.lead) return [];
     const at = ctx.now();
     for (const t of d.tasks) {
+      // A closed orchestrator brings nothing back by itself, so a declared wait does not outlive it.
+      delete t.waitingOnTaskId;
       if (t.state === "working") {
         t.state = "paused";
         hist(t, at, "task_paused", "The orchestrator was closed.");
@@ -1115,6 +1117,8 @@ export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
     delete d.todos.replanPending;
     handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     for (const t of d.tasks) {
+      // Only the user's resume brings a stopped task back, so a declared wait is dropped with the rest.
+      delete t.waitingOnTaskId;
       if (t.state === "working" || t.state === "queued") {
         t.state = "paused";
         hist(t, at, "task_paused", "The user stopped all work.");

@@ -584,3 +584,10 @@ test("get_evidence is a user action with an optional offset", () => {
   expect(LeadActionSchema.safeParse({ kind: "get_evidence", taskId: "t", goalId: "g", evidenceId: "ab" }).success).toBe(false);
   expect(LeadActionSchema.safeParse({ kind: "get_evidence", taskId: "t", goalId: "g", evidenceId: "abcdef01", path: "/etc/passwd" }).success).toBe(false);
 });
+
+test("change_task pause can declare the task it waits for, and no other op can", () => {
+  const spec = LEAD_TOOL_SPECS.find((t) => t.name === "change_task")!;
+  expect(spec.input.safeParse({ taskId: "t", op: "pause", waitingOnTaskId: "u", waitingOn: "needs u" }).success).toBe(true);
+  expect(spec.input.safeParse({ taskId: "t", op: "resume", waitingOnTaskId: "u" }).success).toBe(false);
+  expect(spec.description).toContain("waitingOnTaskId");
+});

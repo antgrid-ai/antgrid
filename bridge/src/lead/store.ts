@@ -447,7 +447,7 @@ function pruneFinishedTasks(state: LeadStoreState): void {
   const over = finished.length - MAX_FINISHED_TASKS_KEPT;
   if (over <= 0) return;
   // A missing dependency never counts as done, so pruning one would hold its open dependent forever.
-  const needed = new Set(state.tasks.filter((t) => t.closedAt === undefined).flatMap((t) => t.afterTaskIds));
+  const needed = new Set(state.tasks.filter((t) => t.closedAt === undefined).flatMap((t) => (t.waitingOnTaskId !== undefined ? [...t.afterTaskIds, t.waitingOnTaskId] : t.afterTaskIds)));
   const drop = new Set(
     finished
       .filter((t) => !needed.has(t.id))

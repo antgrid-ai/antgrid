@@ -32,6 +32,7 @@ import {
   type UserMessage,
 } from "../contracts";
 import { itemReady, keepGoingCandidates, openTodoItems, positionOf } from "../todo-order";
+import { waitReaches } from "../slots";
 import { taskSlug } from "../branch-names";
 import { draftDigest } from "../draft-digest";
 import { readLeadFile, type LeadReadRoots } from "../read-tools";
@@ -239,29 +240,12 @@ function todosDraft(d: LeadStoreState, taskId: string): LeadTask {
   return t;
 }
 
-function mapOf(d: Pick<LeadStoreState, "tasks">): Map<string, LeadTask> {
-  return new Map(d.tasks.map((t) => [t.id, t]));
-}
 
-/** True when `from` already waits, directly or not, on `target`. */
-function reaches(d: Pick<LeadStoreState, "tasks">, from: string, target: string): boolean {
-  const byId = mapOf(d);
-  const seen = new Set<string>();
-  const stack = [from];
-  while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (id === target) return true;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    stack.push(...(byId.get(id)?.afterTaskIds ?? []));
-  }
-  return false;
-}
 
 function checkDependency(d: LeadStoreState, taskId: string, afterId: string): void {
   if (afterId === taskId) throw new LeadRefusal("BAD_DEPENDENCY", "An item cannot wait on itself.");
   if (!d.tasks.some((t) => t.id === afterId)) throw new LeadRefusal("BAD_DEPENDENCY", `There is no task ${afterId} to wait on.`);
-  if (reaches(d, afterId, taskId)) throw new LeadRefusal("BAD_DEPENDENCY", "That would make the items wait on each other.");
+  if (waitReaches(d, afterId, taskId)) throw new LeadRefusal("BAD_DEPENDENCY", "That would make the items wait on each other.");
 }
 
 /** Hands the order slots the placed items already hold to them in the new sequence, so no other task's order moves. */

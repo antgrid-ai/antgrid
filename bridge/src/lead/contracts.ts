@@ -247,6 +247,7 @@ export const STATE_SECTION_CHARS = {
   todos: 140,
   projectDecisions: 480,
   projectTodos: 120,
+  slots: 360,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -735,6 +736,8 @@ export const LeadTaskSchema = z.object({
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX), setAt: Ms }).optional(),
   /** Why the user holds a paused task, in their words; cleared on resume. It is a fact for the Lead to weigh and suppresses nothing. */
   waitingOn: Str(1, WAITING_ON_MAX).optional(),
+  /** The task a paused task was declared to wait for: Antgrid queues it again when that one is done. Not on the wire. */
+  waitingOnTaskId: Id.optional(),
   /** The one worker runs in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
   /** The branch the task's work starts from. */
@@ -1084,7 +1087,7 @@ const TodoItemBody = S({
 
 const ChangeTaskInput = z.discriminatedUnion("op", [
   S({ taskId: Id, op: z.literal("move"), beforeTaskId: Id.nullable() }),
-  S({ taskId: Id, op: z.literal("pause"), waitingOn: Str(1, WAITING_ON_MAX).optional() }),
+  S({ taskId: Id, op: z.literal("pause"), waitingOn: Str(1, WAITING_ON_MAX).optional(), waitingOnTaskId: Id.optional() }),
   S({ taskId: Id, op: z.literal("resume") }),
   S({ taskId: Id, op: z.literal("cancel") }),
   S({ taskId: Id, op: z.literal("rename"), title: Str(1, TITLE_MAX), short: Str(1, SHORT_TITLE_MAX).optional() }),
@@ -1283,7 +1286,7 @@ export const LEAD_TOOL_SPECS = [
     name: "change_task",
     area: "tasks",
     description:
-      "Moves, pauses, resumes, renames or cancels a task, or drops one of its goals. Cancel always asks the user to confirm and drop_goal is only for a goal the user asked to drop. To-do items change only through update_todos.",
+      "Moves, pauses, resumes, renames or cancels a task, or drops one of its goals. Cancel always asks the user to confirm and drop_goal is only for a goal the user asked to drop. To-do items change only through update_todos. A pause with waitingOnTaskId declares that the task waits for that other started task: the pause frees the task's slot, and when the other task is done Antgrid queues this one again through the normal queue and the user's limit. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words and may accompany it.",
     input: ChangeTaskInput,
   },
   {

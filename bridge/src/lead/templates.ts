@@ -479,6 +479,8 @@ export type LeadEventName =
   | "task_started"
   | "task_queued"
   | "slot_freed"
+  | "declared_wait_over"
+  | "declared_wait_gone"
   | "approval_answered"
   | "hard_line_held"
   | "task_done"
@@ -569,6 +571,19 @@ const g = (a: EventArgs): string => name(String(a.g ?? ""));
 const sha = (v: string | number | undefined): string => oneLine(v, 40);
 const listOrNone = (v: string | number | undefined): string => oneLine(v, 400) || "none";
 
+const HOLDERS_NAMED = 5;
+
+/** The cause of a queued start as a fact: full slots name who holds them, a dependency names the task. */
+function queuedWhy(a: EventArgs): string {
+  if (a.cause === "dependency") return `it waits on "${name(oneLine(a.on, 80))}"`;
+  if (a.cause === "orchestrator_paused") return "the orchestrator is paused";
+  const held = String(a.holders ?? "").split("\n").filter((h) => h.trim() !== "");
+  const named = held.slice(0, HOLDERS_NAMED).map((h) => `"${name(oneLine(h, 60))}"`);
+  const more = held.length > named.length ? `, and ${held.length - named.length} more` : "";
+  const who = named.length > 0 ? `: ${named.join(", ")}${more}` : "";
+  return `no free slot (${oneLine(a.slots, 40)}${who})`;
+}
+
 /** Cards the user has not answered, as a fact the Lead can weigh. */
 function waitingTail(a: EventArgs): string {
   const w = oneLine(a.waiting, 700);
@@ -591,15 +606,19 @@ function startedWhere(a: EventArgs): string {
  *    `count`, `code`, `shortSha`, `base`, `branch`, `other`, `headBefore`,
  *    `headAfter`, `during`, `from`, `goals` (already numbered), `workerId`, `newBranch`,
  *    `text`, `scope`, `restored`, `id`, `reading`, `passed` (`1` when the words went to the agent), `n`, `on`,
- *    `dep`, `url`, `note`, `decision` (`approved once`/`denied`), `verb`
+ *    `dep`, `cause` (`no_free_slot`/`dependency`/`orchestrator_paused`, with `slots` and newline-joined `holders`, or `on`), `how` (`cancelled`/`removed`, with `on`), `agents` (live agents kept), `url`, `note`, `decision` (`approved once`/`denied`), `verb`
  *    (`paused`/`resumed`/`cancelled`/`moved`), `restarted` (`1` when the agent
  *    itself was restarted, else it was handed to a fresh agent), `clean`/`fresh`
  *    (`1`/`0`), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
 export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } = {
   task_started: (a) =>
-    `Task "${t(a)}" started. Its goals: ${oneLine(a.goals, 2000) || "none"}. You may start agents for it now.${Number(a.agents) > 0 ? ` Its agent is still ${Number(a.folder) === 1 ? "in the project folder" : "in its copy"}; send it the next instruction instead of starting another.` : ""}${startedWhere(a)}`,
-  task_queued: (a) => `Task "${t(a)}" is queued: ${oneLine(a.reason, 200)}.`,
+    `Task "${t(a)}" started. Its goals: ${oneLine(a.goals, 2000) || "none"}.${Number(a.agents) > 0 ? "" : " You may start agents for it now."}${Number(a.agents) > 0 ? ` Its agent is still ${Number(a.folder) === 1 ? "in the project folder" : "in its copy"}; send it the next instruction instead of starting another.` : ""}${startedWhere(a)}`,
+  task_queued: (a) => `Task "${t(a)}" is queued: ${queuedWhy(a)}.`,
   slot_freed: (a) => `Task "${t(a)}" may start now.`,
+  declared_wait_over: (a) =>
+    `Task "${t(a)}" was paused waiting for task "${name(oneLine(a.on, 80))}", which is done. It is queued again and starts when a slot is free.${Number(a.agents) > 0 ? " Its agent and copy were kept; Antgrid does not restart the agent." : ""}`,
+  declared_wait_gone: (a) =>
+    `Task "${t(a)}" was paused waiting for task "${name(oneLine(a.on, 80))}", which was ${oneLine(a.how, 20)}. It stays paused; Antgrid did not queue it again.`,
   approval_answered: (a) =>
     `The user ${oneLine(a.decision, 40)} your held message to the agent on task "${t(a)}": "${oneLine(a.command, 200)}".${a.reason ? ` They said: "${oneLine(a.reason, 2000)}".` : ""}`,
   hard_line_held: (a) =>
@@ -770,6 +789,10 @@ export interface LeadStateTaskView {
   /** The task's agent works in the user's own folder, with no branch. */
   noBranch?: boolean;
   waitsFor?: string;
+  /** Title of the task a paused task declared it waits for; it is queued again only when that task is done. */
+  declaredWaitFor?: string;
+  /** A queued task with nothing to wait on is held back by full slots. */
+  noFreeSlot?: boolean;
   waitsForUser: boolean;
   /** What each unanswered card on this task asks, so the Lead can see what the user still holds up. */
   openCards?: string[];
@@ -792,6 +815,8 @@ export interface LeadStateView {
   projectTodos?: { running: number; upNext: number; suggestions: number; keepGoing: boolean };
   /** How freely agents run: auto and full leave the agent's own judgment in charge, default has the agent ask the user. */
   workerMode?: "auto" | "default" | "full";
+  /** Agents working now against the limit the user set, each with when its agent last reported. */
+  slots?: { used: number; limit: number; holders: { title: string; lastReport?: string }[] };
   tasks: LeadStateTaskView[];
   omitted: number;
 }
@@ -838,6 +863,8 @@ function stateHead(v: LeadStateTaskView): string {
   if (v.hold) optional.push({ at: 1, text: `${STATE_SEP}on hold: ${v.hold}` });
   if (v.userInControl) optional.push({ at: 2, text: `${STATE_SEP}the user has control of its agent` });
   if (v.waitsFor) optional.push({ at: 3, text: `${STATE_SEP}waits for ${clip(name(v.waitsFor), 40)}` });
+  if (v.declaredWaitFor) optional.push({ at: 3, text: `${STATE_SEP}declared wait: queued again when ${clip(name(v.declaredWaitFor), 40)} is done` });
+  if (v.noFreeSlot) optional.push({ at: 3, text: `${STATE_SEP}no free slot` });
   if (v.waitsForUser) optional.push({ at: 4, text: `${STATE_SEP}waits for the user` });
   if (v.pausedWaitingOn) optional.push({ at: 5, text: `${STATE_SEP}paused, waiting on: ${clip(name(v.pausedWaitingOn), 120)}` });
   // What blocks the task is added before where it lands, so a long title or
@@ -902,6 +929,11 @@ export function renderLeadStateBlock(v: LeadStateView): string {
     );
   }
   if (v.workerMode) project.push(`Agent mode: ${v.workerMode}`);
+  if (v.slots) {
+    const head = `Slots: ${v.slots.used} of ${v.slots.limit} in use (the limit is the user's)`;
+    const items = v.slots.holders.map((h) => `${clip(name(h.title), 40)} (${h.lastReport ? `last report ${clip(h.lastReport, 20)}` : "no report yet"})`);
+    project.push(items.length > 0 ? packLine(`${head}: `, items, STATE_SECTION_CHARS.slots) : head);
+  }
   const parts: string[] = [];
   if (project.length > 0) parts.push(project.join("\n"));
   for (const task of v.tasks) parts.push(stateTaskSection(task));

@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(5);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(6);
 });
 
 test("rejects an empty or malformed tool list", () => {
@@ -269,6 +269,16 @@ test("open cards, held tasks, wake notes and reporting preferences are principle
   expect(text).toContain("pass waitingOn");
   expect(text).toContain("Write the note as what you will check and which result would make you tell the user");
   expect(text).toContain('Record it with scope "lead"');
+});
+
+test("slots: a declared wait frees the slot, and the limit stays the user's", () => {
+  const text = buildLeadInstructions(["get_state", "change_task"]);
+  expect(text).toContain("only the user changes it");
+  expect(text).toContain("waitingOnTaskId");
+  expect(text).toContain("a turn that carries no STATE block needs get_state");
+  expect(text).toContain("pause the waiters rather than cancel them");
+  expect(text).toContain("except to declare a wait you set up yourself");
+  expect(text).not.toMatch(/\bidle\b/i);
 });
 
 test("the wording gives principles and tools, with endings and next steps as examples", () => {

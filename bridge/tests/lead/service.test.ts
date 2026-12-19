@@ -261,8 +261,8 @@ describe("lead service: user messages and slots", () => {
     for (const taskId of ids) await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
     const tasks = ids.map((t) => rig.svc.state().tasks.find((x) => x.id === t)!);
     expect(tasks.map((t) => t.state)).toEqual(["working", "working", "working", "queued"]);
-    expect(tasks[3]!.now).toMatchObject({ by: "bridge", text: "Queued · Starts when a slot frees up" });
-    expect(leadEvents(rig)).toContain('Task "Fix bug 4" is queued: Queued · Starts when a slot frees up.');
+    expect(tasks[3]!.now).toMatchObject({ by: "bridge", text: "Queued · No free slot (3 of 3 in use), starts when one frees up" });
+    expect(leadEvents(rig)).toContain('Task "Fix bug 4" is queued: no free slot (3 of 3 in use: "Fix bug 1", "Fix bug 2", "Fix bug 3").');
 
     // A finished task frees the slot and the queued one starts on its own.
     await rig.svc.request({ kind: "cancel_task", taskId: ids[0], confirmed: true } as never, LOCAL);

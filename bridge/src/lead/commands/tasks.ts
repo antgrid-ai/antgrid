@@ -34,6 +34,7 @@ import {
   type UserMessage,
 } from "../contracts";
 import { draftDigest } from "../draft-digest";
+import { checkDeclaredWait, declaredWaitEnded, depBlocked, holdsSlot, lastReportAt, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
 import {
   copyCitedEvidence,
   evidenceInboxRoot,
@@ -332,31 +333,6 @@ function nextOrder(state: LeadStoreState): number {
 // Slot assignment
 // ---------------------------------------------------------------------------
 
-/** Open cards that stop a task's agents until the user answers. A question the
- *  Lead still holds is not one: the user has not been asked yet. */
-const BLOCKING_NEEDS_YOU: ReadonlySet<LeadNeedsYou["kind"]> = new Set([
-  "approval",
-  "worker_question",
-  "worker_failed",
-  "worker_exited",
-]);
-
-function holdsSlot(d: LeadStoreState, t: LeadTask): boolean {
-  if (t.state !== "working" || t.hold) return false;
-  return !d.needsYou.some(
-    (n) =>
-      n.resolvedAt === undefined &&
-      n.taskId === t.id &&
-      BLOCKING_NEEDS_YOU.has(n.kind) &&
-      !(n.kind === "worker_question" && n.waitsOn === "lead"),
-  );
-}
-
-/** Only a finished dependency unblocks: one that was cancelled, dropped or deleted keeps the task waiting for the Lead or the user. */
-function depBlocked(d: Pick<LeadStoreState, "tasks">, t: Pick<LeadTask, "afterTaskIds">): boolean {
-  return t.afterTaskIds.some((id) => d.tasks.find((x) => x.id === id)?.state !== "done");
-}
-
 export function appendChange(
   t: LeadTask,
   at: number,
@@ -437,6 +413,28 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     const started: { id: string; title: string; goals: string; base: string; newBranch: string; noBranch: boolean; agents: number }[] = [];
     const promoted: { id: string; title: string }[] = [];
     const orphaned: { id: string; title: string; dep: string }[] = [];
+    const resumedWaits: { id: string; title: string; on: string; agents: number }[] = [];
+    const goneWaits: { id: string; title: string; on: string; how: "cancelled" | "removed" }[] = [];
+
+    // A declared wait ends here, in the one place every state change passes through. Only a done task
+    // ends it; one that was dropped leaves the waiter paused for the Lead to decide.
+    for (const t of d.tasks) {
+      if (t.state !== "paused" || t.closedAt !== undefined || t.waitingOnTaskId === undefined) continue;
+      const on = d.tasks.find((x) => x.id === t.waitingOnTaskId);
+      if (on && declaredWaitEnded(d, t)) {
+        // A busy task is left alone; the pass that clears busy handles it.
+        if (!open || !leadRunning || t.busy) continue;
+        t.state = "queued";
+        delete t.waitingOnTaskId;
+        delete t.waitingOn;
+        hist(t, at, "task_resumed", `Queued again: ${on.title} is done.`);
+        resumedWaits.push({ id: t.id, title: t.title, on: on.title, agents: d.workers.filter((w) => w.taskId === t.id && !w.gone).length });
+      } else if (on === undefined || on.state === "cancelled") {
+        delete t.waitingOnTaskId;
+        hist(t, at, "task_paused", `${on?.title ?? "The task it waited for"} was dropped; this task stays paused.`);
+        goneWaits.push({ id: t.id, title: t.title, on: on?.title ?? "a task that is gone", how: on ? "cancelled" : "removed" });
+      }
+    }
 
     if (open) {
       const waiting = () => d.tasks.filter((t) => t.state === "queued" && !depBlocked(d, t)).length;
@@ -456,11 +454,12 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     for (const t of [...d.tasks].filter((x) => x.state === "queued").sort((a, b) => a.order - b.order)) {
       const blocked = depBlocked(d, t);
       if (!blocked && open && leadRunning && used() < concurrency) {
+        const again = t.startedAt !== undefined;
         t.state = "working";
-        t.startedAt = at;
+        t.startedAt ??= at;
         delete t.now;
         ctx.idleTold.delete(t.id);
-        hist(t, at, "task_started", "Task started.");
+        hist(t, at, "task_started", again ? "Task started again from the queue." : "Task started.");
         started.push({
           id: t.id,
           title: t.title,
@@ -473,7 +472,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         });
         continue;
       }
-      let text = open && !leadRunning ? "Queued · Starts when the orchestrator resumes" : "Queued · Starts when a slot frees up";
+      let text = open && !leadRunning ? "Queued · Starts when the orchestrator resumes" : `Queued · No free slot (${slotsText(slotUsage(d))}), starts when one frees up`;
       if (blocked) {
         // A dropped dependency blocks for good, so it is named before one that is merely unfinished.
         const goneId = t.afterTaskIds.find((id) => {
@@ -489,13 +488,15 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
             orphaned.push({ id: t.id, title: t.title, dep: title });
           }
         } else {
-          text = `Queued · Starts when ${dep.title} finishes`;
+          text = `Queued · Waits on ${dep.title}, starts when it finishes`;
         }
       }
       t.now = { text: text.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
     }
-    return { started, promoted, orphaned };
+    return { started, promoted, orphaned, resumedWaits, goneWaits };
   });
+  for (const w of out.resumedWaits) ctx.event("declared_wait_over", { t: w.title, on: w.on, agents: w.agents }, [w.id]);
+  for (const w of out.goneWaits) ctx.event("declared_wait_gone", { t: w.title, on: w.on, how: w.how }, [w.id]);
   for (const t of out.promoted) ctx.event("todo_started", { t: t.title }, [t.id]);
   for (const t of out.orphaned) ctx.event("todo_dep_gone", { t: t.title, dep: t.dep }, [t.id]);
   for (const t of out.started) {
@@ -545,12 +546,6 @@ type CreateTaskInput = {
 
 const DRAFT_CHANGED_TEXT = "This changed since you looked. Review it again.";
 const ANSWER_SOURCE_TEXT = "An answer to an agent's question can be a decision, not a goal or a task.";
-function reachesTask(d: LeadStoreState, from: string, target: string, seen = new Set<string>()): boolean {
-  if (from === target) return true;
-  if (seen.has(from)) return false;
-  seen.add(from);
-  return (d.tasks.find((t) => t.id === from)?.afterTaskIds ?? []).some((id) => reachesTask(d, id, target, seen));
-}
 
 /** Another task already holds this message by the owner's choice, so the Lead may not share it. */
 function heldByOwnerElsewhere(d: LeadStoreState, m: UserMessage, taskId: string | undefined): LeadTask | undefined {
@@ -640,7 +635,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     for (const dep of afterTaskIds) {
       if (draftId !== undefined && dep === draftId) throw new LeadRefusal("BAD_DEPENDENCY", "A task cannot wait on itself.");
       if (!d.tasks.some((t) => t.id === dep)) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${dep}.`);
-      if (draftId !== undefined && reachesTask(d, dep, draftId)) {
+      if (draftId !== undefined && waitReaches(d, dep, draftId)) {
         throw new LeadRefusal("BAD_DEPENDENCY", "That dependency would make tasks wait on each other.");
       }
     }
@@ -1058,14 +1053,14 @@ export async function changeTask(
   actor: Actor,
   input:
     | { taskId: string; op: "move"; beforeTaskId: string | null }
-    | { taskId: string; op: "pause"; waitingOn?: string }
+    | { taskId: string; op: "pause"; waitingOn?: string; waitingOnTaskId?: string }
     | { taskId: string; op: "resume" | "cancel" }
     | { taskId: string; op: "rename"; title: string; short?: string }
     | { taskId: string; op: "drop_goal"; goalId: string },
 ): Promise<Result> {
   switch (input.op) {
     case "move": return moveTask(ctx, actor, input.taskId, input.beforeTaskId);
-    case "pause": return pauseTask(ctx, actor, input.taskId, input.waitingOn);
+    case "pause": return pauseTask(ctx, actor, input.taskId, input.waitingOn, input.waitingOnTaskId);
     case "resume": return resumeTask(ctx, actor, input.taskId);
     case "cancel": return cancelTask(ctx, actor, { taskId: input.taskId, confirmed: false });
     case "rename": return renameTask(ctx, actor, input.taskId, input.title, input.short);
@@ -1105,24 +1100,32 @@ export async function moveTask(ctx: LeadCtx, actor: Actor, taskId: string, befor
   return {};
 }
 
-export async function pauseTask(ctx: LeadCtx, actor: Actor, taskId: string, waitingOn?: string): Promise<Result> {
+export async function pauseTask(ctx: LeadCtx, actor: Actor, taskId: string, waitingOn?: string, waitingOnTaskId?: string): Promise<Result> {
   const r = await ctx.mutate((d) => {
     const task = findTask(d, taskId);
     notBusy(task);
     if (task.state !== "working" && task.state !== "queued") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a working or queued task can be paused.");
+    const awaited = waitingOnTaskId !== undefined ? checkDeclaredWait(d, taskId, waitingOnTaskId) : undefined;
     task.state = "paused";
     const reason = waitingOn?.replace(/\s+/g, " ").trim();
     if (reason) task.waitingOn = reason.slice(0, WAITING_ON_MAX);
     else delete task.waitingOn;
+    if (awaited) task.waitingOnTaskId = awaited.id;
+    else delete task.waitingOnTaskId;
     ctx.idleTold.delete(task.id);
-    hist(task, ctx.now(), "task_paused", task.waitingOn ? `Task paused, waiting on: ${task.waitingOn}`.slice(0, 200) : "Task paused.");
-    return { id: task.id, title: task.title, waitingOn: task.waitingOn };
+    const text = awaited
+      ? `Task paused, waiting for task ${awaited.title}${task.waitingOn ? `: ${task.waitingOn}` : ""}`
+      : task.waitingOn
+        ? `Task paused, waiting on: ${task.waitingOn}`
+        : "Task paused.";
+    hist(task, ctx.now(), "task_paused", text.slice(0, 200));
+    return { id: task.id, title: task.title, waitingOn: task.waitingOn, awaited: awaited ? { title: awaited.title, state: awaited.state } : undefined };
   });
   if (actor === "user") {
     ctx.event("user_changed_task", { t: r.title, verb: "paused", ...(r.waitingOn ? { waitingOn: r.waitingOn } : {}) }, [r.id]);
   }
   await assignSlots(ctx);
-  return {};
+  return r.awaited ? { waitsFor: r.awaited.title, waitsForState: r.awaited.state } : {};
 }
 
 export async function resumeTask(ctx: LeadCtx, actor: Actor, taskId: string): Promise<Result> {
@@ -1131,8 +1134,10 @@ export async function resumeTask(ctx: LeadCtx, actor: Actor, taskId: string): Pr
     notBusy(task);
     if (task.state !== "paused") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a paused task can be resumed.");
     // A task that never got a slot goes back to waiting for one; a started one has its agent and copy.
-    task.state = task.startedAt === undefined ? "queued" : "working";
+    // The Lead's resume goes through the queue so it cannot take a slot past the user's limit.
+    task.state = task.startedAt === undefined || actor === "lead" ? "queued" : "working";
     delete task.waitingOn;
+    delete task.waitingOnTaskId;
     ctx.idleTold.delete(task.id);
     hist(task, ctx.now(), "task_resumed", "Task resumed.");
     return { id: task.id, title: task.title };
@@ -1566,6 +1571,8 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       leadQuestions: leadCards(state, task.id),
       ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
       ...(task.waitingOn !== undefined ? { waitingOn: task.waitingOn } : {}),
+      ...(task.waitingOnTaskId !== undefined ? { waitingOnTaskId: task.waitingOnTaskId } : {}),
+      ...(task.state === "queued" ? { queuedBecause: queuedCause(state, task).cause } : {}),
       waitingOnUser: waits.filter((w) => w.taskId === task.id).map((w) => w.label),
       afterTaskIds: task.afterTaskIds,
       workers: facts.map((f) => f.worker),
@@ -1604,6 +1611,15 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
   const lead = state.lead;
   return {
     nowMs: ctx.now(),
+    slots: (() => {
+      const u = slotUsage(state);
+      return {
+        used: u.used,
+        limit: u.limit,
+        limitSetBy: "user",
+        holders: u.holders.map((h) => ({ taskId: h.id, title: h.title, lastReportAt: lastReportAt(state, h.id) ?? null })),
+      };
+    })(),
     lead: lead
       ? {
           concurrency: lead.concurrency,
@@ -1816,9 +1832,23 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
     return t.title;
   });
   await assignSlots(ctx);
-  const after = findTask(ctx.read(), taskId);
-  if (after.state === "queued") ctx.event("task_queued", { t: title, reason: after.now?.text ?? "waiting for a slot" }, [taskId]);
-  return { state: after.state };
+  const snap = ctx.read();
+  const after = findTask(snap, taskId);
+  if (after.state !== "queued") return { state: after.state };
+  const why = queuedCause(snap, after);
+  const usage = slotUsage(snap);
+  const holders = usage.holders.map((h) => h.title);
+  if (why.cause === "no_free_slot") {
+    ctx.event("task_queued", { t: title, cause: why.cause, slots: slotsText(usage), holders: holders.join("\n") }, [taskId]);
+    return { state: "queued", reason: "no free slot", slots: slotsText(usage), holders };
+  }
+  ctx.event("task_queued", { t: title, cause: why.cause, ...(why.cause === "dependency" ? { on: why.on } : {}) }, [taskId]);
+  return {
+    state: "queued",
+    reason: why.cause === "dependency" ? `waits on ${why.on}` : "the orchestrator is paused",
+    slots: slotsText(usage),
+    holders,
+  };
 }
 
 export async function discardDraft(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<Result> {
