@@ -1,6 +1,8 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../design/ab_tokens.dart';
+
 /// Where an expandable [TranscriptDisclosureRow] draws its chevron.
 enum TranscriptChevronPlacement {
   /// Before the title, for fold and reasoning rows.
@@ -222,26 +224,18 @@ class TranscriptPlanStatusIcon extends StatelessWidget {
   );
 }
 
-/// A layer-coloured block with an optional left rule, for the user prompt and
-/// open tool-call bodies. Takes the current [CarbonLayer]'s fill and puts its
-/// children one layer up, so a band inside a band still steps.
+/// A layer-coloured block for the user prompt and open tool-call bodies. Takes
+/// the current [CarbonLayer]'s fill and puts its children one layer up, so a
+/// band inside a band still steps.
 class TranscriptBand extends StatelessWidget {
   const TranscriptBand({
     super.key,
-    this.rule,
-    this.ruleWidth = CarbonSpacing.spacing01 + 1,
     this.padding = const EdgeInsets.symmetric(
       horizontal: CarbonSpacing.spacing04,
       vertical: CarbonSpacing.spacing03,
     ),
     required this.child,
   });
-
-  /// Colour of the left rule; null draws none.
-  final Color? rule;
-
-  /// Defaults to 3px, the user-prompt rule.
-  final double ruleWidth;
 
   final EdgeInsetsGeometry padding;
 
@@ -253,22 +247,58 @@ class TranscriptBand extends StatelessWidget {
     final level = CarbonLayer.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(color: theme.layer(level)),
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          border: rule == null
-              ? null
-              : BorderDirectional(
-                  start: BorderSide(color: rule!, width: ruleWidth),
-                ),
-        ),
-        child: Padding(
-          padding: padding,
-          child: CarbonLayer(level: (level + 1).clamp(1, 3), child: child),
-        ),
+      child: Padding(
+        padding: padding,
+        child: CarbonLayer(level: (level + 1).clamp(1, 3), child: child),
       ),
     );
   }
+}
+
+/// Reveals secondary chrome while the pointer is over the subtree or focus is
+/// inside it. The builder keeps the revealed content's size reserved (wrap it in
+/// a `Visibility` with `maintainSize`) so the list never jumps.
+class TranscriptHoverReveal extends StatefulWidget {
+  const TranscriptHoverReveal({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, bool revealed) builder;
+
+  @override
+  State<TranscriptHoverReveal> createState() => _TranscriptHoverRevealState();
+}
+
+class _TranscriptHoverRevealState extends State<TranscriptHoverReveal> {
+  bool _hovered = false;
+
+  // Read live in build: a focused descendant that is disposed drops primary
+  // focus without notifying its ancestors, so a cached flag would hold the
+  // chrome revealed.
+  final FocusNode _focus = FocusNode(
+    canRequestFocus: false,
+    skipTraversal: true,
+    debugLabel: 'TranscriptHoverReveal',
+  );
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _setHover(bool value) {
+    if (_hovered != value) setState(() => _hovered = value);
+  }
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => _setHover(true),
+    onExit: (_) => _setHover(false),
+    child: Focus(
+      focusNode: _focus,
+      onFocusChange: (_) => setState(() {}),
+      child: widget.builder(context, _hovered || _focus.hasFocus),
+    ),
+  );
 }
 
 /// Code role in primary text: commands, paths, tool arguments.
@@ -287,4 +317,19 @@ TextStyle transcriptHelperStyle(BuildContext context) {
 TextStyle transcriptTitleStyle(BuildContext context) {
   final theme = CarbonTheme.of(context);
   return theme.typography.body.copyWith(color: theme.colors.textPrimary);
+}
+
+/// Reading text for assistant prose and the user's prompt: Apple body on
+/// touch, Carbon body-02 on desktop, both on the shared 24 line.
+TextStyle transcriptProseStyle(BuildContext context) {
+  final theme = CarbonTheme.of(context);
+  final size = theme.isTouch
+      ? AbTokens.appleBody
+      : AbTokens.transcriptDesktopProse;
+  return theme.typography.body.copyWith(
+    color: theme.colors.textPrimary,
+    fontSize: size,
+    height: AbTokens.transcriptProseLine / size,
+    letterSpacing: 0,
+  );
 }

@@ -226,8 +226,8 @@ describe("Claude hooks", () => {
   });
 
   test("stop-failure reports a fatal error as a plain turn_end, not a transient", async () => {
-    // No wait fixes a bad key or a billing hold, so these must reach the judge
-    // immediately instead of spending the ceiling on two "continue" nudges.
+    // No wait fixes a bad key or a billing hold, so these must surface
+    // immediately as a turn end rather than as a transient to wait out.
     for (const error of [
       "authentication_failed", "oauth_org_not_allowed", "billing_error",
       "invalid_request", "model_not_found", "max_output_tokens",

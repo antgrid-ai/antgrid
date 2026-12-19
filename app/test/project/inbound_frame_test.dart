@@ -102,7 +102,7 @@ void main() {
           'turnId': 't',
           'item': {'itemId': 'i', 'kind': 'message', 'role': 'assistant'},
         },
-        {'id': '6', 'timestamp': 0, 'type': 'handler:activity'},
+        {'id': '6', 'timestamp': 0, 'type': 'command:output'},
         {'id': '7', 'timestamp': 0, 'type': 'terminal:frame'},
       ];
       for (final f in frames) {

@@ -3,8 +3,13 @@ import 'package:antgrid/models/agent_work_status.dart';
 import 'package:antgrid/models/project_catalog.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/lead.dart';
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/project_index.dart';
+import 'package:antgrid/providers/project_work_status.dart' show recentSessionStatusesProvider;
+import 'package:antgrid/providers/recent_sessions.dart';
+import 'package:antgrid/services/app_settings_service.dart' show showLeadSessionsProvider;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 AbProject local(String id, String name) => AbProject(
@@ -386,6 +391,47 @@ void main() {
         const [],
       );
       expect(defaultComposerMachine(v), isNull);
+    });
+  });
+
+  group('hidden orchestrator sessions', () {
+    test('project views exclude hidden orchestrator sessions but keep the project', () {
+      final m = member(kLocalMachineKey, 'p1', 'antgrid');
+      RecentSessionRow leadRow() => RecentSessionRow(
+        session: const SessionEntry(
+          id: 'lead',
+          name: 'lead',
+          createdAt: 0,
+          lastUsedAt: 5,
+          archived: false,
+          running: true,
+          role: 'lead',
+        ),
+        origin: row(m, 'x', lastUsedAt: 1).origin,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          recentSessionsProvider.overrideWithValue([
+            row(m, 'plain', lastUsedAt: 1),
+            leadRow(),
+          ]),
+          projectGroupsProvider.overrideWithValue(groupProjects([m])),
+          machineDirectoryProvider.overrideWithValue([
+            machine(kLocalMachineKey, isLocal: true),
+          ]),
+          scopedMachineIdsProvider.overrideWithValue({kLocalMachineKey}),
+          recentSessionStatusesProvider.overrideWithValue(const {}),
+          machineLeadSupportProvider.overrideWithValue(
+            const {kLocalMachineKey: true},
+          ),
+          showLeadSessionsProvider.overrideWithValue(false),
+          leadStateProvider('p1').overrideWith((_) => Stream.value(null)),
+        ],
+      );
+      addTearDown(container.dispose);
+      final views = container.read(projectViewsProvider);
+      expect(views, hasLength(1));
+      expect(views.single.sessions.map((r) => r.session.id), ['plain']);
     });
   });
 }

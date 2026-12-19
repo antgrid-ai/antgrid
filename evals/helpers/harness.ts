@@ -758,7 +758,7 @@ interface SetupTestEnvOptions {
    *  relay; a caller passing this must not also let the owning env's
    *  teardown race a still-in-use relay (tear this env down first). */
   relay?: RelayHandle;
-  /** Extra agent env (e.g. the judge-script override for Task 16's Handler eval). */
+  /** Extra agent env (e.g. a scripted-driver path for an eval). */
   env?: Record<string, string>;
   /** Runs against the project dir BEFORE the agent boots. The agent resolves
    *  repository identity and Git-ness once at startup, so a row that needs a

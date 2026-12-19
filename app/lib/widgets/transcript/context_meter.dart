@@ -49,12 +49,13 @@ class ContextMeter extends StatelessWidget {
   }
 
   /// "92.0k of 200.0k tokens", or the window alone while occupancy is unknown.
+  /// A zero count is unknown too: a window always holds the system prompt.
   /// Null when the meter is hidden.
   static String? tokensLine(AgentUsage usage) {
     final window = _window(usage);
     if (window == null) return null;
     final used = activeOf(usage).totalTokens;
-    if (used == null) return '${formatTokens(window)} tokens';
+    if (used == null || used <= 0) return '${formatTokens(window)} tokens';
     return '${formatTokens(used)} of ${formatTokens(window)} tokens';
   }
 

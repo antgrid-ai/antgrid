@@ -137,9 +137,41 @@ void main() {
       await _pump(
         tester,
         TurnFoldRow(data: data, expanded: false, onToggle: () {}),
+        density: CarbonDensity.compact,
       );
 
       expect(find.text('12 hidden'), findsOneWidget);
+      final theme = CarbonTheme.of(tester.element(find.byType(TurnFoldRow)));
+      final title = tester.widget<Text>(
+        find.descendant(
+          of: find.byType(TurnFoldRow),
+          matching: find.textContaining('Worked'),
+        ),
+      );
+      expect(title.style?.color, theme.colors.textSecondary);
+    });
+
+    testWidgets('on touch the fold is a quiet label with no hidden count', (
+      tester,
+    ) async {
+      final data = TurnFoldRowData(
+        turnId: 't1',
+        hiddenCount: 12,
+        hasError: false,
+        cancelled: false,
+        duration: const Duration(minutes: 1),
+      );
+      await _pump(
+        tester,
+        TurnFoldRow(data: data, expanded: false, onToggle: () {}),
+        density: CarbonDensity.touch,
+      );
+
+      expect(find.text('12 hidden'), findsNothing);
+      final theme = CarbonTheme.of(tester.element(find.byType(TurnFoldRow)));
+      final style = tester.widget<Text>(find.text('Worked for 1m 0s')).style;
+      expect(style?.fontSize, theme.typography.label.fontSize);
+      expect(style?.color, theme.colors.textHelper);
     });
 
     testWidgets('shows error glyph when hasError', (tester) async {

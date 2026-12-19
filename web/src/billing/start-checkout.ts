@@ -14,7 +14,7 @@ import { findBillingCustomer, upsertBillingCustomer } from "../models/billing-cu
 import { findPlanBySlug, isSelfServe } from "../models/plan.js";
 import { provisionProductAccountForUser } from "../models/subscription.js";
 import { detectCountryFromIp } from "./geo.js";
-import type { PlanId, ProviderId } from "./plans.js";
+import { pricingPaused, type PlanId, type ProviderId } from "./plans.js";
 import {
   createCheckoutSession,
   isCheckoutConfigError,
@@ -23,6 +23,7 @@ import {
 } from "./checkout.js";
 
 export type StartCheckoutFailure =
+  | { error: "PRICING_PAUSED"; status: 409 }
   | { error: "PLAN_NOT_SELF_SERVE"; status: 400 }
   | { error: "SEATS_ABOVE_PLAN_MAX"; status: 400; maxSeats: number }
   | { error: "COUNTRY_REQUIRED"; status: 400 }
@@ -58,6 +59,10 @@ export async function startCheckout(
     origin: string;
   }
 ): Promise<StartCheckoutResult> {
+  // Every new gateway session starts here, so no checkout entry point can
+  // route around this refusal. Seat increases on an existing subscription are
+  // refused separately, in updateSubscriptionSeats.
+  if (pricingPaused(env)) return { ok: false, error: "PRICING_PAUSED", status: 409 };
   const plan = await findPlanBySlug(db, args.planId);
   // Ahead of the seat cap and of every write. A contact-sales row is in the
   // catalog and visible, but it has no self-serve price at all — its total is

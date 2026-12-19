@@ -101,7 +101,7 @@ void main() {
     await _pump(tester, self: _self(orchestrator: true));
 
     expect(
-      find.text('Orchestrator: may drive other machines'),
+      find.text('Agents may drive other machines'),
       findsOneWidget,
     );
     expect(find.text('Accept control from orchestrators'), findsNothing);

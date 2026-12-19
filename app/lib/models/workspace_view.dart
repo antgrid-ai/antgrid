@@ -14,4 +14,4 @@
 ///
 /// Not every value need be offered at every moment; the single rule for that is
 /// `visibleWorkspaceViewsProvider`, and nothing may render `values` directly.
-enum WorkspaceView { preview, files, git, terminals, handler }
+enum WorkspaceView { preview, files, git, terminals }

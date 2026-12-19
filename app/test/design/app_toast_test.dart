@@ -236,7 +236,7 @@ void main() {
       showAppToastOverlay(
         ctx,
         toast: AppToast(
-          title: 'Handler needs you',
+          title: 'Agent needs you',
           actionLabel: 'Open',
           onAction: () => acted = true,
         ),
@@ -247,7 +247,7 @@ void main() {
       await tester.pump();
 
       expect(acted, isFalse);
-      expect(find.text('Handler needs you'), findsNothing);
+      expect(find.text('Agent needs you'), findsNothing);
     }, variant: _desktop);
   });
 
@@ -259,7 +259,7 @@ void main() {
       showAppToastOverlay(
         ctx,
         toast: AppToast(
-          title: 'Handler needs you',
+          title: 'Agent needs you',
           subtitle: 'Ship it?',
           actionLabel: 'Open',
           onAction: () => log.add('action'),
@@ -275,7 +275,7 @@ void main() {
 
       expect(log, ['dismissed', 'action']);
       // Gone well inside the 8s duration: the tap dismissed it, not a timer.
-      expect(find.text('Handler needs you'), findsNothing);
+      expect(find.text('Agent needs you'), findsNothing);
     }, variant: TargetPlatformVariant.all());
   });
 

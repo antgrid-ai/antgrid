@@ -58,11 +58,12 @@ function rig(opts: { answer?: BusRequestResult; remote?: boolean; withRequest?: 
     project: () => ({ id: "p", path: abDir } as any),
     sendAb: () => {},
     sessionBus: api,
+    isLiveRun: (_id, runId) => runId === "run-1",
   };
   const server = startApiServer(ctx);
   stops.push(() => server.stop());
   const post = async (body: unknown, terminalId: string | null = "lead-1") => {
-    const q = terminalId ? `?terminalId=${terminalId}` : "";
+    const q = terminalId ? `?terminalId=${terminalId}&runId=run-1` : "";
     const res = await fetch(`http://127.0.0.1:${server.port}/session-bus/request${q}`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     });

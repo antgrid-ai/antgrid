@@ -87,11 +87,11 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  // The mode switch and the Handler row moved off AgentBar and into its
-  // kebab (both breakpoints now reach them the same way), so desktop's own
-  // coverage lives here beside the mode fixtures that drive it.
+  // The mode switch lives in the session kebab (both breakpoints reach it the
+  // same way), so desktop's own coverage lives here beside the mode fixtures
+  // that drive it.
   testWidgets(
-    'at desktop width the session kebab offers the mode switch and Handler',
+    'at desktop width the session kebab offers the mode switch',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       tester.view.physicalSize = const Size(1000, 800);
@@ -122,10 +122,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      // A terminal session offers the switch TO chat; Handler's row renders
-      // whenever there's a focused session to arm, regardless of mode.
+      // A terminal session offers the switch TO chat.
       expect(find.text('Switch to chat'), findsOneWidget);
-      expect(find.text('Arm Handler'), findsOneWidget);
 
       debugDefaultTargetPlatformOverride = null;
     },

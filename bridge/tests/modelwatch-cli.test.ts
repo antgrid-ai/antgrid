@@ -3,7 +3,7 @@
 //
 // The CLI is driven against a stand-in host rather than a real one — the point
 // of every assertion here is the rendering and the arming protocol, and a real
-// host would make both depend on whether a judge happened to run.
+// host would make both depend on whether a model call happened to run.
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -128,7 +128,7 @@ const rec = (over: Record_ = {}): Record_ => ({
   at,
   callId: "abc123de-0000-4000-8000-000000000001",
   phase: "start",
-  purpose: "decision",
+  purpose: "title",
   attempt: 1,
   requestedTool: "claude-code",
   actualTool: "claude-code",
@@ -137,7 +137,7 @@ const rec = (over: Record_ = {}): Record_ => ({
 });
 
 /**
- * One judge call as the recorder writes it: two attempts under one call id
+ * One retried call as the recorder writes it: two attempts under one call id
  * against one shared budget, with what the first left recorded before the second
  * is dispatched.
  */
@@ -205,7 +205,7 @@ describe("antgrid calls rendering", () => {
   });
 
   it("keeps two calls apart when their records interleave", async () => {
-    // Concurrency across sessions is unbounded — nothing caps judge spawns
+    // Concurrency across sessions is unbounded — nothing caps headless spawns
     // across terminals and title generation rides no chain at all — so N
     // sessions ending turns together interleave the start/end/outcome records of
     // distinct calls. Every other fixture in this file is strictly sequential,
@@ -287,7 +287,7 @@ describe("antgrid calls rendering", () => {
       events: [
         rec({ phase: "start", attempt: 1 }),
         rec({ phase: "end", attempt: 1, wallMs: 5_600, budgetMs: 6_000, exitCode: 0, stdoutChars: 90 }),
-        // The judge records what it had left on its SUCCESS leg too, which is
+        // A call records what it had left on its SUCCESS leg too, which is
         // worth having — it is the measurement that says whether the budget is
         // set anywhere near the truth — but there was no retry for it to starve.
         rec({ phase: "outcome", attempt: 1, outcome: "parsed", remainingMs: 384 }),
@@ -295,8 +295,8 @@ describe("antgrid calls rendering", () => {
     });
     const { out, err } = await run({ dir: fake.dir, follow: false });
 
-    // Read as a starvation, every slow-and-correct judge call turns into a red
-    // row, and a machine whose judge merely takes most of its budget reports its
+    // Read as a starvation, every slow-and-correct call turns into a red
+    // row, and a machine whose model merely takes most of its budget reports its
     // every call as a dead retry — with the tally then contradicting itself on
     // the same screen: "0 of them retries" above "retries left unreachable 1".
     expect(out[0]).toContain("parsed");
@@ -384,7 +384,7 @@ describe("antgrid calls rendering", () => {
   });
 
   it("prints a call that was running when the reader attached exactly once", async () => {
-    // The case someone runs this command for: attach while a judge is mid-spawn.
+    // The case someone runs this command for: attach while a call is mid-spawn.
     // Its `start` is in the replay and its `end` and verdict arrive live, so a
     // reader that flushed everything at the live marker would print it once as
     // "in flight" and again when it finished — one call, two rows, two entries
@@ -425,30 +425,12 @@ describe("antgrid calls rendering", () => {
 });
 
 describe("antgrid calls filtering and output modes", () => {
-  const mixed = (): Record_[] => [
-    rec({ callId: "title-call", purpose: "title", phase: "outcome", outcome: "named" }),
-    rec({ callId: "decide-call", purpose: "decision", phase: "outcome", outcome: "parsed" }),
-    rec({ callId: "extract-call", purpose: "extraction", phase: "outcome", outcome: "parsed" }),
-  ];
-
-  it("shows only the kind of call it was asked for", async () => {
-    fake = startFakeHost({ events: mixed() });
-    const { code, out } = await run({ dir: fake.dir, follow: false, purpose: "decision" });
-
-    expect(code).toBe(0);
-    expect(out).toHaveLength(1);
-    // The id column is a call's first eight characters, which is all a row
-    // prints of it — enough to join two attempts by eye, and to `--json`.
-    expect(out[0]).toContain("decide-c");
-    expect(out.join("\n")).not.toContain("title");
-  });
-
-  it("refuses a purpose that is not one of the three", async () => {
+  it("refuses a purpose that is not a known one", async () => {
     fake = startFakeHost({ events: [] });
     const { code, err } = await run({ dir: fake.dir, follow: false, purpose: "titles" });
 
     expect(code).toBe(1);
-    expect(err).toContain("title, decision, extraction");
+    expect(err).toContain("title");
   });
 
   it("emits the records themselves under --json, one per record", async () => {
@@ -506,8 +488,8 @@ describe("antgrid calls filtering and output modes", () => {
           phase: "outcome",
           outcome: "shape-rejected",
           remainingMs: 16_600,
-          // A Zod issue quoting the judge's own JSON. The judge is required to
-          // quote the transcript back character for character, so its text is
+          // A Zod issue quoting the model's own JSON. A model asked to
+          // quote the transcript back character for character returns
           // the user's text one hop removed — which is why modelwatch-log.ts
           // names this field as the one that looks safe and is not.
           outcomeDetail: `Invalid enum value. Received '${quoted}'`,

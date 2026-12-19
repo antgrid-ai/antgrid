@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { claudeToolDisplay, mapToolKind, mapAssistantContent, mapUsage, mapResultError, addUsage } from "../src/agents/claude-code/mapping";
+import { claudeToolDisplay, mapToolKind, mapAssistantContent, mapUsage, contextTokensOf, mapResultError, addUsage } from "../src/agents/claude-code/mapping";
 import { toPosts } from "../src/agents/claude-code/hooks";
 import { toPosts as codexToPosts } from "../src/agents/codex/hooks";
 import { isInterruptRecord } from "../src/agents/claude-code/transcript";
@@ -45,6 +45,18 @@ describe("mapUsage", () => {
   });
 });
 
+describe("contextTokensOf", () => {
+  it("returns the context one call leaves behind", () => {
+    expect(contextTokensOf({ input_tokens: 6, output_tokens: 1000, cache_read_input_tokens: 92900 })).toBe(93906);
+  });
+
+  it("is undefined for a missing or all-zero usage", () => {
+    expect(contextTokensOf(undefined)).toBeUndefined();
+    expect(contextTokensOf({})).toBeUndefined();
+    expect(contextTokensOf({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })).toBeUndefined();
+  });
+});
+
 describe("mapResultError", () => {
   // SDKResultError carries `errors: string[]`, not `result` (that field only
   // exists on SDKResultSuccess) — joining errors is the actual failure reason.
@@ -60,6 +72,53 @@ describe("mapResultError", () => {
     expect(withEmpty.message).toBe("turn failed (error_max_turns)");
     const withMissing = mapResultError({ type: "result", subtype: "error_during_execution", is_error: true });
     expect(withMissing.message).toBe("turn failed (error_during_execution)");
+  });
+});
+
+describe("mapResultError categories", () => {
+  const failed = (extra: Record<string, unknown> = {}) =>
+    ({ type: "result", subtype: "success", is_error: true, result: "API Error: 404 gone", ...extra });
+  const limit = { resetsAt: 2_000, now: 1_000_000 };
+
+  it("keeps an unclassified failure unknown and reports its text and status", () => {
+    const e = mapResultError(failed({ api_error_status: 404 }));
+    expect(e.category).toBe("unknown");
+    expect(e.message).toBe("API Error: 404 gone");
+    expect(e.httpStatus).toBe(404);
+  });
+
+  it("treats an auth tag or a 401 as auth, even with a limit snapshot", () => {
+    expect(mapResultError(failed(), undefined, "authentication_failed").category).toBe("auth");
+    expect(mapResultError(failed(), undefined, "oauth_org_not_allowed").category).toBe("auth");
+    expect(mapResultError(failed({ api_error_status: 401 })).category).toBe("auth");
+    const e = mapResultError(failed(), limit, "authentication_failed");
+    expect(e.category).toBe("auth");
+    expect(e.retryable).toBe(false);
+    expect(e.retryAfterMs).toBeUndefined();
+    expect(mapResultError(failed({ api_error_status: 401 }), limit).category).toBe("auth");
+  });
+
+  it("maps overload and 5xx to a retryable server error", () => {
+    for (const e of [mapResultError(failed(), undefined, "overloaded"), mapResultError(failed({ api_error_status: 529 })),
+      mapResultError(failed(), undefined, "server_error")]) {
+      expect(e.category).toBe("server_error");
+      expect(e.retryable).toBe(true);
+    }
+  });
+
+  it("maps a 429 without a snapshot to rate_limited with no wait, and a snapshot to a dated wait", () => {
+    const bare = mapResultError(failed({ api_error_status: 429 }));
+    expect(bare.category).toBe("rate_limited");
+    expect(bare.retryable).toBe(true);
+    expect(bare.retryAfterMs).toBeUndefined();
+    const dated = mapResultError(failed(), limit);
+    expect(dated.category).toBe("rate_limited");
+    expect(dated.retryAfterMs).toBe(2_000 * 1000 - 1_000_000);
+  });
+
+  it("maps a too-long prompt to context_overflow and billing_error to unknown", () => {
+    expect(mapResultError(failed({ terminal_reason: "prompt_too_long" })).category).toBe("context_overflow");
+    expect(mapResultError(failed(), undefined, "billing_error").category).toBe("unknown");
   });
 });
 
@@ -262,5 +321,18 @@ describe("claudeToolDisplay", () => {
   });
   it("keeps a background Bash a run even when the command looks like exploration", () => {
     expect(claudeToolDisplay("Bash", { command: "ls", run_in_background: true }, cwd)).toEqual({ action: "run", target: "ls" });
+  });
+});
+
+describe("PowerShell tool", () => {
+  it("is a shell kind", () => {
+    expect(mapToolKind("PowerShell")).toBe("shell");
+  });
+
+  it("displays like Bash, with PowerShell quoting", () => {
+    expect(claudeToolDisplay("PowerShell", { command: "Get-Content a.ts" }, "/w")).toEqual({ action: "read", target: "a.ts" });
+    expect(claudeToolDisplay("PowerShell", { command: "bun run check", description: "Run project tests" })).toMatchObject({ action: "run" });
+    expect(claudeToolDisplay("PowerShell", { command: "bun run check", run_in_background: true })).toMatchObject({ action: "run" });
+    expect(claudeToolDisplay("PowerShell", {})).toBeUndefined();
   });
 });

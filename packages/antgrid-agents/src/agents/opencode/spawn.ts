@@ -129,8 +129,8 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
     summarize: async (sessionID) => {
       await client.session.compact({ sessionID }, request);
     },
-    replyPermission: async (sessionID, requestID, decision) => {
-      await client.permission.reply({ sessionID, requestID, decision }, request);
+    replyPermission: async (sessionID, requestID, decision, message) => {
+      await client.permission.reply({ sessionID, requestID, decision, ...(message ? { message } : {}) }, request);
     },
     replyForm: async (sessionID, formID, answer) => {
       if (answer === null) await client.session.form.cancel({ sessionID, formID }, request);

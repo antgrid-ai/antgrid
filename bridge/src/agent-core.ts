@@ -1,4 +1,23 @@
-import "./agent-host";
+import { memoryMcpCommandForLaunch } from "./agent-host";
+import {
+  isCurrentLead, isLeadRow, leadOwned, LeadRefusal, LEAD_TOOL_SPECS,
+  type LeadGuardContext, type LeadServiceHost, type WorkerPermissionInfo,
+} from "./lead/contracts";
+import { leadEnabled } from "./lead/enabled";
+import { LeadPushPlanner } from "./lead/push";
+import type { ComposedPush } from "./push/compose";
+import { createLeadService, staticLeadToolStatus, type LeadService } from "./lead/service";
+import { leadVerbRefusal } from "./lead/session-guards";
+import { leadInstructions } from "./lead/instructions";
+import { readSavedHistory } from "./lead/saved-history";
+import {
+  createLeadStateEmitter, FAIL_CLOSED_GUARD_CONTEXT, guardVerbOf, lastAssistantReport, LeadRequestReplay, permissionInfoFrom,
+  refusalReply, runningTransitions, type LeadResultBody,
+} from "./lead/core-binding";
+import { evalLeadScriptPath, scriptedLeadDriverFor, type ScriptedDriverRole } from "./lead/eval-drivers";
+import { leadViolationCode } from "antgrid-agents/lead-profile";
+import type { DriverExit } from "antgrid-agents/contracts";
+import { resolveMcpCommand } from "./hook-command";
 import { TerminalClipboardRouter, type ClipboardOwner } from "./terminal-clipboard/router";
 import { TerminalClipboardMessageSchema, CLIPBOARD_INBOUND_TYPES, type ClipboardContext } from "./terminal-clipboard/protocol";
 import { readHostClipboard } from "./terminal-clipboard/host-reader";
@@ -9,6 +28,7 @@ import { VERSION } from "./version";
 import { join } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { logger } from "./logger";
+import { captureBridgeError } from "./crash-reporting";
 import { errorName, lineKey } from "./line-key";
 import { selfMachineLabel, selfMachineName } from "./machine-label";
 const log = logger.child({ component: "agent-core" });
@@ -63,7 +83,7 @@ import { lineForEvent } from "./session-bus/deliver-event";
 import { isRefusal } from "./session-bus/errors";
 import { neutralizeFenced } from "./session-bus/delivery";
 import type { BusInjectOutcome, QueuedLine } from "./session-bus/delivery-queue";
-import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, HANDLER_HISTORY_RECORDS, HandlerAnswerWire, HandlerConfigureWire, HandlerDismissWire, HandlerHistoryRequestWire, HandlerInstructWire, HandlerUndoWire, PREVIEW_CHANNEL_MESSAGE_TYPES, readRpcDeadlineMs, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
+import { agentNotification, bridgeNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, LeadRequestWire, PREVIEW_CHANNEL_MESSAGE_TYPES, readRpcDeadlineMs, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
 import { startApiServer, type ApiServerHandle } from "./api-server";
 import { resolveSchedulerCaller, type SchedulerCallerDeps } from "./scheduler-caller";
 import { SchedulerRefusal, type SchedulerForAgent } from "./scheduler/agent";
@@ -90,15 +110,10 @@ import { SessionNamer } from "./session-namer";
 import { resolveStructuredTitle } from "./agent-runtime";
 import { buildTitleContext, generateTitleFromContext, type TitleGeneration } from "./agents/title-generate";
 import { TitleAttempts, type TitleOutcome } from "antgrid-agents/title-attempts";
-import { AGENTS, agentSpec, BY_HOOK_NAME, handlerObservable, reportsTurnStart } from "./agent-runtime";
-import { DEFAULT_AGENT } from "antgrid-agents/defaults";
+import { AGENTS, agentSpec, BY_HOOK_NAME, isChatCapableTool, reportsTurnStart } from "./agent-runtime";
 import { OpenAgentPrompts } from "./agents/open-prompts";
-import { readRecentActivity } from "./handler/config";
-import { HandlerEngine, type HandlerEvent } from "./handler/engine";
-import { createEntitlementReader, type TierClaimSource } from "./entitlement";
-import { classifyTurnEndError } from "./handler/lifecycle-classify";
-import { createDispatchAdapter, createPtyAdapter } from "./handler/session-adapter";
-import { createStructuredAdapter } from "./handler/structured-adapter";
+import { createDispatchAdapter, createPtyAdapter } from "./session-inject/session-adapter";
+import { createStructuredAdapter, renderSnapshotText } from "./session-inject/structured-adapter";
 import { dispatchRpc } from "./rpc/methods";
 import type { RpcStreamServer } from "./rpc/rpc-stream-server";
 import { snapshotAsksFor } from "./rpc/state-snapshot";
@@ -144,7 +159,7 @@ interface PublishGitOptions {
 }
 
 /** All filesystem-sensitive state for one checkout. Repository-wide session,
- * handler and structured-agent coordinators intentionally live outside it. */
+ * the session and structured-agent coordinators intentionally live outside it. */
 interface CheckoutRuntime {
   checkout: CheckoutRecord;
   config: AbConfig;
@@ -255,6 +270,26 @@ export function shouldArmInterruptConfirm(
   return transcriptInterruptFor(tool);
 }
 
+/** The push for a settled setup run. Setup can finish while an agent started
+ *  beside it is mid-turn, so it must carry the bridge's origin: an unmarked
+ *  `task_complete` is read as that agent's turn end. */
+export function setupSettledPush(
+  sessionId: string,
+  progress: CheckoutSetupProgress,
+  projectId: string,
+  sessionTitle?: string,
+): AbMessage {
+  return bridgeNotification({
+    notificationType: progress.state === "done" ? "task_complete" : "error",
+    message: progress.state === "done"
+      ? "Workspace is ready."
+      : progress.message ?? "Workspace setup failed.",
+    sessionId,
+    ...(sessionTitle ? { sessionTitle } : {}),
+    projectId,
+  });
+}
+
 export function buildAgentHello(cfg: AbConfig, version: string): AbMessage {
   return createMessage("agent:hello", {
     tool: cfg.agent?.tool,
@@ -272,6 +307,7 @@ export function buildChatSpawnAugment(
   apiPort: number | null,
   abDir?: string,
   runId?: string,
+  opts?: { leadWorker?: boolean },
 ): { args: string[]; env: Record<string, string>; memoryWithheld: boolean; memoryRegistered: boolean } {
   const aug = augmentAgentLaunch(tool, { abDir, mode: "chat" });
   return {
@@ -283,6 +319,38 @@ export function buildChatSpawnAugment(
       ANTGRID_TERMINAL_ID: slotId,
       ...(runId ? { ANTGRID_RUN_ID: runId } : {}),
       ...(apiPort != null ? { ANTGRID_API_PORT: String(apiPort) } : {}),
+      // Read by the `mcp` subcommand to hide the tools a lead-made worker must not hold.
+      ...(opts?.leadWorker ? { ANTGRID_MCP_PROFILE: "lead-worker" } : {}),
+    },
+  };
+}
+
+/**
+ * Launch facts of the project's lead. It carries no hook or memory plugin: the
+ * tool secret, minted per run, is what binds its Lead tool calls to this run.
+ * The run id is exported only when its launch carries the Memory server, which
+ * names its caller by run id. Takes the service as a parameter so the binding
+ * is testable alone.
+ */
+export function buildLeadSpawnAugment(
+  lead: Pick<LeadServiceHost, "mintToolSecret">,
+  slotId: string,
+  apiPort: number | null,
+  runId: string | undefined,
+  opts?: { memory?: boolean },
+): { args: []; env: Record<string, string>; memoryWithheld: false; memoryRegistered: boolean } {
+  if (apiPort == null || !runId) throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator's tools are not available yet.");
+  const memory = opts?.memory === true;
+  return {
+    args: [],
+    memoryWithheld: false,
+    memoryRegistered: memory,
+    env: {
+      ANTGRID_TERMINAL_ID: slotId,
+      ANTGRID_API_PORT: String(apiPort),
+      ANTGRID_LEAD_SECRET: lead.mintToolSecret(slotId, runId),
+      ANTGRID_MCP_PROFILE: "lead",
+      ...(memory ? { ANTGRID_RUN_ID: runId } : {}),
     },
   };
 }
@@ -339,7 +407,7 @@ export interface AgentCore {
    *  which is the honest state for a build whose delivery layer is absent. */
   setSessionBusListener(fn: ((event: SessionBusEvent) => void) | null): void;
   /** Submit one rendered session-bus line into a live session, through the same
-   *  adapter a Handler auto-reply uses. `"refused"` means it did not go in — the
+   *  adapter a supervisor reply uses. `"refused"` means it did not go in — the
    *  session has no live agent — so the caller's queue keeps the line for the
    *  next boundary rather than reporting a delivery that never happened, and
    *  `"awaiting-turn"` means it went in but nothing yet says the agent read it
@@ -400,6 +468,14 @@ export interface AgentCore {
   /** Stream-gating state. The transport's peer-online/offline callbacks flip
    *  `peerOnline` to suppress the heavy stream while the paired phone is gone. */
   readonly connState: ConnState;
+  /** The lead service, or null while the lead is off; push planning subscribes through it. */
+  readonly lead: LeadServiceHost | null;
+  /** The work-status edges `commitWork` computed, handed on so the lead's own
+   *  queue releases and confirms exactly when the bus queue does. */
+  leadDeliveryEdges(released: readonly string[], opened: readonly string[]): void;
+  leadDrain(): void;
+  /** Forwarded to the lead service; false with no lead. */
+  leadKeepsWarm(): boolean;
   /** Delete a session via the live SessionManager (kills its PTY, flushes
    *  sessions.json, emits session:updated). Returns false if sessions aren't
    *  initialized yet (pre-handshake). The control-plane delete RPC calls this
@@ -412,8 +488,9 @@ export interface AgentCore {
    *  running. Exists for the session-bus wake path's same-machine carve-out —
    *  `host-server.ts` resolves the owning core by session id and
    *  calls through here, since only that core's own `SessionManager` can start
-   *  a session it persists. */
-  startSession(id: string): void;
+   *  a session it persists. `false` means the start was refused outright (a
+   *  row the lead owns), not that it failed to launch. */
+  startSession(id: string): boolean;
   /** The session-bus request seams. They return their outcome instead of
    *  broadcasting `session:result`, because the asker is another machine and not
    *  an attached app. `createSessionForBus` takes no command, args or approval
@@ -434,18 +511,6 @@ export interface AgentCore {
   listSessions(includeArchived: boolean): SessionEntry[] | null;
   /** The running sessions flagged `startedWithoutMemory`; empty before sessions are initialized. */
   listStartedWithoutMemory(): SessionEntry[];
-  /** True when the Handler is ARMED on [terminalId]. A blocking prompt on an
-   *  armed slot is escalated unconditionally and that escalation is pushed, so
-   *  the agent's own question notification would buzz the phone a second time
-   *  with the same sentence. Read by the push dispatcher, which is where "one
-   *  block, one push" belongs — the notification itself must still be emitted,
-   *  because it is what puts the session's dot on "needs you" and what the
-   *  attached app renders in band. */
-  isHandlerArmed(terminalId: string): boolean;
-  /** True when the Handler will announce this work finishing — armed AND holding
-   *  a backlog, since an empty one reaches no wrap-up (`allTerminal` in
-   *  handler/backlog.ts) and must keep its own turn-end. */
-  handlerOwnsCompletion(terminalId: string): boolean;
   /** True when a work-status key is bound to the main checkout (or is not a
    *  session at all). Pre-handshake this answers true — nothing is isolated
    *  yet, so no guard should be narrowed away. */
@@ -466,6 +531,9 @@ export interface AgentCore {
 }
 
 export interface BuildAgentCoreOptions {
+  /** Where the Lead's own pushes go. Read at send time, so the planner can
+   *  outlive a relay stream that comes and goes. */
+  leadPushSend?: (composed: ComposedPush, collapseSuffix: string) => void;
   folder: string;
   configPath?: string;
   /**
@@ -492,14 +560,6 @@ export interface BuildAgentCoreOptions {
    *  agent with no host omits it and the gate reads FAIL-CLOSED, so an
    *  unwired core can never be driven by a phone. */
   remoteAccessEnabled?: () => boolean;
-  /** Live reading of this machine's device credential, for the entitlement gate
-   *  on paid capabilities (see entitlement.ts). Host-supplied. Absent means a
-   *  runtime that never had a token — a bare agent, a signed-out desktop, a
-   *  test — and reads as UNWIRED, which is allowed: the gate must not brick
-   *  local/offline work that no plan charges for. A credentialed machine whose
-   *  claim will not read is the fail-closed case, and it is expressed inside
-   *  {@link TierClaim}, not by this option's absence. */
-  tierClaim?: TierClaimSource;
   /** Fired when a turn-start hook pings the api-server (`POST /turn-start`), so
    *  the owning ProjectCore can reset its control-plane work status to "working"
    *  on a fresh turn. Bridge-internal — never surfaces to the app.
@@ -652,6 +712,13 @@ export interface BuildAgentCoreOptions {
   /** Test-only release-gate override. Production callers omit this and use the
    * central capability constant. */
   worktreeSessionsSupported?: boolean;
+  /** Environment the lead's flag and the eval script path are read from. Tests
+   *  inject it so none has to write `process.env`. */
+  env?: Record<string, string | undefined>;
+  /** Whether the work-status reduction would let a line into this session now.
+   *  The lead's own queue asks the same question the bus queue does. Absent
+   *  reads as never deliverable. */
+  leadCanDeliver?: (sessionId: string) => boolean;
   /** Base period of the per-runtime git backstop poll, in ms. The seam a test
    *  needs: the backoff ladder is expressed in MULTIPLES of this (see
    *  git-poll-cadence.ts), so at the production default a single tier costs
@@ -880,17 +947,189 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   // TerminalManager's late-bound getApiPort getter can read `apiServer.port`
   // once the server has started (it starts after the manager is constructed).
   let apiServer: ApiServerHandle | null = null;
-  const sessionCallerDeps: Pick<SchedulerCallerDeps, "session" | "isLiveRun" | "runAgent"> = {
+  const sessionCallerDeps: Pick<SchedulerCallerDeps, "session" | "isLiveRun" | "runAgent" | "leadRow" | "leadOwned"> = {
     session: (id) => sessions?.get(id),
     isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
     runAgent: (id, runId) => sessions?.liveRunAgent(id, runId),
+    leadRow: (id) => { const e = sessions?.get(id); return e !== undefined && isLeadRow(e); },
+    leadOwned: (id) => { const e = sessions?.get(id); return e !== undefined && leadOwned(e); },
   };
   const memoryCallerDeps: MemoryCallerDeps = {
     ...sessionCallerDeps,
+    // The Lead searches and saves like any session; only a damaged lead role stays contained.
+    leadRow: (id) => { const e = sessions?.get(id); return e !== undefined && isLeadRow(e) && e.role !== "lead"; },
     checkoutExists: (id) => {
       const runtime = checkoutRuntimes.runtime(id);
       return runtime !== undefined && !runtime.disposed && sessions?.isCheckoutDeleting(id) !== true;
     },
+  };
+  // Ids whose next running-to-stopped flip was asked for (by the lead service or a
+  // person), so the exit observer below reports only the flips nobody asked for.
+  const expectedStops = new Set<string>();
+  // The driver's exit code, held only for the synchronous stop it triggers:
+  // SessionManager.changed() notifies observers inside that call, so the
+  // onChange loop reads it there and nothing outlives it, Lead on or off.
+  const chatExits = new Map<string, DriverExit>();
+  function onChatExited(id: string, runId: string | undefined, tool: string, exit: DriverExit): void {
+    log.warn({ sessionId: id, tool, exitCode: exit.exitCode }, "chat_agent_exited");
+    chatExits.set(id, exit);
+    try {
+      sessions?.chatExited(id, runId);
+    } finally {
+      chatExits.delete(id);
+    }
+  }
+  /** The delete both the control-plane verb and the lead service's own cleanup run through. */
+  function deleteRow(id: string, options?: DeleteSessionOptions): boolean | Promise<boolean> {
+    if (!sessions) return false;
+    // The control-plane `sessions.delete` RPC (a phone's own delete) reaches
+    // a warm core through the public method, never through the session:delete
+    // AbMessage arm — so the bus sweep has to live here too, or that
+    // route leaks the message log, held store and artifact bytes forever.
+    // Only after a confirmed delete: a refused delete (dirty worktree) leaves a
+    // live session with an exchange still open.
+    const sweep = (deleted: boolean): boolean => {
+      if (deleted) {
+        sessionBus.forget(id);
+        opts.forgetBusLines?.(id);
+        try {
+          removeSessionBusSession(abDir, project.id, id);
+        } catch (err) {
+          log.warn("could not remove the session-bus store for %s: %s", id, err);
+        }
+      }
+      return deleted;
+    };
+    expectedStops.add(id);
+    const result = sessions.delete(id, options);
+    return result instanceof Promise ? result.then(sweep) : sweep(result);
+  }
+  const env = opts.env ?? process.env;
+  // The service's tool checks are synchronous while detection is not, so the
+  // result of the last probe is kept here and refreshed ahead of each call. A
+  // scripted driver stands in for the vendor, so nothing needs installing then.
+  let installedTools: ReadonlySet<string> | undefined;
+  const scriptedLeadDrivers = evalLeadScriptPath(env) !== undefined;
+  const leadToolInstalled = (tool: string): boolean =>
+    scriptedLeadDrivers || installedTools === undefined || installedTools.has(tool);
+  // Built before the session manager and closed over it lazily: the manager's
+  // start guard asks the service which row is the current lead.
+  // Assigned right after the service exists; the service only calls
+  // `onStoreLoaded` from start(), which runs after that assignment.
+  let leadPlanner: LeadPushPlanner | null = null;
+  const lead: LeadService | null = leadEnabled(env)
+    ? createLeadService({
+        onStoreLoaded: () => leadPlanner?.seed(),
+        // readTranscript is hoisted and only called after the core is built.
+        transcript: (id) => readTranscript(id).then((r) => ({ liveTurn: r.liveBefore, frames: r.frames })),
+        savedTranscript: async (id, checkoutPath) => {
+          const row = sessions?.get(id);
+          const tool = agentKeyFor(id);
+          const fork = tool === undefined ? undefined : agentRuntime.get(tool)?.fork;
+          if (!row || !fork) return undefined;
+          return readSavedHistory({
+            sessionId: id,
+            fork,
+            snapshotOpts: {
+              maxMsgs: 500,
+              projectPath: checkoutPath,
+              sourceCwd: checkoutPath,
+              sourceCreatedAt: row.createdAt,
+              ...(row.agentSessionId ? { agentSessionId: row.agentSessionId } : {}),
+              ...(sessions?.getAgentTranscriptPath(id) ? { transcriptPath: sessions.getAgentTranscriptPath(id) } : {}),
+            },
+          });
+        },
+        projectId: project.id,
+        projectPath: project.path,
+        abDir,
+        sessions: {
+          get: (id) => sessions?.get(id),
+          list: () => sessions?.list(true) ?? [],
+          create: (name, spec) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.create(name, spec);
+          },
+          forkLead: (sourceId, tool) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.forkLead(sourceId, tool);
+          },
+          start: (id, initialPrompt) => sessions?.start(id, initialPrompt),
+          stop: (id) => {
+            expectedStops.add(id);
+            return sessions?.stop(id);
+          },
+          archive: (id) => sessions?.archive(id),
+          delete: (id, options) => deleteRow(id, options),
+          isRunning: (id) => sessions?.get(id)?.running === true,
+          isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
+        },
+        worktrees: worktreeManager,
+        delivery: { busDeliverable: (id) => opts.leadCanDeliver?.(id) ?? false },
+        inject: (line) => injectBusLine(line.sessionId, line.text),
+        answerPermission: (sessionId, permissionId, optionId, note) => {
+          // A bridge-made answer still has to unblock the work-status reduction
+          // the way an app-sent resolve does.
+          opts.onAnswer?.(sessionId, permissionId);
+          void structured?.handleAgentMessage(
+            createMessage("agent:permission-resolve", { sessionId, permissionId, optionId, ...(note ? { note } : {}) }),
+          );
+        },
+        answerQuestion: (sessionId, questionId, answer) => {
+          // A bridge-made answer must unblock the work-status reduction, and with
+          // it the Lead's held lines, the way an app resolve does.
+          opts.onAnswer?.(sessionId, questionId);
+          void structured?.handleAgentMessage(
+            createMessage("agent:question-resolve", { sessionId, questionId, answer }),
+          );
+        },
+        reportError: (err, context) => {
+          log.error({ component: "lead", context, errorName: errorName(err) }, "lead_unexpected");
+          captureBridgeError(err, context);
+        },
+        refreshToolAvailability: async () => {
+          installedTools = new Set((await detectAvailableTools()).map((t) => t.tool));
+        },
+        // An agent this machine does not have reads as unknown: to the user the
+        // two are the same, and only the registry-wide facts differ.
+        leadToolStatus: (tool) => {
+          const known = staticLeadToolStatus(tool);
+          if (known === "unknown") return known;
+          if (!leadToolInstalled(tool)) return "unknown";
+          return known === "ok" && isChatCapableTool(tool) ? "ok" : "not_capable";
+        },
+        workerToolAvailable: (tool) => leadToolInstalled(tool) && isChatCapableTool(tool),
+        gatedChatMode: (tool, modeId) =>
+          agentSpec(tool ?? "")?.chatPermissionModes?.some((m) => m.id === modeId && m.gated) === true,
+        workerChatMode: (tool, mode) => agentSpec(tool)?.leadWorkerChatModes?.[mode],
+        applyWorkerMode: (id, mode) => structured?.applyWorkerMode(id, mode),
+      })
+    : null;
+  // Built once with the core, not with a relay stream: a planner that restarted
+  // on every reconnect would re-announce everything already waiting.
+  if (lead) {
+    leadPlanner = new LeadPushPlanner({
+      api: lead,
+      projectLabel: () => agentName,
+      send: (c, suffix) => opts.leadPushSend?.(c, suffix),
+    });
+  }
+  const leadStateEmitter = lead
+    ? createLeadStateEmitter((w) => sendAb(createMessage("lead:state", w)))
+    : null;
+  lead?.onChange(() => leadStateEmitter?.schedule(() => lead.wire()));
+  lead?.onNotice((n) => sendAb(createMessage("lead:notice", { projectId: project.id, notice: n })));
+  const leadReplay = new LeadRequestReplay();
+  /** Options of each open lead-made worker prompt, so a direct resolve can be judged by its option's kind. */
+  const workerPromptOptions = new Map<string, Map<string, WorkerPermissionInfo["options"]>>();
+  const leadGuardContext = (): LeadGuardContext => {
+    const base = lead?.guardContext() ?? FAIL_CLOSED_GUARD_CONTEXT;
+    return {
+      ...base,
+      permissionOptionKind: (sessionId, permissionId, optionId) =>
+        workerPromptOptions.get(sessionId)?.get(permissionId)?.find((o) => o.optionId === optionId)?.kind
+          ?? base.permissionOptionKind(sessionId, permissionId, optionId),
+    };
   };
   const connState: ConnState = createConnState();
   let configWatchStarted = false;
@@ -1196,13 +1435,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   function peekInternalTerminalId(runtime: CheckoutRuntime, externalId: string): string | undefined {
     if (sessions?.get(externalId) || runtime.checkout.id === "main") return externalId;
     return runtime.configuredTerminalIds.get(externalId);
-  }
-
-  /** Filesystem root a supervised slot actually runs in. Falls back to the
-   *  project path for a terminal-less (project-wide) caller. */
-  function checkoutPathFor(terminalId?: string): string {
-    if (!terminalId) return project.path;
-    return terminalOwner(terminalId).runtime.checkout.path;
   }
 
   function terminalOwner(terminalId: string): { runtime: CheckoutRuntime; externalId: string } {
@@ -1661,7 +1893,76 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       }
       return;
     }
+    // Every frame that acts on a session row passes the lead's row table first,
+    // before any handler below can see it. It runs with the lead off too: a lead
+    // row or a lead-made worker that outlives a flag flip stays contained.
+    const guarded = guardVerbOf(msg);
+    if (guarded) {
+      const row = sessions?.get(guarded.sessionId);
+      if (row && (isLeadRow(row) || leadOwned(row))) {
+        const refusal = leadVerbRefusal(
+          row, guarded.verb, guarded.detail, { local: client === "loopback" }, leadGuardContext(),
+        );
+        if (refusal) {
+          log.warn({ component: "lead", verb: guarded.verb, code: refusal.code }, "lead_row_verb_refused");
+          const reply = refusalReply(msg, refusal);
+          if (reply) sendAbTo(reply, client);
+          return;
+        }
+        if (guarded.verb === "session:stop" || guarded.verb === "terminal:stop") expectedStops.add(guarded.sessionId);
+        else if (guarded.verb === "agent:permission-resolve" && guarded.detail?.permissionId) {
+          workerPromptOptions.get(guarded.sessionId)?.delete(guarded.detail.permissionId);
+        } else if (guarded.verb === "agent:prompt" && leadOwned(row) && msg.type === "agent:prompt") {
+          lead?.onUserPromptToWorker(guarded.sessionId, msg.text, msg.commandId);
+        } else if (msg.type === "agent:question-resolve" && leadOwned(row)) {
+          // Before the forward below: ChatSession.resolveQuestion emits its
+          // retraction synchronously, and the service must already know why.
+          lead?.onWorkerQuestionAnsweredInSession(guarded.sessionId, msg.questionId, msg.answer);
+        }
+      }
+    }
     switch (msg.type) {
+      case "lead:request": {
+        const stillAttached = () =>
+          (clientGenerations.get(client) ?? 0) === clientGeneration
+          && (client === "loopback" || (remoteFrameAllowed("relay") && !!peerId && !!peerSessionProvider?.(peerId)));
+        if (!stillAttached()) break;
+        const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+        const reply = (body: LeadResultBody) => {
+          if (!stillAttached()) return;
+          sendAbTo(createMessage("lead:result", { requestId, ...body }), client);
+        };
+        if (!lead) {
+          reply({ ok: false, error: { code: "LEAD_DISABLED", message: "The orchestrator is turned off on this computer." } });
+          break;
+        }
+        const request = LeadRequestWire.safeParse(msg);
+        if (!request.success) {
+          reply({ ok: false, error: { code: "INVALID_ARGUMENT", message: "That request is not valid." } });
+          break;
+        }
+        const { action } = request.data;
+        void leadReplay
+          .run(client, request.data.requestId, async (): Promise<LeadResultBody> => {
+            try {
+              return { ok: true, result: await lead.request(action, { clientId: client, local: client === "loopback" }) };
+            } catch (err) {
+              if (err instanceof LeadRefusal) {
+                return { ok: false, error: { code: err.code, message: err.message, ...(err.detail ? { detail: err.detail } : {}) } };
+              }
+              captureBridgeError(err, "lead:request");
+              log.error({ component: "lead", errorName: errorName(err) }, "lead_request_failed");
+              return { ok: false, error: { code: "INTERNAL", message: "The orchestrator request failed." } };
+            }
+          }, action.kind)
+          .then(reply);
+        break;
+      }
+      // Outbound only; one arriving from a client is not applied.
+      case "lead:result":
+      case "lead:state":
+      case "lead:notice":
+        break;
       case "memory:request": {
         const validate = () => {
           if ((clientGenerations.get(client) ?? 0) !== clientGeneration
@@ -1735,24 +2036,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       case "agent:prompt":
       case "agent:permission-resolve":
       case "agent:question-resolve":
-        // A human answer from the app — reset the runaway guard and clear
-        // pending escalations, mirroring what terminal:input does for PTY
-        // slots. The "\r" sentinel exists because onUserReply's CR gate is
-        // built for per-keystroke PTY input; an app-routed prompt/resolve IS
-        // a submitted answer by definition. The engine's own auto-reply calls
-        // structured.handleAgentMessage directly and never passes through
-        // here (it must not reset the guard that counts it).
-        //
-        // Only a RESOLVE retires a `resolve_in_session` escalation, and only the
-        // row for the prompt it names: it carries the permissionId/questionId the
-        // blocked driver is waiting on. A bare prompt is injected text, which such
-        // a prompt cannot consume — clearing its row would blank the "needs you"
-        // pill on a session that is still blocked.
-        handlerEngine.onUserReply(msg.sessionId, "\r", {
-          resolvedPromptId: msg.type === "agent:permission-resolve"
-            ? msg.permissionId
-            : msg.type === "agent:question-resolve" ? msg.questionId : undefined,
-        });
+        // A human answer from the app. Injected prompts call
+        // structured.handleAgentMessage directly and never pass through here.
         sessionBus.clearHalt(msg.sessionId);
         sessions?.markUserActivity(msg.sessionId);
         // A RESOLVE additionally unblocks the session: the block is gone and the
@@ -1761,8 +2046,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // from "needs you" back to "working" the instant the user replies. A bare
         // prompt is excluded; its driver emits a real `agent:turn-start`. Not
         // onTurnStart either: a resolve that raced a retraction has nothing to
-        // resume, and must not open a turn nothing will close. Named, for the
-        // same reason the escalation above is: one answer unblocks one prompt.
+        // resume, and must not open a turn nothing will close.
         if (msg.type !== "agent:prompt") {
           opts.onAnswer?.(
             msg.sessionId,
@@ -1772,15 +2056,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         void structured?.handleAgentMessage(msg);
         return;
       case "agent:cancel":
-        // Not onUserReply: a cancel is not an answer, so pending escalations
-        // stand. It does end a self-resuming park, whose only wake path was the
-        // driver's retry loop — the very loop this cancel stops.
-        handlerEngine.onTurnCancelled(msg.sessionId);
         void structured?.handleAgentMessage(msg);
         return;
       // Pure routing, deliberately: stopping ONE background task neither answers
-      // a prompt (no onUserReply — pending escalations stand) nor ends the turn
-      // the task was spawned from (no onTurnCancelled — the agent keeps working).
+      // a prompt nor ends the turn the task was spawned from — the agent keeps
+      // working.
       case "agent:task-stop":
       case "agent:set-config":
       case "agent:session-action":
@@ -1943,8 +2223,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // Only the authoritative VT may originate side effects.
         break;
       case "terminal:input": {
-        // The app sends a handler reply, an escalation chip and a composer send
-        // as one `line + CR` frame, so the split has to happen here: two
+        // The app sends a composer send as one `line + CR` frame, so the split has to happen here: two
         // relay-routed frames arrive back to back and the bridge writes them as
         // they arrive, which gives the phone no way to time the gap itself.
         const id = internalTerminalId(runtime, msg.terminalId);
@@ -1983,12 +2262,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // Only a submit is the user acting on the session; a bare keystroke is
         // typing in progress and would re-sort the list on every key.
         if (isSubmitKeystroke(msg.data)) sessions?.markUserActivity(msg.terminalId);
-        // A submitted line — isSubmitKeystroke, so a trailing CR but never
-        // alt+enter's `\x1b\r` nor a paste's embedded ones — resets the
-        // handler's runaway guard and clears the pending escalations; a bare
-        // keystroke reaches it and returns early.
-        handlerEngine.onUserReply(msg.terminalId, msg.data);
-        // ...and answers whatever the hook reported this session as blocked on.
+        // Answers whatever the hook reported this session as blocked on.
         // A terminal-mode session has no resolve frame — the keystroke IS the
         // answer — so without this its "needs you" dot outlives the block. A
         // SUBMIT additionally means "prompt started", the only turn-start an
@@ -2007,151 +2281,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           // ...and starts the /hook-alive deadline. Internal id on purpose.
           hookAliveProbe.arm(id);
         }
-        break;
-      }
-      case "handler:configure": {
-        // parseMessageFast (the encrypted/local hot path) validates only the
-        // message type — every field below is still untrusted. Re-parsed as a
-        // whole rather than field by field because BacklogWire's duplicate-id
-        // refine has to run before arm() assigns the list wholesale: a shadowed
-        // item is unreachable by every transition, leaving a session that can
-        // never wrap up.
-        const parsed = HandlerConfigureWire.safeParse(msg);
-        if (parsed.success && parsed.data.armed) {
-          const { terminalId, goal, backlog, judgeTool, judgeModel, role, brief, personality } = parsed.data;
-          handlerEngine.arm({ terminalId, goal, backlog, judgeTool, judgeModel, role, brief, personality });
-        } else if (parsed.success) {
-          handlerEngine.disarm(parsed.data.terminalId);
-        } else {
-          // Reject WITHOUT disarming: a malformed arm/edit must not tear down
-          // the live armed session it failed to replace. Re-emit status so the
-          // sender's UI resyncs to the state that actually holds.
-          logger.warn("handler:configure rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:instruct": {
-        // Same re-parse discipline as handler:configure above: parseMessageFast
-        // validated the type and nothing else, and this text is interpolated into
-        // the extraction prompt.
-        const parsed = HandlerInstructWire.safeParse(msg);
-        if (parsed.success) {
-          handlerEngine.instruct({
-            terminalId: parsed.data.terminalId, text: parsed.data.text,
-            // Forwarded rather than dropped: present, it turns this frame into the
-            // ANSWER to a standing ask, which the engine resolves and fails closed
-            // on. An older bridge's non-strict schema strips it, which is why the
-            // app sends it only to a session that advertised `askAnswer`.
-            escalationId: parsed.data.escalationId,
-            // Forwarded rather than dropped, same as above: present, this marks
-            // the frame as a NOTE beside an answer already in the session rather
-            // than the answer itself. An older bridge's non-strict schema strips
-            // it, which is why the app gates both fields on `escalationAnswer`,
-            // not on `askAnswer`.
-            delivered: parsed.data.delivered,
-            // Identity of the tapped option, resolved bridge-side against the row
-            // it names. Dropping it here would silently downgrade a tap into a
-            // sentence the user is recorded as having composed.
-            choiceId: parsed.data.choiceId,
-          });
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad instruct must not tear down the live armed session it was meant to
-          // add to. Re-emit status so the sender's UI resyncs.
-          logger.warn("handler:instruct rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:undo": {
-        // Same re-parse discipline as the two above: parseMessageFast validated the
-        // type and nothing else, and this id selects a filesystem/git operation.
-        const parsed = HandlerUndoWire.safeParse(msg);
-        if (parsed.success) {
-          // Nothing awaits an inbound frame, and undo() reports its own outcome on
-          // the wire, so it carries its own sink.
-          void handlerEngine.undo(parsed.data.snapshotId).catch((err) => {
-            logger.warn("handler:undo failed: %s", err);
-          });
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad undo must not tear down the live armed session it names nothing in.
-          // Re-emit status so the sender's UI resyncs.
-          logger.warn("handler:undo rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:dismiss": {
-        // Same re-parse discipline as the three above: parseMessageFast validated
-        // the type and nothing else, and these two ids select which report on which
-        // supervised session goes away.
-        const parsed = HandlerDismissWire.safeParse(msg);
-        if (parsed.success) {
-          handlerEngine.dismissEscalation(parsed.data.terminalId, parsed.data.escalationId);
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad dismiss must not tear down the live armed session it names a row on.
-          // Re-emit status so the sender's UI resyncs.
-          logger.warn("handler:dismiss rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:answer": {
-        // Same re-parse discipline as the four above: parseMessageFast validated
-        // the type and nothing else, and these two ids select which option on
-        // which standing ask is recorded as the user's own answer.
-        const parsed = HandlerAnswerWire.safeParse(msg);
-        if (parsed.success) {
-          handlerEngine.answerAsk({
-            terminalId: parsed.data.terminalId,
-            escalationId: parsed.data.escalationId,
-            choiceId: parsed.data.choiceId,
-          });
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad answer must not tear down the live armed session whose question it
-          // was aimed at. Re-emit status so the sender's UI resyncs — a tap whose
-          // field names drifted across the two languages then shows up as a row
-          // that stayed put, rather than as an instruction nobody meant to send.
-          logger.warn("handler:answer rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:history:request": {
-        // Same re-parse discipline as the five above: parseMessageFast validated
-        // the type and nothing else.
-        const parsed = HandlerHistoryRequestWire.safeParse(msg);
-        if (!parsed.success) {
-          // No emitStatus here, unlike the verbs above: this one mutates
-          // nothing, so there is no state for the sender's UI to resync to. The
-          // request simply goes unanswered and the app's deadline names it.
-          logger.warn("handler:history:request rejected: malformed payload");
-          break;
-        }
-        // Read under the receiving core's OWN project id, never the one on the
-        // frame: the stream already resolved which project this peer reached,
-        // and honouring a different id here would hand it another project's log.
-        //
-        // Answered whatever the entitlement says. The gate stops Handler from
-        // RUNNING — judging, spending model calls — and these rows were written
-        // by the user's own agent onto their own disk. Refusing would lock them
-        // out of their own record rather than out of a paid capability.
-        const history = readRecentActivity(abDir, project.id, HANDLER_HISTORY_RECORDS);
-        // Answered to the CLIENT that asked, the way `terminal:history:request`
-        // answers: a page is up to HANDLER_HISTORY_RECORDS rows of prose, every
-        // attached app re-asks on each of its own reconnects, and a broadcast
-        // would spend that on every peer to be dropped by all but one on its
-        // requestId.
-        sendAbToItsChannel(createMessage("handler:history:page", {
-          projectId: project.id,
-          requestId: parsed.data.requestId,
-          records: history.records,
-          truncated: history.truncated,
-        }), client);
         break;
       }
       case "terminal:start": {
@@ -3167,15 +3296,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   // report the other as done.
   const updatingTools = new Map<string, number>();
   const lastUpdateResults = new Map<string, AbMessage>();
-  // Judging needs *a* CLI to spawn, so an unattributable slot still resolves to
-  // one. Observability must NOT: reporting the default agent's hooks for a
-  // binary we cannot identify is the "armed and quiet" lie observability exists
-  // to end, so it answers from the real key and unknown reads as unsupported.
-  const toolFor = (terminalId?: string): string => agentKeyFor(terminalId) ?? DEFAULT_AGENT;
-  // Named rather than inline in the engine's options because session-bus
-  // delivery submits through the SAME adapter: one path into a session for
-  // both, so a chat session never has a line written into a PTY it does not
-  // have.
+  // One adapter for every injected line, so a chat session never has a line
+  // written into a PTY it does not have.
   const busAdapter = createDispatchAdapter({
     isChat: (id) => sessions?.get(id)?.mode === "chat",
     pty: createPtyAdapter({
@@ -3194,8 +3316,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     chat: createStructuredAdapter({
       // Through handleAgentMessage, not driver.prompt directly: a dead or
       // missing driver then surfaces as agent:error instead of a silent
-      // throw. This path never re-enters handleAbMessage, so an auto-reply
-      // cannot reset the runaway guard that counts it.
+      // throw. This path never re-enters handleAbMessage, so an injected
+      // prompt is never mistaken for a user's own.
       prompt: (id, text, commandId) => {
         // requestId is required by AgentPromptMessage; drivers use it only
         // for send-correlation, so a fresh UUID is sufficient.
@@ -3210,40 +3332,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     }),
   });
 
-  const handlerEngine = new HandlerEngine({
-    projectId: project.id,
-    projectPath: (terminalId) => checkoutPathFor(terminalId),
-    tool: toolFor,
-    // Handler is a paid capability. The predicate is built once and reads the
-    // credential live on every call; the registry it consults is the single
-    // place the queued capabilities (devcontainer, …) get added.
-    entitlement: createEntitlementReader(opts.tierClaim),
-    observable: (terminalId) => handlerObservable(
-      agentKeyFor(terminalId), sessions?.get(terminalId)?.mode === "chat" ? "chat" : "terminal",
-    ),
-    availability: (terminalId) => sessions?.handlerAvailability(terminalId) ?? { state: "unknown" },
-    agentSessionId: (terminalId) => sessions?.get(terminalId)?.agentSessionId,
-    abDir,
-    adapter: busAdapter,
-    sendAb: (msg) => {
-      // Every arm, disarm and suspend ends in an emitStatus, and the frame lists
-      // the engine's whole session map — so mirroring it here is a copy that
-      // cannot fall behind, unlike one kept by watching the verbs that reach us.
-      if (msg.type === "handler:status") {
-        handlerArmedSlots.clear();
-        for (const s of msg.sessions) handlerArmedSlots.set(s.terminalId, s.backlog.length > 0);
-      }
-      sendAb(msg);
-    },
-    sendPush: (message, terminalId) => sendNotifying(createMessage("notification:push", {
-      notificationType: "task_complete", message, sessionId: terminalId, projectId: project.id,
-    })),
-  });
-
   /** Provisions a freshly cut worktree — copies the untracked files a `git
    *  worktree add` cannot bring and runs the project's install steps — before
    *  its agent and its services start. Eager and factory-scoped like
-   *  [handlerEngine]: the terminal reads defer, so whatever `manager` exists
+   *  like the bus adapter: the terminal reads defer, so whatever `manager` exists
    *  when a run actually spawns is the one it uses. */
   const setupRunner = new CheckoutSetupRunner({
     projectPath: project.path,
@@ -3314,30 +3406,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  finds. An escaped question or permission dialog reports no completion
    *  hook on any Claude, so every prompt the turn had on screen ends here, not
    *  just the work turn. Idempotent, which matters because a CLI with the
-   *  Interrupt hook also writes the marker. Not judged: whoever interrupted is
+   *  Interrupt hook also writes the marker. Nothing else acts on it: whoever interrupted is
    *  at the keyboard, the rule a cancelled chat turn follows. */
   function endInterruptedTurn(terminalId: string): void {
     opts.onInterrupt?.(terminalId);
     openAgentPrompts.clear(terminalId);
-    handlerEngine.onPromptRetracted(terminalId);
   }
-
-  /** Slots with an ARMED Handler session, mirrored off the engine's own
-   *  `handler:status` — a full replacement snapshot that every arm, disarm and
-   *  suspend emits, so this cannot drift from the map it reflects. The engine
-   *  exposes no predicate of its own, and reading its private state from here
-   *  would be the drift.
-   *
-   *  Mirrored at the engine's sender rather than off the bus, which is where a
-   *  reader would naturally put it: `handler:status` is a REPLAY_TYPE and the
-   *  bus drops a re-publish whose payload is unchanged, so a subscriber that
-   *  attaches after the arm can wait indefinitely for a frame that never comes.
-   *
-   *  Read by {@link AgentCore.isHandlerArmed}; see it for what depends on it.
-   *
-   *  The value is whether that slot's backlog holds any items — all
-   *  {@link AgentCore.handlerOwnsCompletion} needs, and it rides on this frame. */
-  const handlerArmedSlots = new Map<string, boolean>();
 
   function registerSetupTerminal(checkoutId: string, terminalId: string): void {
     checkoutRuntimes.runtime(checkoutId)?.configuredTerminalIds.set(terminalId, terminalId);
@@ -3355,16 +3429,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     if (progress.state !== "done" && progress.state !== "failed") return;
     if (elapsedMs < SETUP_PUSH_MIN_MS) return;
     if (isSessionOnScreen(sessionId)) return;
-    const name = sessions?.get(sessionId)?.name;
-    sendNotifying(createMessage("notification:push", {
-      notificationType: progress.state === "done" ? "task_complete" : "error",
-      message: progress.state === "done"
-        ? "Workspace is ready."
-        : progress.message ?? "Workspace setup failed.",
-      sessionId,
-      ...(name ? { sessionTitle: name } : {}),
-      projectId: project.id,
-    }));
+    sendNotifying(setupSettledPush(sessionId, progress, project.id, sessions?.get(sessionId)?.name));
   }
 
   function isSessionOnScreen(sessionId: string): boolean {
@@ -4542,13 +4607,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         interruptConfirmer.cancel(id);
         // Drop buffered title state so a stale title from this run can't leak
         // into a restarted same-id session (start() reuses the entry id). A
-        // mode flip or restart is exempt for the same reason the handler's arming is: the
+        // mode flip or restart is exempt: the
         // agent-native conversation carries over across the runtime swap, so
         // its name — and the precedence rank protecting it — must too.
         if (!sessions?.isFlipping(id)) { namer?.forget(id); forgetTitleAttempts(id); }
-        // Reclaim the handler's per-terminal guard + pending state for the dead
-        // terminal. A mode flip or restart keeps the arming: the session outlives the PTY.
-        handlerEngine.onTerminalExit(id, { keepArmed: sessions?.isFlipping(id) });
       },
       // The owner row outlives the PTY and dies with the manager's own
       // knowledge of the terminal, never with the process. `sendStatus` routes
@@ -4657,45 +4719,98 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     // reference (onAgentSession → sessions) is a closure that resolves at call
     // time, after `sessions` is assigned. Both stay hoisted `let` bindings.
     //
-    // Chat-mode Handler event source: structured drivers emit turn/permission/
-    // question frames in-process, so tap the outbound funnel instead of relying
-    // on injected hooks. The PTY path keeps its hook POSTs; onHandlerEvent
-    // drops hook events for chat slots so claude/codex chat spawns (which reuse
-    // the terminal-mode plugin) don't fire every turn_end twice.
-    const observeChatFrameForHandler = (msg: AbMessage) => {
+    // Structured drivers emit turn frames in-process, so tap the outbound
+    // funnel instead of relying on injected hooks. The PTY path keeps its hook
+    // POSTs; onHandlerEvent drops hook events for chat slots so claude/codex
+    // chat spawns (which reuse the terminal-mode plugin) don't fire every
+    // turn_end twice.
+    const observeChatFrame = (msg: AbMessage) => {
       // Every stop reason, cancelled included: what matters here is that the
-      // agent may have committed, not whether the Handler should judge.
+      // agent may have committed.
       if (msg.type === "agent:turn-end") scheduleGitRefresh(terminalOwner(msg.sessionId).runtime);
-      let evt: HandlerEvent | null = null;
-      // "error" counts as a turn boundary, not just "end_turn": a turn that died
-      // leaves the agent idle and blocked, which is precisely when a supervising
-      // handler must act. Skipping it let an armed session go silent forever on
-      // the one outcome the user most wants to be woken for. "cancelled" stays
-      // ignored — the user cancelled it, so they are already present.
-      if (msg.type === "agent:turn-end" && (msg.stopReason === "end_turn" || msg.stopReason === "error")) {
-        // A limit or outage REPLACES the turn boundary: parking is the answer,
-        // and judging the failed turn on top would spend a judge call the
-        // provider is refusing anyway.
-        const lifecycle = msg.stopReason === "error" && msg.error
-          ? classifyTurnEndError(msg.error, Date.now())
-          : null;
-        evt = lifecycle
-          ? { terminalId: msg.sessionId, ...lifecycle }
-          : { terminalId: msg.sessionId, event: "turn_end" };
-      } else if (msg.type === "agent:permission-request") {
-        evt = {
-          terminalId: msg.sessionId, event: "permission_request",
-          detail: msg.detail ? `${msg.title}\n${msg.detail}` : msg.title, promptId: msg.permissionId,
-        };
-      } else if (msg.type === "agent:question") {
-        evt = { terminalId: msg.sessionId, event: "question", detail: msg.prompt, promptId: msg.questionId };
-      } else if (msg.type === "agent:request-retracted") {
-        // The blocking prompt is gone — clear its forced escalation instead of
-        // leaving a "needs you" row pointing at a prompt that no longer exists.
-        handlerEngine.onPromptRetracted(msg.sessionId, msg.permissionId ?? msg.questionId);
-      }
-      if (evt) {
-        handlerEngine.handleEvent(evt).catch((err) => logger.error("Handler chat event failed: %s", err));
+    };
+    // The Lead's view of the same funnel. It only reads frames, and the frame is
+    // always forwarded afterwards, so what the app sees is the same with the lead off.
+    const observeChatFrameForLead = (msg: AbMessage) => {
+      if (!lead) return;
+      switch (msg.type) {
+        case "agent:turn-end": {
+          workerPromptOptions.delete(msg.sessionId);
+          if (!lead.isLeadOwned(msg.sessionId)) {
+            // The Lead's own turn end, ahead of the forward: forwarding releases the outbox.
+            if (lead.isCurrentLeadRow(msg.sessionId)) {
+              lead.onLeadTurnEnding(msg.sessionId, {
+                stopReason: msg.stopReason,
+                ...(msg.error ? { error: msg.error } : {}),
+                at: Date.now(),
+              });
+            }
+            return;
+          }
+          const sessionId = msg.sessionId;
+          const info = { stopReason: msg.stopReason, ...(msg.error ? { error: msg.error } : {}), at: Date.now() };
+          // Now, before the frame is forwarded: forwarding it can release the outbox.
+          lead.onWorkerTurnEnding(sessionId, info);
+          // The report is read after the turn closes, so the service is told once it has the text.
+          void (async () => {
+            let reportTail = "";
+            try {
+              // An errored turn wrote no report; the last assistant text belongs to an earlier turn.
+              if (info.stopReason !== "error") reportTail = lastAssistantReport((await structured?.getTranscriptSnapshot(sessionId)) ?? []);
+            } catch (err) {
+              log.warn({ component: "lead", errorName: errorName(err) }, "lead_report_unreadable");
+            }
+            lead.onWorkerTurnEnd(sessionId, { ...info, reportTail });
+          })();
+          return;
+        }
+        case "agent:item-added":
+        case "agent:item-updated":
+        case "agent:item-delta":
+          if (lead.isLeadOwned(msg.sessionId)) {
+            lead.onWorkerItem(msg.sessionId, Date.now());
+            if (msg.type !== "agent:item-delta" && msg.item.kind === "plan" && msg.item.entries) {
+              lead.onWorkerPlan(msg.sessionId, msg.item.entries, Date.now());
+            }
+          }
+          return;
+        case "agent:permission-request": {
+          if (lead.isCurrentLeadRow(msg.sessionId)) {
+            lead.onLeadPermissionRequest(msg.sessionId, permissionInfoFrom(msg));
+            return;
+          }
+          if (!lead.isLeadOwned(msg.sessionId)) return;
+          const info = permissionInfoFrom(msg);
+          const open = workerPromptOptions.get(msg.sessionId) ?? new Map();
+          open.set(msg.permissionId, info.options);
+          workerPromptOptions.set(msg.sessionId, open);
+          lead.onWorkerPermissionRequest(msg.sessionId, info);
+          return;
+        }
+        case "agent:question": {
+          if (!lead.isLeadOwned(msg.sessionId)) return;
+          const runId = sessions?.hookRunId(msg.sessionId);
+          lead.onWorkerQuestion(msg.sessionId, {
+            questionId: msg.questionId,
+            ...(msg.itemId !== undefined ? { itemId: msg.itemId } : {}),
+            kind: msg.kind,
+            prompt: msg.prompt,
+            ...(msg.isSecret !== undefined ? { isSecret: msg.isSecret } : {}),
+            ...(msg.options ? { options: msg.options } : {}),
+            ...(runId !== undefined ? { runId } : {}),
+          });
+          return;
+        }
+        case "agent:request-retracted":
+          // The Lead's own request is a card like a worker's, so the same retraction withdraws it.
+          if (!lead.isLeadOwned(msg.sessionId) && !(msg.permissionId && lead.isCurrentLeadRow(msg.sessionId))) return;
+          if (msg.permissionId) {
+            workerPromptOptions.get(msg.sessionId)?.delete(msg.permissionId);
+            lead.onWorkerRequestRetracted(msg.sessionId, msg.permissionId);
+          } else if (msg.questionId) {
+            lead.onWorkerQuestionRetracted(msg.sessionId, msg.questionId);
+          }
+          return;
       }
     };
     structured = new StructuredAgentManager({
@@ -4709,7 +4824,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           if (state) sessions?.observeScheduledSession(msg.sessionId, sessions.hookRunId(msg.sessionId), state,
             state === "failed" ? "Agent reported a turn failure" : state === "interrupted" ? "Agent turn was cancelled" : undefined);
         }
-        observeChatFrameForHandler(msg);
+        observeChatFrame(msg);
+        observeChatFrameForLead(msg);
         sendAb(msg);
       },
       dropSessionReplay: (sessionId) => dropSessionReplay(sessionId),
@@ -4739,6 +4855,22 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const hookRunId = sessions?.hookRunId(sessionId);
         const memoryForAgent = opts.memoryForAgent;
         let chatMemoryRegistered = false;
+        const row = sessions?.get(sessionId);
+        const isLeadSession = lead !== null && row !== undefined && isCurrentLead(row, lead.state());
+        const isWorker = lead !== null && lead.isLeadOwned(sessionId);
+        if (leadOwned(row ?? {}) && lead?.workerProfile(sessionId) === undefined) {
+          throw new Error("An orchestrator-made agent has no recorded profile, so no driver is built for it.");
+        }
+        // Read once, so the launch's Memory server and the run id it needs agree.
+        const leadMemoryCommand = isLeadSession ? memoryMcpCommandForLaunch() : undefined;
+        const leadAugment = () => buildLeadSpawnAugment(lead!, sessionId, apiServer?.port ?? null, hookRunId, {
+          memory: leadMemoryCommand !== undefined,
+        });
+        const scriptRole: ScriptedDriverRole | undefined = isLeadSession
+          ? { kind: "lead", augment: leadAugment }
+          : isWorker ? { kind: "worker", checkoutPath: sessionRuntime.checkout.path } : undefined;
+        const scripted = scriptedLeadDriverFor(sessionId, send, evalLeadScriptPath(env), scriptRole);
+        if (scripted) return scripted;
         return agentRuntime.createDriver(tool, {
           scope: run!.scope,
           sessionId,
@@ -4746,15 +4878,38 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           projectPath: sessionRuntime.checkout.path,
           projectId: project.id,
           approvalPolicy,
-          chatAugment: () => {
-            const aug = buildChatSpawnAugment(tool, sessionId, apiServer?.port ?? null, abDir, hookRunId);
-            chatMemoryRegistered = aug.memoryRegistered;
-            if (hookRunId) sessions?.noteChatRunMemory(sessionId, hookRunId, aug.memoryWithheld);
-            return aug;
-          },
+          chatAugment: isLeadSession
+            ? leadAugment
+            : () => {
+                const aug = buildChatSpawnAugment(tool, sessionId, apiServer?.port ?? null, abDir, hookRunId, {
+                  leadWorker: leadOwned(sessions?.get(sessionId) ?? {}),
+                });
+                chatMemoryRegistered = aug.memoryRegistered;
+                if (hookRunId) sessions?.noteChatRunMemory(sessionId, hookRunId, aug.memoryWithheld);
+                return aug;
+              },
+          // The Memory server's own instructions guide the lead, so no guidance is built for it here.
+          ...(isLeadSession && lead
+            ? {
+                lead: {
+                  instructions: leadInstructions(),
+                  mcp: {
+                    command: resolveMcpCommand(),
+                    toolNames: LEAD_TOOL_SPECS.map((spec) => spec.name),
+                    claudeConfigPath: join(abDir, "mcp", "claude-lead.json"),
+                  },
+                  ...(leadMemoryCommand ? { memory: { command: leadMemoryCommand } } : {}),
+                  onReadOnlyViolation: (detail) => {
+                    log.warn({ component: "lead", code: leadViolationCode(detail) }, "lead_read_only_violation");
+                    lead.onLeadExited({ exitCode: null });
+                  },
+                },
+              }
+            : {}),
+          ...(isWorker && lead ? { worker: lead.workerProfile(sessionId) } : {}),
           // Gated here, not in each driver, so no driver can offer guidance for
           // a server its launch was not handed.
-          memoryGuidance: hookRunId && memoryForAgent
+          memoryGuidance: !isLeadSession && hookRunId && memoryForAgent
             ? async () => chatMemoryRegistered
               ? chatMemoryGuidance(memoryForAgent, () => resolveMemoryCaller(memoryCallerDeps, sessionId, hookRunId))
               : undefined
@@ -4765,8 +4920,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             const state = evt.event === "limit_hit" ? "needs-input" : evt.event === "limit_cleared" ? "running" : "failed";
             sessions?.observeScheduledSession(sessionId, hookRunId, state,
               state === "failed" ? "Agent reported a turn failure" : undefined);
-            handlerEngine.handleEvent({ terminalId: sessionId, ...evt })
-              .catch((err) => logger.error("Handler lifecycle event failed: %s", err));
+          },
+          onExited: (exit) => {
+            if (run && !run.isCurrent()) return;
+            onChatExited(sessionId, hookRunId, tool, exit);
           },
           emitUpdateCheck: () => emitUpdateCheck(tool, sessionId, send),
         });
@@ -4781,6 +4938,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     await checkoutRuntimes.prepare(mainCheckout, config, agentSpecFromConfig(), mainRuntime);
     sessions = new SessionManager({
       agentRuntime,
+      // Passed with the lead off too: a lead row that survives a flag flip must
+      // not be startable as an ordinary session.
+      startGuard: (e) => {
+        if (isLeadRow(e) && !(lead?.isCurrentLeadRow(e.id) ?? false)) {
+          return { code: "LEAD_ROW_LOCKED", message: "This is the orchestrator's own session." };
+        }
+        // Fail closed: a worker launched without its profile would run under the
+        // user's own settings while taking instructions from the lead.
+        if (leadOwned(e) && lead?.workerProfile(e.id) === undefined) {
+          return { code: "LEAD_WORKER_GATED", message: "This agent's limits are not on record, so it cannot start." };
+        }
+        return null;
+      },
       onScheduledObservation: (observation) => {
         for (const observer of scheduledObservers) {
           try { observer({ ...observation, projectId: project.id }); }
@@ -4793,10 +4963,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           case "turn-start": opts.onTurnStart?.(sessionId); break;
           case "notification":
             sendNotifying(agentNotification({ sessionId, projectId: project.id, notificationType: event.notificationType, message: event.message }));
-            break;
-          case "handler":
-            handlerEngine.handleEvent({ terminalId: sessionId, event: event.event, resetsAt: event.resetsAt, errorClass: event.errorClass })
-              .catch((error) => log.error("Agent lifecycle event failed: %s", error));
             break;
         }
       },
@@ -4898,10 +5064,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         }
       },
       onStopChat: (id) => {
-        // Mirrors onTerminalExited for PTYs: reclaim guard + pending state and
-        // auto-disarm — a stopped driver can't be supervised. Same flip
-        // exemption: swapping runtimes (or restarting) is not the session ending.
-        handlerEngine.onTerminalExit(id, { keepArmed: sessions?.isFlipping(id) });
         // A chat slot has no PTY, so onTerminalExited never runs for it and
         // nothing else would ever release its buffered title — leaving the
         // stopped conversation's name, and its rank, to veto the next one.
@@ -4928,9 +5090,30 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       return observer ? [observer] : [];
     });
 
+    let runningBefore: ReadonlyMap<string, boolean> = new Map();
     sessions.onChange(() => {
       if (!sessions) return;
-      handlerEngine.emitStatus();
+      if (lead) {
+        const { stopped, next } = runningTransitions(
+          runningBefore,
+          sessions.list(true).map((e) => ({ id: e.id, running: e.running === true })),
+        );
+        runningBefore = next;
+        // A row that is running again is no longer waiting for its asked-for stop.
+        for (const [id, running] of next) if (running) expectedStops.delete(id);
+        for (const id of stopped) {
+          // A restart or mode swap stops the old run on purpose.
+          if (expectedStops.delete(id) || sessions.isFlipping(id)) {
+            // The driver is disposed with its retractions muted, so whatever it
+            // still asked would otherwise wait on a card nothing can answer.
+            if (lead.isLeadOwned(id)) lead.onWorkerStopped(id);
+            continue;
+          }
+          const exitCode = chatExits.get(id)?.exitCode ?? null;
+          if (lead.isLeadOwned(id)) lead.onWorkerExited(id, { exitCode });
+          else if (lead.isCurrentLeadRow(id)) lead.onLeadExited({ exitCode });
+        }
+      }
       sendAb(createMessage("session:updated", {
         sessions: sessions.list(true),
       }));
@@ -5128,6 +5311,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       [abDir],
       () => fw.currentSeq(),
     );
+    // Last: recovery resumes workers, which needs the session manager, the API
+    // port and the structured manager all in place.
+    void lead?.start().catch((err) => log.error({ component: "lead", errorName: errorName(err) }, "lead_start_failed"));
   }
 
   // Emit current config validity as a config:read-result. Mirrors the
@@ -5155,10 +5341,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     sendAb(buildAgentHello(config, VERSION));
     // Re-sync the config-error dot on every connect (see emitConfigState).
     emitConfigState();
-    // Seed the app's Handler defaults (judge overrides) even when
-    // nothing is armed — arming is one tap and carries no payload, so it arms
-    // with whatever this snapshot seeded.
-    handlerEngine.emitStatus();
+    if (lead) leadStateEmitter?.schedule(() => lead.wire());
     // Sessions are no longer auto-created on connect; the app routes the user
     // to the New Session page when the list is empty so they pick an agent.
     // Existing sessions are still restored + listed by session:list.
@@ -5313,6 +5496,20 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     sendAb: (msg) => sendNotifying(msg),
     sessionName: (terminalId) => sessions?.get(terminalId)?.name,
     sessionBus: sessionBusApi,
+    ...(lead
+      ? {
+          lead: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown; callId?: string }) =>
+            lead.tool(
+              { terminalId: call.terminalId, secret: typeof call.secret === "string" ? call.secret : undefined },
+              call.name,
+              call.args,
+              call.callId ? { callId: call.callId } : undefined,
+            ),
+        }
+      : {}),
+    leadOwned: (id) => leadOwned(sessions?.get(id) ?? {}),
+    leadRow: (id) => isLeadRow(sessions?.get(id) ?? {}),
+    isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
     memory: async ({ terminalId, runId, request }) => {
       const caller = () => resolveMemoryCaller(memoryCallerDeps, terminalId, runId);
       caller();
@@ -5356,7 +5553,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         openAgentPrompts.clear(body.terminalId);
         statusShadow?.observe(body.terminalId, { kind: "turn-end" });
       }
-      // Chat slots are fed by the in-process driver tap (observeChatFrameForHandler);
+      // Chat slots are fed by the in-process driver tap (observeChatFrame);
       // the reused title plugin's hooks still POST here for claude/codex chat
       // spawns — drop those or every turn_end fires twice.
       if (sessions?.get(body.terminalId)?.mode === "chat") return;
@@ -5367,7 +5564,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // matched conversation identity, so a session with no path yet takes
       // whatever a hook reports here instead of never arming at all.
       if (body.transcriptPath) sessions?.noteTranscriptPath(body.terminalId, body.transcriptPath);
-      sessions?.confirmHookRun(body.terminalId, body.runId);
       const scheduledState = body.event === "turn_end" ? "completed"
         : body.event === "turn_failed" ? "failed"
         : body.event === "turn_interrupted" ? "interrupted"
@@ -5378,15 +5574,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           : scheduledState === "interrupted" ? "Agent turn was cancelled" : undefined);
       // The work reduction's SECOND closer: codex fires this and its Stop hook
       // independently. `turn_end` alone, never `turn_failed` — that is claude
-      // parking for the Handler, which withholds its notification on purpose.
+      // a failed turn already reports itself through its own notification.
       if (body.event === "turn_end") opts.onHookTurnEnd?.(body.terminalId);
       if (body.event === "turn_interrupted") {
         endInterruptedTurn(body.terminalId);
         return;
       }
-      // A prompt that is over is not a pause to judge, and the engine's event
-      // union carries no member for it: it retires the row the `question`
-      // raised, by the id the agent gave that one tool call.
+      // A prompt that is over closes the block its question opened.
       if (body.event === "prompt_answered") {
         // The block the `question` notification recorded is gone, and this is the
         // only thing that ever says so: a terminal-mode session's next signal is
@@ -5395,19 +5589,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // than through `onAnswer`, which would also OPEN a turn — and an
         // interrupted question fires no Stop hook to close one again.
         opts.onUserReply?.(body.terminalId, { submitted: false, typed: false });
-        // Only ever BY ID. An id-less retraction means "every prompt on this
-        // session is gone", which is true of a driver's synchronous turn-end
-        // sweep and never of one tool call reporting its own completion — it
-        // would take an outstanding ask the user has not answered with it.
-        if (body.promptId) handlerEngine.onPromptRetracted(body.terminalId, body.promptId);
         return;
       }
-      handlerEngine.handleEvent({
-        terminalId: body.terminalId, event: body.event,
-        detail: body.detail, promptId: body.promptId,
-        transcriptPath: body.transcriptPath, sessionId: body.sessionId,
-        resetsAt: body.resetsAt, errorClass: body.errorClass,
-      }).catch((err) => log.error("Handler event failed: %s", err));
     },
     onSessionTitle: async (body) => {
       // A hook installed machine-wide (Kimi's SessionStart) also fires for an
@@ -5492,7 +5675,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     onHookAlive: (terminalId) => {
       hookAliveProbe.pinged(terminalId);
       manager?.confirmHookAlive(terminalId);
-      sessions?.confirmHookRun(terminalId, sessions.hookRunId(terminalId));
       // A ping is proof, so it undoes the guess — nothing else reconsiders one.
       sessions?.restoreHookObservation(terminalId);
       opts.onHookChannelRestored?.(terminalId);
@@ -5837,6 +6019,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     async shutdown() {
       if (isShuttingDown) return 0;
       isShuttingDown = true;
+      // First, so no outcome of the teardown below (every row about to stop) is read as the lead's.
+      try { leadPlanner?.dispose(); } catch { /* shutdown continues */ }
+      lead?.beginShutdown();
 
       // Stops the hub's own setInterval (see `TerminalFrameHub.dispose`) and
       // retires every connection's attachments; nothing else on this core's
@@ -5869,6 +6054,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // that kill and abandoning it leaves the real command holding a checkout
       // directory with nothing left to sweep it.
       await teardownServices();
+      lead?.dispose();
+      leadStateEmitter?.dispose();
       // After the timers are cleared, so nothing new can be scheduled behind
       // this — see [trackGitRefresh] for why an in-flight one has to be
       // waited out rather than abandoned, and [drainGitRefreshes] for why the
@@ -5891,6 +6078,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       busEventListener = fn;
     },
     injectBusLine,
+    get lead() { return lead; },
+    leadDeliveryEdges(released, opened) { lead?.deliveryEdges(released, opened); },
+    leadDrain() { lead?.drainOutbox(); },
+    leadKeepsWarm() { return lead?.keepsWarm() ?? false; },
     refreshSessionWork(): void {
       sessions?.refreshWorkStatus();
       statusShadow?.reconcile();
@@ -5907,29 +6098,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     connState,
     deleteSession(id: string, options?: DeleteSessionOptions): boolean | Promise<boolean> {
       if (!sessions) return false;
-      // The control-plane `sessions.delete` RPC (a phone's own delete) reaches
-      // a warm core through THIS method, never through the session:delete
-      // AbMessage arm above — so the bus sweep has to live here too, or that
-      // route leaks the message log, held store and artifact bytes forever.
-      // Same ordering as the AbMessage arm: only after a confirmed delete,
-      // since a refused delete (dirty worktree) leaves a live session with an
-      // exchange still open.
-      const sweep = (deleted: boolean): boolean => {
-        if (deleted) {
-          sessionBus.forget(id);
-          opts.forgetBusLines?.(id);
-          try {
-            removeSessionBusSession(abDir, project.id, id);
-          } catch (err) {
-            log.warn("could not remove the session-bus store for %s: %s", id, err);
-          }
-        }
-        return deleted;
-      };
-      const result = sessions.delete(id, options);
-      return result instanceof Promise ? result.then(sweep) : sweep(result);
+      const entry = sessions.get(id);
+      if (entry) {
+        // The control-plane delete is a person's act, so it meets the same table
+        // the app's delete does; only the lead service's own cleanup skips it.
+        const refusal = leadVerbRefusal(entry, "session:delete", undefined, { local: true }, leadGuardContext());
+        if (refusal) throw new LeadRefusal(refusal.code, refusal.message);
+      }
+      return deleteRow(id, options);
     },
-    startSession(id: string): void {
+    startSession(id: string): boolean {
+      // The bus wake path must never start a row the lead manages.
+      const entry = sessions?.get(id);
+      if (entry && leadVerbRefusal(entry, "bus:start", undefined, { local: true }, leadGuardContext())) return false;
       // Swallowed rather than surfaced: the caller (the session-bus wake path)
       // has already answered its own caller before this settles, matching
       // `runAgentUpdate`'s "one dead restart must not sink the rest" — a start
@@ -5939,6 +6120,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const result = sessions?.start(id);
         if (result instanceof Promise) result.catch(() => {});
       } catch { /* fire-and-forget */ }
+      return true;
     },
     async createSessionForBus(spec) {
       if (!sessions) return { ok: false, code: "AGENT_NOT_READY" };
@@ -5958,6 +6140,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       if (!s) return { ok: false, code: "AGENT_NOT_READY" };
       const entry = s.get(sessionId);
       if (!entry) return { ok: false, code: "UNKNOWN_SESSION" };
+      if (isLeadRow(entry) || leadOwned(entry)) return { ok: false, code: "SESSION_NOT_BUS_ELIGIBLE" };
       // Checked in the same synchronous step as the start below, so no edit can
       // land between the look and the launch: a person's bypass, custom-command
       // or ungated-chat-mode session is never woken by another machine. A chat
@@ -5979,7 +6162,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     async stopSessionForBus(sessionId) {
       const s = sessions;
       if (!s) return { ok: false, code: "AGENT_NOT_READY" };
-      if (!s.get(sessionId)) return { ok: false, code: "UNKNOWN_SESSION" };
+      const entry = s.get(sessionId);
+      if (!entry) return { ok: false, code: "UNKNOWN_SESSION" };
+      if (isLeadRow(entry) || leadOwned(entry)) return { ok: false, code: "SESSION_NOT_BUS_ELIGIBLE" };
       try {
         await s.stop(sessionId);
         return { ok: true };
@@ -6008,12 +6193,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     },
     listStartedWithoutMemory(): SessionEntry[] {
       return sessions?.listStartedWithoutMemory() ?? [];
-    },
-    isHandlerArmed(terminalId: string): boolean {
-      return handlerArmedSlots.has(terminalId);
-    },
-    handlerOwnsCompletion(terminalId: string): boolean {
-      return handlerArmedSlots.get(terminalId) === true;
     },
     isMainCheckoutSession(id: string): boolean {
       return sessions?.isMainCheckoutSession(id) ?? true;
