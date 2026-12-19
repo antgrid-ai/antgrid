@@ -51,6 +51,7 @@ import { cursorAgentFork } from "./cursor-agent/fork";
 import { copilotFork } from "./github-copilot/fork";
 import { antigravityFork } from "./antigravity/fork";
 import { kimiFork } from "./kimi/fork";
+import { vibeDiscoveryPaths } from "./mistral-vibe/discovery";
 import { vibeFork } from "./mistral-vibe/fork";
 import * as vibeHooks from "./mistral-vibe/hooks";
 import { normalizeVibeOscTitle } from "./mistral-vibe/title";
@@ -615,6 +616,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
   // reports session identity and titles.
   "mistral-vibe": {
     bin: "vibe",
+    discoveryPaths: () => vibeDiscoveryPaths(),
     label: "Mistral Vibe",
     installUrl: "https://github.com/mistralai/mistral-vibe",
     defaultApprovalGated: true,
