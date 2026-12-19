@@ -16,6 +16,7 @@ import '../util/detached.dart';
 import 'first_run_checklist.dart';
 import 'recent_sessions/starting_session_row.dart';
 import 'sidebar/sidebar_group_by_menu.dart';
+import 'sidebar/sidebar_leads.dart';
 import 'sidebar/sidebar_needs_you.dart';
 import 'sidebar/sidebar_section_header.dart';
 import 'sidebar/sidebar_sessions.dart';
@@ -79,6 +80,7 @@ class _MobileHomeState extends ConsumerState<MobileHome> {
         slivers: [
           const SliverToBoxAdapter(child: StartingSessionRow()),
           const SliverToBoxAdapter(child: SidebarNeedsYou()),
+          const SliverToBoxAdapter(child: SidebarLeads()),
           if (anyProjects) ...[
             const SliverToBoxAdapter(
               child: SidebarSectionHeader(

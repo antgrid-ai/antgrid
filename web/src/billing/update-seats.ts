@@ -9,11 +9,13 @@ import { countActiveSeatHolders } from "../models/account-member.js";
 import type { CheckoutEnv } from "./checkout.js";
 import { getPaddleClient, paddleUpdateSubscriptionQuantity } from "./paddle.js";
 import { getRazorpayClient, razorpayUpdateSubscriptionQuantity } from "./razorpay.js";
+import { pricingPaused } from "./plans.js";
 
 export class UpdateSeatsError extends Error {
   constructor(
     readonly code:
       | "NOT_RECURRING"
+      | "PRICING_PAUSED"
       | "NO_ACTIVE_SUBSCRIPTION"
       | "NO_PROVIDER_SUBSCRIPTION"
       | "SEATS_BELOW_HEADCOUNT"
@@ -97,6 +99,11 @@ export async function updateSubscriptionSeats(
   const { accountId, subscription, seats } = args;
 
   if (!subscription.plan.recurring) throw new UpdateSeatsError("NOT_RECURRING");
+  // Adding seats bills the card at once (prorated), so it is a purchase;
+  // dropping them is not, and stays open to existing subscribers.
+  if (pricingPaused(env) && seats > subscription.seats) {
+    throw new UpdateSeatsError("PRICING_PAUSED");
+  }
   if (subscription.status !== "active" || isPendingCancellation(subscription)) {
     throw new UpdateSeatsError("NO_ACTIVE_SUBSCRIPTION");
   }

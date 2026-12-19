@@ -15,6 +15,7 @@ import '../services/control_plane_client.dart';
 import '../util/device_id.dart';
 import '../util/netwatch.dart';
 import 'account_agents.dart';
+import 'account_machines.dart' show machineTargetProvider;
 import 'agent_transport.dart';
 import 'drawer_expansion.dart';
 import 'eager_control_planes.dart';
@@ -484,6 +485,7 @@ final controlPlaneAliveTargetsProvider = Provider<Set<String>>((ref) {
   // nothing else pins once that machine's drawer row is collapsed.
   final surfaceMachine = switch (surface) {
     WorkbenchSurface.scheduler => ref.watch(schedulerTargetProvider),
+    WorkbenchSurface.leads => ref.watch(machineTargetProvider),
     WorkbenchSurface.memory => ref.watch(
       memoryTargetProvider.select((t) => t?.machineId),
     ),

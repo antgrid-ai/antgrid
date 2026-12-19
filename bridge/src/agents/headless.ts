@@ -66,10 +66,9 @@ export function pickHeadless(
  * including for a `tool` that is not a registry key at all, where borrowing
  * would be doing work on behalf of an agent we know nothing about.
  *
- * A `need: "repo"` call is NEVER borrowed. That need is the Handler's judge, and
- * `judgeCapable` gates the whole feature per tool: silently running another
- * vendor's agent there would arm a supervisor the user never chose, over a
- * working tree, on an account they did not pick.
+ * A `need: "repo"` call is NEVER borrowed. That need reads the working tree, so
+ * silently running another vendor's agent there would put an agent the user
+ * never chose over their working tree, on an account they did not pick.
  */
 export function resolveHeadless(tool: string, need: HeadlessNeed, installedTools?: string[]):
   { tool: string; reach: HeadlessReach; command: HeadlessCommand } | null {

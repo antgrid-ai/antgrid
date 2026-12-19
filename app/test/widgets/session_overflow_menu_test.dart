@@ -2,13 +2,12 @@
 //
 // Pumped through the real [AgentPanel] rather than the menu widget alone:
 // which header mounts the kebab is half of what these assert, and the kebab
-// itself is unconditional on both — the mode switch and the Handler row are
-// always in it, whatever the session is or where it runs. The Messages row is
-// the one that is not, and the group at the bottom is what holds it to that.
+// itself is unconditional on both — the mode switch is always in it, whatever
+// the session is or where it runs. The Messages row is the one that is not, and
+// the group at the bottom is what holds it to that.
 
 import 'dart:async';
 
-import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/session_target.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -18,7 +17,6 @@ import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/providers.dart'
     show
         TerminalClipboardActions,
-        handlerStateProvider,
         terminalClipboardActionsProvider,
         terminalStateProvider;
 import 'package:antgrid/providers/session_mode.dart';
@@ -39,7 +37,6 @@ import '../helpers/test_store_overrides.dart';
 import '../helpers/toast_host.dart';
 
 const _localUuid = 'local-device-uuid';
-const _peerUuid = 'peer-machine-uuid';
 const _leadProjectId = 'lead-proj';
 
 SessionEntry _session({String mode = 'chat'}) => SessionEntry(
@@ -52,33 +49,6 @@ SessionEntry _session({String mode = 'chat'}) => SessionEntry(
   mode: mode,
 );
 
-/// A Handler snapshot with one escalation waiting on a session other than the
-/// focused `sess-lead`.
-HandlerState _siblingWaiting() => const HandlerState.initial().copyWith(
-  sessions: {
-    'sess-other': HandlerSessionState(
-      terminalId: 'sess-other',
-      runState: HandlerRunState.needsYou,
-      pendingEscalations: 1,
-      armedAt: 1,
-      goal: 'ship it',
-      backlog: [],
-      escalations: [],
-    ),
-  },
-  escalations: [
-    HandlerEscalation(
-      escalationId: 'sess-other-1',
-      terminalId: 'sess-other',
-      question: 'q',
-      reasoning: 'r',
-      draftReply: 'd',
-      urgency: 'normal',
-      at: 1,
-    ),
-  ],
-);
-
 Future<void> _pump(
   WidgetTester tester, {
   required SessionEntry session,
@@ -86,7 +56,6 @@ Future<void> _pump(
   required Size size,
   required TargetPlatform platform,
   TerminalClipboardActions? clipboard,
-  HandlerState? handler,
   PendingSessionMode? pendingMode,
   TerminalState? terminal,
   GlobalKey<NavigatorState>? navigatorKey,
@@ -113,8 +82,6 @@ Future<void> _pump(
         accountAgentsProvider.overrideWith(
           (_) async => const <InventoryAgent>[],
         ),
-        if (handler != null)
-          handlerStateProvider.overrideWith((ref) => Stream.value(handler)),
         if (pendingMode != null)
           pendingSessionModeProvider.overrideWith(
             () => ValueController<PendingSessionMode?>(pendingMode),
@@ -181,7 +148,6 @@ void main() {
         target: const LocalProject(_leadProjectId),
         size: const Size(400, 800),
         platform: TargetPlatform.android,
-        handler: _siblingWaiting(),
         clipboard: TerminalClipboardActions(
           selectText: () {},
           paste: () {},
@@ -193,8 +159,6 @@ void main() {
 
       final labels = [
         'Switch to terminal',
-        'Arm Handler',
-        'Answer another session',
         'Attach file',
         'Select text',
         'Paste',
@@ -205,60 +169,6 @@ void main() {
       ];
       expect(tops, orderedEquals([...tops]..sort()));
       expect(tops.toSet().length, labels.length);
-    });
-
-    Finder brandDot() => find.descendant(
-      of: find.byType(SessionOverflowButton),
-      matching: find.byWidgetPredicate(
-        (w) =>
-            w is DecoratedBox &&
-            w.decoration is BoxDecoration &&
-            w.child is SizedBox &&
-            (w.child as SizedBox).width == CarbonSpacing.spacing03 &&
-            (w.child as SizedBox).height == CarbonSpacing.spacing03,
-      ),
-    );
-
-    testWidgets('no brand dot while no sibling waits', (tester) async {
-      await _pump(
-        tester,
-        session: _session(),
-        target: const LocalProject(_leadProjectId),
-        size: const Size(400, 800),
-        platform: TargetPlatform.android,
-      );
-      expect(brandDot(), findsNothing);
-    });
-
-    testWidgets('the brand dot shows while a sibling waits', (tester) async {
-      await _pump(
-        tester,
-        session: _session(),
-        target: const LocalProject(_leadProjectId),
-        size: const Size(400, 800),
-        platform: TargetPlatform.android,
-        handler: _siblingWaiting(),
-      );
-      expect(brandDot(), findsOneWidget);
-      final fill =
-          (tester.widget<DecoratedBox>(brandDot()).decoration as BoxDecoration)
-              .color;
-      expect(
-        {
-          CarbonThemeData.forBrightness(Brightness.light).colors.backgroundBrand,
-          CarbonThemeData.forBrightness(Brightness.dark).colors.backgroundBrand,
-        },
-        contains(fill),
-      );
-      // Painted outside layout: the trigger keeps one icon button's width.
-      final trigger = find.descendant(
-        of: find.byType(SessionOverflowButton),
-        matching: find.byType(CarbonButton),
-      );
-      expect(
-        tester.getSize(trigger).width,
-        CarbonTheme.of(tester.element(trigger)).minTarget,
-      );
     });
 
     testWidgets('a row runs its action without popping the page beneath', (
@@ -457,53 +367,6 @@ void main() {
     });
   });
 
-  group('desktop', () {
-    testWidgets('the desktop kebab carries mode and Handler', (tester) async {
-      // Both breakpoints now open the same menu — the mode switch and the
-      // Handler row are no longer inline on this bar, so the kebab is the
-      // one place a mouse session reaches them, same as on a phone.
-      await _pump(
-        tester,
-        session: _session(),
-        target: const LocalProject(_leadProjectId),
-        size: const Size(1000, 800),
-        platform: TargetPlatform.macOS,
-      );
-
-      expect(find.byType(AgentBar), findsOneWidget);
-      await _openKebab(tester);
-
-      expect(find.text('Switch to terminal'), findsOneWidget);
-      expect(find.text('Arm Handler'), findsOneWidget);
-      expect(find.text('Messages'), findsNothing);
-    });
-
-    testWidgets('a session on another machine still offers mode and Handler', (
-      tester,
-    ) async {
-      // The kebab is unconditional: nothing about it is derived from where the
-      // session runs, so a session the user is only watching from here reaches
-      // mode and Handler exactly as a local one does.
-      await _pump(
-        tester,
-        session: _session(),
-        target: const RemoteProject(
-          machineUuid: _peerUuid,
-          projectId: 'watched-proj',
-        ),
-        size: const Size(1000, 800),
-        platform: TargetPlatform.macOS,
-      );
-
-      expect(find.byType(CarbonOverflowMenu), findsOneWidget);
-      await _openKebab(tester);
-
-      expect(find.text('Switch to terminal'), findsOneWidget);
-      expect(find.text('Arm Handler'), findsOneWidget);
-      expect(find.text('Messages'), findsNothing);
-    });
-  });
-
   group('branch', () {
     const onBranch = TerminalState(
       gitBranch: 'feat/x',
@@ -610,9 +473,7 @@ void main() {
       await _openKebab(tester);
 
       expect(find.text('Switch to terminal'), findsOneWidget);
-      expect(find.text('Arm Handler'), findsOneWidget);
       expect(find.text('Messages'), findsNothing);
     });
   });
-
 }

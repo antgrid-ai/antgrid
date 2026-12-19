@@ -19,6 +19,7 @@ import { logger } from "../logger";
 import type { SessionEntry, WorkStatus } from "../protocol";
 import { LOCAL_MACHINE_ID, LOCAL_ROW_FLOOR } from "./constants";
 import { namesMachine } from "./address";
+import { isLeadRow, leadOwned } from "../lead/contracts";
 import type { ReachMachine } from "./remote-directory";
 
 /** Rows one directory read may return. Generous against the expected 3-15:
@@ -176,6 +177,9 @@ export function directoryRowsFor(
   for (const { entry, projectLabel } of sessionIndex.sessionsIn(projectId)) {
     if (entry.id === excludeSessionId) continue;
     if (entry.archived || entry.deleting) continue;
+    // Neither the lead nor a worker it made is a peer: the bus is the one
+    // channel the lead does not speak on, so it must not look addressable.
+    if (isLeadRow(entry) || leadOwned(entry)) continue;
     rows.push({
       projectId,
       ...(projectLabel === undefined ? {} : { projectLabel }),

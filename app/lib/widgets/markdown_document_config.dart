@@ -31,9 +31,17 @@ TextStyle _merging(TextStyle style) => style.copyWith(inherit: true);
 /// this and aligns inside it. Scaled rather than constant: the paragraph beside
 /// it grows with the system text size, and a fixed box would leave every marker
 /// riding above the line it belongs to.
-double _proseLine(BuildContext context) =>
-    MediaQuery.textScalerOf(context).scale(_bodyStyle(context).fontSize!) *
-    _proseHeight;
+///
+/// [prose] is the caller's paragraph style; without one the marker assumes
+/// the document body at [_proseHeight]. Scaled from the font size, as the
+/// paragraph is: a non-linear scaler grows a 17 and a 24 by different ratios,
+/// so scaling the line itself would size the box off the paragraph's.
+double _proseLine(BuildContext context, TextStyle? prose) {
+  final scaler = MediaQuery.textScalerOf(context);
+  return prose == null
+      ? scaler.scale(_bodyStyle(context).fontSize!) * _proseHeight
+      : scaler.scale(prose.fontSize!) * prose.height!;
+}
 
 TextStyle _bodyStyle(BuildContext context) =>
     CarbonTheme.of(context).typography.body;
@@ -48,8 +56,7 @@ const double _listGutter = CarbonSpacing.spacing05 * 2;
 /// the code viewer, links in `linkPrimary`, rules in `borderSubtle01`.
 ///
 /// Deliberately a wider scale than `TranscriptMarkdown`: this is a file being
-/// read, not a message being scanned, so headings carry real hierarchy and
-/// tables and fences get surfaces of their own.
+/// read, not a message being scanned, so headings carry real hierarchy.
 ///
 /// [onLinkTap] receives the raw href; classify it with `resolveMarkdownLink`.
 MarkdownConfig buildMarkdownDocumentConfig(
@@ -131,8 +138,8 @@ MarkdownConfig buildMarkdownDocumentConfig(
       ),
       HrConfig(height: CarbonBorders.hairline, color: c.borderSubtle01),
       // Tables are built by [markdownDocumentGenerator] (`_DocTableNode`), not
-      // from a TableConfig: the package's own node centres every header,
-      // ignores column alignment, and never wraps a column.
+      // from the package's own node, which centres every header, ignores
+      // column alignment, and never wraps a column.
       markdownListConfig(),
       markdownCheckBoxConfig(),
       markdownImageConfig(onOpen: onLinkTap),
@@ -143,16 +150,23 @@ MarkdownConfig buildMarkdownDocumentConfig(
 /// [style] merging with its parent's rather than replacing it; see [_merging].
 TextStyle markdownMergingStyle(TextStyle style) => _merging(style);
 
-/// List markers shared by every Carbon markdown surface.
-ListConfig markdownListConfig() => ListConfig(
+/// List markers shared by every Carbon markdown surface. [prose] is the
+/// paragraph style of a surface whose prose is not the document body at its
+/// 1.55 leading; markers centre on that style's line.
+ListConfig markdownListConfig({TextStyle? prose}) => ListConfig(
   marginLeft: _listGutter,
-  marker: (isOrdered, depth, index) =>
-      _ListMarker(isOrdered: isOrdered, depth: depth, index: index),
+  marker: (isOrdered, depth, index) => _ListMarker(
+    isOrdered: isOrdered,
+    depth: depth,
+    index: index,
+    prose: prose,
+  ),
 );
 
 /// The package default draws a raw Material `Icons.check_box`.
-CheckBoxConfig markdownCheckBoxConfig() =>
-    CheckBoxConfig(builder: (checked) => _TaskMarker(checked: checked));
+CheckBoxConfig markdownCheckBoxConfig({TextStyle? prose}) => CheckBoxConfig(
+  builder: (checked) => _TaskMarker(checked: checked, prose: prose),
+);
 
 /// [fetchRemote] false renders a web image as its chip instead of loading it:
 /// for text an agent wrote, where fetching on view would let the text call
@@ -213,18 +227,20 @@ class _ListMarker extends StatelessWidget {
     required this.isOrdered,
     required this.depth,
     required this.index,
+    required this.prose,
   });
 
   final bool isOrdered;
   final int depth;
   final int index;
+  final TextStyle? prose;
 
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
     final c = theme.colors;
     return SizedBox(
-      height: _proseLine(context),
+      height: _proseLine(context, prose),
       child: Align(
         alignment: Alignment.centerRight,
         child: Padding(
@@ -276,9 +292,10 @@ class _Bullet extends StatelessWidget {
 /// Task-list box, drawn with Carbon status glyphs rather than Material's
 /// checkbox glyphs.
 class _TaskMarker extends StatelessWidget {
-  const _TaskMarker({required this.checked});
+  const _TaskMarker({required this.checked, required this.prose});
 
   final bool checked;
+  final TextStyle? prose;
 
   @override
   Widget build(BuildContext context) {
@@ -288,7 +305,7 @@ class _TaskMarker extends StatelessWidget {
     // the gutter hugs its left edge and the boxes step left of the bullets
     // above them in a mixed list.
     return SizedBox(
-      height: _proseLine(context),
+      height: _proseLine(context, prose),
       width: _listGutter,
       child: Align(
         alignment: Alignment.centerRight,
@@ -395,18 +412,27 @@ class _MarkdownImage extends StatelessWidget {
   }
 }
 
-/// The generator every Antgrid markdown surface renders with, for the one node
-/// a [MarkdownConfig] alone cannot style.
-final MarkdownGenerator markdownAntgridGenerator = MarkdownGenerator(
-  generators: [_inlineCodeGenerator],
-);
-
 final _inlineCodeGenerator = SpanNodeGeneratorWithTag(
   tag: MarkdownTag.code.name,
   generator: (e, config, visitor) => _CodeSpan(e.textContent, config.code),
 );
 
-/// The file viewer's generator: [markdownAntgridGenerator] plus the two things
+/// Inline code for a surface whose [CodeConfig] sets the size and leading of a
+/// run in body prose; see [_CodeSpan.prose].
+final _proseInlineCodeGenerator = SpanNodeGeneratorWithTag(
+  tag: MarkdownTag.code.name,
+  generator: (e, config, visitor) =>
+      _CodeSpan(e.textContent, config.code, prose: config.p.textStyle),
+);
+
+/// The chat transcript's generator: inline code plus the file viewer's tables.
+/// No ruled headings and no soft-break joining, because a newline in a message
+/// is meant.
+final MarkdownGenerator markdownTranscriptGenerator = MarkdownGenerator(
+  generators: [_proseInlineCodeGenerator, ..._tableNodeGenerators],
+);
+
+/// The file viewer's generator: inline code plus the two things
 /// that make a repo document read the way GitHub and VS Code render it.
 ///
 /// A single newline inside a paragraph is a SOFT break — the source was
@@ -421,7 +447,8 @@ final _inlineCodeGenerator = SpanNodeGeneratorWithTag(
 /// `HeadingDivider`, which paints a Material `Divider` in the heading's own text
 /// colour — a bright bar on our ground.
 ///
-/// Not used by the chat transcript: a newline in a message is meant.
+/// Not used by the chat transcript ([markdownTranscriptGenerator]): a newline
+/// in a message is meant.
 final MarkdownGenerator markdownDocumentGenerator = MarkdownGenerator(
   generators: _documentNodeGenerators,
   textGenerator: (node, config, visitor) =>
@@ -451,6 +478,11 @@ final List<SpanNodeGeneratorWithTag> _documentNodeGenerators = [
     tag: MarkdownTag.h2.name,
     generator: (e, config, visitor) => _RuledHeadingNode(config.h2, visitor),
   ),
+  ..._tableNodeGenerators,
+];
+
+/// Tables, shared by the file viewer and the transcript.
+final List<SpanNodeGeneratorWithTag> _tableNodeGenerators = [
   SpanNodeGeneratorWithTag(
     tag: MarkdownTag.table.name,
     generator: (e, config, visitor) => _DocTableNode(visitor),
@@ -464,15 +496,20 @@ final List<SpanNodeGeneratorWithTag> _documentNodeGenerators = [
   for (final cell in [MarkdownTag.th, MarkdownTag.td])
     SpanNodeGeneratorWithTag(
       tag: cell.name,
-      generator: (e, config, visitor) => _TableCellNode(
-        align: e.attributes['align'] ?? '',
-        style: cell == MarkdownTag.th
-            ? config.p.textStyle.copyWith(
-                fontWeight: FontWeight.w600,
-                height: _cellHeight,
-              )
-            : config.p.textStyle.copyWith(height: _cellHeight),
-      ),
+      generator: (e, config, visitor) {
+        // A surface sets its cell text through TableConfig.bodyStyle, used
+        // verbatim with its own leading; the package's other TableConfig
+        // fields are ignored because `_DocTableNode` replaces its node.
+        final text =
+            config.table.bodyStyle ??
+            config.p.textStyle.copyWith(height: _cellHeight);
+        return _TableCellNode(
+          align: e.attributes['align'] ?? '',
+          style: cell == MarkdownTag.th
+              ? text.copyWith(fontWeight: FontWeight.w600)
+              : text,
+        );
+      },
     ),
 ];
 
@@ -683,15 +720,39 @@ class _RuledHeadingNode extends HeadingNode {
 /// Family only: size, weight, colour and leading stay whatever the line it sits
 /// in uses, so a run of code keeps the baseline of its sentence — and inline
 /// code in a heading still reads at heading weight.
+///
+/// With [prose] (the surface's paragraph style) a run sitting in body prose
+/// also takes the configured size and leading: the transcript sets inline code
+/// smaller than its sentence on a lighter line, which would otherwise be
+/// overwritten by the paragraph's. A run in a heading, a table cell or anything
+/// else with its own size or leading keeps its line's.
 class _CodeSpan extends CodeNode {
-  _CodeSpan(super.text, super.config);
+  _CodeSpan(super.text, super.config, {this.prose});
+
+  final TextStyle? prose;
+
+  bool get _inProse {
+    final prose = this.prose;
+    if (prose == null) return false;
+    final parent = parentStyle;
+    if (parent == null || parent.fontSize == null) return true;
+    return parent.fontSize == prose.fontSize && parent.height == prose.height;
+  }
 
   @override
-  TextStyle get style => _withFaceOf(super.style, codeConfig.style).copyWith(
-    // Null leaves the line's own (none), so only a config that tints code —
-    // the file viewer's — paints one.
-    backgroundColor: codeConfig.style.backgroundColor,
-  );
+  TextStyle get style {
+    final styled = _withFaceOf(super.style, codeConfig.style).copyWith(
+      // Null leaves the line's own (none), so only a config that tints code —
+      // the file viewer's — paints one.
+      backgroundColor: codeConfig.style.backgroundColor,
+    );
+    return _inProse
+        ? styled.copyWith(
+            fontSize: codeConfig.style.fontSize,
+            height: codeConfig.style.height,
+          )
+        : styled;
+  }
 }
 
 /// [base] set in [face]'s family.

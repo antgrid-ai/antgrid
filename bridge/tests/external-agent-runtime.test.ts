@@ -41,7 +41,7 @@ test("a public-only service adapter reaches bridge discovery, launch, observatio
     terminalManager: tm as never, agentSpec: { name: "service", command: "" }, sendMessage: () => {} });
   try {
     expect(await detectAvailableTools({}, runtime)).toEqual([{ tool: "service", label: "Fixture service", path: undefined }]);
-    expect(buildAgentCatalog(runtime)[0]).toMatchObject({ tool: "service", chatCapable: true, handler: { terminal: true, chat: true } });
+    expect(buildAgentCatalog(runtime)[0]).toMatchObject({ tool: "service", chatCapable: true, handler: { terminal: false, chat: false } });
     const entry = sessions.create("service", { tool: "service", approvalPolicy: "bypass" });
     const start = sessions.start(entry.id, "opening prompt");
     await Promise.resolve();
@@ -50,7 +50,6 @@ test("a public-only service adapter reaches bridge discovery, launch, observatio
     await start;
     expect(prompts).toEqual(["opening prompt"]);
     expect(sessions.get(entry.id)?.agentSessionId).toBe("native");
-    expect(sessions.handlerAvailability(entry.id).state).toBe("available");
     await sessions.stop(entry.id);
     expect(released).toBe(1);
     const result = await executeHeadless(runtime.get("service")!.headless!.readonly!, "prompt", undefined, { cwd: directory, timeoutMs: 1000 });

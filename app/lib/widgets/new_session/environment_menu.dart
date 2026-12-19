@@ -10,7 +10,7 @@ import '../../providers/new_session_picker.dart';
 import '../../providers/project_composer.dart';
 import '../../providers/project_index.dart';
 import '../../providers/project_work_status.dart';
-import '../../providers/recent_sessions.dart';
+import '../../providers/lead_sidebar.dart' show listedRecentSessionsProvider;
 import '../carbon_status_dot.dart';
 import '../machine_scope_menu.dart' show machineActivityLine;
 import '../picker_popup.dart';
@@ -90,7 +90,7 @@ class _EnvironmentChipState extends ConsumerState<EnvironmentChip> {
     List<MachineInfo> directory,
     PickerSource? source,
   ) {
-    final rows = ref.watch(recentSessionsProvider);
+    final rows = ref.watch(listedRecentSessionsProvider);
     final statuses = ref.watch(recentSessionStatusesProvider);
     final currentId = source == null || source.isLocal
         ? kLocalMachineKey

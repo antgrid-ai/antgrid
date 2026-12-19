@@ -1,13 +1,19 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/transcript/markdown_body.dart';
 import 'package:antgrid/widgets/transcript/rows/message_row.dart';
+import 'package:antgrid/widgets/transcript/selection/copy_resolver.dart';
+import 'package:antgrid/widgets/transcript/selection/transcript_clipboard.dart';
 import 'package:antgrid/widgets/transcript/selection/transcript_selection_scope.dart';
 import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
@@ -17,7 +23,19 @@ import '../../helpers/carbon_guard.dart';
 AgentItem _item({required String text, String role = 'assistant'}) =>
     AgentItem(itemId: 'i1', kind: 'message', role: role, text: text);
 
-Future<void> _pump(WidgetTester tester, Widget child) {
+class _FakeSink implements TranscriptClipboardSink {
+  final writes = <(CopyKind, CopyOutput)>[];
+  @override
+  Future<void> write(CopyKind kind, CopyOutput out) async =>
+      writes.add((kind, out));
+}
+
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  CarbonDensity? density,
+  TranscriptSelectionController? controller,
+}) {
   // MessageRow needs both a pinned "now" (its meta row reads nowMinuteProvider)
   // and an ambient selection scope (its SelectableBlock registers with it).
   return tester.pumpWidget(
@@ -30,8 +48,11 @@ Future<void> _pump(WidgetTester tester, Widget child) {
       child: MaterialApp(
         home: Scaffold(
           body: TranscriptSelectionScope(
-            controller: TranscriptSelectionController(),
-            child: AbCarbonScope(child: SelectionArea(child: child)),
+            controller: controller ?? TranscriptSelectionController(),
+            child: AbCarbonScope(
+              density: density,
+              child: SelectionArea(child: child),
+            ),
           ),
         ),
       ),
@@ -56,39 +77,69 @@ void main() {
     expect(abWidgetsInScope(tester), isEmpty);
   });
 
-  testWidgets(
-    'user message renders plain Text on a band with a grey left rule',
-    (tester) async {
-      final data = MessageRowData(
-        _item(text: 'hi there', role: 'user'),
-        isUser: true,
-      );
-      await _pump(tester, MessageRow(data: data, rowIndex: 0));
-      await tester.pumpAndSettle();
+  testWidgets('a user prompt is a ruleless layer01 block hugging the end edge', (
+    tester,
+  ) async {
+    final data = MessageRowData(
+      _item(text: 'hi there', role: 'user'),
+      isUser: true,
+    );
+    await _pump(tester, MessageRow(data: data, rowIndex: 0));
+    await tester.pumpAndSettle();
 
-      expect(find.byType(TranscriptMarkdown), findsNothing);
-      expect(find.text('hi there'), findsOneWidget);
+    expect(find.byType(TranscriptMarkdown), findsNothing);
+    expect(find.text('hi there'), findsOneWidget);
+    expect(find.byType(TranscriptBand), findsOneWidget);
 
-      expect(find.byType(TranscriptBand), findsOneWidget);
-      final strong = CarbonTheme.of(
-        tester.element(find.byType(TranscriptBand)),
-      ).colors.borderStrong01;
-      final rules = tester
-          .widgetList<DecoratedBox>(
-            find.descendant(
-              of: find.byType(TranscriptBand),
-              matching: find.byType(DecoratedBox),
-            ),
-          )
-          .map((box) => box.decoration)
-          .whereType<BoxDecoration>()
-          .map((d) => d.border)
-          .whereType<BorderDirectional>();
-      expect(rules, hasLength(1));
-      expect(rules.single.start.color, strong);
-      expect(rules.single.start.width, 3);
-    },
-  );
+    final theme = CarbonTheme.of(tester.element(find.byType(TranscriptBand)));
+    final boxes = tester
+        .widgetList<DecoratedBox>(
+          find.descendant(
+            of: find.byType(TranscriptBand),
+            matching: find.byType(DecoratedBox),
+          ),
+        )
+        .map((box) => box.decoration)
+        .whereType<BoxDecoration>();
+    expect(boxes.map((d) => d.border).whereType<BorderDirectional>(), isEmpty);
+    expect(boxes.first.color, theme.layer(1));
+
+    expect(
+      tester.getTopRight(find.byType(TranscriptBand)).dx,
+      closeTo(
+        tester.getTopRight(find.byType(MessageRow)).dx -
+            CarbonSpacing.spacing03,
+        0.5,
+      ),
+    );
+    expect(
+      tester.getSize(find.byType(TranscriptBand)).width,
+      lessThan(tester.getSize(find.byType(MessageRow)).width * 0.5),
+    );
+  });
+
+  testWidgets('a long prompt is capped at 80% of the row', (tester) async {
+    final data = MessageRowData(
+      _item(text: 'word ' * 100, role: 'user'),
+      isUser: true,
+    );
+    await _pump(
+      tester,
+      Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 400,
+          child: MessageRow(data: data, rowIndex: 0),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getSize(find.byType(TranscriptBand)).width,
+      lessThanOrEqualTo((400 - 2 * CarbonSpacing.spacing03) * 0.8 + 0.5),
+    );
+  });
 
   testWidgets(
     'long user message (12 lines) shows Show more toggle that expands',
@@ -143,29 +194,77 @@ void main() {
     expect(find.text('Show less'), findsNothing);
   });
 
-  testWidgets('user message actions share the timestamp row', (tester) async {
+  Finder revertButton() => find.byWidgetPredicate(
+    (w) => w is CarbonButton && w.semanticLabel == 'Revert conversation',
+  );
+
+  testWidgets('revert sits left of the prompt block, centred on it', (
+    tester,
+  ) async {
     final data = MessageRowData(
-      AgentItem(
-        itemId: 'i1',
-        kind: 'message',
-        role: 'user',
-        text: 'can you revert from here?',
-      ),
+      _item(text: 'can you revert from here?', role: 'user'),
       isUser: true,
       timestamp: DateTime(2026, 7, 3, 12),
     );
     await _pump(tester, MessageRow(data: data, rowIndex: 0, onRevert: () {}));
     await tester.pumpAndSettle();
 
-    final timestampCenter = tester.getCenter(find.text('5 mins ago'));
-    final revertCenter = tester.getCenter(
-      find.byWidgetPredicate(
-        (w) => w is CarbonButton && w.semanticLabel == 'Revert conversation',
-      ),
-    );
+    final revert = tester.getCenter(revertButton());
+    final band = tester.getCenter(find.byType(TranscriptBand));
+    expect(revert.dx, lessThan(tester.getTopLeft(find.byType(TranscriptBand)).dx));
+    expect((revert.dy - band.dy).abs(), lessThanOrEqualTo(1));
+    expect(tester.getSize(revertButton()), const Size(44, 44));
+    expect(find.text('5 mins ago'), findsNothing);
+  });
 
-    expect((timestampCenter.dy - revertCenter.dy).abs(), lessThanOrEqualTo(1));
-    expect(revertCenter.dx, greaterThan(timestampCenter.dx));
+  testWidgets('on desktop revert stays visible and the time reveals on hover', (
+    tester,
+  ) async {
+    final data = MessageRowData(
+      _item(text: 'can you revert from here?', role: 'user'),
+      isUser: true,
+      timestamp: DateTime(2026, 7, 3, 12),
+    );
+    await _pump(
+      tester,
+      MessageRow(data: data, rowIndex: 0, onRevert: () {}),
+      density: CarbonDensity.compact,
+    );
+    await tester.pumpAndSettle();
+
+    // Undo is never behind the reveal: no hidden Visibility wraps it.
+    expect(revertButton(), findsOneWidget);
+    expect(
+      tester
+          .widgetList<Visibility>(
+            find.ancestor(
+              of: revertButton(),
+              matching: find.byType(Visibility),
+            ),
+          )
+          .where((v) => !v.visible),
+      isEmpty,
+    );
+    expect(tester.getSize(revertButton()).height, greaterThan(0));
+    bool timeVisible() => tester
+        .widget<Visibility>(
+          find.ancestor(
+            of: find.text('5 mins ago'),
+            matching: find.byType(Visibility),
+          ),
+        )
+        .visible;
+    expect(timeVisible(), isFalse);
+
+    final size = tester.getSize(find.byType(MessageRow));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byType(MessageRow)));
+    await tester.pump();
+
+    expect(timeVisible(), isTrue);
+    expect(tester.getSize(find.byType(MessageRow)), size);
   });
 
   testWidgets('assistant usage shares the timestamp row', (tester) async {
@@ -179,7 +278,11 @@ void main() {
         totalTokens: 1700,
       ),
     );
-    await _pump(tester, MessageRow(data: data, rowIndex: 0));
+    await _pump(
+      tester,
+      MessageRow(data: data, rowIndex: 0),
+      density: CarbonDensity.compact,
+    );
     await tester.pumpAndSettle();
 
     final timestampCenter = tester.getCenter(find.text('5 mins ago'));
@@ -199,7 +302,11 @@ void main() {
       isUser: false,
       usage: const AgentTokenUsage(totalTokens: 1700),
     );
-    await _pump(tester, MessageRow(data: data, rowIndex: 0));
+    await _pump(
+      tester,
+      MessageRow(data: data, rowIndex: 0),
+      density: CarbonDensity.compact,
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('1.7k tok'), findsOneWidget);
@@ -222,6 +329,7 @@ void main() {
     await _pump(
       tester,
       SizedBox(width: 190, child: MessageRow(data: data, rowIndex: 0)),
+      density: CarbonDensity.compact,
     );
     await tester.pumpAndSettle();
 
@@ -237,6 +345,186 @@ void main() {
     expect(shown.length, lessThan(4));
     expect(full.split(' · ').where(shown.contains).toList(), shown);
     expect(tester.takeException(), isNull);
+  });
+
+  Finder copyButton() => find.byWidgetPredicate(
+    (w) => w is CarbonButton && w.semanticLabel == 'Copy reply',
+  );
+
+  testWidgets('on touch a reply has a 44pt Copy and no time or usage', (
+    tester,
+  ) async {
+    final data = MessageRowData(
+      _item(text: 'answer'),
+      isUser: false,
+      isReply: true,
+      timestamp: DateTime(2026, 7, 3, 12),
+      usage: const AgentTokenUsage(totalTokens: 1700),
+    );
+    await _pump(tester, MessageRow(data: data, rowIndex: 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('5 mins ago'), findsNothing);
+    expect(find.text('1.7k tok'), findsNothing);
+    expect(tester.getSize(copyButton()), const Size(44, 44));
+  });
+
+  testWidgets("tapping Copy writes the reply's Markdown source", (
+    tester,
+  ) async {
+    final sink = _FakeSink();
+    final data = MessageRowData(
+      _item(text: 'hi **bold**'),
+      isUser: false,
+      isReply: true,
+    );
+    await _pump(
+      tester,
+      MessageRow(data: data, rowIndex: 0),
+      controller: TranscriptSelectionController(sink: sink),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(copyButton());
+    await tester.pump();
+
+    expect(sink.writes, hasLength(1));
+    final (kind, out) = sink.writes.single;
+    expect(kind, CopyKind.rich);
+    expect(out.plain, 'hi **bold**');
+    expect(out.markdown, 'hi **bold**');
+    expect(out.html, contains('<strong>bold</strong>'));
+
+    // The glyph confirms the write, then reverts.
+    Finder glyph(CarbonIcons icon) => find.descendant(
+      of: copyButton(),
+      matching: find.byWidgetPredicate(
+        (w) => w is CarbonIcon && w.icon == icon,
+      ),
+    );
+    expect(glyph(CarbonIcons.checkmark), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(glyph(CarbonIcons.copy), findsOneWidget);
+    expect(glyph(CarbonIcons.checkmark), findsNothing);
+  });
+
+  testWidgets('a non-reply assistant message has no Copy', (tester) async {
+    final data = MessageRowData(_item(text: 'answer'), isUser: false);
+    await _pump(tester, MessageRow(data: data, rowIndex: 0));
+    await tester.pumpAndSettle();
+
+    expect(copyButton(), findsNothing);
+  });
+
+  testWidgets('the desktop meta row reveals on hover without moving layout', (
+    tester,
+  ) async {
+    final data = MessageRowData(
+      _item(text: 'answer'),
+      isUser: false,
+      isReply: true,
+      timestamp: DateTime(2026, 7, 3, 12),
+    );
+    await _pump(
+      tester,
+      MessageRow(data: data, rowIndex: 0),
+      density: CarbonDensity.compact,
+    );
+    await tester.pumpAndSettle();
+
+    bool metaVisible() => tester
+        .widget<Visibility>(
+          find.ancestor(
+            of: find.text('5 mins ago'),
+            matching: find.byType(Visibility),
+          ),
+        )
+        .visible;
+    expect(metaVisible(), isFalse);
+    final size = tester.getSize(find.byType(MessageRow));
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byType(MessageRow)));
+    await tester.pump();
+
+    expect(metaVisible(), isTrue);
+    expect(tester.getSize(find.byType(MessageRow)), size);
+    // The desktop Copy rides the revealed line, at the compact size.
+    expect(
+      find.ancestor(of: copyButton(), matching: find.byType(Visibility)),
+      findsOneWidget,
+    );
+    expect(tester.getSize(copyButton()).height, lessThan(44));
+  });
+
+  testWidgets('on desktop keyboard focus on Copy reveals the meta row', (
+    tester,
+  ) async {
+    final data = MessageRowData(
+      _item(text: 'answer'),
+      isUser: false,
+      isReply: true,
+      timestamp: DateTime(2026, 7, 3, 12),
+    );
+    await _pump(
+      tester,
+      MessageRow(data: data, rowIndex: 0),
+      density: CarbonDensity.compact,
+    );
+    await tester.pumpAndSettle();
+
+    bool metaVisible() => tester
+        .widget<Visibility>(
+          find.ancestor(
+            of: find.text('5 mins ago'),
+            matching: find.byType(Visibility),
+          ),
+        )
+        .visible;
+    expect(metaVisible(), isFalse);
+
+    bool copyFocused() {
+      final focused = FocusManager.instance.primaryFocus?.context;
+      if (focused == null) return false;
+      var inCopy = false;
+      focused.visitAncestorElements((e) {
+        inCopy = e.widget is CarbonButton &&
+            (e.widget as CarbonButton).semanticLabel == 'Copy reply';
+        return !inCopy;
+      });
+      return inCopy;
+    }
+
+    for (var i = 0; i < 8 && !copyFocused(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(copyFocused(), isTrue);
+    expect(metaVisible(), isTrue);
+  });
+
+  testWidgets('the prompt sits on the 24pt prose line on both densities', (
+    tester,
+  ) async {
+    final data = MessageRowData(
+      _item(text: 'hi there', role: 'user'),
+      isUser: true,
+    );
+    for (final density in [CarbonDensity.touch, CarbonDensity.compact]) {
+      await _pump(
+        tester,
+        MessageRow(data: data, rowIndex: 0),
+        density: density,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.text('hi there')).height,
+        closeTo(AbTokens.transcriptProseLine, 0.5),
+        reason: '$density',
+      );
+    }
   });
 
   // A session-bus thread reuses these same rows rather than growing a screen of

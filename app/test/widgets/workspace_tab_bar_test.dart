@@ -29,16 +29,16 @@ void main() {
     final handle = tester.ensureSemantics();
     await _pump(
       tester,
-      WorkspaceTabBar(selected: WorkspaceView.handler, onSelected: (_) {}),
+      WorkspaceTabBar(selected: WorkspaceView.git, onSelected: (_) {}),
     );
 
     expect(
-      tester.getSemantics(find.text('Handler')),
-      isSemantics(label: 'Handler', isSelected: true, hasTapAction: true),
+      tester.getSemantics(find.text('Git')),
+      isSemantics(label: 'Git', isSelected: true, hasTapAction: true),
     );
     expect(
-      tester.getSemantics(find.text('Git')),
-      isSemantics(label: 'Git', isSelected: false, hasTapAction: true),
+      tester.getSemantics(find.text('Files')),
+      isSemantics(label: 'Files', isSelected: false, hasTapAction: true),
     );
     handle.dispose();
   });
@@ -52,13 +52,13 @@ void main() {
       WorkspaceTabBar(
         selected: WorkspaceView.terminals,
         onSelected: (_) {},
-        badges: const {WorkspaceView.handler: 2},
+        badges: const {WorkspaceView.git: 2},
       ),
     );
 
-    expect(find.bySemanticsLabel('Handler, 2'), findsOneWidget);
+    expect(find.bySemanticsLabel('Git, 2'), findsOneWidget);
     expect(find.bySemanticsLabel('2'), findsNothing);
-    expect(find.bySemanticsLabel('Git'), findsOneWidget);
+    expect(find.bySemanticsLabel('Files'), findsOneWidget);
     handle.dispose();
   });
 
@@ -212,10 +212,10 @@ void main() {
     testWidgets('the selected tab is scrolled into view on the first frame', (
       tester,
     ) async {
-      await pumpNarrow(tester, WorkspaceView.handler);
+      await pumpNarrow(tester, WorkspaceView.terminals);
       await tester.pumpAndSettle();
 
-      expect(tabIsOnScreen(tester, 'Handler'), isTrue);
+      expect(tabIsOnScreen(tester, 'Terminals'), isTrue);
       expect(tabIsOnScreen(tester, 'Preview'), isFalse);
     });
 

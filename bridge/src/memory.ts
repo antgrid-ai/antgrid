@@ -26,6 +26,9 @@ export type SessionWithoutMemory = {
 
 export interface MemoryCallerDeps extends Pick<SchedulerCallerDeps, "session" | "isLiveRun" | "runAgent"> {
   checkoutExists(id: string): boolean;
+  /** A row whose lead role is the unreadable marker: it stays contained, so it gets no memory.
+   *  The Lead itself and the workers search and save like any session. */
+  leadRow(id: string): boolean;
 }
 
 export function resolveMemoryCaller(deps: MemoryCallerDeps, terminalId?: string, runId?: string): MemoryCaller {
@@ -33,7 +36,7 @@ export function resolveMemoryCaller(deps: MemoryCallerDeps, terminalId?: string,
   if (!terminalId || !runId) throw refuse();
   const session = deps.session(terminalId);
   if (!session || session.archived || session.command
-    || !deps.isLiveRun(terminalId, runId)) throw refuse();
+    || !deps.isLiveRun(terminalId, runId) || deps.leadRow(terminalId)) throw refuse();
   const agentId = deps.runAgent(terminalId, runId);
   // A missing or unloaded checkout must not inherit main's access. The session
   // and runtime are both checked, unlike the general-purpose terminal lookup.

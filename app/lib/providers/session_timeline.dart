@@ -7,7 +7,7 @@ import '../models/recent_session_row.dart';
 import 'demo_mode.dart';
 import 'machine_directory.dart';
 import 'project_index.dart' show machineIdOf;
-import 'recent_sessions.dart';
+import 'lead_sidebar.dart' show listedRecentSessionsProvider;
 
 /// The date buckets a session list is divided into, newest first.
 enum SessionDateGroup {
@@ -72,7 +72,7 @@ List<SessionDateBucket> groupSessionsByDate(
 /// The demo's rows carry no real machine, so scope has nothing to say about
 /// them.
 final scopedRecentSessionsProvider = Provider<List<RecentSessionRow>>((ref) {
-  final rows = ref.watch(recentSessionsProvider);
+  final rows = ref.watch(listedRecentSessionsProvider);
   if (ref.watch(demoModeProvider)) return rows;
   final scoped = ref.watch(scopedMachineIdsProvider);
   return List.unmodifiable([

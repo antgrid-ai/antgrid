@@ -3,7 +3,7 @@
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { startTestPg, type PgHandle } from "../helpers/pg.js";
-import { SITE_REPO, siteFile } from "../helpers/site-checkout.js";
+import { siteFile, siteHasFile } from "../helpers/site-checkout.js";
 import { PRICING, TRIAL_DAYS } from "../../src/billing/plans.js";
 import { PLAN_SLUG_FREE } from "../../src/models/plan.js";
 
@@ -26,7 +26,9 @@ function siteConstant(name: string): number {
   return Number(match[1]);
 }
 
-describe.skipIf(!SITE_REPO)("site marketing constants track the shipped catalog", () => {
+// While pricing is paused (`pricingPaused`) the site carries no catalog, so it
+// quotes nothing that could drift; the check resumes when the file returns.
+describe.skipIf(!siteHasFile(SITE_PRICING))("site marketing constants track the shipped catalog", () => {
   let pg: PgHandle;
   beforeAll(async () => {
     pg = await startTestPg();

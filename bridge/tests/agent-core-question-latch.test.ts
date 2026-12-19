@@ -1,10 +1,9 @@
-// The prompt latch and the armed-slot mirror are built in agent-core and read
-// from other modules — the api-server's notification suppression and the push
-// dispatcher's question/escalation pairing — so every unit around them passes
+// The prompt latch is built in agent-core and read from other modules — the
+// api-server's notification suppression — so every unit around it passes
 // against a stubbed predicate while the wiring itself is absent. Only a real
-// core proves those edges exist, and the latch is a mechanism that SILENCES
+// core proves that edge exists, and the latch is a mechanism that SILENCES
 // notifications: a missed clear costs a genuinely blocked agent every push for
-// the rest of its run. Modelled on handler/dismiss-wire.test.ts.
+// the rest of its run.
 import { test, expect, beforeEach, afterEach, afterAll, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -135,29 +134,6 @@ const framesOf = <T extends AbMessage["type"]>(sent: AbMessage[], type: T): Fram
   sent.filter((m): m is Frame<T> => m.type === type);
 
 const pushes = (sent: AbMessage[]) => framesOf(sent, "notification:push");
-
-/** The escalations the newest status frame reports for [terminalId], or null
- *  before the slot has appeared in one. `handler:status` is a REPLAY_TYPE that
- *  drops unchanged republishes, so the newest frame is always the newest STATE. */
-function escalationsOf(sent: AbMessage[], terminalId: string) {
-  const last = framesOf(sent, "handler:status").at(-1);
-  return last?.sessions.find((x) => x.terminalId === terminalId)?.escalations ?? null;
-}
-
-async function arm(bus: MessageBus, sent: AbMessage[], terminalId: string): Promise<void> {
-  bus.dispatchInbound(createMessage("handler:configure", {
-    projectId: core!.projectId, terminalId, armed: true,
-  }), "control", "loopback");
-  expect(await waitFor(() => armedSlots(sent)?.includes(terminalId) === true)).toBe(true);
-}
-
-// The slots the latest status frame reports as armed. Asserted on rather than on
-// a frame's mere arrival: the core emits status of its own, so "a status landed"
-// can pass before the configure it is meant to observe.
-function armedSlots(sent: AbMessage[]): string[] | null {
-  const last = framesOf(sent, "handler:status").at(-1);
-  return last ? last.sessions.map((x) => x.terminalId) : null;
-}
 
 test("a question latches the slot, and only the tool it belongs to is silenced", async () => {
   const { sent, port } = await wire();
@@ -323,98 +299,32 @@ test("a chat slot latches too — the hooks reporting the prompt are the same on
   }
 });
 
-test("the armed-slot mirror follows every handler:status the engine emits", async () => {
-  // Read by the push dispatcher to drop the question notification an armed
-  // session's escalation already carries. Over-inclusive, it drops the only
-  // thing that ever says what an UNARMED agent asked.
-  const { bus, sent } = await wire();
-  expect(core!.isHandlerArmed("t1")).toBe(false);
-
-  bus.dispatchInbound(createMessage("handler:configure", {
-    projectId: core!.projectId, terminalId: "t1", armed: true,
-  }), "control", "loopback");
-  expect(await waitFor(() => armedSlots(sent)?.includes("t1") === true)).toBe(true);
-  expect(core!.isHandlerArmed("t1")).toBe(true);
-  expect(core!.isHandlerArmed("t2")).toBe(false);
-
-  bus.dispatchInbound(createMessage("handler:configure", {
-    projectId: core!.projectId, terminalId: "t1", armed: false,
-  }), "control", "loopback");
-  expect(await waitFor(() => armedSlots(sent)?.includes("t1") === false)).toBe(true);
-  expect(core!.isHandlerArmed("t1")).toBe(false);
-});
-
-test("owning a session's completion needs a backlog, not just an arm", async () => {
-  // The turn-end drop needs a wrap-up to be coming, and `allTerminal` is false
-  // for an EMPTY backlog — so a 1-tap arm must not answer true.
-  const { bus, sent } = await wire();
-  await arm(bus, sent, "t1");
-  expect(core!.isHandlerArmed("t1")).toBe(true);
-  expect(core!.handlerOwnsCompletion("t1")).toBe(false);
-
-  bus.dispatchInbound(createMessage("handler:configure", {
-    projectId: core!.projectId, terminalId: "t1", armed: true,
-    backlog: [{ id: "i1", text: "ship it", status: "queued", createdAt: 1 }],
-  }), "control", "loopback");
-  expect(await waitFor(() => core!.handlerOwnsCompletion("t1"))).toBe(true);
-});
-
-test("prompt_answered retires the escalation its id names, and says the block is over", async () => {
-  // The two halves of the branch below the chat guard. Neither is reachable from
-  // the latch tests above — those assert only that a later push lands — so
-  // deleting either line leaves this file, the engine suite and the api-server
-  // suite all green while a terminal user who answered stays dotted "needs you"
-  // (no onUserReply) or keeps a card for a question that is gone (no retraction).
-  const { bus, sent, replies, port } = await wire();
-  await arm(bus, sent, "t1");
+test("prompt_answered says the block is over", async () => {
+  // Not reachable from the latch tests above — those assert only that a later
+  // push lands — so deleting the reply leaves a terminal user who answered
+  // dotted "needs you" for the rest of the turn (no onUserReply).
+  const { replies, port } = await wire();
 
   await post(port, "/handler-event", question("t1", "toolu_1"));
-  expect(await waitFor(() => escalationsOf(sent, "t1")?.length === 1)).toBe(true);
-  expect(escalationsOf(sent, "t1")![0]!.kind).toBe("resolve_in_session");
-
   replies.length = 0;
   await post(port, "/handler-event", {
     terminalId: "t1", agent: "claude", event: "prompt_answered", promptId: "toolu_1",
   });
-  expect(await waitFor(() => escalationsOf(sent, "t1")?.length === 0)).toBe(true);
+  expect(await waitFor(() => replies.length === 1)).toBe(true);
   expect(replies).toEqual([["t1", { submitted: false, typed: false }]]);
 });
 
-test("an id-less prompt_answered clears the block but retracts nothing", async () => {
-  // One tool call reporting its own completion always names itself. An id-less
-  // retraction means "every prompt on this session is gone" — true of a driver's
-  // synchronous turn-end sweep, never of this hook — so dropping the `promptId`
-  // guard takes an outstanding ask the user has not answered with it.
-  const { bus, sent, replies, port } = await wire();
-  await arm(bus, sent, "t1");
-
-  await post(port, "/handler-event", question("t1", "toolu_1"));
-  expect(await waitFor(() => escalationsOf(sent, "t1")?.length === 1)).toBe(true);
-
-  replies.length = 0;
-  await post(port, "/handler-event", {
-    terminalId: "t1", agent: "claude", event: "prompt_answered",
-  });
-  // The unguarded half runs for both shapes, so it is the signal that the post
-  // was handled — no sleep needed to prove the retraction did NOT happen.
-  expect(await waitFor(() => replies.length === 1)).toBe(true);
-  expect(escalationsOf(sent, "t1")?.length).toBe(1);
-});
-
-test("turn_interrupted retires every prompt on the slot and closes the turn", async () => {
+test("turn_interrupted closes the turn", async () => {
   // Esc at a question fires no PostToolUse or PostToolUseFailure, and no Stop:
-  // Claude's Interrupt hook is the only report that the question is gone. Two
-  // questions are outstanding so an id-scoped retraction would leave one.
-  const { bus, sent, interrupts, port } = await wire();
-  await arm(bus, sent, "t1");
+  // Claude's Interrupt hook is the only report that the question is gone.
+  const { sent, interrupts, port } = await wire();
 
   await post(port, "/handler-event", question("t1", "toolu_1"));
-  await post(port, "/handler-event", question("t1", "toolu_2"));
-  expect(await waitFor(() => escalationsOf(sent, "t1")?.length === 2)).toBe(true);
-
   expect((await post(port, "/handler-event", {
     terminalId: "t1", agent: "claude", event: "turn_interrupted",
   })).status).toBe(200);
-  expect(await waitFor(() => escalationsOf(sent, "t1")?.length === 0)).toBe(true);
   expect(interrupts).toEqual(["t1"]);
+  sent.length = 0;
+  expect(await (await post(port, "/notify", permission("t1", "AskUserQuestion", 1))).json())
+    .not.toEqual({ ok: true, suppressed: true });
 });

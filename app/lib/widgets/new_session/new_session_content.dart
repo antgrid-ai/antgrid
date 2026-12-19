@@ -54,7 +54,7 @@ const double _kComposerNominalExtent =
 /// sessions above a bottom-anchored composer; anything wider is the launch
 /// pad: a heading and state line, the composer at a fixed height, and the
 /// sessions that need the user below it. The composer is the start affordance
-/// — there is no separate Start button or tab strip.
+/// — there is no separate Start button.
 ///
 /// [onOpenDrawer] is wired on mobile AND any touch platform (a tablet takes
 /// the same branch, any width) so the canvas can surface a hamburger that

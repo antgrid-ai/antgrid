@@ -80,7 +80,7 @@ void main() {
       NavLocation(
         target: RemoteTarget.legacy('agent-dev-id'),
         surface: WorkbenchSurface.workspace,
-        view: WorkspaceView.handler,
+        view: WorkspaceView.terminals,
       ),
     );
   });

@@ -101,6 +101,10 @@ async function api(method: "GET" | "POST", path: string, body?: unknown): Promis
     const url = new URL(`${base}${path}`);
     const terminalId = getTerminalId();
     if (terminalId) url.searchParams.set("terminalId", terminalId);
+    // The bridge binds a bus or command call to a live run by this id; a bare
+    // terminal id is listed by `GET /terminals?all=true` and proves nothing.
+    const runId = getRunId();
+    if (runId) url.searchParams.set("runId", runId);
     const resp = await fetch(url, opts);
     const contentType = resp.headers.get("content-type") ?? "";
     const data = contentType.includes("json") ? await resp.json() : await resp.text();
@@ -1062,6 +1066,27 @@ const BASE_TOOLS: McpTool[] = [
   ...SCHEDULER_TOOLS,
 ];
 
+/**
+ * Tools a lead-made worker is not offered. Hiding is cosmetic: the bridge's
+ * routes refuse the same callers, so a stale or hand-written call still fails
+ * there. The set exists so the worker is not shown tools that always refuse.
+ */
+export const LEAD_WORKER_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
+  "antgrid_notify",
+  "antgrid_request",
+  "antgrid_list_schedules",
+  "antgrid_schedule_runs",
+  "antgrid_create_schedule",
+  "antgrid_update_schedule",
+  "antgrid_delete_schedule",
+  "antgrid_run_schedule_now",
+  "antgrid_run_command",
+]);
+
+function isLeadWorkerProfile(): boolean {
+  return process.env.ANTGRID_MCP_PROFILE === "lead-worker";
+}
+
 /** Clients may defer tool descriptions, so discovery guidance belongs here.
  * Keep under 1900 characters and scheduler guidance near the front for clients
  * that truncate the initialization instructions. */
@@ -1096,10 +1121,15 @@ export function createAntgridMcpServer(): Server {
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: BASE_TOOLS }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: isLeadWorkerProfile() ? BASE_TOOLS.filter((t) => !LEAD_WORKER_HIDDEN_TOOLS.has(t.name)) : BASE_TOOLS,
+  }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
+    if (isLeadWorkerProfile() && LEAD_WORKER_HIDDEN_TOOLS.has(name)) {
+      return { content: [{ type: "text", text: "This tool is not available to this session." }], isError: true };
+    }
 
     switch (name) {
       case "antgrid_init": {

@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import { Layout, type LayoutUser } from "./layout.js";
+import { pricingHidden } from "./pricing-visibility.js";
 
 /** Refusals the accept POST can bounce back to this page. A dead link is not
  *  here — it renders `InviteInvalidPage` instead, since there is no form left to
@@ -29,6 +30,13 @@ const NOTICE_TEXT: Record<InviteNotice, string> = {
   throttled: "Too many attempts. Wait a moment, then try again.",
   failed: "Could not accept the invitation. Try again.",
 };
+
+const SEAT_CAP_NO_PURCHASE =
+  "That team has no free seat right now. Ask the owner to free one, then try again.";
+
+function noticeText(notice: InviteNotice): string {
+  return notice === "seat_cap" && pricingHidden() ? SEAT_CAP_NO_PURCHASE : NOTICE_TEXT[notice];
+}
 
 export type InvitePageProps = {
   /** Null when signed out — `Layout` keys its nav and avatar off this. */
@@ -76,13 +84,14 @@ export function InvitePage(p: InvitePageProps) {
           <div class="card-body">
             <h2 class="card-title">Join this team</h2>
             <p class="text-sm text-muted">
-              Your machines and devices stay yours. Your plan, limits and
-              billing move to the team owner.
+              {pricingHidden()
+                ? "Your machines and devices stay yours. Your plan and limits move to the team owner."
+                : "Your machines and devices stay yours. Your plan, limits and billing move to the team owner."}
             </p>
 
             {p.notice && (
               <div class="alert alert-error text-sm mt-2" role="alert">
-                <span>{NOTICE_TEXT[p.notice]}</span>
+                <span>{noticeText(p.notice)}</span>
               </div>
             )}
 
