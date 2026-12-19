@@ -15,6 +15,7 @@ import {
 import { MAX_NOTIFICATION_BODY_LEN } from "../../transcript-tail";
 import { compact, namesTheSession, parseOrEmpty, titlePost, type HookInvocation, type HookPost } from "../hook-posts";
 import { toPosixPath } from "../launch-inject";
+import { codexNoDaemonArgs } from "./help";
 import type { HookInjectCtx, HookPostCtx, LaunchAugmentation } from "../types";
 
 const CODEX_HOOK_TIMEOUT = 600;
@@ -93,6 +94,11 @@ export function inject({ hookCommand }: HookInjectCtx): LaunchAugmentation {
       "-c", 'tui.notification_method="osc9"',
       "-c", 'tui.notification_condition="always"',
       ...buildCodexNotifyInjection(hookCommand),
+      // Any -c key outside codex's small allow-list forces embedded mode, which
+      // is what we want (hooks and MCP keep this terminal's environment) but
+      // prints a "Running without the shared background server" banner. It is a
+      // global flag, so it holds in front of the resume and fork subcommands too.
+      ...codexNoDaemonArgs(),
     ],
     env: {},
   };
