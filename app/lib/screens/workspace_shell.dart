@@ -3124,8 +3124,13 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
                       Wrap(
                         spacing: CarbonSpacing.spacing03,
                         runSpacing: CarbonSpacing.spacing03,
-                        // Carbon's set order: ghost, secondary, primary last.
                         children: [
+                          if (onRetry != null)
+                            CarbonButton(
+                              label: _sentence(d.retryLabel),
+                              size: CarbonButtonSize.small,
+                              onPressed: onRetry,
+                            ),
                           if (projectId != null || isMobilePlatform)
                             const LogFilesButton(compact: true),
                           CarbonButton(
@@ -3134,12 +3139,6 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
                             size: CarbonButtonSize.small,
                             onPressed: onBack,
                           ),
-                          if (onRetry != null)
-                            CarbonButton(
-                              label: _sentence(d.retryLabel),
-                              size: CarbonButtonSize.small,
-                              onPressed: onRetry,
-                            ),
                         ],
                       ),
                     ],
