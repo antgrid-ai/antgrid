@@ -52,6 +52,7 @@ import {
 import { DashboardPage } from "../ui/dashboard.js";
 import { DevicesPage } from "../ui/devices.js";
 import { PricingPage } from "../ui/pricing.js";
+import { pricingHidden } from "../ui/pricing-visibility.js";
 import {
   CheckoutPage,
   seatCeiling,
@@ -1694,7 +1695,7 @@ export function uiRoutes(deps: {
     c: UiContext,
     ctx: CheckoutContext,
     order: { seats: number; order: CheckoutOrder | null; notice: string | null },
-    status?: 400 | 503
+    status?: 400 | 409 | 503
   ) {
     const page = (
       <CheckoutPage
@@ -1753,6 +1754,9 @@ export function uiRoutes(deps: {
    * the right page without first buffering the body.
    */
   r.post("/ui/checkout/seats", requireUserOrRedirect({ auth: deps.auth, db: deps.db }), async (c) => {
+    // The middleware's purchase-page redirect covers GETs only, and this POST
+    // renders the whole priced checkout.
+    if (pricingHidden()) return c.redirect("/dashboard");
     const userId = c.get("userId");
     const planId = requestedPlanId(c.req.query("planId"));
     if (!(await isBillingAccountOwner(deps.db, userId))) return c.redirect(returnDestination(c));
