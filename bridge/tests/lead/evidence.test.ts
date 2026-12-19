@@ -395,7 +395,8 @@ describe("mark_goal_done with evidence", () => {
     expect(kept.reduce((n, e) => n + e.bytes, 0)).toBeLessThanOrEqual(EVIDENCE_TASK_MAX_BYTES);
     // The refused call's copies are gone again.
     expect(readdirSync(evidenceStoreDir(rig!.abDir, "p", t.taskId))).toHaveLength(files.length);
-  });
+  // About 27 MiB written and copied, so a loaded disk outruns the default 5 s limit.
+  }, 30_000);
 
   test("a file reached through an inbox that was swapped for a link is not kept", async () => {
     const t = await evidenceTask();

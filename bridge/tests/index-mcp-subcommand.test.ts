@@ -47,6 +47,17 @@ class StdioRpc {
   }
 }
 
+/**
+ * The suite may itself run inside an Antgrid session, whose ANTGRID_* variables
+ * (a lead-worker MCP profile hides tools, a run id re-keys the caller) would
+ * otherwise change what the child under test serves.
+ */
+function hermeticEnv(): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("ANTGRID_")),
+  );
+}
+
 test("mcp subcommand serves the antgrid tools over stdio against the stamped core", async () => {
   const requested: string[] = [];
   const server = Bun.serve({
@@ -61,7 +72,7 @@ test("mcp subcommand serves the antgrid tools over stdio against the stamped cor
   const entry = join(import.meta.dir, "..", "src", "index.ts");
   const proc = Bun.spawn([process.execPath, entry, "mcp"], {
     env: {
-      ...process.env,
+      ...hermeticEnv(),
       ANTGRID_API_PORT: String(server.port),
       ANTGRID_TERMINAL_ID: "term-cli",
     },
