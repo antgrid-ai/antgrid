@@ -1816,7 +1816,7 @@ export async function startTaskOnWords(
   const t = findTask(s, input.taskId);
   if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", `${t.title} has already started.`);
   const b = t.todos;
-  if (b !== undefined && (b.confirmed !== undefined || b.source !== "user" || b.suggested || b.needsOk || b.pending || b.fromFile || b.link)) {
+  if (isOpenItem(t) || (b !== undefined && (b.needsOk || b.pending || b.fromFile || b.link))) {
     throw new LeadRefusal("INVALID_ARGUMENT", `${t.title} is a to-do item; items start with start_items.`);
   }
   if (t.noBranch) {
