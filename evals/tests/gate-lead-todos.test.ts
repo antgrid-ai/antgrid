@@ -183,7 +183,7 @@ describe("lead: to-do list", () => {
     // The panel's move: the Lead hears of it, and its own move of that item is refused.
     expect((await leadRequest(r.env.app, r.projectId, { kind: "todo_move", taskId: changelogId, toPosition: 1 })).ok).toBe(true);
     const told = await waitSink<string>(r.sink, "lead-prompts.log", (t) => t.includes("The user moved \"Changelog\""), 30_000);
-    expect(told).toContain("Leave it there");
+    expect(told).toContain("Moving it again without the user's asking is refused.");
     const attempt = await waitSink<any[]>(r.sink, "lead-calls.jsonl", (l) => l.some((c) => c.tool === "update_todos"), 30_000);
     const refused = attempt.find((c) => c.tool === "update_todos");
     expect(refused.result.ok).toBe(false);

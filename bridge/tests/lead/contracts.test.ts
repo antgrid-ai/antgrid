@@ -213,7 +213,7 @@ test("create_task refuses a plan key, a research flag and a goal without expects
 
 test("create_task keeps the new-branch guidance in its description", () => {
   const d = LEAD_TOOL_SPECS.find((s) => s.name === "create_task")!.description;
-  expect(d).toContain("Pass newBranch instead of base");
+  expect(d).toContain("newBranch asks for a new branch of exactly that name");
   expect(d).toContain("To-do items change only through update_todos.");
 });
 
@@ -462,9 +462,9 @@ test("isReadOnlyLeadTool is true for exactly the read tools", () => {
   expect(isReadOnlyLeadTool("nope")).toBe(false);
 });
 
-test("the triage_message description states when to use it", () => {
+test("the triage_message description states what it files", () => {
   const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
-  expect(text("triage_message")).toContain("Use only for a follow-up to a task");
+  expect(text("triage_message")).toContain("Files a user message as a follow-up to a task");
   expect(text("triage_message")).toContain("recorded as discussion when your turn ends");
   expect(LEAD_TOOL_SPECS.some((t) => t.name === ("describe_approval" as string))).toBe(false);
 });

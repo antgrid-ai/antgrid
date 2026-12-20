@@ -416,7 +416,7 @@ describe("lead service: the user takes control and gives it back", () => {
     await new Promise((r) => setTimeout(r, 30));
     const told = rig.injected.filter((l) => l.kind === "lead-report" && l.text.includes("wrote to agent"));
     expect(told.length).toBe(2);
-    expect(told.filter((l) => l.text.includes("The user now has control")).length).toBe(1);
+    expect(told.filter((l) => l.text.includes("Messages to it are refused until the user returns")).length).toBe(1);
     const refused = await rig.call(id, "send_to_worker", { workerId, text: "hello" });
     expect(refused.ok === false && refused.error.code).toBe("WORKER_BUSY_USER");
     await rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, REMOTE);
