@@ -705,6 +705,11 @@ export interface AgentSpec {
   discover?: (context: { path?: string; signal?: AbortSignal }) => Promise<import("../runtime").AgentDiscovery>;
   observation?: Readonly<TerminalObservationAvailability>;
   inferTurnStart?: boolean;
+  /** The CLI reports its turn and attention states as OSC 7501 program status
+   *  once the terminal answers its probe. The bridge turns those reports into
+   *  turn and notification signals for this agent. Set only where no hook
+   *  already reports the same facts, or each would fire twice. */
+  programStatus?: boolean;
   prepareTerminal?: (request: TerminalLaunchRequest) => PreparedTerminalLaunch | Promise<PreparedTerminalLaunch>;
   discoveryPaths?: () => string[];
   normalizeTerminalNotification?: (notice: { title?: string; body?: string }) => { type: "permission_request"; message: string };

@@ -37,10 +37,12 @@ const NAMING_PROBE_TIMEOUT_MS = 20_000;
  * `OPENCODE_DB=:memory:`, so every later session the user opens through it
  * would be written to memory and lost.
  */
-export async function resolveOpencodeNamingModel(probe: NamingModelProbe): Promise<string | undefined> {
+export async function resolveOpencodeNamingModel(
+  probe: NamingModelProbe, acceptVersion?: (version: string | undefined) => void,
+): Promise<string | undefined> {
   const { command, cwd, env, spawn } = probe.launch;
   const signal = AbortSignal.timeout(NAMING_PROBE_TIMEOUT_MS);
-  const server = await startOpencodeServer({ command, cwd, env, spawn, signal });
+  const server = await startOpencodeServer({ command, cwd, env, spawn, signal, acceptVersion });
   try {
     const client = OpenCode.make({ baseUrl: server.url, headers: server.headers });
     const location = { directory: cwd };

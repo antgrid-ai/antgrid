@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { planElicitation } from "../src/structured/mcp-elicitation";
+import { planElicitation, verificationFailureReason } from "../src/structured/mcp-elicitation";
 
 describe("planElicitation", () => {
   it("flattens a flat form schema into typed questions", () => {
@@ -40,8 +40,26 @@ describe("planElicitation", () => {
     expect(plan.question.options?.map((o) => o.id)).toEqual(["done", "decline"]);
   });
 
+  it("gives openai/form and openaiForm the typed form when their schema is flat", () => {
+    for (const mode of ["openai/form", "openaiForm"]) {
+      const plan = planElicitation({
+        mode, message: "Deploy",
+        requestedSchema: { type: "object", properties: { env: { type: "string", enum: ["dev", "prod"] } }, required: ["env"] },
+      });
+      expect(plan.mode).toBe("form");
+      if (plan.mode === "form") expect(plan.questions[0]?.coerce("0")).toBe("dev");
+    }
+  });
+
   it("falls back to a JSON question for openai/form and non-flat schemas", () => {
     expect(planElicitation({ mode: "openai/form", message: "m", requestedSchema: {} }).mode).toBe("json-fallback");
+    expect(planElicitation({
+      mode: "openaiForm",
+      message: "m",
+      requestedSchema: { type: "object", properties: { tags: { type: "array", items: { type: "string" } } } },
+    }).mode).toBe("json-fallback");
+    expect(planElicitation({ mode: "openaiForm", message: "m", requestedSchema: { properties: [] } }).mode)
+      .toBe("json-fallback");
     expect(planElicitation({
       mode: "form",
       message: "m",
@@ -68,5 +86,20 @@ describe("planElicitation", () => {
     expect(confirm(["session", "always"])).toMatchObject({ persist: ["session", "always"] });
     expect(confirm("always")).toMatchObject({ persist: ["always"] });
     expect(confirm(["forever", 3])).toMatchObject({ persist: [] });
+  });
+
+  it("plans openai/userVerification as a title, description and challenge card", () => {
+    expect(planElicitation({
+      mode: "openai/userVerification", title: "Approve payment", description: "Send $5 to Ada", challenge: "AQID",
+      _meta: null, serverName: "pay",
+    })).toEqual({ mode: "verify", title: "Approve payment", description: "Send $5 to Ada", challenge: "AQID" });
+  });
+
+  it("reports a failed verify call by codex's closed reason, never its message", () => {
+    const rpc = Object.assign(new Error("Touch ID cancelled by user"), { data: { type: "cancelled", reason: "userCancelled" } });
+    expect(verificationFailureReason(rpc)).toBe("userCancelled");
+    expect(verificationFailureReason(new Error("json-rpc request timed out after 120000ms: userVerification/verify")))
+      .toBe("timeout");
+    expect(verificationFailureReason(new Error("codex stream closed"))).toBe("providerError");
   });
 });

@@ -154,7 +154,7 @@ type ClaudePayload = z.infer<typeof ClaudePayloadSchema>;
 // Copilot each declare their own "user-prompt" independently, backed by codex's
 // UserPromptSubmit and Copilot's userPromptSubmitted (see ../codex/hooks.ts and
 // ../github-copilot/hooks.ts). Cursor's integration declares no turn-start
-// event, so its terminal-mode sessions infer the start from a submitted
+// event on purpose (see cursor-agent/hooks.ts), so its terminal-mode sessions infer the start from a submitted
 // keystroke — see `needsKeystrokeTurnStart` in ../registry.ts, which reads the
 // `turnBoundaryEvents` each profile declares. Its turn-END hook still delivers
 // attention/error/done.
@@ -224,8 +224,10 @@ function askedQuestion(input: ClaudePayload): string {
 // This is what lets the host tell "the AskUserQuestion we already announced" from
 // "a Bash call that needs approval" while both are outstanding on one slot; a
 // suppression keyed on the slot alone silences the second. A miss returns
-// undefined, which the host reads as "cannot say which prompt this is about" and
-// forwards — costing a duplicate push rather than a silenced block.
+// undefined, which the host reads as "cannot say which prompt this is about".
+// A terminal session always misses (issue #258): the TUI sends the bare "Claude
+// needs your permission". So the host lets an open question absorb ONE unnamed
+// notification shortly after it opened, and forwards every other one.
 const PERMISSION_PROMPT_TOOL = /needs your permission to use (\S+)/;
 
 function permissionPromptTool(message: string | null | undefined): string | undefined {
@@ -432,9 +434,9 @@ export async function toPosts(
     // in `message` cannot recover that distinction (a background agent's own
     // completion reads as "<label> finished", not visibly different in shape
     // from a real block). A type outside the allow-list is silence, not a
-    // guess. AskUserQuestion wears the permission prompt's clothes here too,
-    // but it has a producer of its own above and never reaches this
-    // classification.
+    // guess. AskUserQuestion wears the permission prompt's clothes here too;
+    // its producer above has already reported it, and the host drops this
+    // second announcement against that report.
     //
     // The message-text fallback survives ONLY for a payload with no
     // `notification_type` at all — an installed CLI old enough to predate the

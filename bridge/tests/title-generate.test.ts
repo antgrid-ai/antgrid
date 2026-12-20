@@ -469,7 +469,8 @@ describe("cheapNamingModel", () => {
       ].join(""),
     });
     await generateTitleFromContext("ctx", { tool: "kilo", spawn, installedTools: ["kilo"] });
-    expect(calls.slice(0, -1).map((argv) => argv[0])).toEqual(["kilo", "kilo", "kilo"]);
+    // --version first: it picks the Kilo 7.x probes over the Kilo 2 server.
+    expect(calls.slice(0, -1).map((argv) => argv[0])).toEqual(["kilo", "kilo", "kilo", "kilo"]);
     for (const o of options) expect(o.env.KILO_DB).toBe(":memory:");
     expect(calls.at(-1)!.slice(-3, -1)).toEqual(["--model", "kilo/kilo-auto/small"]);
   });

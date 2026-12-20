@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApiServer, type AgentContext } from "../src/api-server";
 import type { AbMessage } from "../src/protocol";
+import * as claudeHooks from "../../packages/antgrid-agents/src/agents/claude-code/hooks";
+import * as cursorHooks from "../../packages/antgrid-agents/src/agents/cursor-agent/hooks";
 
 function ctx(over: Partial<AgentContext> = {}): AgentContext {
   return {
@@ -301,6 +303,44 @@ describe("POST /notify — the open-prompt suppression", () => {
   });
 });
 
+describe("POST /notify — an unnamed permission_request after an open prompt", () => {
+  test("is dropped when the slot claims it as the prompt's follow-up, asked on the notify channel", async () => {
+    // A terminal Claude sends the bare "Claude needs your permission" after
+    // every AskUserQuestion (issue #258): no tool name for the named predicate
+    // to match.
+    const asked: Array<[string, string]> = [];
+    const sent: AbMessage[] = [];
+    const srv = startApiServer(ctx({
+      sendAb: (m) => sent.push(m),
+      claimUnnamedPromptFollowUp: (id, channel) => { asked.push([id, channel]); return true; },
+    }));
+    try {
+      const res = await post(srv.port, { type: "permission_request", terminalId: "t1", message: "Claude needs your permission" });
+      expect(await res.json()).toEqual({ ok: true, suppressed: true });
+      expect(asked).toEqual([["t1", "notify"]]);
+      expect(sent).toHaveLength(0);
+    } finally { srv.stop(); }
+  });
+
+  test("is emitted when the slot declines, and a named or non-block kind never asks", async () => {
+    const asked: string[] = [];
+    const sent: AbMessage[] = [];
+    const srv = startApiServer(ctx({
+      sendAb: (m) => sent.push(m),
+      claimUnnamedPromptFollowUp: (id) => { asked.push(id); return false; },
+    }));
+    try {
+      await post(srv.port, { type: "permission_request", terminalId: "t1", message: "Claude needs your permission" });
+      // Named: answered by hasOpenAgentPrompt alone, so a Bash approval beside
+      // a question cannot spend the question's claim.
+      await post(srv.port, { type: "permission_request", terminalId: "t1", promptTool: "Bash" });
+      await post(srv.port, { type: "task_complete", terminalId: "t1" });
+      expect(asked).toEqual(["t1"]);
+      expect(sent.map((m) => (m as any).notificationType)).toEqual(["permission_request", "permission_request", "task_complete"]);
+    } finally { srv.stop(); }
+  });
+});
+
 describe("POST /notify — an idle nudge with nothing waiting on the user", () => {
   test("is absorbed: the slot is asked to close its turn and nothing is emitted", async () => {
     // Without it, a turn whose Stop never fired reads "needs you" on the
@@ -387,6 +427,39 @@ describe("POST /notify — the gates a claude hook invocation needs", () => {
       await post(srv.port, { type: "permission_request", terminalId: "t1", promptTool: "Bash" });
       expect(asked).toEqual(["AskUserQuestion", "Bash"]);
       expect(sent).toHaveLength(1);
+    } finally { srv.stop(); }
+  });
+});
+
+describe("POST /notify — the dedup window across Cursor's two Stop hooks", () => {
+  // Cursor also runs the Claude Stop hook from ~/.claude/settings.json inside
+  // its own sessions, so one turn end can post both bodies. The window is an
+  // exact-body match, so it absorbs a repeat of the SAME hook's post and not
+  // the pair. The bodies come from the real hook builders so a change to
+  // either shape is seen here.
+  async function stopBody(
+    mod: typeof claudeHooks | typeof cursorHooks,
+    event: string,
+    payload: object,
+  ) {
+    const posts = await mod.toPosts({ agent: "x", event } as any, {
+      port: 1, terminalId: "t1", readStdin: async () => JSON.stringify(payload),
+    } as any);
+    return posts.find((p) => p.path === "/notify")!.body;
+  }
+
+  test("a repeat of one hook's post is deduped; Claude's and Cursor's are not", async () => {
+    const claude = await stopBody(claudeHooks, "stop", { session_id: "s", transcript_path: "/x/t.jsonl" });
+    const cursor = await stopBody(cursorHooks, "stop", { status: "completed" });
+    const sent: AbMessage[] = [];
+    const srv = startApiServer(ctx({ sendAb: (m) => sent.push(m) }));
+    try {
+      expect(await (await post(srv.port, cursor)).json()).not.toHaveProperty("deduped");
+      expect(await (await post(srv.port, cursor)).json()).toHaveProperty("deduped", true);
+      expect(sent).toHaveLength(1);
+      const mixed = await (await post(srv.port, claude)).json();
+      expect(mixed).not.toHaveProperty("deduped");
+      expect(sent).toHaveLength(2);
     } finally { srv.stop(); }
   });
 });
