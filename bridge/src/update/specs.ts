@@ -30,8 +30,7 @@ async function runOperation<T>(operation: (scope: ReturnType<typeof createAgentR
 }
 
 // Only agents that ship a real self-updater, keyed by canonical session.tool id.
-// github-copilot has none (IDE-bound) and so declares no `update` — a request
-// for it fails soft via updateSpecFor → null.
+// An agent that declares no `update` fails soft via updateSpecFor → null.
 //
 // Derived from the registry, never hand-maintained: `tool` IS the registry key,
 // so re-attaching it here is the only way the two can't drift.

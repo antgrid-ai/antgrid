@@ -705,6 +705,11 @@ export interface AgentSpec {
   discover?: (context: { path?: string; signal?: AbortSignal }) => Promise<import("../runtime").AgentDiscovery>;
   observation?: Readonly<TerminalObservationAvailability>;
   inferTurnStart?: boolean;
+  /** The CLI reports its turn and attention states as OSC 7501 program status
+   *  once the terminal answers its probe. The bridge turns those reports into
+   *  turn and notification signals for this agent. Set only where no hook
+   *  already reports the same facts, or each would fire twice. */
+  programStatus?: boolean;
   prepareTerminal?: (request: TerminalLaunchRequest) => PreparedTerminalLaunch | Promise<PreparedTerminalLaunch>;
   discoveryPaths?: () => string[];
   normalizeTerminalNotification?: (notice: { title?: string; body?: string }) => { type: "permission_request"; message: string };
@@ -830,7 +835,7 @@ export interface AgentSpec {
    * 0.156.1: neither fires ANY hook on Esc/Ctrl+C, mid-tool or mid-generation,
    * so a keystroke alone cannot tell a real interrupt from an Esc that merely
    * closed a picker, a dialog or a task view — the transcript is the only
-   * place either CLI records which one happened. Claude 2.1.337 added an
+   * place either CLI records which one happened. Claude 2.1.337 and Codex (measured on 0.167.1 and later) added an
    * Interrupt hook; this stays the fallback for older CLIs.
    *
    * Takes and returns nothing but the one already-parsed record: the bridge

@@ -11,7 +11,7 @@ import { ETX, type GracefulExitAsk } from "antgrid-agents/contracts";
 const log = logger.child({ component: "terminal-session" });
 import { createMessage, type AbMessage } from "./protocol";
 import { findOnPath } from "./path-probe";
-import { TerminalNotificationScanner, type NotificationEvent } from "./notification-scanner";
+import { TerminalNotificationScanner, type NotificationEvent, type ProgramStatus } from "./notification-scanner";
 import { TerminalClipboardScanner } from "./terminal-clipboard/scanner";
 import type { ClipboardOwner } from "./terminal-clipboard/router";
 import { ANTGRID_QUERY_COLORS, VtCapabilityResponder } from "./vt-capability-responder";
@@ -274,6 +274,8 @@ export type NotificationRouteEvent = NotificationEvent & {
   kind: "osc9" | "osc777";
 };
 
+export type { ProgramStatus };
+
 /**
  * Routes a single scanner event to the appropriate sink. Title events are
  * directed to the title callback so they never enter the notification/drawer
@@ -286,10 +288,17 @@ export function routeScannerEvent(
   ev: NotificationEvent,
   onTitle: ((title: string) => void) | undefined,
   onNotification: (ev: NotificationRouteEvent) => void,
+  onStatus?: (status: ProgramStatus) => void,
 ): void {
   if (ev.kind === "title") {
     // Empty title = clear request; ignore so it never wipes a good name.
     if (ev.title) onTitle?.(ev.title);
+    return;
+  }
+  // An OSC 7501 report is a state the agent declares, not a toast: it never
+  // enters the notification path.
+  if (ev.kind === "status") {
+    if (ev.status) onStatus?.(ev.status);
     return;
   }
   onNotification(ev as NotificationRouteEvent);
@@ -370,6 +379,8 @@ export interface TerminalSessionOptions {
    *  here instead of terminal:notification so a title never triggers the
    *  desktop-notification/drawer-float path. */
   onTitle?: (title: string) => void;
+  /** Called with each OSC 7501 program-status report the agent writes. */
+  onProgramStatus?: (status: ProgramStatus) => void;
   /** When true, OSC 9/777 events from the scanner are NOT emitted as
    *  terminal:notification (titles still route). Set for plugin-source agents
    *  whose hooks own notifications, to prevent double-firing. */
@@ -502,6 +513,7 @@ export class TerminalSession {
   readonly type: "agent" | "service" | undefined;
   private onMessage: (msg: AbMessage) => void;
   private onTitle?: (title: string) => void;
+  private onProgramStatus?: (status: ProgramStatus) => void;
   private _running = false;
 
   private pty: IPty | null = null;
@@ -599,6 +611,7 @@ export class TerminalSession {
     this.type = opts.type;
     this.onMessage = opts.onMessage;
     this.onTitle = opts.onTitle;
+    this.onProgramStatus = opts.onProgramStatus;
     this.desiredOscNotifications = opts.suppressOscNotifications ?? false;
     this.desiredOscTitle = opts.suppressOscTitle ?? false;
     this.suppressOscNotifications = this.desiredOscNotifications && !opts.hookAliveProbeAgent;
@@ -755,7 +768,7 @@ export class TerminalSession {
                   ...(notifEv.body !== undefined ? { body: notifEv.body } : {}),
                 })
               );
-            });
+            }, (status) => this.onProgramStatus?.(status));
           }
         } catch {
           // scanner must never break PTY streaming

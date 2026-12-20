@@ -35,10 +35,12 @@ describe("updateSpecFor", () => {
   it("returns the spec for a supported tool", () => {
     expect(updateSpecFor("opencode")).toMatchObject({ npmPackage: "@opencode/cli" });
     expect(updateSpecFor("claude-code")).toMatchObject({ command: "claude" });
+    expect(updateSpecFor("github-copilot")).toMatchObject({
+      npmPackage: "@github/copilot", command: "copilot", updateArgs: ["update"],
+    });
   });
 
   it("returns null for a tool with no self-updater (fail-soft upstream)", () => {
-    expect(updateSpecFor("github-copilot")).toBeNull();
     expect(updateSpecFor("nonsense")).toBeNull();
   });
 });
@@ -59,6 +61,26 @@ describe("execToolUpdate", () => {
       const result = await execToolUpdate(spec);
       expect(result).toEqual({ exitCode: 0, output: "upgrade --from-known" });
       expect(seen).toEqual([Bun.version]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("version detection reads the binary, not npm", () => {
+  it("parses the installed version out of copilot's --version banner", async () => {
+    const { parseAgentVersion } = await import("../src/update/specs");
+    expect(parseAgentVersion("GitHub Copilot CLI 1.0.121.\nRun 'copilot update' to check for updates.\n")).toBe("1.0.121");
+  });
+
+  it("execToolVersion runs `<command> --version` and never reads a package.json", async () => {
+    const { execToolVersion } = await import("../src/update/specs");
+    const dir = mkdtempSync(join(tmpdir(), "antgrid-copilot-version-"));
+    try {
+      // A stale npm package.json beside the binary must not be consulted.
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.0.93" }));
+      const spec: ToolUpdateSpec = { tool: "fixture", npmPackage: "@github/copilot", command: process.execPath, updateArgs: ["update"] };
+      expect((await execToolVersion(spec)).trim()).toBe(Bun.version);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

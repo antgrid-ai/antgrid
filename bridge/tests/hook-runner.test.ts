@@ -722,6 +722,35 @@ describe("Codex hooks", () => {
     expect(h.posts).toEqual([]);
   });
 
+  test("an Interrupt ends the turn without a push, and answers the hook-alive probe", async () => {
+    // Stdin shape measured on codex 0.177.4 when Esc aborted a running turn.
+    const h = harness({
+      agent: "codex",
+      event: "interrupt",
+      stdin: JSON.stringify({
+        session_id: "thread-1",
+        turn_id: "turn-1",
+        transcript_path: "/tmp/rollout.jsonl",
+        cwd: "/tmp/project",
+        hook_event_name: "Interrupt",
+        model: "gpt-5",
+        permission_mode: "default",
+      }),
+    });
+    await h.run();
+    expect(h.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
+      {
+        port: 43123,
+        path: "/handler-event",
+        body: {
+          terminalId: "term-1", agent: "codex", event: "turn_interrupted",
+          transcriptPath: "/tmp/rollout.jsonl", sessionId: "thread-1",
+        },
+      },
+    ]);
+  });
+
   test("legacy permission hook is silent while stop and session-start retain their routes", async () => {
     const permission = harness({ agent: "codex", event: "permission-request", stdin: "{}" });
     const stop = harness({ agent: "codex", event: "stop", stdin: "{}" });

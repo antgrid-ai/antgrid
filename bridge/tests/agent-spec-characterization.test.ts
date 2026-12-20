@@ -325,7 +325,7 @@ describe("initial prompt argv", () => {
 // how that string is built silently flips codex's hooks to Untrusted — no
 // error, no log. These are full-literal goldens, not re-derivations through the
 // producer, so a change to quoting, argv order, the "codex" hook name, the
-// 600s timeout, or the state-key shape fails here.
+// 600s timeout (1s for Interrupt), or the state-key shape fails here.
 // ---------------------------------------------------------------------------
 
 const CODEX_INJECTION_WIN32: string[] = [
@@ -338,7 +338,9 @@ const CODEX_INJECTION_WIN32: string[] = [
   "-c",
   'hooks.UserPromptSubmit=[{hooks=[{type="command",command="& \\"/opt/antgrid/antgrid-bridge\\" \\"hook\\" \\"codex\\" \\"user-prompt\\""}]}]',
   "-c",
-  "hooks.state={'C:\\<session-flags>\\config.toml:stop:0:0'={trusted_hash=\"sha256:1d7caa27559a541b2c55656844ac9e3586b9d87f70873f623bb3b93bde490e94\"},'C:\\<session-flags>\\config.toml:session_start:0:0'={trusted_hash=\"sha256:61c27f2f55cc14d58631afd9d17d783e02066f5a4251859af01ff1779b5d21b3\"},'C:\\<session-flags>\\config.toml:post_tool_use:0:0'={trusted_hash=\"sha256:5ee23c6ace979a23712a5b3c2ca3e3edf0d87975c9823116b5fd200f5d6dc1f5\"},'C:\\<session-flags>\\config.toml:user_prompt_submit:0:0'={trusted_hash=\"sha256:36508028de1a0d57fbac282ed6f87c014236fe58387ba473f376530be766406b\"}}",
+  'hooks.Interrupt=[{hooks=[{type="command",command="& \\"/opt/antgrid/antgrid-bridge\\" \\"hook\\" \\"codex\\" \\"interrupt\\""}]}]',
+  "-c",
+  "hooks.state={'C:\\<session-flags>\\config.toml:stop:0:0'={trusted_hash=\"sha256:1d7caa27559a541b2c55656844ac9e3586b9d87f70873f623bb3b93bde490e94\"},'C:\\<session-flags>\\config.toml:session_start:0:0'={trusted_hash=\"sha256:61c27f2f55cc14d58631afd9d17d783e02066f5a4251859af01ff1779b5d21b3\"},'C:\\<session-flags>\\config.toml:post_tool_use:0:0'={trusted_hash=\"sha256:5ee23c6ace979a23712a5b3c2ca3e3edf0d87975c9823116b5fd200f5d6dc1f5\"},'C:\\<session-flags>\\config.toml:user_prompt_submit:0:0'={trusted_hash=\"sha256:36508028de1a0d57fbac282ed6f87c014236fe58387ba473f376530be766406b\"},'C:\\<session-flags>\\config.toml:interrupt:0:0'={trusted_hash=\"sha256:4881776c9ffe2205978cc34d0f7ebe2ee4c2a7cb4004335b7bb09aa57391240e\"}}",
 ];
 
 const CODEX_INJECTION_POSIX: string[] = [
@@ -351,7 +353,9 @@ const CODEX_INJECTION_POSIX: string[] = [
   "-c",
   `hooks.UserPromptSubmit=[{hooks=[{type="command",command="'/opt/antgrid/antgrid-bridge' 'hook' 'codex' 'user-prompt'"}]}]`,
   "-c",
-  `hooks.state={'/<session-flags>/config.toml:stop:0:0'={trusted_hash="sha256:d14f3ab0bb0201bcccdc987a0cbbf4418627d4f2bd725ed8be61ec81c8c65e9e"},'/<session-flags>/config.toml:session_start:0:0'={trusted_hash="sha256:ec29560fd4a6819f16dd77fe0e7a9d0507e66d8188c269e9fe6b70a64a070f3f"},'/<session-flags>/config.toml:post_tool_use:0:0'={trusted_hash="sha256:83edf9d0c13f3d373af9589462c6d02caf3ce63cb495d46c7283765f5a985a0d"},'/<session-flags>/config.toml:user_prompt_submit:0:0'={trusted_hash="sha256:1f928da0e2dc2aaa74bb7cb600537d81b92b109cab7e16a02a6e8700bb1c96ba"}}`,
+  `hooks.Interrupt=[{hooks=[{type="command",command="'/opt/antgrid/antgrid-bridge' 'hook' 'codex' 'interrupt'"}]}]`,
+  "-c",
+  `hooks.state={'/<session-flags>/config.toml:stop:0:0'={trusted_hash="sha256:d14f3ab0bb0201bcccdc987a0cbbf4418627d4f2bd725ed8be61ec81c8c65e9e"},'/<session-flags>/config.toml:session_start:0:0'={trusted_hash="sha256:ec29560fd4a6819f16dd77fe0e7a9d0507e66d8188c269e9fe6b70a64a070f3f"},'/<session-flags>/config.toml:post_tool_use:0:0'={trusted_hash="sha256:83edf9d0c13f3d373af9589462c6d02caf3ce63cb495d46c7283765f5a985a0d"},'/<session-flags>/config.toml:user_prompt_submit:0:0'={trusted_hash="sha256:1f928da0e2dc2aaa74bb7cb600537d81b92b109cab7e16a02a6e8700bb1c96ba"},'/<session-flags>/config.toml:interrupt:0:0'={trusted_hash="sha256:ceaba031b0cd1e52c7cbadc732c059f5e6c1665e10339e7fdab899841e80506f"}}`,
 ];
 
 const CODEX_INJECTION = WIN ? CODEX_INJECTION_WIN32 : CODEX_INJECTION_POSIX;
@@ -1125,9 +1129,9 @@ describe("update specs", () => {
     "claude-code": { npmPackage: "@anthropic-ai/claude-code", command: "claude", updateArgs: ["update"], readState: false },
     codex: { npmPackage: "@openai/codex", command: "codex", updateArgs: ["update"], readState: true },
     opencode: { npmPackage: "@opencode/cli", command: "opencode", updateArgs: ["upgrade"], readState: false },
-    // IDE-bound, no self-updater: a request fails soft rather than throwing.
+    // No self-updater: a request fails soft rather than throwing.
     "cursor-agent": null,
-    "github-copilot": null,
+    "github-copilot": { npmPackage: "@github/copilot", command: "copilot", updateArgs: ["update"], readState: false },
     kilo: null,
     kimi: null,
     "mistral-vibe": null,
