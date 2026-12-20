@@ -439,8 +439,14 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
         sessionId,
         copilotHome ?? process.env.COPILOT_HOME ?? join(homedir(), ".copilot"),
       ),
-    // No `update`: github-copilot ships no self-updater (IDE-bound), so a
-    // request for one fails soft via updateSpecFor → null.
+    // `copilot update` replaces the binary in place and leaves the npm package.json
+    // version behind, so the installed version is only ever read from
+    // `copilot --version` (execToolVersion); npm is the authority for "latest" alone.
+    update: {
+      npmPackage: "@github/copilot",
+      command: "copilot",
+      updateArgs: ["update"],
+    },
     //
     // No `cheapNamingModel`, and its absence is measured rather than unexamined:
     // `--model` is inert on this account (`model_picker_enabled: false` on every

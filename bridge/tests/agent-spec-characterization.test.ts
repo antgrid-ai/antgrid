@@ -1125,9 +1125,9 @@ describe("update specs", () => {
     "claude-code": { npmPackage: "@anthropic-ai/claude-code", command: "claude", updateArgs: ["update"], readState: false },
     codex: { npmPackage: "@openai/codex", command: "codex", updateArgs: ["update"], readState: true },
     opencode: { npmPackage: "@opencode/cli", command: "opencode", updateArgs: ["upgrade"], readState: false },
-    // IDE-bound, no self-updater: a request fails soft rather than throwing.
+    // No self-updater: a request fails soft rather than throwing.
     "cursor-agent": null,
-    "github-copilot": null,
+    "github-copilot": { npmPackage: "@github/copilot", command: "copilot", updateArgs: ["update"], readState: false },
     kilo: null,
     kimi: null,
     "mistral-vibe": null,
