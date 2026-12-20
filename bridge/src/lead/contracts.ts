@@ -1402,6 +1402,13 @@ export const LEAD_TOOL_SPECS = [
     input: S({ taskIds: z.array(Id).min(1).max(5), userMessageId: Id, quote: Str(3, 500) }),
   },
   {
+    name: "start_task",
+    area: "tasks",
+    description:
+      "Starts a draft you made from the user's message, because that message asks for the work. Cite the message and quote the words that ask. Refused for a task that works in the user's own folder (only the user starts it) and for a to-do item the user confirmed or an agent or you suggested (start_items). The draft card is where the user picks a branch and corrects the task before work begins; a start skips it.",
+    input: S({ taskId: Id, userMessageId: Id, quote: Str(3, 500) }),
+  },
+  {
     name: "wake_me",
     area: "tasks",
     description:

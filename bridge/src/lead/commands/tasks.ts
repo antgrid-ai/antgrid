@@ -1800,11 +1800,39 @@ export async function startTask(ctx: LeadCtx, actor: Actor, input: { taskId: str
   return startTaskAs(ctx, actor, input.taskId, { kind: "user" }, input.digest);
 }
 
+/** The Lead's Start for a draft that is not on the to-do list, on the user's own typed words. */
+export async function startTaskOnWords(
+  ctx: LeadCtx,
+  actor: Actor,
+  input: { taskId: string; userMessageId: string; quote: string },
+): Promise<Result> {
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator starts a task this way.");
+  const s = ctx.read();
+  requireLeadOpen(s);
+  const m = messageById(s, input.userMessageId);
+  if (!authorizes(m) || !quoteIn(input.quote, m.text)) {
+    throw new LeadRefusal("MESSAGE_NOT_ASKING", "Start a task only when the user's own message asks for the work, typed in the chat or given as an answer to your question, and quote their words.");
+  }
+  const t = findTask(s, input.taskId);
+  if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", `${t.title} has already started.`);
+  const b = t.todos;
+  if (b !== undefined && (b.confirmed !== undefined || b.source !== "user" || b.suggested || b.needsOk || b.pending || b.fromFile || b.link)) {
+    throw new LeadRefusal("INVALID_ARGUMENT", `${t.title} is a to-do item; items start with start_items.`);
+  }
+  if (t.noBranch) {
+    throw new LeadRefusal("NO_BRANCH_TASK", `${t.title} works in the user's own folder; only the user starts it.`);
+  }
+  const asked = t.goals.some((g) => g.sourceMessageId === m.id) || citesTask(m, t.id);
+  if (!asked) throw new LeadRefusal("MESSAGE_NOT_ASKING", `That message is not one ${t.title} was made from.`);
+  return startTaskAs(ctx, actor, t.id, { kind: "message", userMessageId: m.id });
+}
+
 function notWaitingOnOk(t: LeadTask, by: StartedBy): void {
   if (t.todos?.needsOk !== undefined) {
     throw new LeadRefusal("NEEDS_OK", "The user has to OK this item's change before it starts.");
   }
-  if (by.kind !== "user" && t.todos?.confirmed === undefined) {
+  // A start on the user's words is checked by its caller: start_items for a confirmed item, startTaskOnWords for a plain draft.
+  if (by.kind === "keep_going" && t.todos?.confirmed === undefined) {
     throw new LeadRefusal("NOT_CONFIRMED", "The user has not confirmed this item.");
   }
 }

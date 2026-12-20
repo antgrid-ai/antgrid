@@ -126,15 +126,15 @@ test("LEAD_TOOL_SPECS names are unique and match LeadToolName", () => {
   expect(names).toEqual([
     "get_state", "read_file", "list_files", "search", "read_agent_history", "create_task",
     "triage_message", "add_goal", "replace_goal", "change_task", "record_decision", "drop_decision", "ask_user",
-    "withdraw_question", "propose_todos", "update_todos", "start_items", "wake_me", "start_worker",
+    "withdraw_question", "propose_todos", "update_todos", "start_items", "start_task", "wake_me", "start_worker",
     "send_to_worker", "stop_worker", "restart_worker", "answer_agent_question", "forward_agent_question",
     "mark_goal_done",
   ]);
   const areas = (from: number, to: number) => LEAD_TOOL_SPECS.slice(from, to).map((s) => s.area);
   expect(new Set(areas(0, 5))).toEqual(new Set(["read"]));
-  expect(new Set(areas(5, 18))).toEqual(new Set(["tasks"]));
-  expect(new Set(areas(18, 24))).toEqual(new Set(["workers"]));
-  expect(new Set(areas(24, 25))).toEqual(new Set(["proof"]));
+  expect(new Set(areas(5, 19))).toEqual(new Set(["tasks"]));
+  expect(new Set(areas(19, 25))).toEqual(new Set(["workers"]));
+  expect(new Set(areas(25, 26))).toEqual(new Set(["proof"]));
   for (const s of LEAD_TOOL_SPECS) expect(s.description.length).toBeGreaterThan(20);
 });
 
