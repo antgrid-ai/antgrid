@@ -16,12 +16,10 @@ class LeadTasksBody extends ConsumerStatefulWidget {
     super.key,
     required this.state,
     required this.sessionId,
-    required this.sheet,
   });
 
   final LeadStateModel state;
   final String sessionId;
-  final bool sheet;
 
   @override
   ConsumerState<LeadTasksBody> createState() => _LeadTasksBodyState();

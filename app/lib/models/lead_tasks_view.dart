@@ -89,8 +89,8 @@ class LeadTasksView {
   /// closed one is newest-finished first.
   final Map<LeadTaskGroup, List<LeadTaskModel>> groups;
 
-  /// Cards waiting on the user, by the pinned stack's own rule. Not the number
-  /// of tasks in the needs-you group: one task can hold several cards.
+  /// Cards waiting on the user, counted as the bridge counts them. Not the
+  /// number of tasks in the needs-you group: one task can hold several cards.
   final int needsYouCards;
 
   int count(LeadTaskGroup g) => groups[g]?.length ?? 0;
@@ -117,7 +117,7 @@ LeadTasksView leadTasksView(LeadStateModel s) {
   );
   return LeadTasksView(
     groups: groups,
-    needsYouCards: leadOpenCardCount(leadOpenCards(s)),
+    needsYouCards: leadOpenCardCount(s),
   );
 }
 

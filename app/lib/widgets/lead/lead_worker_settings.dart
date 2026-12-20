@@ -9,8 +9,8 @@ import '../../screens/leads_screen.dart' show kLeadMaxConcurrency;
 import '../../util/detached.dart';
 
 /// The workers' permission mode and how many agents run at once. Shown where
-/// those choices bite: on a draft before the first task starts, then beside
-/// the task strip. Each shows the value the bridge echoed, with no optimistic
+/// those choices bite: on a draft before the first task starts, then at the
+/// top of the Tasks tab. Each shows the value the bridge echoed, with no optimistic
 /// state, and nothing for a closed Lead.
 class LeadWorkerSettings extends ConsumerWidget {
   const LeadWorkerSettings({super.key, this.preferAbove = false});

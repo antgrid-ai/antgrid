@@ -46,14 +46,12 @@ class LeadNeedsYouCard extends ConsumerStatefulWidget {
     super.key,
     required this.item,
     required this.state,
-    required this.onOpenTask,
     this.onCloseLead,
     this.onLeave,
   });
 
   final LeadNeedsYouModel item;
   final LeadStateModel state;
-  final void Function(String taskId) onOpenTask;
 
   /// Null: no Close lead control.
   final VoidCallback? onCloseLead;
@@ -78,11 +76,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
 
   LeadTaskModel? get _task {
     final id = _item.taskId;
-    if (id == null) return null;
-    for (final t in widget.state.tasks) {
-      if (t.id == id) return t;
-    }
-    return null;
+    return id == null ? null : widget.state.taskById(id);
   }
 
   LeadGoalModel? get _goal {
@@ -815,18 +809,13 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
 class _StackEntry {
   const _StackEntry({
     required this.id,
-    required this.mapKey,
     required this.at,
     required this.label,
     required this.build,
   });
 
-  /// Stable across state frames: `approval:<id>` or `needs_you:<id>`, which is
-  /// also what a reveal request names.
+  /// Stable across state frames, and the same ids [leadPinnedIds] gives.
   final String id;
-
-  /// The key the card files itself under in the caller's map.
-  final String mapKey;
   final int at;
   final String label;
   final Widget Function() build;
@@ -848,21 +837,14 @@ class LeadPinnedStack extends ConsumerStatefulWidget {
   const LeadPinnedStack({
     super.key,
     required this.state,
-    required this.onOpenTask,
-    required this.approvalKeys,
     this.onCloseLead,
     this.onCloseSheet,
   });
 
   final LeadStateModel state;
-  final void Function(String taskId) onOpenTask;
 
   /// Non-null when the stack is the phone's sheet; closes that sheet.
   final VoidCallback? onCloseSheet;
-
-  /// Owned by the caller; the shown card files its key here so a reveal can
-  /// scroll it into view.
-  final Map<String, GlobalKey> approvalKeys;
   final VoidCallback? onCloseLead;
 
   @override
@@ -875,32 +857,28 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
   int _lastIndex = 0;
   List<String> _ids = const [];
 
+  /// Each card's key by entry id, so a reveal can scroll it into view.
+  final Map<String, GlobalKey> _keys = {};
+
   bool _sheetCloseScheduled = false;
 
   bool get _sheet => widget.onCloseSheet != null;
 
-  void _fold() => ref
-      .read(leadNeedsYouFoldedProvider.notifier)
-      .set(leadFoldIds(ref.read(leadNeedsYouFoldedProvider), widget.state));
+  void _fold() => leadFold(ref.container, widget.state);
 
-  void _unfold() => ref
-      .read(leadNeedsYouFoldedProvider.notifier)
-      .set(leadUnfoldIds(ref.read(leadNeedsYouFoldedProvider), widget.state));
+  void _unfold() => leadUnfold(ref.container, widget.state);
 
   List<_StackEntry> _entries() {
     final state = widget.state;
+    LeadTaskModel? taskOf(String? id) => id == null ? null : state.taskById(id);
     final entries = <_StackEntry>[];
     // The same rules as leadPinnedCardCount, which the status bar's link uses.
     for (final a in state.approvals) {
       if (!leadApprovalPinned(state, a)) continue;
-      LeadTaskModel? task;
-      for (final t in state.tasks) {
-        if (t.id == a.taskId) task = t;
-      }
+      final task = taskOf(a.taskId);
       entries.add(
         _StackEntry(
           id: '$_kApprovalPrefix${a.id}',
-          mapKey: a.id,
           at: a.createdAt,
           label: task?.title ?? kLeadNeedsYouLead,
           build: () => LeadApprovalCard(approval: a, task: task),
@@ -909,21 +887,15 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
     }
     for (final n in state.needsYou) {
       if (!leadNeedsYouPinned(n)) continue;
-      String? title;
-      for (final t in state.tasks) {
-        if (t.id == n.taskId) title = t.title;
-      }
       entries.add(
         _StackEntry(
           id: 'needs_you:${n.id}',
-          mapKey: 'needs_you:${n.id}',
           at: n.since,
-          label: title ?? kLeadNeedsYouLead,
+          label: taskOf(n.taskId)?.title ?? kLeadNeedsYouLead,
           build: () => LeadNeedsYouCard(
             key: ValueKey(n.id),
             item: n,
             state: state,
-            onOpenTask: widget.onOpenTask,
             onCloseLead: widget.onCloseLead,
             onLeave: widget.onCloseSheet,
           ),
@@ -961,9 +933,8 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
 
   /// Selects the named card and unfolds the stack, then scrolls it into view and gives
   /// it focus so a keyboard user lands on its buttons. A card that is not here
-  /// (a cancel confirmation is a chat row, handled by the frame) is ignored.
-  /// Clearing waits for the frame so the frame's own listener sees the request
-  /// too.
+  /// (a cancel confirmation is a chat row) is ignored. Clearing waits for the
+  /// frame so the chat frame's own listener sees the request too.
   void _reveal(String id) {
     if (_ids.contains(id)) {
       setState(() => _selected = id);
@@ -972,10 +943,7 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_ids.contains(id)) {
-        final mapKey = id.startsWith(_kApprovalPrefix)
-            ? id.substring(_kApprovalPrefix.length)
-            : id;
-        final target = widget.approvalKeys[mapKey]?.currentContext;
+        final target = _keys[id]?.currentContext;
         if (target != null) {
           Scrollable.ensureVisible(target);
           Focus.maybeOf(target)?.requestFocus();
@@ -1012,37 +980,26 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
       _sheetCloseScheduled = false;
     }
 
-    // The sheet leaves the store-write warning to the chat behind it.
-    final writeFailing = !sheet && widget.state.storeWriteFailing;
-    if (entries.isEmpty && !writeFailing) return const SizedBox.shrink();
+    if (entries.isEmpty) return const SizedBox.shrink();
 
-    var index = 0;
-    if (entries.isNotEmpty) {
-      index = entries.indexWhere((e) => e.id == _selected);
-      if (index < 0) {
-        // The shown card left: the next one slides into its place.
-        index = math.min(_lastIndex, entries.length - 1);
-        _selected = entries[index].id;
-      }
-      _lastIndex = index;
+    var index = entries.indexWhere((e) => e.id == _selected);
+    if (index < 0) {
+      // The shown card left: the next one slides into its place.
+      index = math.min(_lastIndex, entries.length - 1);
+      _selected = entries[index].id;
     }
+    _lastIndex = index;
 
     // A share of what is left above the on-screen keyboard: a hint typed into
     // a stuck card would otherwise squeeze the transcript list to nothing.
     final room =
         MediaQuery.sizeOf(context).height -
         MediaQuery.viewInsetsOf(context).bottom;
-    final shown = entries.isEmpty ? null : entries[index];
+    final shown = entries[index];
     final column = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (writeFailing)
-              const CarbonNotification(
-                kind: CarbonNotificationKind.warning,
-                title: kLeadStoreWriteFailing,
-              ),
-            if (shown != null) ...[
               if (!folded)
                 _StepperHeader(
                   position: index + 1,
@@ -1095,8 +1052,8 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
                                         maxHeight: box.maxHeight,
                                       ),
                                       child: KeyedSubtree(
-                                        key: widget.approvalKeys.putIfAbsent(
-                                          e.mapKey,
+                                        key: _keys.putIfAbsent(
+                                          e.id,
                                           GlobalKey.new,
                                         ),
                                         child: e.build(),
@@ -1128,7 +1085,6 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
                     ),
                   ),
                 ),
-            ],
           ],
         );
     return Semantics(
@@ -1150,7 +1106,6 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
 /// there when the sheet reopens.
 Future<void> showLeadNeedsYouSheet(
   BuildContext context, {
-  required void Function(String taskId) onOpenTask,
   VoidCallback? onCloseLead,
   PageStorageBucket? drafts,
 }) => showCarbonModal<void>(
@@ -1167,10 +1122,6 @@ Future<void> showLeadNeedsYouSheet(
     return _NeedsYouSheet(
       drafts: drafts,
       onClose: close,
-      onOpenTask: (id) {
-        close();
-        onOpenTask(id);
-      },
       onCloseLead: onCloseLead == null
           ? null
           : () {
@@ -1181,29 +1132,19 @@ Future<void> showLeadNeedsYouSheet(
   },
 );
 
-class _NeedsYouSheet extends ConsumerStatefulWidget {
+class _NeedsYouSheet extends ConsumerWidget {
   const _NeedsYouSheet({
     required this.drafts,
     required this.onClose,
-    required this.onOpenTask,
     required this.onCloseLead,
   });
 
   final PageStorageBucket? drafts;
   final VoidCallback onClose;
-  final void Function(String taskId) onOpenTask;
   final VoidCallback? onCloseLead;
 
   @override
-  ConsumerState<_NeedsYouSheet> createState() => _NeedsYouSheetState();
-}
-
-class _NeedsYouSheetState extends ConsumerState<_NeedsYouSheet> {
-  // Held here so the cards keep their keys across the sheet's rebuilds.
-  final Map<String, GlobalKey> _approvalKeys = {};
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(focusedLeadStateProvider);
     final c = CarbonTheme.of(context).colors;
     // A reconnect briefly yields no state; waiting keeps the sheet from
@@ -1213,12 +1154,10 @@ class _NeedsYouSheetState extends ConsumerState<_NeedsYouSheet> {
     }
     final stack = LeadPinnedStack(
       state: state,
-      onOpenTask: widget.onOpenTask,
-      onCloseLead: widget.onCloseLead,
-      onCloseSheet: widget.onClose,
-      approvalKeys: _approvalKeys,
+      onCloseLead: onCloseLead,
+      onCloseSheet: onClose,
     );
-    final drafts = widget.drafts;
+    final drafts = this.drafts;
     return ColoredBox(
       color: c.background,
       child: Padding(

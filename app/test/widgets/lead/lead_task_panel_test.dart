@@ -80,12 +80,16 @@ Future<void> _pump(
               child: SizedBox(
                 width: phone ? 390 : 400,
                 height: 880,
-                child: LeadTaskPanel(
-                  taskId: 't1',
-                  sheet: phone,
-                  onClose: () {},
-                  onAnswer: (_) {},
-                  onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
+                child: Builder(
+                  builder: (context) => LeadTaskPanel(
+                    taskId: 't1',
+                    sheet: phone,
+                    onClose: () {
+                      if (pushed) Navigator.of(context).pop();
+                    },
+                    onAnswer: (_) {},
+                    onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
+                  ),
                 ),
               ),
             ),

@@ -296,7 +296,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   }
 
   /// Until the Lead's first task starts, the draft is where the workers'
-  /// settings are decided; afterwards they sit beside the task strip.
+  /// settings are decided; afterwards they sit at the top of the Tasks tab.
   Widget? _workerSettings() {
     final started = ref.watch(
       focusedLeadStateProvider.select((s) => s == null || leadHasStartedTask(s)),

@@ -110,8 +110,6 @@ void main() {
 
 
   test('toggles, counts and summaries read as the canvas does', () {
-    expect(leadUpNextToggle(3, open: true), '3 up next ▾');
-    expect(leadUpNextToggle(3, open: false), '3 up next ▸');
     expect(leadDroppedToggle(2, open: true), 'Dropped · 2 ▾');
     expect(leadDecisionsCount(1), '1 decision');
     expect(leadDecisionsCount(2), '2 decisions');
@@ -133,12 +131,6 @@ void main() {
     expect(leadTodosSub(), isNull);
     expect(leadUpNextHeading(2), 'Up next · 2');
     expect(leadSuggestsHeading(1), 'Orchestrator suggests · 1');
-  });
-
-  test('the decisions entry counts live decisions and shows its state', () {
-    expect(leadDecisionsRow(0), 'Decisions ▸');
-    expect(leadDecisionsRow(3), 'Decisions · 3 ▸');
-    expect(leadDecisionsRow(3, open: true), 'Decisions · 3 ▾');
   });
 
   test('plan, dropped and next-up lines handle their optional parts', () {

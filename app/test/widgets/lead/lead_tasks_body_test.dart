@@ -36,7 +36,6 @@ Future<void> _pump(
               child: LeadTasksBody(
                 state: state ?? leadTasksViewFixture(),
                 sessionId: 's1',
-                sheet: phone,
               ),
             ),
           ),

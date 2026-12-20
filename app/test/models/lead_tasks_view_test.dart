@@ -145,7 +145,7 @@ void main() {
     test('needs-you counts cards, not tasks, and waiting is never added', () {
       final s = leadTasksViewFixture();
       final v = leadTasksView(s);
-      expect(v.needsYouCards, leadOpenCardCount(leadOpenCards(s)));
+      expect(v.needsYouCards, leadOpenCardCount(s));
       expect(v.needsYouCards, 2);
 
       final waitingOnly = leadStateFixture(

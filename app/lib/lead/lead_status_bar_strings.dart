@@ -1,3 +1,5 @@
+import 'lead_strings.dart' show kLeadDecisionsTitle;
+
 /// Counts in the status bar under the chat. A part with nothing in it is left
 /// out, so the bar reads as what there is to look at.
 String leadStatusNeedYou(int n) => n == 1 ? '1 needs you' : '$n need you';
@@ -14,7 +16,4 @@ const String kLeadStatusPaused = 'Orchestrator paused';
 const String kLeadStatusSeparator = ' · ';
 
 String leadStatusTodos(int upNext) => '$upNext up next';
-String leadStatusDecisions(int n) => 'Decisions · $n';
-const String kLeadStatusDecisionsBare = 'Decisions';
-
-const String kLeadStatusBarAria = 'Open tasks';
+String leadStatusDecisions(int n) => '$kLeadDecisionsTitle · $n';

@@ -325,6 +325,27 @@ void main() {
     await unmountLeadChat(tester);
   });
 
+  testWidgets('on desktop a failing store write warns above the pinned card', (
+    tester,
+  ) async {
+    await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(
+        tasks: _tasks(),
+        approvals: [leadApprovalJson(goalId: null)],
+        needsYou: [leadNeedsYouJson(approvalId: 'a1')],
+        storeWriteFailing: true,
+      ),
+    );
+    expect(find.text(kLeadStoreWriteFailing), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text(kLeadStoreWriteFailing)).dy,
+      lessThan(tester.getTopLeft(find.byType(LeadPinnedStack)).dy),
+    );
+    await unmountLeadChat(tester);
+  });
+
   testWidgets('on desktop Collapse folds the stack into the bar and the bar '
       'link unfolds it', (tester) async {
     final rig = await pumpLeadChat(

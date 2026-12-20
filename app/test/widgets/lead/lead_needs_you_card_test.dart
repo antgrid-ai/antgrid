@@ -69,7 +69,6 @@ Future<void> _card(
       child: LeadNeedsYouCard(
         item: s.needsYou.single,
         state: s,
-        onOpenTask: (_) {},
         onCloseLead: onCloseLead,
       ),
     ),
@@ -197,7 +196,7 @@ void main() {
     );
 
     Widget stack(LeadStateModel s) =>
-        LeadPinnedStack(state: s, onOpenTask: (_) {}, approvalKeys: {});
+        LeadPinnedStack(state: s);
 
     ProviderContainer container(WidgetTester tester) =>
         ProviderScope.containerOf(tester.element(find.byType(LeadPinnedStack)));
@@ -579,7 +578,6 @@ void main() {
         WidgetTester tester,
         LeadStateModel state, {
         List<Map<String, Object?>>? sent,
-        void Function(String)? onOpenTask,
         VoidCallback? onCloseLead,
         PageStorageBucket? drafts,
       }) async {
@@ -619,7 +617,6 @@ void main() {
         unawaited(
           showLeadNeedsYouSheet(
             tester.element(find.byType(Scaffold)),
-            onOpenTask: onOpenTask ?? (_) {},
             onCloseLead: onCloseLead,
             drafts: drafts,
           ),
@@ -726,7 +723,6 @@ void main() {
         unawaited(
           showLeadNeedsYouSheet(
             tester.element(find.byType(Scaffold)),
-            onOpenTask: (_) {},
             drafts: drafts,
           ),
         );
@@ -761,7 +757,6 @@ void main() {
         unawaited(
           showLeadNeedsYouSheet(
             tester.element(find.byType(Scaffold)),
-            onOpenTask: (_) {},
             drafts: drafts,
           ),
         );
@@ -821,24 +816,6 @@ void main() {
       });
     });
 
-    testWidgets('store write failing shows the warning on top', (tester) async {
-      final state = leadStateFixture(
-        storeWriteFailing: true,
-        approvals: const [],
-        needsYou: [leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'})],
-      );
-      await _mount(tester, state, stack);
-      final warn = tester.getTopLeft(find.text("Couldn't save the orchestrator's tasks. Retrying.")).dy;
-      final card = tester.getTopLeft(find.text("Couldn't clean up Rate limit on relay hello")).dy;
-      expect(warn, lessThan(card));
-    });
-
-    testWidgets('store write failing alone shows only the warning', (tester) async {
-      final state = leadStateFixture(storeWriteFailing: true, approvals: const [], needsYou: const []);
-      await _mount(tester, state, stack);
-      expect(find.text("Couldn't save the orchestrator's tasks. Retrying."), findsOneWidget);
-      expect(find.textContaining(' of '), findsNothing);
-    });
   });
 
   Map<String, Object?> question(

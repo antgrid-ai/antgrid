@@ -78,13 +78,8 @@ class _LeadTasksPanelState extends ConsumerState<LeadTasksPanel> {
       LeadTasksTab.tasks => LeadTasksBody(
         state: state,
         sessionId: widget.sessionId,
-        sheet: widget.sheet,
       ),
-      LeadTasksTab.decisions => LeadDecisionsBody(
-        state: state,
-        sessionId: widget.sessionId,
-        sheet: widget.sheet,
-      ),
+      LeadTasksTab.decisions => LeadDecisionsBody(state: state),
     };
 
     final panel = Semantics(

@@ -275,8 +275,6 @@ TranscriptSessionExtras? _extras(
       wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
     );
   }
-  void openTask(String id) =>
-      openLeadTask(context, ref, sessionId: sessionId, taskId: id);
   final phone = leadIsPhone(context);
   final entryId = ref.watch(selectedRegistrationIdProvider);
   final container = ref.container;
@@ -299,32 +297,20 @@ TranscriptSessionExtras? _extras(
   if (phone) {
     // The cards live in a sheet the user opens from the bar, never in the
     // chat, so the composer keeps the screen.
-    cardsAndBar = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (state.storeWriteFailing)
-          const CarbonNotification(
-            kind: CarbonNotificationKind.warning,
-            title: kLeadStoreWriteFailing,
-          ),
-        Builder(
-          builder: (context) => LeadStatusBar(
-            state: state,
-            sessionId: sessionId,
-            phone: true,
-            needsYouAside: true,
-            onShowNeedsYou: () => unawaited(
-              showLeadNeedsYouSheet(
-                context,
-                onOpenTask: openTask,
-                onCloseLead: closeLeadFor(context),
-                drafts: _ApprovalKeys.draftsOf(context),
-              ),
-            ),
+    cardsAndBar = Builder(
+      builder: (context) => LeadStatusBar(
+        state: state,
+        sessionId: sessionId,
+        phone: true,
+        needsYouAside: true,
+        onShowNeedsYou: () => unawaited(
+          showLeadNeedsYouSheet(
+            context,
+            onCloseLead: closeLeadFor(context),
+            drafts: _LeadDrafts.of(context),
           ),
         ),
-      ],
+      ),
     );
   } else {
     final folded = leadNeedsYouFolded(
@@ -339,11 +325,9 @@ TranscriptSessionExtras? _extras(
           // The sheet's bucket too, so a window narrowed to phone width
           // mid-answer finds the draft in the sheet.
           builder: (context) => PageStorage(
-            bucket: _ApprovalKeys.draftsOf(context),
+            bucket: _LeadDrafts.of(context),
             child: LeadPinnedStack(
               state: state,
-              onOpenTask: openTask,
-              approvalKeys: _ApprovalKeys.of(context),
               onCloseLead: closeLeadFor(context),
             ),
           ),
@@ -353,11 +337,7 @@ TranscriptSessionExtras? _extras(
           sessionId: sessionId,
           phone: false,
           needsYouAside: folded,
-          onShowNeedsYou: () => container
-              .read(leadNeedsYouFoldedProvider.notifier)
-              .set(
-                leadUnfoldIds(container.read(leadNeedsYouFoldedProvider), state),
-              ),
+          onShowNeedsYou: () => leadUnfold(container, state),
         ),
       ],
     );
@@ -368,7 +348,18 @@ TranscriptSessionExtras? _extras(
     // The composer's own inset, so the cards and the bar share its edges.
     beforeComposer: Padding(
       padding: const EdgeInsets.symmetric(horizontal: CarbonSpacing.spacing03),
-      child: cardsAndBar,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (state.storeWriteFailing)
+            const CarbonNotification(
+              kind: CarbonNotificationKind.warning,
+              title: kLeadStoreWriteFailing,
+            ),
+          cardsAndBar,
+        ],
+      ),
     ),
     allowRevert: false,
     showPermissionPrompts: false,
@@ -408,28 +399,23 @@ class _ClosedChatLine extends StatelessWidget {
   }
 }
 
-class _ApprovalKeys extends InheritedWidget {
-  const _ApprovalKeys({
-    required this.keys,
-    required this.drafts,
-    required super.child,
-  });
+/// Half-made answers to the pinned cards, shared by the inline stack and the
+/// phone's sheet. It lives as long as the chat, so a closed sheet does not
+/// lose them.
+class _LeadDrafts extends InheritedWidget {
+  const _LeadDrafts({required this.drafts, required super.child});
 
-  final Map<String, GlobalKey> keys;
   final PageStorageBucket drafts;
 
-  static PageStorageBucket draftsOf(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<_ApprovalKeys>()!.drafts;
-
-  static Map<String, GlobalKey> of(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<_ApprovalKeys>()!.keys;
+  static PageStorageBucket of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_LeadDrafts>()!.drafts;
 
   @override
-  bool updateShouldNotify(_ApprovalKeys old) => !identical(keys, old.keys);
+  bool updateShouldNotify(_LeadDrafts old) => !identical(drafts, old.drafts);
 }
 
-/// The Lead chat's frame: tells the bridge the view is on screen, scrolls an
-/// approval into view on request and opens a task a notification named.
+/// The Lead chat's frame: tells the bridge the view is on screen, retires a
+/// reveal request and opens a task a notification named.
 class LeadChatFrame extends ConsumerStatefulWidget {
   const LeadChatFrame({
     super.key,
@@ -445,10 +431,6 @@ class LeadChatFrame extends ConsumerStatefulWidget {
 }
 
 class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
-  final Map<String, GlobalKey> _approvalKeys = {};
-
-  /// Half-made answers in the phone's sheet; it lives as long as the chat so a
-  /// closed sheet does not lose them.
   final PageStorageBucket _drafts = PageStorageBucket();
 
   @override
@@ -466,35 +448,24 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     openLeadTask(context, ref, sessionId: p.sessionId, taskId: p.taskId);
   }
 
-  void _reveal(String? id) {
+  /// The pinned stack answers a reveal; this clears it even when no stack is
+  /// mounted (the phone's sheet is closed), so the next request for the same
+  /// card still notifies. After the frame, so the stack sees it first.
+  void _retireReveal(String? id) {
     if (id == null) return;
-    final target = _approvalKeys[id]?.currentContext;
-    if (target != null) Scrollable.ensureVisible(target);
-    _clearAfterFrame(
-      () => ref.read(leadRevealApprovalProvider.notifier).set(null),
-    );
-  }
-
-  /// Cleared after the frame, not inside the notification: the pinned stepper
-  /// listens to the same request to select its card.
-  void _clearAfterFrame(void Function() clear) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) clear();
+      if (mounted) ref.read(leadRevealApprovalProvider.notifier).set(null);
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(leadRevealApprovalProvider, (_, next) => _reveal(next));
+    ref.listen(leadRevealApprovalProvider, (_, next) => _retireReveal(next));
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });
     return LeadViewLease(
-      child: _ApprovalKeys(
-        keys: _approvalKeys,
-        drafts: _drafts,
-        child: widget.child,
-      ),
+      child: _LeadDrafts(drafts: _drafts, child: widget.child),
     );
   }
 }

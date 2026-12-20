@@ -33,11 +33,7 @@ Future<void> _pump(
                 width: phone ? 390 : 440,
                 height: 1100,
                 child: SingleChildScrollView(
-                  child: LeadDecisionsBody(
-                    state: state,
-                    sessionId: 's1',
-                    sheet: phone,
-                  ),
+                  child: LeadDecisionsBody(state: state),
                 ),
               ),
             ),

@@ -569,8 +569,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 button: true,
                 onPressed: () {
                   // Closed first: the sheet covers the session it opens.
-                  final nav = Navigator.of(context);
-                  if (phone && nav.canPop()) nav.pop();
+                  if (widget.sheet) widget.onClose();
                   openLeadWorkerSession(ref, sessionWorker.sessionId);
                 },
               ),

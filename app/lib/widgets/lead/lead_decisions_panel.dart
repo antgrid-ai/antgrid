@@ -5,45 +5,43 @@ import '../../lead/lead_strings.dart';
 import '../../models/lead_state.dart';
 import 'lead_decision_list.dart';
 
-/// The tasks that have live decisions of their own, in task order.
-List<LeadTaskModel> _tasksWithDecisions(LeadStateModel s) => [
-  for (final t in s.tasks)
-    if (s.liveFor(t.id).isNotEmpty) t,
-];
-
-/// How many decisions the Decisions panel lists, live ones only.
-int leadPanelDecisionCount(LeadStateModel s) =>
-    s.projectLive.length +
-    s.leadLive.length +
-    s.unused.length +
-    _tasksWithDecisions(s).fold(0, (n, t) => n + s.liveFor(t.id).length);
-
-/// Whether the Decisions panel has anything to show, ended ones included.
-bool leadHasPanelDecisions(LeadStateModel s) =>
-    leadPanelDecisionCount(s) > 0 ||
-    s.projectEnded.isNotEmpty ||
-    s.leadEnded.isNotEmpty;
+/// How many decisions the Decisions panel lists, live ones only. A task's own
+/// decision counts only while its task is in the state, as the panel lists it.
+int leadPanelDecisionCount(LeadStateModel s) {
+  final taskIds = {for (final t in s.tasks) t.id};
+  var n = 0;
+  for (final d in s.decisions) {
+    if (!d.isLive) continue;
+    if (d.scope == LeadDecisionScope.project ||
+        d.scope == LeadDecisionScope.lead ||
+        (d.scope == LeadDecisionScope.task &&
+            (d.taskId == null || taskIds.contains(d.taskId)))) {
+      n++;
+    }
+  }
+  return n;
+}
 
 /// Every decision in one place: those for every task, how the lead reports,
 /// each task's own, and those not on a task yet. A task's own decisions show
 /// in its task panel too. The Tasks panel supplies the chrome, scrolling and
 /// close.
 class LeadDecisionsBody extends StatelessWidget {
-  const LeadDecisionsBody({
-    super.key,
-    required this.state,
-    required this.sessionId,
-    required this.sheet,
-  });
+  const LeadDecisionsBody({super.key, required this.state});
 
   final LeadStateModel state;
-  final String sessionId;
-  final bool sheet;
 
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final empty = t.typography.body.copyWith(color: t.colors.textSecondary);
+    final live = <String, List<LeadDecisionModel>>{};
+    final ended = <String, List<LeadDecisionModel>>{};
+    for (final d in state.decisions) {
+      final id = d.taskId;
+      if (d.scope != LeadDecisionScope.task || id == null) continue;
+      (d.isLive ? live : ended).putIfAbsent(id, () => []).add(d);
+    }
     return Padding(
       padding: const EdgeInsets.all(CarbonSpacing.spacing05),
       child: Column(
@@ -69,18 +67,16 @@ class LeadDecisionsBody extends StatelessWidget {
               ended: state.leadEnded,
               mode: LeadDecisionListMode.lead,
             ),
-          for (final task in _tasksWithDecisions(state)) ...[
-            const SizedBox(height: CarbonSpacing.spacing05),
-            _heading(
-              t,
-              leadTaskDecisionsTitle(task.title, state.liveFor(task.id).length),
-            ),
-            LeadDecisionList(
-              live: state.liveFor(task.id),
-              ended: state.endedFor(task.id),
-              mode: LeadDecisionListMode.task,
-            ),
-          ],
+          for (final task in state.tasks)
+            if (live[task.id] case final own?) ...[
+              const SizedBox(height: CarbonSpacing.spacing05),
+              _heading(t, leadTaskDecisionsTitle(task.title, own.length)),
+              LeadDecisionList(
+                live: own,
+                ended: ended[task.id] ?? const [],
+                mode: LeadDecisionListMode.task,
+              ),
+            ],
           if (state.unused.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),
             _heading(t, leadUnusedDecisionsTitle(state.unused.length)),

@@ -148,7 +148,7 @@ String leadPickerRow(String task, String stateWord) => '$task · $stateWord';
 String leadCardNote(String time, String preview) =>
     '+ from you · $time · $preview';
 
-// ---- Task card, strip, panel -----------------------------------------------
+// ---- Task card and panel ---------------------------------------------------
 
 const String kLeadOpenTasksAria = 'Open tasks';
 const String kLeadTasksAria = 'Tasks';
@@ -625,11 +625,6 @@ const String kLeadProjectDecisionsEmpty =
 String leadUnusedDecisionsTitle(int n) => 'Not on a task yet · $n';
 String leadTaskDecisionsTitle(String task, int n) => 'Only for $task · $n';
 const String kLeadDecisionsTitle = 'Decisions';
-
-/// The task strip's way into the Decisions panel; the count is the live
-/// decisions the panel lists.
-String leadDecisionsRow(int n, {bool open = false}) =>
-    '${n == 0 ? 'Decisions' : 'Decisions · $n'} ${open ? '▾' : '▸'}';
 const String kLeadDecisionMenuAria = 'Decision options';
 const String kLeadDecisionGone = 'That decision is no longer there.';
 
@@ -659,8 +654,6 @@ String leadReplacedBy(String t) => 'Replaced by $t';
 
 // ---- To-do ---------------------------------------------------------------
 
-String leadUpNextToggle(int n, {required bool open}) =>
-    '$n up next ${open ? '▾' : '▸'}';
 const String kLeadTodosTitle = 'To-do';
 
 /// Null with no [file]: the section headings already carry the counts. The

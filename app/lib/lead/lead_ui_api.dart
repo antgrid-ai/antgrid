@@ -55,7 +55,7 @@ bool leadTaskActive(LeadTaskModel t) =>
     t.state != LeadTaskState.draft && !leadTaskFinished(t);
 
 /// Whether any task got past its draft: until one has, the workers' settings
-/// sit on the draft cards, and after, beside the task strip.
+/// sit on the draft cards, and after, at the top of the Tasks tab.
 bool leadHasStartedTask(LeadStateModel s) =>
     s.tasks.any((t) => t.state != LeadTaskState.draft);
 
@@ -727,8 +727,8 @@ final leadRevealApprovalProvider =
 /// while any of them is still pinned, so once every one has resolved the next
 /// batch arrives unfolded with nothing to reset, whether or not a Lead chat
 /// was on screen. A card that arrives while folded does not open it. One set
-/// serves every Lead chat, so change it only through [leadFoldIds] and
-/// [leadUnfoldIds], which touch the given chat's own ids and leave another
+/// serves every Lead chat, so change it only through [leadFold] and
+/// [leadUnfold], which touch the given chat's own ids and leave another
 /// project's fold alone.
 final leadNeedsYouFoldedProvider =
     NotifierProvider<ValueController<Set<String>>, Set<String>>(
@@ -755,6 +755,14 @@ Set<String> leadFoldIds(Set<String> foldedIds, LeadStateModel s) => {
 
 Set<String> leadUnfoldIds(Set<String> foldedIds, LeadStateModel s) =>
     foldedIds.difference(leadPinnedIds(s));
+
+void leadFold(ProviderContainer c, LeadStateModel s) => c
+    .read(leadNeedsYouFoldedProvider.notifier)
+    .set(leadFoldIds(c.read(leadNeedsYouFoldedProvider), s));
+
+void leadUnfold(ProviderContainer c, LeadStateModel s) => c
+    .read(leadNeedsYouFoldedProvider.notifier)
+    .set(leadUnfoldIds(c.read(leadNeedsYouFoldedProvider), s));
 
 /// The composer's target chip, per Lead chat (keyed by session id). A card's
 /// "Reply" and the `#` picker set it.

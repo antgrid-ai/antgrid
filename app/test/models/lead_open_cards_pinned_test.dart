@@ -91,7 +91,7 @@ void main() {
       );
       // a1, the held row and the failed worker; the bridge's own count differs.
       expect(leadPinnedCardCount(s), 3);
-      expect(leadOpenCardCount(leadOpenCards(s)), isNot(3));
+      expect(leadOpenCardCount(s), isNot(3));
     });
   });
 }

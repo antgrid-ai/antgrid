@@ -4,11 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_status_bar_strings.dart';
+import '../../lead/lead_strings.dart'
+    show kLeadDecisionsTitle, kLeadOpenTasksAria;
 import '../../models/lead_open_cards.dart' show leadPinnedCardCount;
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
-import 'lead_decisions_panel.dart'
-    show leadHasPanelDecisions, leadPanelDecisionCount;
+import 'lead_decisions_panel.dart' show leadPanelDecisionCount;
 
 const Key kLeadStatusAccentKey = ValueKey('lead-status-accent');
 
@@ -44,8 +45,13 @@ class LeadStatusBar extends ConsumerWidget {
     final upNext = todos.upNext.length;
     final hasTodos =
         upNext > 0 || todos.suggestions.isNotEmpty || todos.waitingPlan != null;
-    final decisions = leadHasPanelDecisions(state)
-        ? leadPanelDecisionCount(state)
+    final liveDecisions = leadPanelDecisionCount(state);
+    // Null hides the chip: the panel would have nothing to list, ended included.
+    final decisions =
+        liveDecisions > 0 ||
+            state.projectEnded.isNotEmpty ||
+            state.leadEnded.isNotEmpty
+        ? liveDecisions
         : null;
     final pinned = leadPinnedCardCount(state);
     final aside = needsYouAside && pinned > 0 && onShowNeedsYou != null;
@@ -68,18 +74,13 @@ class LeadStatusBar extends ConsumerWidget {
     final paused =
         status == LeadRunStatus.paused || status == LeadRunStatus.stopped;
     final needYou = view.needsYouCards;
-    final pausedPart = [if (paused) kLeadStatusPaused];
-    final workParts = [
+    final parts = [
+      if (paused) kLeadStatusPaused,
+      // Aside, the need-you count is its own control beside these parts.
+      if (!aside && needYou > 0) leadStatusNeedYou(needYou),
       if (view.working > 0) leadStatusWorking(view.working),
       if (view.waiting > 0) leadStatusWaiting(view.waiting),
     ];
-    final parts = aside
-        ? [...pausedPart, ...workParts]
-        : [
-            ...pausedPart,
-            if (needYou > 0) leadStatusNeedYou(needYou),
-            ...workParts,
-          ];
 
     Widget fill(
       CarbonInteractionState s,
@@ -124,7 +125,7 @@ class LeadStatusBar extends ConsumerWidget {
 
     final summary = parts.join(kLeadStatusSeparator);
     final countsButton = CarbonInteraction(
-      label: summary.isEmpty ? kLeadStatusBarAria : summary,
+      label: summary.isEmpty ? kLeadOpenTasksAria : summary,
       onPressed: () => openLeadTasks(context, ref, sessionId),
       builder: (context, s, _) => fill(
         s,
@@ -190,7 +191,7 @@ class LeadStatusBar extends ConsumerWidget {
         chip(
           decisions > 0
               ? leadStatusDecisions(decisions)
-              : kLeadStatusDecisionsBare,
+              : kLeadDecisionsTitle,
           () => openLeadDecisions(context, ref, sessionId),
         ),
     ];
@@ -208,7 +209,7 @@ class LeadStatusBar extends ConsumerWidget {
     final stacked = phone && open && chips.isNotEmpty;
     return Semantics(
       container: true,
-      label: kLeadStatusBarAria,
+      label: kLeadOpenTasksAria,
       child: stacked
           ? Column(
               mainAxisSize: MainAxisSize.min,
