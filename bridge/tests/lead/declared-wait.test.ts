@@ -319,7 +319,7 @@ describe("a declared wait does not outlive what ends it", () => {
     expect(task(ids[0]!).state).toBe("paused");
   });
 
-  test("a user pause carries no declaration, and the wire never shows one", async () => {
+  test("a user pause carries no declaration, and the wire shows only the declared one", async () => {
     const { ids, pause } = await setup(2, ["working", "working"]);
     await rig.svc.request({ kind: "pause_task", taskId: ids[0]!, waitingOn: "lunch" } as never, LOCAL);
     expect(task(ids[0]!).waitingOnTaskId).toBeUndefined();
@@ -328,7 +328,8 @@ describe("a declared wait does not outlive what ends it", () => {
       state: ctxOf(rig).read(), projectId: "p", now: Date.now(), storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
     });
     expect(ctxOf(rig).read().tasks.find((x) => x.id === ids[1]!)!.waitingOnTaskId).toBe(ids[0]!);
-    expect(JSON.stringify(wire.tasks)).not.toContain("waitingOnTaskId");
+    expect(wire.tasks.find((x) => x.id === ids[0]!)!.waitingOnTaskId).toBeUndefined();
+    expect(wire.tasks.find((x) => x.id === ids[1]!)!.waitingOnTaskId).toBe(ids[0]!);
   });
 
   test("a cancelled waiter loses the declaration", async () => {

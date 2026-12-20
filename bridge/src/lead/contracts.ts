@@ -1586,6 +1586,8 @@ export const LeadTaskWire = z.object({
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX) }).optional(),
   /** Why the user holds this paused task. */
   waitingOn: z.string().max(WAITING_ON_MAX).optional(),
+  /** The task a paused task waits for, when the Lead named one. */
+  waitingOnTaskId: Id.optional(),
   needsYouIds: z.array(Id).max(MAX_NEEDS_YOU_KEPT),
   safeguardCount: z.number().int().nonnegative(),
   routineCount: z.number().int().nonnegative(),
@@ -1767,6 +1769,8 @@ export const LeadStateWireSchema = z.object({
       tool: z.string().min(1).max(64),
       status: z.enum(["starting", "running", "paused", "stopped", "closed"]),
       concurrency: z.number().int().min(1).max(5),
+      /** Slots taken now, counted by the bridge so the app never recomputes `holdsSlot`. */
+      slotsUsed: z.number().int().min(0).max(5),
       workerMode: LeadWorkerModeSchema,
       quietPushes: z.array(LeadQuietPushKindSchema).max(2),
       since: z.number().optional(),
