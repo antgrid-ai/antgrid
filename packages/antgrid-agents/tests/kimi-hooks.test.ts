@@ -21,12 +21,12 @@ test("Kimi hook injection preserves user TOML and replaces its own command on re
   expect(inject(ctx).observation?.titles).toBe(true);
   const first = readFileSync(path, "utf8");
   expect(first.startsWith(original)).toBe(true);
-  expect((parse(first).hooks as any[])).toHaveLength(2);
+  expect((parse(first).hooks as any[])).toHaveLength(5);
   inject(ctx);
   expect(readFileSync(path, "utf8")).toBe(first);
   inject({ ...ctx, hookCommand: { binary: "new-bridge", preargs: ["hook"] } });
   const updated = parse(readFileSync(path, "utf8"));
-  expect((updated.hooks as any[])).toHaveLength(2);
+  expect((updated.hooks as any[])).toHaveLength(5);
   expect((updated.hooks as any[])[0].command).toBe("user-hook");
   expect((updated.hooks as any[])[1].command).toContain("new-bridge");
   expect(updated.providers).toEqual({ test: { api_key: "fixture" } });
@@ -43,9 +43,9 @@ test("Kimi hook injection extends an empty inline hooks array and keeps followin
   expect(inject(ctx).observation?.titles).toBe(true);
   const parsed = parse(readFileSync(path, "utf8"));
   expect(parsed.identity).toEqual({ name: "Example" });
-  expect((parsed.hooks as any[])).toHaveLength(1);
+  expect((parsed.hooks as any[])).toHaveLength(4);
   inject(ctx);
-  expect((parse(readFileSync(path, "utf8")).hooks as any[])).toHaveLength(1);
+  expect((parse(readFileSync(path, "utf8")).hooks as any[])).toHaveLength(4);
 });
 
 test("Kimi hook injection does not mistake marker text inside a user string for its own block", () => {
@@ -71,7 +71,7 @@ test("Kimi hook injection recognises its own hooks by command, with or without m
   expect(inject(ctx).observation?.titles).toBe(true);
   const settled = readFileSync(path, "utf8");
   const parsed = parse(settled);
-  expect((parsed.hooks as any[]).map((hook) => hook.command)).toEqual(["user-hook", expect.stringContaining("C:/Program Files/antgrid.exe")]);
+  expect((parsed.hooks as any[]).map((hook) => hook.command)).toEqual(["user-hook", ...Array(4).fill(expect.stringContaining("C:/Program Files/antgrid.exe"))]);
   expect(parsed.providers).toEqual({ a: { key: "v" } });
   inject(ctx);
   expect(readFileSync(path, "utf8")).toBe(settled);
@@ -104,4 +104,20 @@ test("Kimi session-start reports the native identity only for an owned terminal"
   expect(await toPosts(invocation, ctx)).toEqual([{ port: 1234, path: "/session-title", body: { terminalId: "terminal", sessionId: "session_test", agent: "kimi", title: "Test" } }]);
   expect(await toPosts(invocation, { ...ctx, terminalId: undefined })).toEqual([]);
   expect(await toPosts(invocation, { ...ctx, readStdin: async () => '{"session_id":123}' })).toEqual([]);
+});
+
+test("Kimi declares turn start and end hooks, installs each once, and reports them", async () => {
+  const { path, ctx } = fixture("");
+  const obs = inject(ctx).observation!;
+  expect(obs.turnStart && obs.turnEnd).toBe(true);
+  inject(ctx);
+  const hooks = parse(readFileSync(path, "utf8")).hooks as any[];
+  expect(hooks.map((hook) => hook.event)).toEqual(["SessionStart", "UserPromptSubmit", "Stop", "Interrupt"]);
+  const base = { port: 1234, terminalId: "terminal", readStdin: async () => '{"session_id":"s1"}' };
+  expect(await toPosts({ agent: "kimi", event: "user-prompt" }, base)).toEqual([{ port: 1234, path: "/turn-start", body: { terminalId: "terminal" } }]);
+  const stop = await toPosts({ agent: "kimi", event: "stop" }, base);
+  expect(stop.map((post) => post.path)).toEqual(["/notify", "/handler-event"]);
+  expect((stop[1] as any).body.event).toBe("turn_end");
+  expect(((await toPosts({ agent: "kimi", event: "interrupt" }, base))[0] as any).body.event).toBe("turn_interrupted");
+  expect(await toPosts({ agent: "kimi", event: "stop" }, { ...base, terminalId: undefined })).toEqual([]);
 });

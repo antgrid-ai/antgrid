@@ -593,9 +593,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       },
     },
   },
-  // Signals only with a bare terminal bell (no OSC 9/777). Since the bell now
-  // rings audibly instead of raising a desktop notification, kimi is heard, not
-  // notified — no OSC notification source exists to coerce it into.
+  // Kimi emits OSC 9 only when TERM_PROGRAM names a terminal it knows (ghostty,
+  // WezTerm, iTerm.app, WarpTerminal; supportsOsc9Notification) and otherwise
+  // rings the bell. Our PTY sets TERM_PROGRAM=ghostty, so the notification
+  // source is OSC. Its hooks report turn start (UserPromptSubmit) and end
+  // (Stop, Interrupt).
   kimi: {
     bin: "kimi",
     label: "Kimi",
