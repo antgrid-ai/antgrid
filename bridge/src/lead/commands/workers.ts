@@ -59,7 +59,7 @@ import {
   openApproval,
   openNeedsYou,
   raiseNeedsYou,
-  refuseLiveWriter,
+  liveWriterFact,
   requireUser,
   resolveNeedsYou,
   stopWorkerSessions,
@@ -309,14 +309,14 @@ export async function startWorker(
 
   const branch = inFolder ? null : task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
   const attemptId = randomUUID();
-  await ctx.mutate(
+  const baseFact = await ctx.mutate(
     (d) => {
       const t = findTask(d, task.id);
       notBusy(t);
       if (t.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
-      // The base may have been an agent's branch that is being written on again since the task was planned.
-      if (!inFolder && t.base) refuseLiveWriter(d, t.base.branch, t.id);
       t.busy = { op: "start_worker", attemptId, since: ctx.now(), ...(branch !== null ? { branch } : {}) };
+      // The base may be an agent's branch that is being written on again since the task was planned; the copy is cut from what is committed.
+      return !inFolder && t.base ? liveWriterFact(d, t.base.branch, t.id) : undefined;
     },
     { durable: true },
   );
@@ -414,6 +414,7 @@ export async function startWorker(
     return {
       workerId: entry.id,
       ...(branch !== null ? { branch } : {}),
+      ...(baseFact !== undefined ? { note: baseFact } : {}),
       ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
     };

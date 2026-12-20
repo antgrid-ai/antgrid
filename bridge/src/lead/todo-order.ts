@@ -65,10 +65,12 @@ export function readyItems(state: Pick<LeadStoreState, "tasks">): LeadTask[] {
   return openTodoItems(state).filter((t) => itemReady(state, t));
 }
 
-type CardState = Pick<LeadStoreState, "tasks" | "needsYou" | "approvals">;
+type CardState = Pick<LeadStoreState, "tasks" | "needsYou" | "approvals"> & Partial<Pick<LeadStoreState, "todos">>;
 
 /** Only a card on the item, or on work it waits for directly or not, holds it:
- *  a card on another task or on the chat, or one waiting on the Lead, does not. */
+ *  a card on another task or on the chat, or one waiting on the Lead, does not.
+ *  The exception is a question left open when a plan was confirmed: its card sits on
+ *  the chat, so the plan's own record says which item it is about (none means all). */
 export function heldByCard(state: CardState, candidate: LeadTask): boolean {
   const closure = new Set<string>([candidate.id]);
   const stack = [...candidate.afterTaskIds];
@@ -81,7 +83,17 @@ export function heldByCard(state: CardState, candidate: LeadTask): boolean {
   const rowHit = state.needsYou.some(
     (n) => n.resolvedAt === undefined && n.waitsOn !== "lead" && n.taskId !== null && closure.has(n.taskId),
   );
-  return rowHit || state.approvals.some((a) => a.state === "open" && a.taskId !== null && closure.has(a.taskId));
+  const planHit = (state.todos?.plans ?? []).some((plan) => {
+    const ids = plan.taskIds ?? [];
+    if (plan.status !== "confirmed" || !ids.some((id) => closure.has(id))) return false;
+    return plan.questionIds.some((qid) => {
+      const row = state.needsYou.find((n) => n.id === qid);
+      if (!row || row.resolvedAt !== undefined || row.waitsOn === "lead" || row.ask === undefined) return false;
+      const idx = row.ask.itemIndex;
+      return idx === undefined || (ids[idx] !== undefined && closure.has(ids[idx]!));
+    });
+  });
+  return rowHit || planHit || state.approvals.some((a) => a.state === "open" && a.taskId !== null && closure.has(a.taskId));
 }
 
 /** What keep going may start, before its on/off switch and the Lead's state are checked. */

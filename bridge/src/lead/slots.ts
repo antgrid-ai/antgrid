@@ -45,19 +45,21 @@ export function waitReaches(d: Pick<LeadStoreState, "tasks">, from: string, targ
   return false;
 }
 
-/** A declared wait is real only for a task that exists, is not finished or a draft, and would not close a loop. */
+/** A declared wait needs a task that exists and would not close a loop (a deadlock). Whatever state that task is in is a fact for the pause result, not a reason to refuse. */
 export function checkDeclaredWait(d: LeadStoreState, taskId: string, awaitedId: string): LeadTask {
   if (awaitedId === taskId) throw new LeadRefusal("BAD_DEPENDENCY", "A task cannot wait for itself.");
   const on = d.tasks.find((t) => t.id === awaitedId);
   if (!on) throw new LeadRefusal("BAD_DEPENDENCY", `There is no task ${awaitedId} to wait for.`);
-  if (on.state === "done" || on.state === "cancelled" || on.closedAt !== undefined) {
-    throw new LeadRefusal("BAD_DEPENDENCY", `Task "${on.title}" is already finished; there is nothing to wait for.`);
-  }
-  if (on.state === "draft") {
-    throw new LeadRefusal("BAD_DEPENDENCY", `Task "${on.title}" has not been started, so nothing can wait for it to finish.`);
-  }
   if (waitReaches(d, awaitedId, taskId)) throw new LeadRefusal("BAD_DEPENDENCY", "That would make the tasks wait on each other.");
   return on;
+}
+
+/** What the state of the awaited task means for the wait, stated as a fact. Only a done task ends a wait. */
+export function declaredWaitFact(on: Pick<LeadTask, "title" | "state">): string | undefined {
+  if (on.state === "done") return `Task "${on.title}" is already done, so the wait is over.`;
+  if (on.state === "draft") return `Task "${on.title}" has not started yet; the wait ends only after it is started and done.`;
+  if (on.state === "cancelled") return `Task "${on.title}" is cancelled, so the wait cannot end; this task stays paused until it is resumed.`;
+  return undefined;
 }
 
 /** True when a paused task's declared wait is over: the task it waited for is done. */

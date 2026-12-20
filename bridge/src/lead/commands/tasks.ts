@@ -34,7 +34,7 @@ import {
   type UserMessage,
 } from "../contracts";
 import { draftDigest } from "../draft-digest";
-import { checkDeclaredWait, declaredWaitEnded, depBlocked, holdsSlot, lastReportAt, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
+import { checkDeclaredWait, declaredWaitEnded, declaredWaitFact, depBlocked, holdsSlot, lastReportAt, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
 import {
   copyCitedEvidence,
   evidenceInboxRoot,
@@ -265,11 +265,19 @@ export function liveWriterOn(d: Pick<LeadStoreState, "tasks" | "workers">, name:
   );
 }
 
+/** For a merge or pull-request target only: a second writer on that branch is a real conflict. A base is read once, so it never refuses (see `liveWriterFact`). */
 export function refuseLiveWriter(d: Pick<LeadStoreState, "tasks" | "workers">, name: string, exceptTaskId?: string): void {
   const task = liveWriterOn(d, name, exceptTaskId);
   if (task) {
-    throw new LeadRefusal("INVALID_ARGUMENT", `The agent on task "${task.title.slice(0, 60)}" is still working on that branch. It can be a base or a merge target once that task is done or cancelled, or its agent is gone.`);
+    throw new LeadRefusal("INVALID_ARGUMENT", `The agent on task "${task.title.slice(0, 60)}" is still working on that branch. It can be a merge target once that task is done or cancelled, or its agent is gone.`);
   }
+}
+
+/** A base or a start point is only read when the copy is cut, so a branch another agent is writing is accepted; the Lead is told what the copy will start from. */
+export function liveWriterFact(d: Pick<LeadStoreState, "tasks" | "workers">, name: string, exceptTaskId?: string): string | undefined {
+  const task = liveWriterOn(d, name, exceptTaskId);
+  if (!task) return undefined;
+  return `A live agent on task "${task.title.slice(0, 60)}" is writing on ${name}; the new copy starts from what is committed there now, not from that agent's uncommitted work.`;
 }
 
 const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}]/u.test(c);
@@ -665,9 +673,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       if (!m || !authorizes(m) || !quoteIn(input.base.quote, m.text) || !namesBranch(input.base.quote, input.base.branch)) {
         throw new LeadRefusal("QUOTE_NOT_FOUND", "base must quote the user's own words that name the branch.");
       }
-      refuseLiveWriter(d, input.base.branch, draftId);
     }
-    if (nb) refuseLiveWriter(d, nb.from, draftId);
     if (nb && !nb.fromDefault) {
       const spec = input.newBranch!;
       const m = spec.userMessageId !== undefined && ids.has(spec.userMessageId) ? messageById(d, spec.userMessageId) : undefined;
@@ -721,6 +727,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       base = { branch: fallback, by: "default", at };
     }
 
+    const baseFact = base ? liveWriterFact(d, base.branch, draftId) : undefined;
     const id = draftId ?? randomUUID();
     const goalIds = input.goals.map(() => randomUUID());
     const task: LeadTask = {
@@ -781,8 +788,14 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         baseBy: task.base?.by ?? null,
         ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
         adoptedDecisionIds,
-        ...(baseKept !== undefined
-          ? { baseKept, note: `The user picked ${baseKept} on the draft card, so it stays. Ask the user to change it there.` }
+        ...(baseKept !== undefined ? { baseKept } : {}),
+        ...(baseKept !== undefined || baseFact !== undefined
+          ? {
+            note: [
+              baseKept !== undefined ? `The user picked ${baseKept} on the draft card, so it stays. Ask the user to change it there.` : undefined,
+              baseFact,
+            ].filter((x) => x !== undefined).join(" "),
+          }
           : {}),
       } as Result,
     };
@@ -1125,7 +1138,12 @@ export async function pauseTask(ctx: LeadCtx, actor: Actor, taskId: string, wait
     ctx.event("user_changed_task", { t: r.title, verb: "paused", ...(r.waitingOn ? { waitingOn: r.waitingOn } : {}) }, [r.id]);
   }
   await assignSlots(ctx);
-  return r.awaited ? { waitsFor: r.awaited.title, waitsForState: r.awaited.state } : {};
+  if (!r.awaited) return {};
+  const fact = declaredWaitFact(r.awaited);
+  // Read after the queue pass: a wait on a done task is already over, so the task may be back in the queue or running.
+  const now = ctx.read().tasks.find((t) => t.id === r.id)?.state;
+  const where = r.awaited.state === "done" && now !== undefined ? ` This task is now ${now}${now === "paused" ? ": it was not put back in the queue" : ""}.` : "";
+  return { waitsFor: r.awaited.title, waitsForState: r.awaited.state, ...(fact !== undefined ? { note: `${fact}${where}`, taskState: now } : {}) };
 }
 
 export async function resumeTask(ctx: LeadCtx, actor: Actor, taskId: string): Promise<Result> {
@@ -1898,12 +1916,13 @@ export async function editDraft(
       throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${input.base}.`);
     }
   }
-  await ctx.mutate((d) => {
+  const fact = await ctx.mutate((d) => {
     const t = findTask(d, input.taskId);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
     const at = ctx.now();
+    let baseFact: string | undefined;
     if (input.base !== undefined) {
-      refuseLiveWriter(d, input.base, t.id);
+      baseFact = liveWriterFact(d, input.base, t.id);
       // The owner's own act, so it needs no quote.
       t.base = { branch: input.base, by: "user", at };
     }
@@ -1928,8 +1947,9 @@ export async function editDraft(
       for (const g of t.goals) g.dependsOn = g.dependsOn.filter((x) => !remove.has(x));
     }
     if (t.goals.length === 0) throw new LeadRefusal("INVALID_ARGUMENT", "A task needs at least one goal.");
+    return baseFact;
   });
-  return {};
+  return fact !== undefined ? { note: fact } : {};
 }
 
 export async function addGoalAction(ctx: LeadCtx, actor: Actor, input: { taskId: string; text: string }): Promise<Result> {

@@ -499,7 +499,7 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   mutable one: that card stays in the app, only its push is the user's to drop. `push.ts` always
   sends approvals, questions, every other needs-you kind and Lead stopped or unavailable.
 - **An unanswered question waits.** `ask_user` has no timeout and no assumed answer: the card stays
-  open, a second question on the same message is refused while it is open, and only the work that
+  open, the open cards are capped (three in the chat and three per task), and only the work that
   depends on it waits.
 - **No imposed ending.** How a task ends comes from the user's words as goals the Lead writes (stay
   on the worker's branch, merge into a named branch, push, open a pull request). When a task is

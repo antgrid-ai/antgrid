@@ -135,7 +135,7 @@ async function until_(pred: () => boolean, what: string): Promise<void> {
   await until(pred, what);
 }
 
-test("a replacement must be live and in the same scope, and an undo is the user's", async () => {
+test("a replacement must be live and newer, may cross scopes, and an undo is the user's", async () => {
   const { id, taskId, msg } = await started();
   const task = (await record(id, { taskId, text: "Storage is postgres", quote: "Use postgres for storage", userMessageId: msg })) as unknown as { result: { decisionId: string } };
   expect(errorCode((await record(id, { taskId, text: "Keep the old API", quote: "Keep the old API", userMessageId: msg, supersedes: "nope" })) as never)).toBe("UNKNOWN_DECISION");
@@ -143,8 +143,17 @@ test("a replacement must be live and in the same scope, and an undo is the user'
     taskId: null, scope: "project", text: "Never touch billing", quote: "Do not touch the billing code",
     scopeQuote: "Do not touch the billing code", userMessageId: msg, supersedes: task.result.decisionId,
   });
-  expect(errorCode(project as never)).toBe("INVALID_ARGUMENT");
-  expect(JSON.stringify(project)).toContain("do not supersede across them");
+  // The user's newer words are the safeguard: the same message cannot undo its own decision.
+  expect(errorCode(project as never)).toBe("MESSAGE_NOT_ASKING");
+  const later = await say("Actually never touch the billing code anywhere.");
+  const across = await record(id, {
+    taskId: null, scope: "project", text: "Never touch billing", quote: "never touch the billing code",
+    scopeQuote: "never touch the billing code anywhere", userMessageId: later, supersedes: task.result.decisionId,
+  });
+  expect(across.ok).toBe(true);
+  const res = (across as unknown as { result: { replaced: string; replacedScope: string; scope: string } }).result;
+  expect(res).toMatchObject({ replaced: task.result.decisionId, replacedScope: expect.stringContaining("task "), scope: "project" });
+  expect(rig.svc.state().decisions.find((x) => x.id === task.result.decisionId)!.state).toBe("replaced");
   const { undoDecision } = await import("../../src/lead/commands/decisions");
   await expect(undoDecision(ctxOf(rig), "lead", { decisionId: task.result.decisionId })).rejects.toMatchObject({ code: "NOT_THE_LEAD" });
   await expect(undoDecision(ctxOf(rig), "user", { decisionId: "nope" })).rejects.toMatchObject({ code: "UNKNOWN_DECISION" });
@@ -323,4 +332,29 @@ test("a decision dropped while its update was on the way is named as ended in th
   await syncWorkerDecisions(ctx, [workerId]);
   await until_(() => updates().length === 2, "the update that ends it");
   expect(updates()[1]!.text).toContain("No longer in force: \"Keep the old API\"");
+});
+
+test("a task-scoped decision may replace a project rule, and undoing it tells the agents of every task the rule is back", async () => {
+  const { id, taskId, workerId, msg } = await started();
+  const other = await draftTask(rig, id, 2);
+  const project = (await record(id, {
+    taskId: null, scope: "project", text: "Never touch billing", quote: "Do not touch the billing code", scopeQuote: "Do not touch the billing code", userMessageId: msg,
+  })) as unknown as { result: { decisionId: string } };
+  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The decisions for this task, in the user"));
+  await until_(() => updates().length === 1, "the first update");
+
+  const later = await say("For the second bug only, billing may change.");
+  const narrower = (await record(id, {
+    taskId: other.taskId, text: "Billing may change here", quote: "billing may change", userMessageId: later, supersedes: project.result.decisionId,
+  })) as unknown as { ok: boolean; result: { decisionId: string; replacedScope: string } };
+  expect(narrower.ok).toBe(true);
+  expect(rig.svc.state().decisions.find((x) => x.id === project.result.decisionId)!.state).toBe("replaced");
+  await until_(() => updates().length === 2, "the update that ends the project rule");
+  expect(liveDecisionsFor(rig.svc.state(), taskId)).toHaveLength(0);
+
+  const { undoDecision } = await import("../../src/lead/commands/decisions");
+  await undoDecision(ctxOf(rig), "user", { decisionId: narrower.result.decisionId });
+  expect(liveDecisionsFor(rig.svc.state(), taskId).map((d) => d.id)).toEqual([project.result.decisionId]);
+  await until_(() => updates().length === 3, "the update that brings the project rule back");
+  expect(updates()[2]!.text).toContain("Do not touch the billing code");
 });

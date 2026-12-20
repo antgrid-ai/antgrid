@@ -24,17 +24,28 @@ const question = (over: Record<string, unknown> = {}) => ({
 const ask = (about: string[], over: Record<string, unknown> = {}) => ({ aboutMessageIds: about, questions: [question()], ...over });
 
 describe("ask_user", () => {
-  test("refuses a card without exactly one recommended option or with duplicate labels", async () => {
+  test("refuses a card with two recommended options or with duplicate labels", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const m = await say("fix the login");
+    const two = question({ options: [{ label: "a", recommended: true }, { label: "b", recommended: true }] });
+    const dup = question({ options: [{ label: "same", recommended: true }, { label: "Same" }] });
+    for (const q of [two, dup]) {
+      expect(code(await rig.call(id, "ask_user", { aboutMessageIds: [m], questions: [q] }))).toBe("INVALID_ARGUMENT");
+    }
+    expect(rows()).toHaveLength(0);
+  });
+
+  test("a question may recommend nothing or one option", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const m = await say("fix the login");
     const none = question({ options: [{ label: "a" }, { label: "b" }] });
-    const two = question({ options: [{ label: "a", recommended: true }, { label: "b", recommended: true }] });
-    const dup = question({ options: [{ label: "same", recommended: true }, { label: "Same" }] });
-    for (const q of [none, two, dup]) {
-      expect(code(await rig.call(id, "ask_user", { aboutMessageIds: [m], questions: [q] }))).toBe("INVALID_ARGUMENT");
-    }
-    expect(rows()).toHaveLength(0);
+    expect(code(await rig.call(id, "ask_user", { aboutMessageIds: [m], questions: [none] }))).toBe("ok");
+    expect(code(await rig.call(id, "ask_user", ask([m])))).toBe("ok");
+    const [first, second] = rows();
+    expect(first!.ask!.questions[0]!.options.some((o) => o.recommended)).toBe(false);
+    expect(second!.ask!.questions[0]!.options.filter((o) => o.recommended)).toHaveLength(1);
   });
 
   test("raises a card with numbered ids and marks the message unclear", async () => {
@@ -62,18 +73,29 @@ describe("ask_user", () => {
     expect(rows()[0]!.ask!.questions[0]!.options[0]!.label).toHaveLength(QUESTION_LABEL_MAX);
   });
 
-  test("a second ask about the same message says to wait while it is open, and is allowed once it is answered", async () => {
+  test("repeated asks on one message are accepted until the open-card cap, then refused with that fact", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const m = await say("fix the login");
-    await rig.call(id, "ask_user", ask([m]));
-    const again = await rig.call(id, "ask_user", ask([m]));
-    expect(code(again)).toBe("ALREADY_ASKED");
-    expect(!again.ok && again.error.message).toContain("Your question about this message is still open. Wait for the answer; work that does not depend on it can go on.");
+    for (let n = 0; n < 3; n++) expect(code(await rig.call(id, "ask_user", ask([m])))).toBe("ok");
+    const fourth = await rig.call(id, "ask_user", ask([m]));
+    expect(code(fourth)).toBe("ALREADY_ASKED");
+    expect(!fourth.ok && fourth.error.message).toContain("3 questions in the chat are already waiting");
+    expect(rows().filter((r) => r.resolvedAt === undefined)).toHaveLength(3);
     await answerLeadQuestion(ctxOf(), "user", { needsYouId: rows()[0]!.id, answers: [{ questionId: "q1", optionId: "a" }] });
-    const after = await rig.call(id, "ask_user", ask([m]));
-    expect(after.ok).toBe(true);
-    expect(rows().filter((r) => r.resolvedAt === undefined)).toHaveLength(1);
+    expect((await rig.call(id, "ask_user", ask([m]))).ok).toBe(true);
+    expect(rows().filter((r) => r.resolvedAt === undefined)).toHaveLength(3);
+  });
+
+  test("repeated asks about one task are capped at three open cards too", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const d = await draftTask(rig, id);
+    const m = await say("fix the login", d.taskId);
+    for (let n = 0; n < 3; n++) expect(code(await rig.call(id, "ask_user", ask([m], { taskId: d.taskId })))).toBe("ok");
+    const fourth = await rig.call(id, "ask_user", ask([m], { taskId: d.taskId }));
+    expect(code(fourth)).toBe("ALREADY_ASKED");
+    expect(!fourth.ok && fourth.error.message).toContain("on this task");
   });
 
   test("a task may have several open cards, a done task included, but only three open chat cards", async () => {

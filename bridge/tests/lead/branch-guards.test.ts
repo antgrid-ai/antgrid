@@ -89,6 +89,96 @@ describe("a task's own new branch", () => {
   });
 });
 
+describe("a branch another agent is writing, used as a base or a start point", () => {
+  const ensureBranch = (name: string) => {
+    try { git(rig.repo, "branch", name); } catch { /* already there */ }
+  };
+  const noteOf = (r: unknown) => String((r as { result?: { note?: string } }).result?.note ?? "");
+
+  test("create_task accepts it as a base and states the fact; a merge target on it is still refused", async () => {
+    rig = makeRig();
+    const t = await provenTask(rig, { merge: false });
+    ensureBranch(t.branch);
+    const msg = await say(`build the rest on ${t.branch}, then merge into ${t.branch}`);
+    const made = await rig.call(t.id, "create_task", {
+      title: "Rest", short: "R", areas: ["r"], userMessageIds: [msg], goals: [goal(msg, "build the rest")],
+      base: { branch: t.branch, quote: `on ${t.branch}`, userMessageId: msg },
+    });
+    expect(code(made)).toBe("ok");
+    expect(noteOf(made)).toContain(t.branch);
+    expect(noteOf(made)).toContain("live agent");
+    expect(noteOf(made)).toContain("committed there now");
+    const refused = await rig.call(t.id, "create_task", {
+      title: "Merge", short: "M", areas: ["r"], userMessageIds: [msg],
+      goals: [goal(msg, "build the rest", { kind: "merge", into: t.branch })],
+    });
+    expect(code(refused)).toBe("INVALID_ARGUMENT");
+  });
+
+  test("create_task accepts it as a new branch's start point and states the fact", async () => {
+    rig = makeRig();
+    const t = await provenTask(rig, { merge: false });
+    ensureBranch(t.branch);
+    const msg = await say(`start feat/rest from ${t.branch}`);
+    const made = await rig.call(t.id, "create_task", {
+      title: "Rest", short: "R", areas: ["r"], userMessageIds: [msg], goals: [goal(msg, "start feat/rest")],
+      newBranch: { name: "feat/rest", from: t.branch, fromQuote: `from ${t.branch}`, userMessageId: msg },
+    });
+    expect(code(made)).toBe("ok");
+    expect(noteOf(made)).toContain("live agent");
+  });
+
+  test("no fact is stated for a branch no agent is writing", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const msg = await say("fix the login bug on development");
+    const made = await makeTask(id, msg);
+    expect(code(made)).toBe("ok");
+    expect(noteOf(made)).toBe("");
+  });
+
+  test("edit_draft takes it as the user's base and says so", async () => {
+    rig = makeRig();
+    const t = await provenTask(rig, { merge: false });
+    ensureBranch(t.branch);
+    const msg = await say("build the rest");
+    const rest = await rig.call(t.id, "create_task", { title: "Rest", short: "R", areas: ["r"], userMessageIds: [msg], goals: [goal(msg, "build the rest")] });
+    const restId = String((rest as any).result.taskId);
+    const r = await rig.svc.request({ kind: "edit_draft", taskId: restId, base: t.branch } as never, LOCAL);
+    expect(String((r as any).note ?? "")).toContain("live agent");
+    expect(rig.svc.state().tasks.find((x) => x.id === restId)!.base).toMatchObject({ branch: t.branch, by: "user" });
+  });
+
+  test("start_worker starts from the committed base and says another agent is writing it", async () => {
+    rig = makeRig();
+    const t = await provenTask(rig, { merge: false });
+    ensureBranch(t.branch);
+    const msg = await say(`build the rest on ${t.branch}`);
+    const made = await rig.call(t.id, "create_task", {
+      title: "Rest", short: "R", areas: ["r"], userMessageIds: [msg], goals: [goal(msg, "build the rest")],
+      base: { branch: t.branch, quote: `on ${t.branch}`, userMessageId: msg },
+    });
+    const restId = String((made as any).result.taskId);
+    await rig.svc.request({ kind: "start_task", taskId: restId } as never, LOCAL);
+    const r = await rig.call(t.id, "start_worker", { taskId: restId, tool: "claude-code", name: "Rest", instruction: "Go." });
+    expect(code(r)).toBe("ok");
+    expect(noteOf(r)).toContain(t.branch);
+    expect(rig.svc.state().workers.filter((w) => w.taskId === restId)).toHaveLength(1);
+  });
+
+  test("a second task cannot claim the same new branch name", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const msg = await say(TEXT);
+    expect(code(await makeTask(id, msg, { newBranch: { name: "fix/login", userMessageId: msg } }))).toBe("ok");
+    const again = await rig.call(id, "create_task", {
+      title: "Other", short: "O", areas: ["o"], userMessageIds: [msg], goals: [goal(msg, "build the rest")],
+      newBranch: { name: "fix/login", userMessageId: msg },
+    });
+    expect(code(again)).toBe("BRANCH_EXISTS");
+  });
+});
+
 describe("where a merge or pull request lands", () => {
   test("an agent's branch is a fair target until another task's agent is writing on it; an unusable name is always refused", async () => {
     rig = makeRig();
@@ -185,24 +275,34 @@ describe("a plan's new branches", () => {
     expect(await tryPlan({ newBranch: { name: "feat/b", from: "orchestrator/old/1" } })).toBe("ok");
   });
 
-  test("confirming refuses a base an agent is writing on, then accepts it once that task is cancelled", async () => {
-    rig = makeRig();
-    const t = await provenTask(rig, { merge: false });
-    const msg = String((await rig.svc.request({ kind: "say", text: `build the rest on ${t.branch}` } as never, LOCAL)).messageId);
-    let waiting: string | undefined;
-    const tryPlan = async (landsOn: unknown) => {
-      const p = await rig.call(t.id, "propose_todos", { ...plan(() => landsOn, 1), ...(waiting ? { replacesPlanId: waiting } : {}) });
-      expect(p.ok).toBe(true);
+  describe("confirming a plan whose items land on a branch an agent is writing", () => {
+    async function confirmOn(landsOf: (branch: string, msg: string) => unknown, cancelFirst = false) {
+      rig = makeRig();
+      const t = await provenTask(rig, { merge: false });
+      const msg = String((await rig.svc.request({ kind: "say", text: `build the rest on ${t.branch}` } as never, LOCAL)).messageId);
+      if (cancelFirst) await rig.svc.request({ kind: "cancel_task", taskId: t.taskId, confirmed: true } as never, LOCAL);
+      const p = await rig.call(t.id, "propose_todos", plan(() => landsOf(t.branch, msg), 1));
+      expect(JSON.stringify(p)).toContain("\"ok\":true");
       const planId = String((p as any).result.planId);
-      waiting = planId;
-      return rig.svc.request({ kind: "confirm_plan", planId } as never, LOCAL).then(() => "ok", (e: { code: string }) => e.code);
-    };
-    const base = { base: { branch: t.branch, quote: `on ${t.branch}`, userMessageId: msg } };
-    const from = { newBranch: { name: "feat/rest", from: t.branch } };
-    expect(await tryPlan(base)).toBe("INVALID_ARGUMENT");
-    expect(await tryPlan(from)).toBe("INVALID_ARGUMENT");
-    await rig.svc.request({ kind: "cancel_task", taskId: t.taskId, confirmed: true } as never, LOCAL);
-    expect(await tryPlan(from)).toBe("ok");
+      const out = (await rig.svc.request({ kind: "confirm_plan", planId } as never, LOCAL)) as { note?: string };
+      return { out, branch: t.branch };
+    }
+
+    test("a base is accepted and the fact is stated", async () => {
+      const { out } = await confirmOn((branch, msg) => ({ base: { branch, quote: `on ${branch}`, userMessageId: msg } }));
+      expect(String(out.note)).toContain("live agent");
+      expect(String(out.note)).toContain("committed there now");
+    });
+
+    test("a start point is accepted and the fact is stated", async () => {
+      const { out, branch } = await confirmOn((b) => ({ newBranch: { name: "feat/rest", from: b } }));
+      expect(String(out.note)).toContain(branch);
+    });
+
+    test("no fact is stated once no agent is writing there", async () => {
+      const { out } = await confirmOn((b) => ({ newBranch: { name: "feat/rest", from: b } }), true);
+      expect(out.note).toBeUndefined();
+    });
   });
 
   test("a branch an agent has been given is taken while it starts, before its worker row exists", async () => {

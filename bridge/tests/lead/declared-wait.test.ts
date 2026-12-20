@@ -191,13 +191,10 @@ describe("a wait that cannot end is reported once and leaves the task paused", (
 });
 
 describe("what a declared wait refuses", () => {
-  test("itself, an unknown task, a finished task, a draft and a loop", async () => {
+  test("itself, an unknown task and a loop", async () => {
     const { ids, pause, lead } = await setup(3, ["working", "working", "done", "draft", "cancelled"]);
     expect(code(await pause(ids[0]!, ids[0]!))).toBe("BAD_DEPENDENCY");
     expect(code(await pause(ids[0]!, "nope"))).toBe("BAD_DEPENDENCY");
-    expect(code(await pause(ids[0]!, ids[2]!))).toBe("BAD_DEPENDENCY");
-    expect(code(await pause(ids[0]!, ids[4]!))).toBe("BAD_DEPENDENCY");
-    expect(code(await pause(ids[0]!, ids[3]!))).toBe("BAD_DEPENDENCY");
     expect(task(ids[0]!).state).toBe("working");
     expect((await pause(ids[0]!, ids[1]!)).ok).toBe(true);
     // Task 2 is working, so it can still be paused, but not on a task that waits for it.
@@ -212,6 +209,58 @@ describe("what a declared wait refuses", () => {
     // The id field belongs to pause alone.
     const bad = await rig.call(lead, "change_task", { taskId: ids[1]!, op: "resume", waitingOnTaskId: ids[0]! } as never);
     expect(code(bad)).toBe("INVALID_ARGUMENT");
+  });
+
+  test("a wait on a task that is already done is accepted and the waiter goes back through the queue", async () => {
+    const { ids, pause } = await setup(1, ["working", "done"]);
+    const r = await pause(ids[0]!, ids[1]!);
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.result).toMatchObject({ waitsFor: "Fix bug 2", waitsForState: "done", taskState: "working" });
+    expect(r.ok && String((r.result as { note: string }).note)).toContain("already done");
+    expect(r.ok && String((r.result as { note: string }).note)).toContain("This task is now working");
+    expect(task(ids[0]!).waitingOnTaskId).toBeUndefined();
+    expect(task(ids[0]!).history.some((h) => h.kind === "task_resumed" && h.text.startsWith("Queued again"))).toBe(true);
+  });
+
+  test("a done wait still goes through the user's limit", async () => {
+    const { ids, pause } = await setup(1, ["working", "done", "working"]);
+    const r = await pause(ids[0]!, ids[1]!);
+    expect(r.ok).toBe(true);
+    expect(task(ids[0]!).state).toBe("queued");
+    expect(r.ok && (r.result as { taskState: string }).taskState).toBe("queued");
+  });
+
+  test("a wait on a draft is accepted and says it has not started", async () => {
+    const { ids, pause, finish } = await setup(2, ["working", "draft"]);
+    const r = await pause(ids[0]!, ids[1]!);
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.result).toMatchObject({ waitsFor: "Fix bug 2", waitsForState: "draft" });
+    expect(r.ok && String((r.result as { note: string }).note)).toContain("has not started yet");
+    expect(task(ids[0]!)).toMatchObject({ state: "paused", waitingOnTaskId: ids[1]! });
+    // The wait ends only once the draft is started and done.
+    await assignSlots(ctxOf(rig));
+    expect(task(ids[0]!).state).toBe("paused");
+    await finish(ids[1]!);
+    expect(task(ids[0]!).state).toBe("working");
+  });
+
+  test("a wait on a cancelled task is accepted, stays paused and tells the Lead once", async () => {
+    const { ids, pause } = await setup(2, ["working", "cancelled"]);
+    const r = await pause(ids[0]!, ids[1]!, { waitingOn: "needs Bug 2" });
+    expect(r.ok).toBe(true);
+    expect(r.ok && String((r.result as { note: string }).note)).toContain("cannot end");
+    expect(task(ids[0]!)).toMatchObject({ state: "paused", waitingOn: "needs Bug 2" });
+    expect(task(ids[0]!).waitingOnTaskId).toBeUndefined();
+    expect(lines("which was cancelled. It stays paused")).toHaveLength(1);
+  });
+
+  test("a wait on a draft cannot close a loop either", async () => {
+    const { ids, pause } = await setup(3, ["working", "working", "draft"]);
+    await ctxOf(rig).mutate((d) => {
+      d.tasks.find((x) => x.id === ids[2]!)!.afterTaskIds = [ids[0]!];
+    });
+    expect(code(await pause(ids[0]!, ids[2]!))).toBe("BAD_DEPENDENCY");
+    expect(task(ids[0]!).state).toBe("working");
   });
 
   test("add_dep cannot close a loop through a declared wait", async () => {
