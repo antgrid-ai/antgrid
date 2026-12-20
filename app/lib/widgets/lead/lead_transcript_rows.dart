@@ -33,16 +33,10 @@ import 'lead_decision_row.dart';
 import 'lead_needs_you_card.dart';
 import 'lead_plan_card.dart';
 import 'lead_ready_card.dart';
-import 'lead_task_card_row.dart';
 import 'lead_step_in_bar.dart';
-import 'lead_task_strip.dart';
-import 'lead_waiting_on_you.dart';
+import 'lead_status_bar.dart';
 
 bool _registered = false;
-
-/// How an approval card key starts in a `LeadOpenCard.key`; the pinned stack
-/// files approvals under their bare id and other cards under their full key.
-const String _approvalKeyPrefix = 'approval:';
 
 final _mergers = <String, LeadRowMerger>{};
 
@@ -51,9 +45,7 @@ final _mergers = <String, LeadRowMerger>{};
 void registerLeadTranscript() {
   if (_registered) return;
   _registered = true;
-  registerTranscriptRowBuilder(kLeadRowTask, _taskRow);
   registerTranscriptRowBuilder(kLeadRowConfirm, _confirmRow);
-  registerTranscriptRowBuilder(kLeadRowDone, _doneRow);
   registerTranscriptRowBuilder(kLeadRowTriage, _triageRow);
   registerTranscriptRowBuilder(kLeadRowLeadAnswered, _leadAnsweredRow);
   registerTranscriptRowBuilder(kLeadRowAnswerTo, _answerToRow);
@@ -123,96 +115,9 @@ Widget _band(Widget child) => Padding(
   child: child,
 );
 
-Widget _taskRow(BuildContext context, String sessionId, Object payload) {
-  final p =
-      payload as ({LeadTaskModel task, LeadTaskRowKind kind, LeadStateModel state});
-  return Consumer(
-    builder: (context, ref, _) => _band(
-      LeadTaskCardRow(
-        task: p.task,
-        kind: p.kind,
-        state: p.state,
-        onOpenTask: (id) =>
-            openLeadTask(context, ref, sessionId: sessionId, taskId: id),
-        onReply: (id) =>
-            ref.read(leadComposerTargetProvider(sessionId).notifier).set(id),
-      ),
-    ),
-  );
-}
-
 Widget _confirmRow(BuildContext context, String sessionId, Object payload) {
   final p = payload as ({LeadTaskModel task, bool full});
   return _band(LeadConfirmCard(task: p.task, full: p.full));
-}
-
-Widget _doneRow(BuildContext context, String sessionId, Object payload) {
-  final p =
-      payload as ({LeadTaskModel task, LeadStateModel state, String? nextReadyId});
-  return Consumer(
-    builder: (context, ref, _) => _band(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          LeadDoneCard(
-            task: p.task,
-            state: p.state,
-            onOpenTask: (id) =>
-                openLeadTask(context, ref, sessionId: sessionId, taskId: id),
-            onClose: (id) async {
-              await LeadActions.of(context, ref).closeTask(id);
-            },
-          ),
-          if (p.nextReadyId != null)
-            _NextUpLine(state: p.state, itemId: p.nextReadyId!),
-        ],
-      ),
-    ),
-  );
-}
-
-/// The offer under a finished task when no to-do list change set made one.
-class _NextUpLine extends ConsumerWidget {
-  const _NextUpLine({required this.state, required this.itemId});
-
-  final LeadStateModel state;
-  final String itemId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    LeadTodoItemModel? item;
-    for (final i in state.todos.items) {
-      if (i.id == itemId) item = i;
-    }
-    if (item == null) return const SizedBox.shrink();
-    final t = CarbonTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
-      child: Wrap(
-        spacing: CarbonSpacing.spacing04,
-        runSpacing: CarbonSpacing.spacing02,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            kLeadNextUp,
-            style: t.typography.body.copyWith(color: t.colors.textSecondary),
-          ),
-          CarbonLink(
-            size: CarbonLinkSize.small,
-            label: leadStartItem(item.title),
-            button: true,
-            onPressed: () => unawaited(
-              LeadActions.of(context, ref).startTask(
-                itemId,
-                digest: item!.digest,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 Widget _triageRow(BuildContext context, String sessionId, Object payload) {
@@ -271,18 +176,7 @@ Widget _cancelConfirmRow(
   Object payload,
 ) {
   final p = payload as ({LeadNeedsYouModel needsYou, LeadTaskModel task});
-  // Keyed like the pinned cards so a tap on its waiting row can scroll to it.
-  return _band(
-    Focus(
-      skipTraversal: true,
-      child: KeyedSubtree(
-        key: _ApprovalKeys.of(
-          context,
-        ).putIfAbsent('needs_you:${p.needsYou.id}', GlobalKey.new),
-        child: LeadCancelConfirmCard(needsYou: p.needsYou, task: p.task),
-      ),
-    ),
-  );
+  return _band(LeadCancelConfirmCard(needsYou: p.needsYou, task: p.task));
 }
 
 Widget _storeUnreadableRow(
@@ -386,53 +280,96 @@ TranscriptSessionExtras? _extras(
   final phone = leadIsPhone(context);
   final entryId = ref.watch(selectedRegistrationIdProvider);
   final container = ref.container;
-  final pinned = Builder(
-    builder: (context) => LeadPinnedStack(
-      state: state,
-      onOpenTask: openTask,
-      approvalKeys: _ApprovalKeys.of(context),
-      onCloseLead: entryId == null
-          ? null
-          : () => unawaited(
-              showLeadCloseFlow(
+  VoidCallback? closeLeadFor(BuildContext context) => entryId == null
+      ? null
+      : () => unawaited(
+          showLeadCloseFlow(
+            context,
+            container,
+            entryId: entryId,
+            projectName:
+                leadProjectNameForEntry(
+                  container.read(projectGroupsProvider),
+                  entryId,
+                ) ??
+                '',
+          ),
+        );
+  final Widget cardsAndBar;
+  if (phone) {
+    // The cards live in a sheet the user opens from the bar, never in the
+    // chat, so the composer keeps the screen.
+    cardsAndBar = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (state.storeWriteFailing)
+          const CarbonNotification(
+            kind: CarbonNotificationKind.warning,
+            title: kLeadStoreWriteFailing,
+          ),
+        Builder(
+          builder: (context) => LeadStatusBar(
+            state: state,
+            sessionId: sessionId,
+            phone: true,
+            needsYouAside: true,
+            onShowNeedsYou: () => unawaited(
+              showLeadNeedsYouSheet(
                 context,
-                container,
-                entryId: entryId,
-                projectName:
-                    leadProjectNameForEntry(
-                      container.read(projectGroupsProvider),
-                      entryId,
-                    ) ??
-                    '',
+                onOpenTask: openTask,
+                onCloseLead: closeLeadFor(context),
+                drafts: _ApprovalKeys.draftsOf(context),
               ),
             ),
-    ),
-  );
-  final slot = ref.watch(leadPanelSlotProvider);
-  final strip = LeadTaskStrip(
-    state: state,
-    phone: phone,
-    onOpenTask: openTask,
-    onOpenTodos: () => openLeadTodos(context, ref, sessionId),
-    todosOpen: slot is LeadSlotTodos && slot.sessionId == sessionId,
-    onOpenDecisions: () => openLeadDecisions(context, ref, sessionId),
-    decisionsOpen: slot is LeadSlotDecisions && slot.sessionId == sessionId,
-  );
+          ),
+        ),
+      ],
+    );
+  } else {
+    final folded = leadNeedsYouFolded(
+      ref.watch(leadNeedsYouFoldedProvider),
+      state,
+    );
+    cardsAndBar = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Builder(
+          // The sheet's bucket too, so a window narrowed to phone width
+          // mid-answer finds the draft in the sheet.
+          builder: (context) => PageStorage(
+            bucket: _ApprovalKeys.draftsOf(context),
+            child: LeadPinnedStack(
+              state: state,
+              onOpenTask: openTask,
+              approvalKeys: _ApprovalKeys.of(context),
+              onCloseLead: closeLeadFor(context),
+            ),
+          ),
+        ),
+        LeadStatusBar(
+          state: state,
+          sessionId: sessionId,
+          phone: false,
+          needsYouAside: folded,
+          onShowNeedsYou: () => container
+              .read(leadNeedsYouFoldedProvider.notifier)
+              .set(
+                leadUnfoldIds(container.read(leadNeedsYouFoldedProvider), state),
+              ),
+        ),
+      ],
+    );
+  }
   return TranscriptSessionExtras(
     rows: (base) =>
         _withReady(sessionId, merger.merge(base, state, raw: raw), state),
-    top: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [LeadWaitingOnYou(state: state), if (phone) strip],
+    // The composer's own inset, so the cards and the bar share its edges.
+    beforeComposer: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: CarbonSpacing.spacing03),
+      child: cardsAndBar,
     ),
-    beforeComposer: phone
-        ? pinned
-        : Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [pinned, strip],
-          ),
     allowRevert: false,
     showPermissionPrompts: false,
     wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
@@ -472,9 +409,17 @@ class _ClosedChatLine extends StatelessWidget {
 }
 
 class _ApprovalKeys extends InheritedWidget {
-  const _ApprovalKeys({required this.keys, required super.child});
+  const _ApprovalKeys({
+    required this.keys,
+    required this.drafts,
+    required super.child,
+  });
 
   final Map<String, GlobalKey> keys;
+  final PageStorageBucket drafts;
+
+  static PageStorageBucket draftsOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_ApprovalKeys>()!.drafts;
 
   static Map<String, GlobalKey> of(BuildContext context) =>
       context.getInheritedWidgetOfExactType<_ApprovalKeys>()!.keys;
@@ -502,6 +447,10 @@ class LeadChatFrame extends ConsumerStatefulWidget {
 class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
   final Map<String, GlobalKey> _approvalKeys = {};
 
+  /// Half-made answers in the phone's sheet; it lives as long as the chat so a
+  /// closed sheet does not lose them.
+  final PageStorageBucket _drafts = PageStorageBucket();
+
   @override
   void initState() {
     super.initState();
@@ -521,36 +470,31 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     if (id == null) return;
     final target = _approvalKeys[id]?.currentContext;
     if (target != null) Scrollable.ensureVisible(target);
-    ref.read(leadRevealApprovalProvider.notifier).set(null);
+    _clearAfterFrame(
+      () => ref.read(leadRevealApprovalProvider.notifier).set(null),
+    );
   }
 
-  /// A card named by a row of the waiting-on-you list: scrolled into view and
-  /// given focus so a keyboard user lands on its buttons. A card that is not
-  /// on screen (a cancel confirmation is a chat row, and a long chat builds
-  /// only the rows near the viewport) has no context to scroll to, and the
-  /// request is dropped.
-  void _revealCard(String? key) {
-    if (key == null) return;
-    final id = key.startsWith(_approvalKeyPrefix)
-        ? key.substring(_approvalKeyPrefix.length)
-        : key;
-    final target = _approvalKeys[id]?.currentContext;
-    if (target != null) {
-      Scrollable.ensureVisible(target);
-      Focus.maybeOf(target)?.requestFocus();
-    }
-    ref.read(leadRevealCardProvider.notifier).set(null);
+  /// Cleared after the frame, not inside the notification: the pinned stepper
+  /// listens to the same request to select its card.
+  void _clearAfterFrame(void Function() clear) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) clear();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen(leadRevealApprovalProvider, (_, next) => _reveal(next));
-    ref.listen(leadRevealCardProvider, (_, next) => _revealCard(next));
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });
     return LeadViewLease(
-      child: _ApprovalKeys(keys: _approvalKeys, child: widget.child),
+      child: _ApprovalKeys(
+        keys: _approvalKeys,
+        drafts: _drafts,
+        child: widget.child,
+      ),
     );
   }
 }

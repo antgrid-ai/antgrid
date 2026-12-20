@@ -1,20 +1,38 @@
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_stepper_strings.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
-import 'package:antgrid/services/agent_session_service.dart' show AgentSessionState;
+import 'package:antgrid/services/agent_session_service.dart' show AgentSessionState, AgentSessionService;
+import 'package:antgrid/project/project_session.dart';
+import 'package:antgrid/project/project_session_registry.dart';
+import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/providers.dart';
+import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/services/app_settings_service.dart';
+import 'package:antgrid/services/sessions_service.dart';
+import 'package:antgrid/storage/cached_sessions_store.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
+import 'package:antgrid/widgets/lead/lead_status_bar.dart';
 import 'package:antgrid/widgets/lead/lead_task_card_row.dart';
-import 'package:antgrid/widgets/lead/lead_task_strip.dart';
 import 'package:antgrid/widgets/lead/lead_transcript_rows.dart';
+import 'package:antgrid/widgets/transcript/composer/rich_composer.dart';
 import 'package:antgrid/widgets/transcript/composer_override.dart';
 import 'package:antgrid/widgets/transcript/transcript_composer.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart' show MaterialApp, Scaffold;
+import 'package:flutter/widgets.dart' show Size, Text;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
+import '../../helpers/fake_agent_transport.dart';
+import '../../helpers/toast_host.dart';
 import 'lead_chat_harness.dart';
 
 final _revert = find.byWidgetPredicate(
@@ -45,6 +63,84 @@ LeadStateModel _story() => leadStateFixture(
   needsYou: [leadNeedsYouJson(approvalId: 'a1')],
 );
 
+final _liveLeadState =
+    NotifierProvider<ValueController<LeadStateModel>, LeadStateModel>(
+      () => ValueController(leadStateFixture()),
+    );
+
+/// The phone chat with a Lead state the test can replace after mount, which
+/// [pumpLeadChat]'s fixed one cannot.
+Future<ProviderContainer> _pumpLivePhoneChat(
+  WidgetTester tester, {
+  required AgentSessionState transcript,
+  required LeadStateModel state,
+}) async {
+  final prefs = await openAppSettingsPrefs();
+  tester.view.physicalSize = const Size(390, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final transport = FakeAgentTransport();
+  final cache = await CachedSessionsStore.open();
+  final session = ProjectSession(
+    projectId: 'p',
+    transport: transport,
+    mode: ProjectSessionMode.local,
+    cachedSessionsStore: cache,
+    onClose: () async => await transport.dispose(),
+  );
+  final container = ProviderContainer(
+    overrides: [
+      appSettingsServiceProvider.overrideWith(
+        () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+      ),
+      _liveLeadState.overrideWith(() => ValueController(state)),
+      focusedLeadSupportedProvider.overrideWithValue(true),
+      focusedLeadStateProvider.overrideWith(
+        (ref) => ref.watch(_liveLeadState),
+      ),
+      focusedLeadTaskDetailProvider.overrideWith(
+        (ref, taskId) => const AsyncData(null),
+      ),
+      leadRequestFnProvider.overrideWithValue(
+        (action) async => const LeadOk({}),
+      ),
+      freshSessionsStateProvider.overrideWithValue(
+        SessionsState(
+          projectId: 'p',
+          sessions: [harnessEntry(kHarnessLeadSession, role: 'lead')],
+        ),
+      ),
+      agentSessionStateProvider.overrideWith(
+        (ref, id) => Stream.value(transcript),
+      ),
+      selectedRegistrationIdProvider.overrideWithValue('p'),
+      projectSessionProvider.overrideWith((ref, id) async => session),
+      agentSessionServiceProvider.overrideWithValue(
+        AgentSessionService.fromSession(session),
+      ),
+    ],
+  );
+  addTearDown(container.dispose);
+  await container.read(projectSessionProvider('p').future);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: buildAbTheme(),
+        builder: appToastHostBuilder,
+        home: const Scaffold(
+          body: AbCarbonScope(
+            child: AgentTranscriptView(sessionId: kHarnessLeadSession),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+  return container;
+}
+
 void main() {
   setUp(() {
     useInMemoryPrefs();
@@ -59,7 +155,7 @@ void main() {
     debugResetLeadTranscript();
   });
 
-  testWidgets('card renders below its user row and above the next', (
+  testWidgets('a started task is a Tasks tab row, not a card in the chat', (
     tester,
   ) async {
     await pumpLeadChat(
@@ -73,11 +169,11 @@ void main() {
     );
     final user1 = tester.getTopLeft(find.text('ask 1')).dy;
     final reply1 = tester.getTopLeft(find.text('reply 1')).dy;
-    final card = tester.getTopLeft(find.text('Rate limit on relay hello').first).dy;
     final user2 = tester.getTopLeft(find.text('ask 2')).dy;
     expect(user1, lessThan(reply1));
-    expect(reply1, lessThan(card));
-    expect(card, lessThan(user2));
+    expect(reply1, lessThan(user2));
+    expect(find.byType(LeadTaskCardRow), findsNothing);
+    expect(find.text('Rate limit on relay hello'), findsNothing);
     expect(find.textContaining('[Antgrid'), findsNothing);
     await unmountLeadChat(tester);
   });
@@ -127,29 +223,133 @@ void main() {
     });
   });
 
-  testWidgets('pinned stack sits between list and composer and strip under '
-      'it on desktop', (tester) async {
+  testWidgets('the pinned card sits between list and composer with the status '
+      'bar under it', (tester) async {
     await pumpLeadChat(tester, transcript: harnessTranscript(2), state: _story());
     final list = tester.getTopLeft(find.text('reply 2')).dy;
     final stack = tester.getTopLeft(find.byType(LeadPinnedStack)).dy;
-    final strip = tester.getTopLeft(find.byType(LeadTaskStrip)).dy;
+    final bar = tester.getTopLeft(find.byType(LeadStatusBar)).dy;
     final composer = tester.getTopLeft(find.byType(TranscriptComposer)).dy;
     expect(list, lessThan(stack));
-    expect(stack, lessThan(strip));
-    expect(strip, lessThan(composer));
+    expect(stack, lessThan(bar));
+    expect(bar, lessThan(composer));
     await unmountLeadChat(tester);
   });
 
-  testWidgets('phone strip sits above the list', (tester) async {
+  testWidgets('the task strip is gone on the phone and the composer stays', (
+    tester,
+  ) async {
     await pumpLeadChat(
       tester,
       transcript: harnessTranscript(1),
       state: _story(),
       phone: true,
     );
-    final strip = tester.getTopLeft(find.byType(LeadTaskStrip)).dy;
-    final list = tester.getTopLeft(find.text('ask 1')).dy;
-    expect(strip, lessThan(list));
+    expect(find.byType(LeadStatusBar), findsOneWidget);
+    expect(find.byType(TranscriptComposer), findsOneWidget);
+    final bar = tester.getTopLeft(find.byType(LeadStatusBar)).dy;
+    final composer = tester.getTopLeft(find.byType(TranscriptComposer)).dy;
+    expect(bar, lessThan(composer));
+    await unmountLeadChat(tester);
+  });
+
+  final needYouLink = find.descendant(
+    of: find.byType(LeadStatusBar),
+    matching: find.byWidgetPredicate(
+      (w) => w is Text && RegExp(r'^\d+ needs? you$').hasMatch(w.data ?? ''),
+    ),
+  );
+
+  testWidgets('on the phone the cards are not pinned and the bar link opens '
+      'them in a sheet', (tester) async {
+    await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: _story(),
+      phone: true,
+    );
+    expect(find.byType(LeadPinnedStack), findsNothing);
+    expect(needYouLink, findsOneWidget);
+
+    await tester.tap(needYouLink);
+    await tester.pumpAndSettle();
+    expect(find.byType(LeadPinnedStack), findsOneWidget);
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('on the phone a new card never opens the sheet on its own', (
+    tester,
+  ) async {
+    final container = await _pumpLivePhoneChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(approvals: const [], needsYou: const []),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(LeadPinnedStack), findsNothing);
+
+    container
+        .read(_liveLeadState.notifier)
+        .set(
+          leadStateFixture(
+            approvals: [leadApprovalJson(goalId: null)],
+            needsYou: [leadNeedsYouJson(approvalId: 'a1')],
+          ),
+        );
+    await tester.pumpAndSettle();
+    expect(needYouLink, findsOneWidget);
+    expect(find.byType(LeadPinnedStack), findsNothing);
+    expect(find.byType(CarbonModalFrame), findsNothing);
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('on the phone a failing store write still warns above the bar', (
+    tester,
+  ) async {
+    await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(
+        tasks: _tasks(),
+        approvals: [leadApprovalJson(goalId: null)],
+        needsYou: [leadNeedsYouJson(approvalId: 'a1')],
+        storeWriteFailing: true,
+      ),
+      phone: true,
+    );
+    expect(find.text(kLeadStoreWriteFailing), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text(kLeadStoreWriteFailing)).dy,
+      lessThan(tester.getTopLeft(find.byType(LeadStatusBar)).dy),
+    );
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('on desktop Collapse folds the stack into the bar and the bar '
+      'link unfolds it', (tester) async {
+    final rig = await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(2),
+      state: _story(),
+    );
+    expect(needYouLink, findsNothing);
+    expect(rig.container.read(leadNeedsYouFoldedProvider), isEmpty);
+
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.label == kLeadStepperCollapse,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(rig.container.read(leadNeedsYouFoldedProvider), isNotEmpty);
+    expect(needYouLink, findsOneWidget);
+
+    await tester.tap(needYouLink);
+    await tester.pump();
+    await tester.pump();
+    expect(rig.container.read(leadNeedsYouFoldedProvider), isEmpty);
+    expect(needYouLink, findsNothing);
     await unmountLeadChat(tester);
   });
 
@@ -177,7 +377,6 @@ void main() {
     );
     expect(find.text(kLeadClosedChat), findsOneWidget);
     expect(find.byType(TranscriptComposer), findsNothing);
-    expect(find.byType(LeadTaskStrip), findsNothing);
     expect(find.text('ask 1'), findsOneWidget);
     await unmountLeadChat(tester);
   });
@@ -204,7 +403,6 @@ void main() {
       sessionId: 'plain',
       role: null,
     );
-    expect(find.byType(LeadTaskStrip), findsNothing);
     expect(find.byType(LeadPinnedStack), findsNothing);
     expect(find.byType(TranscriptComposer), findsOneWidget);
     expect(find.textContaining('[Antgrid'), findsOneWidget);
@@ -219,7 +417,6 @@ void main() {
       state: _story(),
       supported: false,
     );
-    expect(find.byType(LeadTaskStrip), findsNothing);
     expect(find.byType(LeadPinnedStack), findsNothing);
     expect(find.byType(LeadTaskCardRow), findsNothing);
     expect(find.textContaining('[Antgrid'), findsOneWidget);
@@ -237,6 +434,26 @@ void main() {
     await tester.pump();
     expect(rig.container.read(leadRevealApprovalProvider), isNull);
     expect(find.text(kLeadApprovalDefaultQuestion), findsWidgets);
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('Chat about this collapses the card, focuses the real '
+      'composer and sends nothing', (tester) async {
+    final rig = await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(2),
+      state: _story(),
+    );
+    expect(find.text(kLeadApprovalDefaultQuestion), findsWidgets);
+    await tester.tap(find.text(kLeadChatAboutThis));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(kLeadApprovalDefaultQuestion), findsNothing);
+    expect(
+      tester.widget<RichComposer>(find.byType(RichComposer)).focusNode!.hasFocus,
+      isTrue,
+    );
+    expect(rig.sent, isEmpty);
     await unmountLeadChat(tester);
   });
 

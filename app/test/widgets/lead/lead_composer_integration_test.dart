@@ -5,7 +5,6 @@ import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/widgets/composer/carbon_prompt_parts.dart';
 import 'package:antgrid/widgets/lead/lead_composer_target.dart';
 import 'package:antgrid/widgets/lead/lead_confirm_card.dart';
-import 'package:antgrid/widgets/lead/lead_task_strip.dart';
 import 'package:antgrid/widgets/lead/lead_transcript_rows.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/transcript/composer/rich_composer.dart';
@@ -179,6 +178,19 @@ void main() {
     final mode = find.byKey(const ValueKey('lead-worker-mode'));
     final count = find.byKey(const ValueKey('lead-concurrency'));
 
+    // The settings live in the Tasks tab, which the status bar opens as a sheet on the phone.
+    Future<LeadChatRig> pumpWithTasksOpen(WidgetTester tester, LeadStateModel state) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: state,
+        phone: true,
+      );
+      await tester.tap(find.textContaining("working"));
+      await tester.pumpAndSettle();
+      return rig;
+    }
+
     LeadStateModel withMode(
       String? workerMode, {
       String status = 'running',
@@ -194,14 +206,10 @@ void main() {
       },
     );
 
-    testWidgets('sit beside the task strip once a task has started', (
+    testWidgets('are in the Tasks tab once a task has started', (
       tester,
     ) async {
-      final rig = await pumpLeadChat(
-        tester,
-        transcript: harnessTranscript(1),
-        state: withMode('auto'),
-      );
+      final rig = await pumpWithTasksOpen(tester, withMode("auto"));
       expect(find.text(leadWorkerModeTrigger(kLeadWorkerModeAuto)), findsOneWidget);
       expect(find.text(leadAtOnce(3)), findsOneWidget);
       await tester.tap(mode);
@@ -225,11 +233,7 @@ void main() {
     testWidgets('agents at once sends set_concurrency for a pick', (
       tester,
     ) async {
-      final rig = await pumpLeadChat(
-        tester,
-        transcript: harnessTranscript(1),
-        state: withMode('auto'),
-      );
+      final rig = await pumpWithTasksOpen(tester, withMode("auto"));
       await tester.tap(count);
       await tester.pumpAndSettle();
       await tester.tap(find.text(leadAtOnce(5)).last);
@@ -246,7 +250,7 @@ void main() {
       await unmountLeadChat(tester);
     });
 
-    testWidgets('before any task starts they are on the draft, not the strip', (
+    testWidgets('before any task starts they are on the draft, not the chat', (
       tester,
     ) async {
       await pumpLeadChat(
@@ -284,19 +288,11 @@ void main() {
     testWidgets("the composer keeps only the orchestrator's model and effort", (
       tester,
     ) async {
-      await pumpLeadChat(
-        tester,
-        transcript: harnessTranscript(1),
-        state: withMode('auto'),
-      );
+      await pumpWithTasksOpen(tester, withMode("auto"));
       // With no model list from the agent there is nothing left to set here.
       expect(find.byKey(const Key('composer-settings-summary')), findsNothing);
       expect(find.byKey(const ValueKey('composer-setting-Mode')), findsNothing);
       expect(mode, findsOneWidget);
-      expect(
-        find.descendant(of: find.byType(LeadTaskStrip), matching: mode),
-        findsOneWidget,
-      );
       await unmountLeadChat(tester);
     });
   });

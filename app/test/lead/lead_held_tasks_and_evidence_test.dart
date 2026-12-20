@@ -243,7 +243,7 @@ void main() {
   });
 
   group('open cards', () {
-    test('groups by task, newest first, with one line on what each holds up', () {
+    test('groups by task, newest first, with what each holds up', () {
       final state = LeadStateModel.fromJson(
         _frame(
           tasks: [
@@ -274,22 +274,12 @@ void main() {
 
       final t1 = groups[1];
       expect(t1.cards.map((c) => c.key), ['approval:a1', 'needs_you:n1']);
-      expect(leadOpenCardHolds(t1.cards[0]), 'Holds up the goal “Goal g1”');
-      expect(leadOpenCardHolds(t1.cards[1]), 'Holds up this task');
-      expect(leadOpenCardHolds(groups[2].cards.single), 'Holds up this task');
-      expect(leadOpenCardHolds(groups[0].cards.single), 'Holds up the orchestrator');
-      expect(leadOpenGroupTitle(groups[0]), 'The orchestrator');
-      expect(leadOpenGroupTitle(t1), 'Task t1');
-    });
-
-    test('a question about no task says only dependent work waits', () {
-      const question = LeadOpenCard(
-        kind: LeadOpenCardKind.leadQuestion,
-        needsYouKind: LeadNeedsYouKind.leadQuestion,
-        since: 1,
-        holds: LeadHolds.lead,
-      );
-      expect(leadOpenCardHolds(question), 'Only the work that depends on it waits');
+      expect(t1.cards[0].holds, LeadHolds.goal);
+      expect(t1.cards[0].goalTitle, 'Goal g1');
+      expect(t1.cards[1].holds, LeadHolds.task);
+      expect(groups[2].cards.single.holds, LeadHolds.task);
+      expect(groups[0].cards.single.holds, LeadHolds.lead);
+      expect(t1.title, 'Task t1');
     });
 
     test('an approval its needs-you row mirrors is one card with the approval key', () {
@@ -312,7 +302,7 @@ void main() {
       expect(leadOpenCards(LeadStateModel.fromJson(_frame())!), isEmpty);
     });
 
-    test('a question uses its own words and a kind without any gets fallback wording', () {
+    test('a question carries its own words, collapsed, and a kind without any none', () {
       final state = LeadStateModel.fromJson(
         _frame(
           tasks: [_task('t1')],
@@ -332,8 +322,8 @@ void main() {
         ),
       )!;
       final cards = leadOpenCards(state).single.cards;
-      expect(leadOpenCardPrompt(cards[0]), 'Which database?');
-      expect(leadOpenCardPrompt(cards[1]), 'A goal was marked done without proof.');
+      expect(cards[0].prompt, 'Which database?');
+      expect(cards[1].prompt, isNull);
     });
   });
 

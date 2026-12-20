@@ -2,7 +2,6 @@
 // with the design canvas. The app never shows a bridge error `message`: codes map here.
 
 import '../models/device_stats.dart' show formatBytes;
-import '../models/lead_open_cards.dart';
 import '../models/lead_state.dart';
 
 const String kLeadStateQueued = 'Queued';
@@ -151,7 +150,6 @@ String leadCardNote(String time, String preview) =>
 
 // ---- Task card, strip, panel -----------------------------------------------
 
-const String kLeadQueuedSlot = 'Queued · Starts when a slot frees up';
 const String kLeadOpenTasksAria = 'Open tasks';
 const String kLeadTasksAria = 'Tasks';
 const String kLeadNeedsYouPinnedAria = 'Needs you, pinned';
@@ -160,6 +158,7 @@ const String kLeadMoreAria = 'More';
 const String kLeadTaskMenuAria =
     "Task menu: Rename, Move up, Cancel task, Show how it's done";
 const String kLeadClosePanelAria = 'Close task panel';
+const String kLeadBackToTasks = 'Back to tasks';
 const String kLeadAnswerIt = 'Answer it';
 const String kLeadStepInArrow = 'Step in ▸';
 const String kLeadAddToTask = 'Add to this task…';
@@ -171,43 +170,19 @@ const String kLeadShowHowItsDone = "Show how it's done";
 String leadCardTitle(String title, int n, int m) => '$title · $n of $m';
 String leadNowLine(String now, String ago) => 'Now: $now · $ago';
 String leadNeedsYouCard(String question) => 'Needs you: $question';
-String leadDoneCardTitle(int n, int m) => 'Done · $n of $m';
 String leadFoldedDone(String title, String? summary) =>
     summary == null || summary.isEmpty
     ? '$title · Done'
     : '$title · Done · $summary';
-String leadQueuedStarts(String dependency) =>
-    'Queued · Starts when $dependency finishes';
 
 String leadChip(String short, int n, int m) => '$short $n/$m';
-String leadChipQueued(String short) => '$short Queued';
 String leadChipDone(String short) => '$short Done';
 String leadChipNeedsYouTitle(String task) => '$task · needs you';
 
-/// Collapsed strip label. The arrow points where the list goes: down from the
-/// phone's top strip, right-then-down on desktop.
-String leadStripCollapsed(
-  int n,
-  int needsYou, {
-  required bool phone,
-  bool open = false,
-  int upNext = 0,
-}) {
-  final arrow = phone ? (open ? '▴' : '▾') : (open ? '▾' : '▸');
-  final tasks = n == 1 ? 'task' : 'tasks';
-  final queued = upNext > 0 ? ' · $upNext up next' : '';
-  if (needsYou == 0) return '$n $tasks$queued $arrow';
-  final verb = needsYou == 1 ? 'needs' : 'need';
-  return '$n $tasks · $needsYou $verb you$queued $arrow';
-}
 
 String leadDoneToggle(int n, {required bool open}) =>
     '$n done ${open ? '▾' : '▸'}';
 
-String leadDoneStripRow(String task, String time, String? summary) =>
-    summary == null || summary.isEmpty
-    ? '$task · Done $time ▸'
-    : '$task · Done $time · $summary ▸';
 
 String leadWaitsOn(String goalRef) => 'Waits on $goalRef';
 
@@ -356,8 +331,6 @@ const String kLeadReview = 'Review';
 const String kLeadCloseTask = 'Close task';
 const String kLeadReopenGoal = 'Reopen a goal';
 const String kLeadUnmergedKept = 'Unmerged work is kept.';
-/// Header line of the Done card.
-String leadDoneHeader(String task) => '$task is done.';
 
 String leadDoneOnBranch(String branch) => 'The work is on $branch';
 /// "The work is on {branch} · {area} · {area}"; either half may be absent.
@@ -409,9 +382,14 @@ const String kLeadUndo = 'Undo';
 const String kLeadUntilNextCommit = '· until its next commit';
 
 String leadTaskAria(String title) => 'Task: $title';
-String leadPanelStatus(String word, int n, int m) => '$word · $n of $m';
-String leadPanelDoneStatus(int n, int m, String? time) =>
-    time == null ? 'Done · $n of $m' : 'Done · $n of $m · $time';
+/// Goal progress says what it counts: it sits beside a state word such as
+/// "Needs you", where a bare "1 of 3" reads as things waiting.
+String _goalsDone(int n, int m) =>
+    m == 1 ? '$n of 1 goal done' : '$n of $m goals done';
+String leadPanelStatus(String word, int n, int m) => '$word · ${_goalsDone(n, m)}';
+String leadPanelDoneStatus(int n, int m, String? time) => time == null
+    ? 'Done · ${_goalsDone(n, m)}'
+    : 'Done · ${_goalsDone(n, m)} · $time';
 String leadPanelApprovalLine(String? goal, String question) =>
     goal == null ? question : '$goal · $question';
 String leadProofNeedsLine(String title, String needs) => '$title · $needs';
@@ -645,8 +623,8 @@ String leadProjectDecisionsTitle(int n) => 'Project decisions · $n';
 const String kLeadProjectDecisionsEmpty =
     'None yet. Tell the orchestrator what should hold for every task.';
 String leadUnusedDecisionsTitle(int n) => 'Not on a task yet · $n';
+String leadTaskDecisionsTitle(String task, int n) => 'Only for $task · $n';
 const String kLeadDecisionsTitle = 'Decisions';
-const String kLeadCloseDecisionsAria = 'Close decisions';
 
 /// The task strip's way into the Decisions panel; the count is the live
 /// decisions the panel lists.
@@ -898,7 +876,6 @@ String leadTodoLinkText(LeadTodoLink link) {
 const int kLeadWaitingOnMax = 120;
 const String kLeadWaitingOnHint = 'Waiting on…';
 const String kLeadWaitingOnOptional = 'Waiting on (optional)';
-String leadWaitingOnLine(String reason) => 'Waiting on: $reason';
 
 /// What pausing a task does, in the code's own terms: the agent is not stopped,
 /// the task gives up its place (a queued task can take it), its check-back
@@ -934,44 +911,3 @@ const String kLeadReportingDecisionsEmpty =
 String leadDecisionNotedLead(String t) => 'Noted for how I report: $t';
 const String kLeadDecisionLeadScopeTag = 'How the orchestrator reports';
 
-// ---- Waiting on you ------------------------------------------------------------------
-
-String leadWaitingOnYouTitle(int n) => 'Waiting on you · $n';
-const String kLeadWaitingOnYouAria = 'Cards waiting on you';
-
-/// A group's heading: the task's title, or the lead for its own cards.
-String leadOpenGroupTitle(LeadOpenCardGroup g) =>
-    g.taskId == null ? 'The orchestrator' : (g.title.isEmpty ? 'A task' : g.title);
-
-/// What the card says, in its own words when it has them.
-String leadOpenCardPrompt(LeadOpenCard c) {
-  final own = c.prompt;
-  if (own != null) return own;
-  return switch (c.needsYouKind) {
-    LeadNeedsYouKind.approval => 'An agent wants to run a command.',
-    LeadNeedsYouKind.workerQuestion => 'An agent has a question.',
-    LeadNeedsYouKind.leadQuestion => 'The orchestrator has a question.',
-    LeadNeedsYouKind.workerExited => 'An agent stopped unexpectedly.',
-    LeadNeedsYouKind.noProof => 'A goal was marked done without proof.',
-    LeadNeedsYouKind.leadStopped => 'The orchestrator stopped.',
-    LeadNeedsYouKind.cancelConfirm => 'A cancel is waiting for your OK.',
-    LeadNeedsYouKind.cleanupHeld => "A cleanup couldn't finish.",
-    LeadNeedsYouKind.workerFailed => 'An agent keeps failing.',
-    LeadNeedsYouKind.leadUnavailable => 'The orchestrator is unavailable.',
-    _ => c.kind == LeadOpenCardKind.approval
-        ? 'An agent wants to run a command.'
-        : 'This needs your decision.',
-  };
-}
-
-/// One line on what the card holds up.
-String leadOpenCardHolds(LeadOpenCard c) {
-  return switch (c.holds) {
-    LeadHolds.goal => 'Holds up the goal “${c.goalTitle}”',
-    LeadHolds.task => 'Holds up this task',
-    // An open question never stops the Lead; its own permission request or a stop does.
-    LeadHolds.lead => c.needsYouKind == LeadNeedsYouKind.leadQuestion
-        ? 'Only the work that depends on it waits'
-        : 'Holds up the orchestrator',
-  };
-}

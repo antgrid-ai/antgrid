@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart' show openLeadTodos;
 import '../../lead/lead_strings.dart';
+import '../../lead/lead_tasks_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
 import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/external_url.dart';
@@ -43,10 +45,15 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
     required this.onAnswer,
     required this.sheet,
     this.onStepIn,
+    this.onBack,
   });
 
   final String taskId;
   final VoidCallback onClose;
+
+  /// Set when the Tasks list is under this panel: returns to it. Escape and a
+  /// task that leaves the state go back too, rather than closing both.
+  final VoidCallback? onBack;
 
   /// Called with the approval id. The desktop reveals the pinned card; the
   /// phone sheet closes itself first because that card is behind it.
@@ -129,7 +136,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     if (_closeScheduled) return;
     _closeScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onClose();
+      if (mounted) (widget.onBack ?? widget.onClose)();
     });
   }
 
@@ -248,6 +255,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       for (final g in allGoals)
         if (g.state != LeadGoalState.dropped || g.replacedBy != null) g,
     ];
+    final waitReason = leadWaitReason(state, task);
+    final sessionWorker = leadWorkerForTask(state, task.id);
     final decisionsLive = state.liveFor(task.id);
     final decisionsEnded = state.endedFor(task.id);
     final projectLive = state.projectLive;
@@ -279,6 +288,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       ),
       onCancel: () => unawaited(_cancelTask(task)),
       onClose: widget.onClose,
+      onBack: widget.onBack,
     );
 
     final statusLine = done
@@ -545,12 +555,25 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           // A working task's goal glyphs already say how far it is.
           if (task.state != LeadTaskState.working)
             Text(statusLine, style: _body(t)),
-          if (task.state == LeadTaskState.paused &&
-              task.waitingOn != null &&
-              task.waitingOn!.isNotEmpty)
+          if (waitReason != null && waitReason is! LeadWaitPaused)
             Text(
-              leadWaitingOnLine(task.waitingOn!),
+              leadWaitLine(waitReason),
               style: _body(t, color: c.textSecondary),
+            ),
+          if (sessionWorker != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: CarbonLink(
+                label: kLeadOpenSession,
+                size: phone ? CarbonLinkSize.medium : CarbonLinkSize.small,
+                button: true,
+                onPressed: () {
+                  // Closed first: the sheet covers the session it opens.
+                  final nav = Navigator.of(context);
+                  if (phone && nav.canPop()) nav.pop();
+                  openLeadWorkerSession(ref, sessionWorker.sessionId);
+                },
+              ),
             ),
           if (!done && !finished && task.now != null)
             Text(
@@ -794,7 +817,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     if (phone) return ColoredBox(color: c.layer01, child: panel);
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        const SingleActivator(LogicalKeyboardKey.escape):
+            widget.onBack ?? widget.onClose,
       },
       child: Focus(focusNode: _panelFocus, child: panel),
     );
@@ -917,6 +941,7 @@ class _TopBar extends StatelessWidget {
     required this.onHowItsDone,
     required this.onCancel,
     required this.onClose,
+    required this.onBack,
   });
 
   final LeadTaskModel task;
@@ -934,6 +959,7 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onHowItsDone;
   final VoidCallback onCancel;
   final VoidCallback onClose;
+  final VoidCallback? onBack;
 
   bool get _first {
     for (final other in state.tasks) {
@@ -959,6 +985,15 @@ class _TopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (onBack != null) ...[
+            CarbonButton.iconOnly(
+              icon: const CarbonIcon(CarbonIcons.arrowLeft),
+              semanticLabel: kLeadBackToTasks,
+              kind: CarbonButtonKind.ghost,
+              onPressed: onBack,
+            ),
+            const SizedBox(width: CarbonSpacing.spacing02),
+          ],
           Expanded(
             child: renaming
                 ? CallbackShortcuts(

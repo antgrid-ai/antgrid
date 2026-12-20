@@ -89,7 +89,6 @@ LeadStateModel _full(
   List<Map<String, Object?>> items = const [],
   List<Map<String, Object?>> plans = const [],
   List<Map<String, Object?>> changeSets = const [],
-  String? nextReadyId,
 }) => LeadStateModel.fromJson({
   'projectId': 'p',
   'at': leadAt(11, 30),
@@ -115,7 +114,6 @@ LeadStateModel _full(
     'changeSets': changeSets,
     'dropped': const [],
     'droppedCount': 0,
-    'nextReadyId': ?nextReadyId,
   },
 })!;
 
@@ -160,6 +158,12 @@ Map<String, Object?> _task(
   finishedAt: finishedAt,
   lastActivityAt: lastActivityAt,
 );
+
+Map<String, Object?> _draft(String id, int n, {int order = 1}) => {
+  ...leadDraftJson(id: id, order: order),
+  'firstMessageId': _id(n),
+  'createdAt': leadAt(10, n),
+};
 
 void main() {
   final base = <TranscriptRow>[
@@ -266,7 +270,7 @@ void main() {
   });
 
   test('raw keeps the prefix, the deliveries and the machinery but still '
-      'places tasks', () {
+      'places drafts', () {
     final rows = <TranscriptRow>[
       _user(1),
       _tool(1),
@@ -275,41 +279,41 @@ void main() {
     ];
     final out = LeadRowMerger().merge(
       rows,
-      _state([_task('t1', 1)]),
+      _state([_draft('t1', 1)]),
       raw: true,
     );
-    expect(_labels(out), ['u1', 'ToolCallRowData', 'a1', 'lead.task:t1', 'u3']);
+    expect(_labels(out), ['u1', 'ToolCallRowData', 'a1', 'lead.confirm:t1', 'u3']);
     expect(
       (out.first as MessageRowData).item.text,
       startsWith('[Antgrid · message'),
     );
   });
 
-  test('task row lands at its anchor turn end before the next user row', () {
+  test('draft lands at its anchor turn end before the next user row', () {
     final out = LeadRowMerger().merge(
       base,
-      _state([_task('t1', 1)]),
+      _state([_draft('t1', 1)]),
       raw: false,
     );
-    expect(_labels(out), ['u1', 'a1', 'lead.task:t1', 'u2', 'a2', 'working']);
+    expect(_labels(out), ['u1', 'a1', 'lead.confirm:t1', 'u2', 'a2', 'working']);
   });
 
-  test('a started task anchors on its firstMessageId', () {
+  test('a draft anchors on its firstMessageId', () {
     final out = LeadRowMerger().merge(
       base,
-      _state([_task('t1', 2)]),
+      _state([_draft('t1', 2)]),
       raw: false,
     );
-    expect(_labels(out), ['u1', 'a1', 'u2', 'a2', 'lead.task:t1', 'working']);
+    expect(_labels(out), ['u1', 'a1', 'u2', 'a2', 'lead.confirm:t1', 'working']);
   });
 
-  test('without firstMessageId a task anchors on its earliest bound user '
+  test('without firstMessageId a draft anchors on its earliest bound user '
       'message', () {
     const task = LeadTaskModel(
       id: 'tx',
       title: 'No anchor',
       short: 'No',
-      state: LeadTaskState.working,
+      state: LeadTaskState.draft,
       order: 1,
       firstMessageId: '',
     );
@@ -324,64 +328,51 @@ void main() {
       ],
     );
     final out = LeadRowMerger().merge(base, state, raw: false);
-    expect(_labels(out), ['u1', 'a1', 'lead.task:tx', 'u2', 'a2', 'working']);
+    expect(_labels(out), [
+      'u1',
+      'a1',
+      'lead.triage:${_id(1)}',
+      'lead.confirm:tx',
+      'u2',
+      'a2',
+      'lead.triage:${_id(2)}',
+      'working',
+    ]);
   });
 
-  test('two tasks on one anchor order by order', () {
+  test('two drafts on one anchor order by order', () {
     final out = LeadRowMerger().merge(
       base,
-      _state([_task('ta', 1, order: 2), _task('tb', 1, order: 1)]),
+      _state([_draft('ta', 1, order: 2), _draft('tb', 1, order: 1)]),
       raw: false,
     );
     expect(
       _labels(out).sublist(2, 4),
-      ['lead.task:tb', 'lead.task:ta'],
+      ['lead.confirm:tb', 'lead.confirm:ta'],
     );
   });
 
-  test('unanchored task goes before the tail', () {
+  test('unanchored draft goes before the tail', () {
     final out = LeadRowMerger().merge(
       base,
-      _state([_task('t1', 7)]),
+      _state([_draft('t1', 7)]),
       raw: false,
     );
-    expect(_labels(out), ['u1', 'a1', 'u2', 'a2', 'lead.task:t1', 'working']);
+    expect(_labels(out), ['u1', 'a1', 'u2', 'a2', 'lead.confirm:t1', 'working']);
   });
 
-  test('done card at its finished time, or its last activity time without '
-      'one', () {
-    final rows = <TranscriptRow>[
-      _user(1, minute: 1),
-      _reply(1, minute: 2),
-      _user(2, minute: 10),
-      _reply(2, minute: 11),
-    ];
-    final finished = LeadRowMerger().merge(
-      rows,
+  test('a started, waiting or finished task makes no chat row', () {
+    final out = LeadRowMerger().merge(
+      base,
       _state([
-        _task(
-          't1',
-          1,
-          state: 'done',
-          finishedAt: leadAt(10, 5),
-          lastActivityAt: leadAt(10, 30),
-        ),
+        _task('t1', 1),
+        _task('t2', 1, order: 2, state: 'queued'),
+        _task('t3', 2, order: 3, state: 'done', finishedAt: leadAt(10, 5)),
+        _task('t4', 2, order: 4, state: 'cancelled'),
       ]),
       raw: false,
     );
-    expect(
-      _labels(finished),
-      ['u1', 'a1', 'lead.task:t1', 'lead.done:t1', 'u2', 'a2'],
-    );
-    final lastActivity = LeadRowMerger().merge(
-      rows,
-      _state([_task('t1', 1, state: 'done', lastActivityAt: leadAt(10, 30))]),
-      raw: false,
-    );
-    expect(
-      _labels(lastActivity),
-      ['u1', 'a1', 'lead.task:t1', 'u2', 'a2', 'lead.done:t1'],
-    );
+    expect(_labels(out), ['u1', 'a1', 'u2', 'a2', 'working']);
   });
 
   test('triage row follows the first Orchestrator reply to an orchestrator-bound '
@@ -402,7 +393,6 @@ void main() {
       [
         'u1',
         'a1',
-        'lead.task:t1',
         'u2',
         'a2',
         'lead.triage:${_id(2)}',
@@ -526,7 +516,7 @@ void main() {
       );
       expect(
         _labels(out),
-        ['u1', 'a1', 'lead.task:t1', 'lead.answered:la1', 'u2', 'a2'],
+        ['u1', 'a1', 'lead.answered:la1', 'u2', 'a2'],
       );
     });
 
@@ -771,81 +761,6 @@ void main() {
       expect(_labels(out), ['u1', 'a1', 'lead.todo_changes:c1', 'u2', 'a2']);
     });
 
-    test('the Done row carries nextReadyId unless a change set finished the '
-        'task', () {
-      final done = _task(
-        't1',
-        1,
-        state: 'done',
-        finishedAt: leadAt(10, 5),
-      );
-      ({String? nextReadyId}) next(LeadStateModel state) {
-        final out = LeadRowMerger().merge(timedRows, state, raw: false);
-        final row = out.whereType<ExtensionRowData>().firstWhere(
-          (e) => e.kind == kLeadRowDone,
-        );
-        return (
-          nextReadyId:
-              (row.payload as ({
-                LeadTaskModel task,
-                LeadStateModel state,
-                String? nextReadyId,
-              })).nextReadyId,
-        );
-      }
-
-      expect(next(_full([done], nextReadyId: 'b1')).nextReadyId, 'b1');
-      expect(
-        next(
-          _full(
-            [done],
-            nextReadyId: 'b1',
-            changeSets: [
-              {
-                'id': 'c1',
-                'at': leadAt(10, 6),
-                'finishedTaskId': 't1',
-                'nextUp': 'offered',
-                'changes': const <Object>[],
-              },
-            ],
-          ),
-        ).nextReadyId,
-        isNull,
-      );
-    });
-
-    test('only the newest Done row carries nextReadyId', () {
-      final out = LeadRowMerger().merge(
-        timedRows,
-        _full(
-          [
-            _task('t1', 1, state: 'done', finishedAt: leadAt(10, 5)),
-            _task(
-              't2',
-              2,
-              order: 2,
-              state: 'done',
-              finishedAt: leadAt(10, 12),
-            ),
-          ],
-          nextReadyId: 'b1',
-        ),
-        raw: false,
-      );
-      final offers = {
-        for (final e in out.whereType<ExtensionRowData>())
-          if (e.kind == kLeadRowDone)
-            e.key:
-                (e.payload as ({
-                  LeadTaskModel task,
-                  LeadStateModel state,
-                  String? nextReadyId,
-                })).nextReadyId,
-      };
-      expect(offers, {'t1': null, 't2': 'b1'});
-    });
-
     test('two user rows with the same Orchestrator message id render once and the '
         'anchor still resolves', () {
       final again = MessageRowData(
@@ -866,7 +781,7 @@ void main() {
         _full([_task('t1', 1)]),
         raw: false,
       );
-      expect(_labels(out), ['u1', 'a1', 'a3', 'lead.task:t1', 'u2', 'a2']);
+      expect(_labels(out), ['u1', 'a1', 'a3', 'u2', 'a2']);
       final raw = LeadRowMerger().merge(
         rows,
         _full([_task('t1', 1)]),
@@ -875,7 +790,6 @@ void main() {
       expect(_labels(raw), [
         'u1',
         'a1',
-        'lead.task:t1',
         'u1again',
         'a3',
         'u2',

@@ -1,0 +1,533 @@
+// The status bar: what it shows is read off the laid-out tree (text found,
+// rects measured), not off constructor arguments.
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/lead_open_task.dart';
+import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/models/lead_tasks_view.dart';
+import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/widgets/lead/lead_status_bar.dart';
+import 'package:antgrid/widgets/lead/lead_tasks_panel.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../lead/lead_fixtures.dart';
+
+void main() {
+  Future<ProviderContainer> pump(
+    WidgetTester tester,
+    LeadStateModel state, {
+    bool phone = false,
+    bool aside = false,
+    VoidCallback? onShowNeedsYou,
+  }) async {
+    tester.view.physicalSize = Size(phone ? 390 : 1800, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...leadTestOverrides(state: state),
+          // The shown-target providers also need the chat on screen, which is
+          // not what these tests are about.
+          leadTasksPanelShownProvider.overrideWith(
+            (ref) => ref.watch(leadTasksPanelProvider),
+          ),
+        ],
+        child: MaterialApp(
+          home: AbCarbonScope(
+            density: phone ? CarbonDensity.touch : CarbonDensity.compact,
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: LeadStatusBar(
+                  state: state,
+                  sessionId: 's-lead',
+                  phone: phone,
+                  needsYouAside: aside,
+                  onShowNeedsYou: onShowNeedsYou,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    return ProviderScope.containerOf(tester.element(find.byType(LeadStatusBar)));
+  }
+
+  testWidgets('is hidden with no open work', (tester) async {
+    await pump(tester, leadStateFixture(tasks: const []));
+    expect(find.byType(CarbonInteraction), findsNothing);
+    expect(find.textContaining('working'), findsNothing);
+  });
+
+  testWidgets('counts need-you cards, working and waiting; waiting is not '
+      'need-you', (tester) async {
+    await pump(tester, leadTasksViewFixture());
+    // Two cards, one running task, four waiting (two queued, two paused).
+    expect(find.text('2 need you · 1 working · 4 waiting'), findsOneWidget);
+  });
+
+  testWidgets('one card reads as one, and a paused orchestrator leads the line', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      leadStateFixture(
+        lead: leadRunJson(status: 'paused'),
+        tasks: [leadTaskJson('a', state: 'queued', order: 1)],
+        approvals: const [],
+        needsYou: [leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'})],
+      ),
+    );
+    expect(find.text('Orchestrator paused · 1 needs you · 1 waiting'), findsOneWidget);
+  });
+
+  testWidgets('leaves out a part with nothing in it', (tester) async {
+    await pump(
+      tester,
+      leadStateFixture(
+        tasks: [
+          leadTaskJson('a', state: 'queued', order: 1),
+          leadTaskJson('b', state: 'queued', order: 2),
+        ],
+        approvals: const [],
+        needsYou: const [],
+      ),
+    );
+    expect(find.text('2 waiting'), findsOneWidget);
+    expect(find.textContaining('need you'), findsNothing);
+  });
+
+  testWidgets('a tap opens the Tasks slot on desktop', (tester) async {
+    final container = await pump(tester, leadTasksViewFixture());
+    await tester.tap(find.textContaining('need you'));
+    await tester.pump();
+
+    final slot = container.read(leadPanelSlotProvider);
+    expect(slot, isA<LeadSlotTasks>());
+    expect((slot as LeadSlotTasks).tab, LeadTasksTab.tasks);
+  });
+
+  testWidgets('a tap opens the sheet on the phone, 44pt tall', (tester) async {
+    await pump(tester, leadTasksViewFixture(), phone: true);
+    final bar = find.ancestor(
+      of: find.textContaining('need you'),
+      matching: find.byType(CarbonInteraction),
+    );
+    expect(tester.getSize(bar).height, 44);
+
+    await tester.tap(find.textContaining('need you'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LeadTasksPanel), findsOneWidget);
+  });
+
+  testWidgets('on a phone the chips take a line under the counts', (tester) async {
+    await pump(
+      tester,
+      leadStateFixture(
+        tasks: [leadTaskJson('a', state: 'queued', order: 1)],
+        approvals: const [],
+        needsYou: const [],
+        todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
+      ),
+      phone: true,
+    );
+    final counts = tester.getRect(find.text('1 waiting'));
+    final chip = tester.getRect(find.text('1 up next'));
+    expect(chip.top, greaterThanOrEqualTo(counts.bottom));
+  });
+
+  testWidgets('the to-dos chip opens the to-do panel', (tester) async {
+    final container = await pump(
+      tester,
+      leadStateFixture(
+        todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
+      ),
+    );
+    await tester.tap(find.text('1 up next'));
+    expect(container.read(leadTodosPanelProvider), 's-lead');
+  });
+
+  testWidgets('with no open task, to-dos and decisions keep the bar up', (
+    tester,
+  ) async {
+    final container = await pump(
+      tester,
+      leadStateFixture(
+        tasks: const [],
+        approvals: const [],
+        needsYou: const [],
+        todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
+        decisions: [
+          leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null),
+        ],
+      ),
+    );
+    expect(find.textContaining('working'), findsNothing);
+    expect(find.textContaining('waiting'), findsNothing);
+    expect(find.byType(CarbonInteraction), findsNWidgets(2));
+    await tester.tap(find.text('Decisions · 1'));
+    expect(container.read(leadTasksPanelProvider)?.tab, LeadTasksTab.decisions);
+  });
+
+  group('need-you aside', () {
+    Finder interactionOf(String text) => find.ancestor(
+      of: find.text(text),
+      matching: find.byType(CarbonInteraction),
+    );
+
+    testWidgets('splits into a link and the rest', (tester) async {
+      var shown = 0;
+      await pump(
+        tester,
+        leadTasksViewFixture(),
+        aside: true,
+        onShowNeedsYou: () => shown++,
+      );
+      expect(find.text('2 need you'), findsOneWidget);
+      expect(find.text('1 working · 4 waiting'), findsOneWidget);
+      expect(find.text('2 need you · 1 working · 4 waiting'), findsNothing);
+      expect(
+        find.descendant(
+          of: interactionOf('2 need you'),
+          matching: find.byType(CarbonIcon),
+        ),
+        findsOneWidget,
+      );
+      final link = tester.widget<Text>(find.text('2 need you'));
+      final plain = tester.widget<Text>(find.text('1 working · 4 waiting'));
+      expect(link.style!.color, isNot(plain.style!.color));
+      expect(
+        tester.getRect(find.text('2 need you')).right,
+        lessThan(tester.getRect(find.text('1 working · 4 waiting')).left),
+      );
+      expect(shown, 0);
+    });
+
+    testWidgets('the link unfolds and does not open Tasks', (tester) async {
+      var shown = 0;
+      final container = await pump(
+        tester,
+        leadTasksViewFixture(),
+        aside: true,
+        onShowNeedsYou: () => shown++,
+      );
+      await tester.tap(find.text('2 need you'));
+      await tester.pump();
+      expect(shown, 1);
+      expect(container.read(leadPanelSlotProvider), isNot(isA<LeadSlotTasks>()));
+    });
+
+    testWidgets('the rest still opens Tasks', (tester) async {
+      var shown = 0;
+      final container = await pump(
+        tester,
+        leadTasksViewFixture(),
+        aside: true,
+        onShowNeedsYou: () => shown++,
+      );
+      await tester.tap(find.text('1 working · 4 waiting'));
+      await tester.pump();
+      expect(shown, 0);
+      expect(container.read(leadPanelSlotProvider), isA<LeadSlotTasks>());
+    });
+
+    testWidgets('a paused orchestrator stays in the rest', (tester) async {
+      await pump(
+        tester,
+        leadStateFixture(
+          lead: leadRunJson(status: 'paused'),
+          tasks: [leadTaskJson('a', state: 'queued', order: 1)],
+          approvals: const [],
+          needsYou: [
+            leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'}),
+          ],
+        ),
+        aside: true,
+        onShowNeedsYou: () {},
+      );
+      expect(find.text('1 needs you'), findsOneWidget);
+      expect(find.text('Orchestrator paused · 1 waiting'), findsOneWidget);
+    });
+
+    testWidgets('with nothing else to count the rest is an empty area that '
+        'opens Tasks', (tester) async {
+      final container = await pump(
+        tester,
+        leadStateFixture(
+          tasks: const [],
+          approvals: const [],
+          needsYou: [
+            leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'}),
+          ],
+        ),
+        aside: true,
+        onShowNeedsYou: () {},
+      );
+      final link = tester.getRect(interactionOf('1 needs you'));
+      final bar = tester.getRect(find.byType(LeadStatusBar));
+      await tester.tapAt(Offset(bar.right - 10, link.center.dy));
+      await tester.pump();
+      expect(container.read(leadPanelSlotProvider), isA<LeadSlotTasks>());
+    });
+
+    testWidgets('not aside keeps the single counts button', (tester) async {
+      await pump(
+        tester,
+        leadTasksViewFixture(),
+        aside: false,
+        onShowNeedsYou: () {},
+      );
+      expect(find.text('2 need you · 1 working · 4 waiting'), findsOneWidget);
+      expect(find.byType(CarbonIcon), findsNothing);
+    });
+
+    testWidgets('on a phone the link is 44pt tall', (tester) async {
+      await pump(
+        tester,
+        leadTasksViewFixture(),
+        phone: true,
+        aside: true,
+        onShowNeedsYou: () {},
+      );
+      expect(tester.getSize(interactionOf('2 need you')).height, 44);
+      expect(tester.getSize(interactionOf('1 working · 4 waiting')).height, 44);
+    });
+  });
+
+  group('phone chips', () {
+    LeadStateModel withChips({bool openWork = true, bool both = true}) =>
+        leadStateFixture(
+          tasks: openWork ? [leadTaskJson('a', state: 'queued', order: 1)] : const [],
+          approvals: const [],
+          needsYou: const [],
+          todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
+          decisions: both
+              ? [leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null)]
+              : null,
+        );
+
+    Rect chipRect(WidgetTester tester, String text) => tester.getRect(
+      find.ancestor(of: find.text(text), matching: find.byType(CarbonInteraction)),
+    );
+
+    testWidgets('are equal halves edge to edge with centred text', (tester) async {
+      await pump(tester, withChips(), phone: true);
+      final a = chipRect(tester, '1 up next');
+      final b = chipRect(tester, 'Decisions · 1');
+      final bar = tester.getRect(find.byType(LeadStatusBar));
+      expect(a.width, closeTo(b.width, 0.01));
+      expect(a.left, closeTo(bar.left, 0.01));
+      expect(b.right, closeTo(bar.right, 0.01));
+      expect(a.width + b.width + CarbonSpacing.spacing01, closeTo(bar.width, 0.01));
+      expect(tester.getCenter(find.text('1 up next')).dx, closeTo(a.center.dx, 0.5));
+      expect(
+        tester.getCenter(find.text('Decisions · 1')).dx,
+        closeTo(b.center.dx, 0.5),
+      );
+    });
+
+    testWidgets('with no open work they are the whole bar', (tester) async {
+      await pump(tester, withChips(openWork: false), phone: true);
+      final a = chipRect(tester, '1 up next');
+      final b = chipRect(tester, 'Decisions · 1');
+      final bar = tester.getRect(find.byType(LeadStatusBar));
+      expect(a.width, closeTo(b.width, 0.01));
+      expect(a.width + b.width + CarbonSpacing.spacing01, closeTo(bar.width, 0.01));
+    });
+
+    testWidgets('a single chip spans the full width', (tester) async {
+      await pump(tester, withChips(both: false), phone: true);
+      final bar = tester.getRect(find.byType(LeadStatusBar));
+      final chip = chipRect(tester, '1 up next');
+      expect(chip.width, closeTo(bar.width, 0.01));
+      expect(chip.height, 44);
+    });
+  });
+
+  testWidgets('the decisions chip opens the Decisions tab', (tester) async {
+    final container = await pump(
+      tester,
+      leadStateFixture(
+        tasks: [leadTaskJson('a', state: 'queued', order: 1)],
+        decisions: [
+          leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null),
+        ],
+      ),
+    );
+    await tester.tap(find.text('Decisions · 1'));
+    expect(container.read(leadTasksPanelProvider)?.tab, LeadTasksTab.decisions);
+  });
+
+  group('pinned count', () {
+    LeadStateModel only(Map<String, Object?> row) => leadStateFixture(
+      tasks: const [],
+      approvals: const [],
+      needsYou: [row],
+    );
+
+    testWidgets('a cancel confirmation never makes the link, and the counts '
+        'still open Tasks', (tester) async {
+      final container = await pump(
+        tester,
+        only(leadNeedsYouJson(id: 'c', taskId: null, kind: 'cancel_confirm')),
+        aside: true,
+        onShowNeedsYou: () {},
+      );
+      expect(find.byType(CarbonIcon), findsNothing);
+      expect(find.text('1 needs you'), findsOneWidget);
+      await tester.tap(find.text('1 needs you'));
+      await tester.pump();
+      expect(container.read(leadPanelSlotProvider), isA<LeadSlotTasks>());
+    });
+
+    testWidgets('a card held for the Lead shows the link while aside', (
+      tester,
+    ) async {
+      final state = only(
+        leadNeedsYouJson(
+          id: 'h',
+          taskId: null,
+          kind: 'cleanup_held',
+          waitsOn: 'lead',
+        ),
+      );
+      expect(leadTasksView(state).needsYouCards, 0);
+      await pump(tester, state, aside: true, onShowNeedsYou: () {});
+      expect(find.text('1 needs you'), findsOneWidget);
+      expect(find.byType(CarbonIcon), findsOneWidget);
+    });
+  });
+
+  group('start-edge accent', () {
+    Finder accent() => find.byKey(kLeadStatusAccentKey);
+
+    Color edge(WidgetTester tester) =>
+        tester.widget<ColoredBox>(accent()).color;
+
+    CarbonThemeData theme(WidgetTester tester) =>
+        CarbonTheme.of(tester.element(find.byType(LeadStatusBar)));
+
+    testWidgets('is the warning colour when something needs you', (
+      tester,
+    ) async {
+      await pump(tester, leadTasksViewFixture());
+      expect(edge(tester), theme(tester).colors.supportWarning);
+    });
+
+    testWidgets('stays warning when the need-you cards are aside', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        leadStateFixture(
+          tasks: const [],
+          approvals: const [],
+          needsYou: [
+            leadNeedsYouJson(
+              id: 'h',
+              taskId: null,
+              kind: 'cleanup_held',
+              waitsOn: 'lead',
+            ),
+          ],
+        ),
+        aside: true,
+        onShowNeedsYou: () {},
+      );
+      expect(edge(tester), theme(tester).colors.supportWarning);
+    });
+
+    testWidgets('is the info colour when work is only running', (tester) async {
+      await pump(
+        tester,
+        leadStateFixture(
+          tasks: [leadTaskJson('a', order: 1)],
+          approvals: const [],
+          needsYou: const [],
+          workers: [leadWorkerJson(sessionId: 'w', taskId: 'a')],
+        ),
+      );
+      expect(find.textContaining('working'), findsOneWidget);
+      expect(edge(tester), theme(tester).colors.supportInfo);
+    });
+
+    testWidgets('is painted beside the counts, not under their fill', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        leadStateFixture(
+          tasks: [leadTaskJson('a', order: 1)],
+          approvals: const [],
+          needsYou: const [],
+          workers: [leadWorkerJson(sessionId: 'w', taskId: 'a')],
+        ),
+      );
+      final bar = tester.getRect(find.byType(LeadStatusBar));
+      final strip = tester.getRect(accent());
+      final button = tester.getRect(
+        find.ancestor(
+          of: find.textContaining('working'),
+          matching: find.byType(CarbonInteraction),
+        ),
+      );
+      expect(strip.left, closeTo(bar.left, 0.01));
+      expect(strip.width, 3);
+      expect(strip.height, bar.height);
+      expect(button.left, closeTo(strip.right, 0.01));
+    });
+
+    testWidgets('is neutral when work is only waiting', (tester) async {
+      await pump(
+        tester,
+        leadStateFixture(
+          tasks: [leadTaskJson('a', state: 'queued', order: 1)],
+          approvals: const [],
+          needsYou: const [],
+        ),
+      );
+      expect(edge(tester), theme(tester).colors.borderStrong01);
+    });
+
+    testWidgets('is absent when only the chips show', (tester) async {
+      await pump(
+        tester,
+        leadStateFixture(
+          tasks: const [],
+          approvals: const [],
+          needsYou: const [],
+          todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
+        ),
+      );
+      expect(find.text('1 up next'), findsOneWidget);
+      expect(accent(), findsNothing);
+    });
+
+    testWidgets('does not shift the phone halves off the counts block', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        leadStateFixture(
+          tasks: [leadTaskJson('a', state: 'queued', order: 1)],
+          approvals: const [],
+          needsYou: const [],
+          todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
+        ),
+        phone: true,
+      );
+      final bar = tester.getRect(find.byType(LeadStatusBar));
+      final counts = tester.getRect(
+        find.ancestor(of: accent(), matching: find.byType(Row)).first,
+      );
+      expect(counts.left, closeTo(bar.left, 0.01));
+      expect(counts.right, closeTo(bar.right, 0.01));
+      expect(counts.height, 44);
+    });
+  });
+}

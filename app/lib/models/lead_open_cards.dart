@@ -210,6 +210,29 @@ List<LeadOpenCardGroup> leadOpenCards(LeadStateModel state) {
 int leadOpenCardCount(List<LeadOpenCardGroup> groups) =>
     groups.fold(0, (n, g) => n + g.count);
 
+/// An approval the pinned stack can show: an orphaned worker approval has no
+/// task to render it against.
+bool leadApprovalPinned(LeadStateModel state, LeadApprovalModel a) =>
+    a.state == LeadApprovalState.open &&
+    (a.kind == LeadApprovalKind.leadPrompt ||
+        state.tasks.any((t) => t.id == a.taskId));
+
+/// A needs-you row the pinned stack shows as a card of its own. An approval
+/// row is shown through its approval, and a cancel confirmation is a chat row.
+bool leadNeedsYouPinned(LeadNeedsYouModel n) =>
+    n.resolvedAt == null &&
+    n.kind != LeadNeedsYouKind.approval &&
+    n.kind != LeadNeedsYouKind.cancelConfirm &&
+    n.kind != LeadNeedsYouKind.unknown;
+
+/// The pinned stack's card count. Not [leadOpenCardCount]: that mirrors the
+/// bridge's count, which includes rows the stack cannot show and leaves out
+/// rows held for the Lead. A control that opens the stack must use this one,
+/// or it can open an empty stack or leave a full one unreachable.
+int leadPinnedCardCount(LeadStateModel state) =>
+    state.approvals.where((a) => leadApprovalPinned(state, a)).length +
+    state.needsYou.where(leadNeedsYouPinned).length;
+
 String? _clean(String? text) {
   final t = text?.replaceAll(RegExp(r'\s+'), ' ').trim();
   return t == null || t.isEmpty ? null : t;

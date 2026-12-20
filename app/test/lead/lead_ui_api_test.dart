@@ -400,6 +400,17 @@ void main() {
     expect(container.read(leadPanelTaskProvider), isNull);
   });
 
+  test('a task opens over the Tasks panel, and the Tasks panel replaces a task', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    const list = (sessionId: 's1', tab: LeadTasksTab.tasks);
+    container.read(leadTasksPanelProvider.notifier).set(list);
+    container.read(leadPanelTaskProvider.notifier).set((sessionId: 's1', taskId: 't1'));
+    expect(container.read(leadTasksPanelProvider), list);
+    container.read(leadTasksPanelProvider.notifier).set(list);
+    expect(container.read(leadPanelTaskProvider), isNull);
+  });
+
   testWidgets('confirmPlan leaves an empty answer list off', (tester) async {
     final sent = <Map<String, Object?>>[];
     await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {

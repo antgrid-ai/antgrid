@@ -1,9 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/lead_tasks_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/lead_tasks_view.dart';
 
 void main() {
+  test('goal progress says what it counts', () {
+    expect(leadPanelStatus('Needs you', 1, 3), 'Needs you · 1 of 3 goals done');
+    expect(leadPanelStatus('Working', 0, 1), 'Working · 0 of 1 goal done');
+    expect(leadPanelDoneStatus(2, 2, null), 'Done · 2 of 2 goals done');
+    expect(leadPanelDoneStatus(1, 1, '10:05'), 'Done · 1 of 1 goal done · 10:05');
+  });
+
+  test('a group header is its title and count, with no glyph', () {
+    expect(leadGroupHeader(LeadTaskGroup.needsYou, 2), 'Needs you · 2');
+    expect(leadGroupHeader(LeadTaskGroup.closed, 1), 'Done and cancelled · 1');
+  });
+
   test('leadErrorText maps the codes the app shows', () {
     expect(leadErrorText('LEAD_ROW_LOCKED'), kLeadStepInOnComputer);
     expect(leadErrorText('LEAD_REMOTE_PROMPT'), kLeadStepInOnComputer);
@@ -94,16 +108,6 @@ void main() {
     );
   });
 
-  test('leadStripCollapsed says task once and counts what is up next', () {
-    expect(leadStripCollapsed(1, 0, phone: false), '1 task ▸');
-    expect(leadStripCollapsed(3, 0, phone: false), '3 tasks ▸');
-    expect(leadStripCollapsed(1, 0, phone: true, upNext: 2), '1 task · 2 up next ▾');
-    expect(
-      leadStripCollapsed(3, 1, phone: false, open: true, upNext: 4),
-      '3 tasks · 1 needs you · 4 up next ▾',
-    );
-    expect(leadStripCollapsed(3, 2, phone: true), '3 tasks · 2 need you ▾');
-  });
 
   test('toggles, counts and summaries read as the canvas does', () {
     expect(leadUpNextToggle(3, open: true), '3 up next ▾');
@@ -222,7 +226,6 @@ void main() {
   });
 
   test('the done card names the branch and the pull request link', () {
-    expect(leadDoneHeader('Rate limit'), 'Rate limit is done.');
     expect(leadDoneOnBranch('feat/x'), 'The work is on feat/x');
     expect(kLeadOpenPr, 'Open pull request');
   });

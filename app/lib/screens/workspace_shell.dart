@@ -20,7 +20,7 @@ import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
 import '../lead/lead_open_task.dart' show leadWorkspaceCoveredProvider;
 import '../lead/lead_ui_api.dart'
-    show leadDecisionsPanelProvider, leadTodosPanelProvider, leadPanelTaskProvider;
+    show leadTasksPanelProvider, leadTodosPanelProvider, leadPanelTaskProvider;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
 import '../project/checkout_readiness.dart' show CheckoutReadiness;
@@ -752,7 +752,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // the one on screen.
     ref.read(leadPanelTaskProvider.notifier).set(null);
     ref.read(leadTodosPanelProvider.notifier).set(null);
-    ref.read(leadDecisionsPanelProvider.notifier).set(null);
+    ref.read(leadTasksPanelProvider.notifier).set(null);
     _openContextPanel();
     _selectView(view);
     _goToPage(_MobilePage.workspace);
@@ -940,7 +940,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     ref.listen(leadTodosPanelProvider, (_, next) {
       if (next != null) _openContextPanel();
     });
-    ref.listen(leadDecisionsPanelProvider, (_, next) {
+    ref.listen(leadTasksPanelProvider, (_, next) {
       if (next != null) _openContextPanel();
     });
 

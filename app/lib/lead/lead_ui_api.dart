@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../constants/breakpoints.dart';
 import '../design/app_toast.dart';
 import '../models/agent_descriptor.dart';
+import '../models/lead_open_cards.dart'
+    show leadApprovalPinned, leadNeedsYouPinned;
 import '../models/lead_state.dart';
+import '../models/lead_tasks_view.dart' show leadWorkerForTask;
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/session_target.dart';
 import '../models/workspace_view.dart';
@@ -630,14 +633,14 @@ Future<LeadOutcome> _quietly(
 typedef LeadPanelTarget = ({String sessionId, String taskId});
 
 /// Which task the desktop panel shows, for which Lead chat.
+///
+/// Opening one leaves the Tasks panel set: the slot shows a task over it, and
+/// the task panel's Back returns to that list.
 final NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>
 leadPanelTaskProvider =
     NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>(
       () => _ExclusivePanel<LeadPanelTarget>(
-        (ref) => [
-          ref.read(leadTodosPanelProvider.notifier),
-          ref.read(leadDecisionsPanelProvider.notifier),
-        ],
+        (ref) => [ref.read(leadTodosPanelProvider.notifier)],
       ),
     );
 
@@ -664,16 +667,27 @@ leadTodosPanelProvider =
       () => _ExclusivePanel<String>(
         (ref) => [
           ref.read(leadPanelTaskProvider.notifier),
-          ref.read(leadDecisionsPanelProvider.notifier),
+          ref.read(leadTasksPanelProvider.notifier),
         ],
       ),
     );
 
-/// The Lead chat whose Decisions panel is open on the desktop.
-final NotifierProvider<ValueController<String?>, String?>
-leadDecisionsPanelProvider =
-    NotifierProvider<ValueController<String?>, String?>(
-      () => _ExclusivePanel<String>(
+/// The tabs of the Tasks panel.
+enum LeadTasksTab { tasks, decisions }
+
+typedef LeadTasksPanelTarget = ({String sessionId, LeadTasksTab tab});
+
+/// The Lead chat whose desktop Tasks panel is open, and on which tab.
+final NotifierProvider<
+  ValueController<LeadTasksPanelTarget?>,
+  LeadTasksPanelTarget?
+>
+leadTasksPanelProvider =
+    NotifierProvider<
+      ValueController<LeadTasksPanelTarget?>,
+      LeadTasksPanelTarget?
+    >(
+      () => _ExclusivePanel<LeadTasksPanelTarget>(
         (ref) => [
           ref.read(leadPanelTaskProvider.notifier),
           ref.read(leadTodosPanelProvider.notifier),
@@ -701,19 +715,46 @@ final leadPlanProvider = FutureProvider.autoDispose
       return plan;
     });
 
-/// Set by a row of the waiting-on-you list (a [LeadOpenCard.key]); the Lead
-/// chat scrolls that card into view and focuses it, then clears it.
-final leadRevealCardProvider =
-    NotifierProvider<ValueController<String?>, String?>(
-      () => ValueController(null),
-    );
-
 /// Set by "Answer it"; the Lead chat scrolls the pinned card into view, then
 /// clears it.
 final leadRevealApprovalProvider =
     NotifierProvider<ValueController<String?>, String?>(
       () => ValueController(null),
     );
+
+/// Entry ids of the pinned cards the stack held when the user folded it (the
+/// stack's own ids: `approval:<id>`, `needs_you:<id>`). The stack is folded
+/// while any of them is still pinned, so once every one has resolved the next
+/// batch arrives unfolded with nothing to reset, whether or not a Lead chat
+/// was on screen. A card that arrives while folded does not open it. One set
+/// serves every Lead chat, so change it only through [leadFoldIds] and
+/// [leadUnfoldIds], which touch the given chat's own ids and leave another
+/// project's fold alone.
+final leadNeedsYouFoldedProvider =
+    NotifierProvider<ValueController<Set<String>>, Set<String>>(
+      () => ValueController(const <String>{}),
+    );
+
+/// Entry ids of the cards the pinned stack shows for [s].
+Set<String> leadPinnedIds(LeadStateModel s) => {
+  for (final a in s.approvals)
+    if (leadApprovalPinned(s, a)) 'approval:${a.id}',
+  for (final n in s.needsYou)
+    if (leadNeedsYouPinned(n)) 'needs_you:${n.id}',
+};
+
+/// Whether the stack is folded: some card that was pinned at the fold is still
+/// pinned.
+bool leadNeedsYouFolded(Set<String> foldedIds, LeadStateModel s) =>
+    foldedIds.isNotEmpty && leadPinnedIds(s).any(foldedIds.contains);
+
+Set<String> leadFoldIds(Set<String> foldedIds, LeadStateModel s) => {
+  ...foldedIds,
+  ...leadPinnedIds(s),
+};
+
+Set<String> leadUnfoldIds(Set<String> foldedIds, LeadStateModel s) =>
+    foldedIds.difference(leadPinnedIds(s));
 
 /// The composer's target chip, per Lead chat (keyed by session id). A card's
 /// "Reply" and the `#` picker set it.
@@ -743,15 +784,7 @@ void openLeadWorkerSession(WidgetRef ref, String sessionId) {
 /// "Open the diff": the task's most recent worker (running first, else the
 /// latest in state order), then the Git tab. With no worker, the Git tab only.
 void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
-  LeadWorkerModel? pick;
-  for (final w in s.workers) {
-    if (w.taskId != taskId) continue;
-    if (w.running) {
-      pick = w;
-    } else if (pick == null || !pick.running) {
-      pick = w;
-    }
-  }
+  final pick = leadWorkerForTask(s, taskId);
   if (pick != null) openLeadWorkerSession(ref, pick.sessionId);
   revealWorkspaceView(ref, WorkspaceView.git);
 }
