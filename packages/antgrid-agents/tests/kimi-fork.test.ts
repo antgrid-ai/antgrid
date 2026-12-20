@@ -55,7 +55,7 @@ test("Kimi preserves approval bypass on the resumed fork and refuses opening pro
   await expect(prepareKimiTerminal({ ...req, initialPrompt: "hello" }, async () => { throw new Error("must not execute"); })).rejects.toThrow("after the Kimi fork");
 });
 
-test("Kimi's native fork never inherits the bridge's own Antgrid terminal id", async () => {
+test("Kimi's native fork never inherits the bridge's own Antgrid terminal id, and runs in adapterOptions.kimiHome", async () => {
   // `kimi fork` fires SessionStart for the new session, and the injected
   // identity hook posts whenever ANTGRID_TERMINAL_ID is set.
   const root = mkdtempSync(join(tmpdir(), "kimi-env-"));
@@ -69,7 +69,7 @@ test("Kimi's native fork never inherits the bridge's own Antgrid terminal id", a
     writeFileSync(join(root, "kimi.js"), [
       `const fs = require("fs");`,
       `if (process.argv[2] === "fork") {`,
-      `  fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ terminal: process.env.ANTGRID_TERMINAL_ID ?? null }));`,
+      `  fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ terminal: process.env.ANTGRID_TERMINAL_ID ?? null, home: process.env.KIMI_CODE_HOME ?? null }));`,
       `  process.stdout.write('Forked to session_child ("Fork: a title") in 9ms\\n');`,
       `} else process.stdout.write('[{"id":"session_source"}]');`,
     ].join("\n"));
@@ -84,10 +84,10 @@ test("Kimi's native fork never inherits the bridge's own Antgrid terminal id", a
     const scope = createAgentRunScope({ runId: "test", isCurrent: () => true, emit() {} });
     const launch = await withAgentHost(host, () => prepareKimiTerminal({
       configured: { command, name: "kimi" }, conversation: { kind: "fork", sourceSessionId: "session_source" },
-      cwd: root, storeDir: root, approvalPolicy: "default", signal: scope.signal, scope,
+      cwd: root, storeDir: root, approvalPolicy: "default", adapterOptions: { kimiHome: join(root, "kimi-home") }, signal: scope.signal, scope,
     }));
     expect((await launch.createNativeFork!()).nativeId).toBe("session_child");
-    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ terminal: null });
+    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ terminal: null, home: join(root, "kimi-home") });
   } finally {
     if (previous === undefined) delete process.env.ANTGRID_TERMINAL_ID;
     else process.env.ANTGRID_TERMINAL_ID = previous;
