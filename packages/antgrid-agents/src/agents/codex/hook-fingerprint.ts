@@ -13,6 +13,7 @@ export const EVENT_LABELS = {
   SessionStart: "session_start",
   PostToolUse: "post_tool_use",
   UserPromptSubmit: "user_prompt_submit",
+  Interrupt: "interrupt",
 } as const;
 
 // Recursively sort object keys (codex canonical_json) and emit compact JSON

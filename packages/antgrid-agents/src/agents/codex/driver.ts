@@ -5,10 +5,11 @@ import { codexLeadMcpArgs } from "./mcp";
 import type { StructuredDriver } from "../../structured/structured-driver";
 import type { DriverCtx, DriverWorkerProfile } from "../types";
 
-// codex app-server rejects the -c hooks.* args that augmentAgentLaunch emits for
-// the interactive TUI (its -c parser errors on hooks.state={...} — "expected a
-// map"). Titles only need the top-level notify=[...] program, which app-server
-// DOES honor. MCP overrides use that same supported top-level config channel.
+// Chat spawns take only the top-level notify=[...] program and the MCP
+// overrides from augmentAgentLaunch, not its hooks.* args. app-server does
+// accept those hooks (checked on 0.167.1, 0.169.0 and 0.171.0-alpha.7), but a
+// chat slot is fed by the in-process driver tap and drops hook posts for it
+// (onHandlerEvent in agent-core.ts), so passing them would only add hook spawns.
 export function codexChatAugmentArgs(augArgs: string[]): string[] {
   const args: string[] = [];
   for (let i = 0; i < augArgs.length - 1; i++) {
