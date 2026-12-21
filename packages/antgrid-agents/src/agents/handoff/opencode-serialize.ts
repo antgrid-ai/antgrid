@@ -101,8 +101,12 @@ function redactPartState(value: unknown, ctx: Context): void {
 // OpenCode 2 records no outputPath: a truncated shell result names its saved
 // file only in the marker it writes into the output, at the end through 2.4.3
 // ("[showing lines 4-9 of 9; full output saved to <path>]") and at the cut from
-// 2.4.4 ("[lines 4-6 of 9 cut (2 KB); full output saved to <path>]").
-const SAVED_OUTPUT_MARKER = /\n\[(?:showing lines \d+-\d+ of \d+|lines \d+-\d+ of \d+ cut \([^)\n]*\)); full output saved to ([^\]\n]+)\]/;
+// 2.4.4 ("[lines 4-6 of 9 cut (2 KB); full output saved to <path>]"). The
+// prefix varies with the cut ("part of line 1 of 1 cut (67 KB)", "67 KB cut",
+// "output truncated to preview", or none), so only the shared tail is matched,
+// as OpenCode's own reader does; the truncated flag and the existence check
+// below keep a command's own output from naming a file.
+const SAVED_OUTPUT_MARKER = /\n\[(?:[^\]\n]*; )?full output saved to ([^\]\n]+)\]/;
 
 function savedOutputPath(state: Record<string, unknown>): unknown {
   const metadata = state.metadata;

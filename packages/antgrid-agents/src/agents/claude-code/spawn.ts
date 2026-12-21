@@ -178,6 +178,9 @@ export function leadOptions(lead: DriverLeadProfile, platform: NodeJS.Platform =
 export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = query): SpawnedClaude {
   const { iterable, controller } = createPersistentPromptStream();
   const lead = opts.lead;
+  // On argv a chosen `default` looks the same as the SDK's forced one, so only
+  // this tells nativeClaudeArgs to keep it.
+  const chosenDefault = !lead && opts.worker !== undefined && CLAUDE_WORKER_CHAT_MODES[opts.worker.mode] === "default";
   const q = sdkQuery({
     prompt: iterable,
     options: {
@@ -188,8 +191,8 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       ...(!lead && !opts.worker && opts.approvalPolicy === "bypass"
         ? { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true }
         : {}),
-      // Explicit, because the SDK's `default` is stripped by nativeClaudeArgs and a native
-      // `permissions.defaultMode` of auto or bypass would then answer Bash without the bridge.
+      // Explicit, and kept on argv (chosenDefault): without the flag a native
+      // `permissions.defaultMode` of acceptEdits, auto or bypass would answer Bash without the bridge.
       ...(!lead && opts.worker
         ? {
           permissionMode: CLAUDE_WORKER_CHAT_MODES[opts.worker.mode],
@@ -201,7 +204,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       // (see nativeClaudeArgs). It also turns the SDK's `stderr` option inert,
       // so stderr is read here.
       spawnClaudeCodeProcess: (options) => {
-        const child = spawn(options.command, nativeClaudeArgs(options.args),
+        const child = spawn(options.command, chosenDefault ? options.args : nativeClaudeArgs(options.args),
           { cwd: options.cwd, env: options.env, signal: options.signal, stdio: "pipe", windowsHide: true });
         child.once("exit", (code) => opts.onExit?.(code));
         child.stderr.on("data", (chunk: Buffer) => opts.onStderr(chunk.toString()));

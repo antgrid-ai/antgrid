@@ -120,6 +120,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     gracefulExit: { keystrokes: [ETX, ETX, ETX] },
     // Measured against 2.1.304 in an untrusted folder: the trust dialog
     // highlights "No, exit", so a submit typed into it ends the session.
+    // 2.1.353 retitled it "Trust this folder?"; its accept option still matches.
     startupPrompts: ["Is this a project you created or one you trust?", "Yes, I trust this folder"],
     // No "sealed" entry: an allowlist naming this agent's read tools is what a
     // sealed argv would have to omit, and `--allowedTools` with an empty value
@@ -652,7 +653,14 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // trust_folder_dialog.py; first-run setup, measured on screen, takes Enter
     // to continue. Its welcome line is onboarding-only: the project's own
     // tests/e2e/test_cli_tui_streaming.py asserts the main TUI never shows it.
-    startupPrompts: ["Trust this folder?", "Trust folder or repository?", "Welcome to Mistral Vibe"],
+    // 3.2.5+ may open on a forced Mistral sign-in migration that ignores typing
+    // and takes Enter as "Sign in now". It is matched on its note, because the
+    // dismissible soft offer repeats the forced title; "Switching to Mistral
+    // account sign-in" is the browser sign-in that Enter opens.
+    startupPrompts: [
+      "Trust this folder?", "Trust folder or repository?", "Welcome to Mistral Vibe",
+      "Legacy Vibe API keys are retiring", "Switching to Mistral account sign-in",
+    ],
     // No headless entry, and `-p --agent ask` must not come back as one. Read
     // against mistralai/mistral-vibe v2.24.5: `ask` is the APPROVAL-gated
     // profile ("Requires approval for tool executions"), not a read-only one —
