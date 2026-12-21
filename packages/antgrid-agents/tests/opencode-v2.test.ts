@@ -286,6 +286,36 @@ test("handoff names the file a truncated V2 shell result was saved to", () => {
   }
 });
 
+// A one-line output cut mid-line, as OpenCode 2.6.6 writes it: the marker reads
+// "part of line 1 of 1 cut". The single-line and no-line-count forms come from
+// the same marker builder, the preview form from its job output. The output
+// and files are invented.
+test("handoff names the saved file when the cut marker splits or counts no lines", () => {
+  const root = mkdtempSync(join(tmpdir(), "opencode-v2-shell-part-"));
+  const db = new Database(":memory:");
+  try {
+    const saved = ["sh_part.out", "sh_line.out", "sh_bytes.out", "sh_preview.out"].map((name) => join(root, name));
+    for (const file of saved) writeFileSync(file, "full output");
+    db.exec("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, time_created INTEGER, title TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT); CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INTEGER, data TEXT)");
+    db.run("INSERT INTO session_v2 VALUES ('root', NULL, 1, 'title')");
+    db.run("INSERT INTO session_message VALUES ('user', 'root', 'user', 1, ?)", [JSON.stringify({ time: { created: 1 }, text: "question" })]);
+    db.run("INSERT INTO session_message VALUES ('answer', 'root', 'assistant', 2, ?)", [JSON.stringify({ time: { created: 2 }, model, agent: "build", content: [] })]);
+    const shell = (ordinal: number, text: string) => db.run("INSERT INTO session_part VALUES ('root', 'answer', ?, ?)", [ordinal, JSON.stringify({
+      type: "tool", id: `call_${ordinal}`, name: "shell", executed: false, time: { created: 2 },
+      state: { status: "completed", input: { command: "cat one-line.txt" }, content: [{ type: "text", text }], metadata: { status: "completed", truncated: true, exit: 0 } },
+    })]);
+    shell(0, `xxxx\n[part of line 1 of 1 cut (67 KB); full output saved to ${saved[0]}]\nxxxx`);
+    shell(1, `line 1\nline 4\n[line 5 of 9 cut (1 KB); full output saved to ${saved[1]}]\nline 6\nline 9`);
+    shell(2, `xxxx\n[67 KB cut; full output saved to ${saved[2]}]\nxxxx`);
+    shell(3, `xxxx\n[output truncated to preview; full output saved to ${saved[3]}]`);
+    const serialized = serializeOpencodeSession(db, "root", { includeKiloBoard: false })!;
+    expect(serialized.references.map((reference) => reference.path)).toEqual(saved);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // OpenCode 2.2.6-2.3.0 rows: a completed compaction names in metadata.keepID the
 // oldest message it kept verbatim, and OpenCode still sends the model the kept
 // turns from keepID up to the compaction, not only the summary and later turns.
