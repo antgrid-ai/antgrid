@@ -43,13 +43,15 @@ import {
 } from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
 import { clipReport } from "../report-clip";
+import { cleanupPeriodDays } from "../cleanup-rules";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { syncWorkerDecisions } from "./decisions";
 import { handHeldQuestionsToUser, withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
 import {
   assignSlots,
   claimedNewBranches,
-  cleanupCopies,
+  raiseCleanupHeld,
+  recleanCopies,
   findTask,
   heldForSignIn,
   gitOut,
@@ -1013,6 +1015,7 @@ export async function openLead(ctx: LeadCtx, actor: Actor, input: { tool: string
       tool: input.tool,
       concurrency: input.concurrency,
       workerMode: d.lead?.workerMode ?? "auto",
+      cleanupAfterDays: cleanupPeriodDays(d),
       status: "running",
       openedAt: ctx.now(),
     };
@@ -1313,31 +1316,19 @@ export async function retryCleanup(ctx: LeadCtx, needsYouId: string): Promise<Re
   const task = ny?.taskId ? ctx.read().tasks.find((t) => t.id === ny.taskId) : undefined;
   if (!ny || !task) throw new LeadRefusal("UNKNOWN_TASK", "That task is gone.");
   notBusy(task);
-  const attemptId = randomUUID();
-  const workers = await ctx.mutate(
-    (d) => {
-      const t = d.tasks.find((x) => x.id === task.id)!;
+  const result = await recleanCopies(
+    ctx,
+    task.id,
+    "user",
+    (d, t) => {
       notBusy(t);
-      t.busy = { op: "close_task", attemptId, since: ctx.now() };
       return d.workers.filter((w) => w.taskId === t.id && !w.gone);
     },
-    { durable: true },
-  );
-  try {
-    const result = await cleanupCopies(ctx, task, workers);
-    await ctx.mutate((d) => {
-      const t = d.tasks.find((x) => x.id === task.id);
-      if (t?.busy?.attemptId === attemptId) delete t.busy;
-      const at = ctx.now();
+    (d, at, r) => {
       resolveNeedsYou(d, at, (n) => n.id === needsYouId);
-      for (const h of result.held) raiseNeedsYou(d, at, { taskId: task.id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
-    });
-    return { removed: result.removed, kept: result.kept };
-  } catch (err) {
-    await ctx.mutate((d) => {
-      const t = d.tasks.find((x) => x.id === task.id);
-      if (t?.busy?.attemptId === attemptId) delete t.busy;
-    }).catch(() => undefined);
-    throw err;
-  }
+      raiseCleanupHeld(d, at, task.id, r.held);
+    },
+  );
+  if (!result) throw new LeadRefusal("UNKNOWN_TASK", "That task is gone.");
+  return { removed: result.removed, kept: result.kept };
 }

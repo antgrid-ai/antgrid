@@ -117,6 +117,8 @@ import {
   resetStore,
   resumeTask,
   say,
+  autoCloseFinished,
+  setCleanupAfter,
   setQuietPushes,
   setWorkerMode,
   startTask,
@@ -351,6 +353,7 @@ export class LeadService implements LeadServiceHost {
   private ready: Promise<void> = Promise.resolve();
   /** The one-shot Handler data sweep; separate from `ready` so it never delays a call. */
   sweeping: Promise<void> = Promise.resolve();
+  private autoClosing: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private ioRetryTimer: ReturnType<typeof setInterval> | null = null;
   private limitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -731,6 +734,11 @@ export class LeadService implements LeadServiceHost {
       case "compact_lead": return compactLead(c, u);
       case "set_concurrency": return setConcurrency(c, u, a);
       case "set_worker_mode": return setWorkerMode(c, u, a);
+      case "set_cleanup_after": {
+        const r = await setCleanupAfter(c, u, a);
+        void this.runAutoClose();
+        return r;
+      }
       case "set_quiet_pushes": return setQuietPushes(c, u, a);
       case "cancel_wake": return cancelWake(c, u, a);
       case "say": return say(c, u, a);
@@ -1216,6 +1224,7 @@ export class LeadService implements LeadServiceHost {
       if (this.shutdown || this.store.unreadable) return;
       void this.checkWakes();
       void this.comeBackAfterLimit();
+      void this.runAutoClose();
     }, every);
     this.timer.unref?.();
     // After recovery, so a wake that came due while the bridge was down fires now.
@@ -1225,6 +1234,8 @@ export class LeadService implements LeadServiceHost {
     this.armTimers();
     void this.checkWakes();
     this.drainOutbox();
+    // Off the `ready` chain like the sweep below: it spawns git and deletes folders.
+    void this.runAutoClose();
     // Off the `ready` chain: the sweep removes a machine-wide trash tree and spawns git per ref,
     // and no tool call or request should wait on that.
     this.sweeping = this.sweepHandlerLeftovers().catch((err) => this.deps.reportError(err, "lead:sweepHandlerData"));
@@ -1326,6 +1337,18 @@ export class LeadService implements LeadServiceHost {
     await this.mutate((d) => {
       delete d.todos.replanPending;
     });
+  }
+
+  /** One pass at a time; each task is claimed on its own, so this only saves a second scan when the tick and a start-up run meet. */
+  private runAutoClose(): Promise<void> {
+    if (this.autoClosing) return this.autoClosing;
+    if (this.shutdown || this.disposed || this.store.unreadable) return Promise.resolve();
+    this.autoClosing = autoCloseFinished(this.ctx, () => this.shutdown || this.disposed || this.store.unreadable !== null)
+      .catch((err) => this.deps.reportError(err, "lead:autoClose"))
+      .finally(() => {
+        this.autoClosing = null;
+      });
+    return this.autoClosing;
   }
 
   /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */

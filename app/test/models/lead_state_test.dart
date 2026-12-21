@@ -932,6 +932,43 @@ void main() {
     expect(run('yolo')!.sessionId, 's-lead');
   });
 
+  test('cleanupAfterDays: 1, 3 and 7 parse; null is never; absent is unknown; '
+      'unknown is null', () {
+    LeadRunModel? run(Map<String, Object?> extra) => LeadStateModel.fromJson(
+      _frame(
+        extra: {
+          'lead': {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            ...extra,
+          },
+        },
+      ),
+    )!.lead;
+    expect(run({'cleanupAfterDays': 1})!.cleanupAfter, LeadCleanupAfter.oneDay);
+    expect(run({'cleanupAfterDays': 3})!.cleanupAfter, LeadCleanupAfter.threeDays);
+    expect(run({'cleanupAfterDays': 7})!.cleanupAfter, LeadCleanupAfter.sevenDays);
+    expect(run({'cleanupAfterDays': null})!.cleanupAfter, LeadCleanupAfter.never);
+    expect(run({})!.cleanupAfter, isNull);
+    expect(run({'cleanupAfterDays': 14})!.cleanupAfter, isNull);
+    expect(run({'cleanupAfterDays': '7'})!.cleanupAfter, isNull);
+    expect(run({'cleanupAfterDays': 14})!.sessionId, 's-lead');
+  });
+
+  test('a finished task reads closesAt; absent is null', () {
+    final done = LeadTaskModel.fromJson(
+      _task(
+        '1',
+        state: 'done',
+        extra: {'finishedAt': 1700, 'closesAt': 1700 + 86400000},
+      ),
+    )!;
+    expect(done.closesAt, 1700 + 86400000);
+    expect(LeadTaskModel.fromJson(_task('2'))!.closesAt, isNull);
+  });
+
   test('a goal reads what the report must say and where a merge goes', () {
     final report = LeadGoalModel.fromJson(
       leadGoalJson('g1', expects: 'the tests pass'),

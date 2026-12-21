@@ -212,8 +212,9 @@ describe("task base", () => {
       expect((r as { base?: string }).base).toBeUndefined();
       await rig.svc.request({ kind: "cancel_task", taskId, confirmed: true } as never, LOCAL);
       const preview = await rig.svc.closePreview(taskId);
-      expect(preview.removable).toBe(0);
-      expect(preview.kept[0]!.reason).toBe("unmerged");
+      expect(preview.removable).toBe(1);
+      expect(preview.branchesKept).toHaveLength(1);
+      expect(preview.kept).toEqual([]);
     });
 
     test("a clean copy with no commits is removed on close", async () => {

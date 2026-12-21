@@ -4,6 +4,11 @@ import 'package:antgrid/util/relative_time.dart';
 void main() {
   final now = DateTime(2026, 6, 13, 12, 0, 0);
 
+  test('monthDay is month first with no clock', () {
+    expect(monthDay(DateTime(2026, 12, 28, 23, 59)), 'Dec 28');
+    expect(monthDay(DateTime(2027, 1, 3)), 'Jan 3');
+  });
+
   test('just now under a minute', () {
     expect(
       relativeTime(now.subtract(const Duration(seconds: 5)), now: now),

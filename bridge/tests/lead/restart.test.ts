@@ -266,7 +266,7 @@ const mutateState = (r: Rig, fn: (d: any) => void) =>
 for (const [name, change] of [
   ["a held task", (d: any) => { d.tasks[0].hold = { kind: "lead_stopped", since: 1 }; }],
   ["a paused task", (d: any) => { d.tasks[0].state = "paused"; }],
-  ["a finished task", (d: any) => { d.tasks[0].state = "done"; d.tasks[0].finishedAt = 5; }],
+  ["a finished task", (d: any) => { d.tasks[0].state = "done"; d.tasks[0].finishedAt = 5; d.lead.cleanupAfterDays = null; }],
   ["a worker already marked gone", (d: any) => { d.workers[0].gone = true; }],
   ["a worker that was stopped on purpose", (d: any) => { d.workers[0].wantRunning = false; }],
 ] as const) {

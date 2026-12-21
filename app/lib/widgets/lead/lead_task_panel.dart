@@ -768,22 +768,23 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ],
             ),
           ],
-          if (done) ...[
+          if (finished) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
             Wrap(
               spacing: CarbonSpacing.spacing03,
               runSpacing: CarbonSpacing.spacing03,
               children: [
-                KeyedSubtree(
-                  key: _reopenKey,
-                  child: CarbonButton(
-                    label: kLeadReopenGoal,
-                    kind: CarbonButtonKind.secondary,
-                    onPressed: doneGoals.isEmpty
-                        ? null
-                        : () => _reopenMenu(task),
+                if (done)
+                  KeyedSubtree(
+                    key: _reopenKey,
+                    child: CarbonButton(
+                      label: kLeadReopenGoal,
+                      kind: CarbonButtonKind.secondary,
+                      onPressed: doneGoals.isEmpty
+                          ? null
+                          : () => _reopenMenu(task),
+                    ),
                   ),
-                ),
                 CarbonButton(
                   label: kLeadCloseTask,
                   kind: CarbonButtonKind.primary,
@@ -791,6 +792,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 ),
               ],
             ),
+            if (task.closesAt != null)
+              Padding(
+                padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
+                child: Text(
+                  leadClosesOn(leadCloseDay(leadTime(task.closesAt!), now)),
+                  style: t.typography.helper.copyWith(color: c.textHelper),
+                ),
+              ),
             _ClosePreview(task: task, state: state),
           ],
         ],
@@ -908,11 +917,18 @@ class _ClosePreview extends ConsumerWidget {
         )
         .value;
     if (preview == null) return const SizedBox.shrink();
+    final line = leadClosePreviewLine(
+      removable: preview.removable,
+      branchesKept: preview.branchesKept.length,
+      uncommitted: preview.keptFor(LeadCopyKeptReason.uncommitted),
+      notOnBranch: preview.keptFor(LeadCopyKeptReason.noBranch),
+    );
+    if (line == null) return const SizedBox.shrink();
     final t = CarbonTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
       child: Text(
-        leadClosePreviewLine(preview.removable),
+        line,
         style: t.typography.helper.copyWith(color: t.colors.textHelper),
       ),
     );

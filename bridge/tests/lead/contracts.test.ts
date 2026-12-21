@@ -69,7 +69,7 @@ test("persisted leadTaskId: a 65-char string, a number and an empty string read 
 
 test("isCurrentLead needs role lead, the store's sessionId and a non-closed status", () => {
   const store = (status: "running" | "closed", sessionId = "a"): Pick<LeadStoreState, "lead"> => ({
-    lead: { sessionId, tool: "claude-code", concurrency: 3, workerMode: "auto", status, openedAt: 1 },
+    lead: { sessionId, tool: "claude-code", concurrency: 3, workerMode: "auto", cleanupAfterDays: 7, status, openedAt: 1 },
   });
   expect(isCurrentLead({ id: "a", role: "lead" }, store("running"))).toBe(true);
   expect(isCurrentLead({ id: "a", role: "lead" }, store("closed"))).toBe(false);
@@ -590,4 +590,23 @@ test("change_task pause can declare the task it waits for, and no other op can",
   expect(spec.input.safeParse({ taskId: "t", op: "pause", waitingOnTaskId: "u", waitingOn: "needs u" }).success).toBe(true);
   expect(spec.input.safeParse({ taskId: "t", op: "resume", waitingOnTaskId: "u" }).success).toBe(false);
   expect(spec.description).toContain("waitingOnTaskId");
+});
+
+test("the cleanup-period action parses 1, 3, 7 and null and refuses anything else", () => {
+  for (const days of [1, 3, 7, null]) {
+    expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after", days }).success).toBe(true);
+  }
+  for (const days of [2, 0, "7", 30]) {
+    expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after", days }).success).toBe(false);
+  }
+  expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after" }).success).toBe(false);
+});
+
+test("a stored Lead reads a missing cleanup period as 7 and keeps null", () => {
+  const lead = LeadStoreStateSchema.shape.lead.unwrap();
+  const base = { sessionId: "s", tool: "claude-code", concurrency: 1, status: "running", openedAt: 1 };
+  expect(lead.parse(base).cleanupAfterDays).toBe(7);
+  expect(lead.parse({ ...base, cleanupAfterDays: null }).cleanupAfterDays).toBeNull();
+  expect(lead.parse({ ...base, cleanupAfterDays: 3 }).cleanupAfterDays).toBe(3);
+  expect(lead.safeParse({ ...base, cleanupAfterDays: 5 }).success).toBe(false);
 });

@@ -6,6 +6,7 @@ import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/lead/lead_decision_list.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -685,5 +686,156 @@ void main() {
     );
     expect(find.text('Waits on ${leadStoryTasks()[1]['title']}'), findsOneWidget);
     expect(find.text('Waiting on: the API'), findsNothing);
+  });
+
+  group('finished task cleanup', () {
+    final clock = nowMinuteProvider.overrideWith(
+      (ref) => Stream.value(DateTime(2026, 12, 12, 11)),
+    );
+
+    Future<void> pumpFinished(
+      WidgetTester tester,
+      String state, {
+      Map<String, Object?> patch = const {},
+      List<Map<String, Object?>>? sent,
+      LeadOutcome Function(Map<String, Object?>)? reply,
+      bool phone = false,
+    }) => _pump(
+      tester,
+      phone: phone,
+      sent: sent,
+      reply: reply,
+      extraOverrides: [clock],
+      tasks: t1With({'state': state, ...patch}),
+      detailPatch: {'state': state},
+    );
+
+    LeadOutcome previewReply(Map<String, Object?> a) =>
+        a['kind'] == 'close_preview'
+        ? const LeadOk({
+            'removable': 2,
+            'branchesKept': ['a', 'b'],
+            'kept': [
+              {'branch': 'c', 'reason': 'uncommitted'},
+            ],
+          })
+        : const LeadOk({});
+
+    testWidgets('a cancelled task offers Close task and no Reopen a goal', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'cancelled');
+      expect(button('Close task'), findsOneWidget);
+      expect(button('Reopen a goal'), findsNothing);
+      expect(find.text('Open the diff'), findsNothing);
+    });
+
+    testWidgets('a done task offers Close task and Reopen a goal', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'done');
+      expect(button('Close task'), findsOneWidget);
+      expect(button('Reopen a goal'), findsOneWidget);
+    });
+
+    testWidgets('Close task on a cancelled task sends close_task', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await pumpFinished(tester, 'cancelled', sent: sent);
+      await tester.tap(button('Close task'));
+      await tester.pump();
+      expect(sent, anyElement(equals({'kind': 'close_task', 'taskId': 't1'})));
+    });
+
+    testWidgets('a cancelled task asks for the close preview', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await pumpFinished(tester, 'cancelled', sent: sent);
+      expect(sent, anyElement(equals({'kind': 'close_preview', 'taskId': 't1'})));
+    });
+
+    testWidgets('the preview line says what goes and what stays', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'done', reply: previewReply);
+      await tester.pump();
+      expect(
+        find.text(
+          'Removes 2 copies. Their branches are kept. '
+          '1 copy has uncommitted changes and is kept.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a preview that touches no copy shows no line', (tester) async {
+      await pumpFinished(
+        tester,
+        'done',
+        reply: (a) => a['kind'] == 'close_preview'
+            ? const LeadOk({
+                'removable': 0,
+                'branchesKept': [],
+                'kept': [
+                  {'branch': 'x', 'reason': 'unowned'},
+                ],
+              })
+            : const LeadOk({}),
+      );
+      await tester.pump();
+      expect(find.textContaining('kept'), findsNothing);
+      expect(find.textContaining('Removes'), findsNothing);
+    });
+
+    testWidgets(
+      'a finished task with closesAt says the day it closes by itself',
+      (tester) async {
+        await pumpFinished(
+          tester,
+          'done',
+          patch: {'closesAt': DateTime(2026, 12, 19, 10).millisecondsSinceEpoch},
+          reply: previewReply,
+        );
+        await tester.pump();
+        final day = find.text('Closes by itself on Dec 19');
+        expect(day, findsOneWidget);
+        final preview = find.textContaining('Removes 2 copies');
+        expect(preview, findsOneWidget);
+        expect(
+          tester.getTopLeft(day).dy,
+          greaterThan(tester.getBottomLeft(button('Close task')).dy - 1),
+        );
+        expect(
+          tester.getTopLeft(preview).dy,
+          greaterThan(tester.getTopLeft(day).dy),
+        );
+      },
+    );
+
+    testWidgets('an overdue close reads as today', (tester) async {
+      await pumpFinished(
+        tester,
+        'cancelled',
+        patch: {'closesAt': DateTime(2026, 12, 11, 10).millisecondsSinceEpoch},
+      );
+      expect(find.text('Closes by itself on Dec 12'), findsOneWidget);
+    });
+
+    testWidgets('without closesAt there is no close-by line', (tester) async {
+      await pumpFinished(tester, 'done');
+      expect(find.textContaining('Closes by itself'), findsNothing);
+      await pumpFinished(tester, 'cancelled');
+      expect(find.textContaining('Closes by itself'), findsNothing);
+    });
+
+    testWidgets('phone: Close task on a cancelled task is at least 44 tall', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'cancelled', phone: true);
+      expect(
+        tester.getRect(button('Close task')).height,
+        greaterThanOrEqualTo(44),
+      );
+    });
   });
 }

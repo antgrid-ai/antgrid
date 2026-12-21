@@ -194,6 +194,8 @@ export interface RemoveWorktreeArgs {
   checkoutId: string;
   force: boolean;
   deleteBranch: boolean;
+  /** False for a removal nobody asked for at that moment, such as a timer's: it must not kill the user's programs. */
+  evictHolders?: boolean;
 }
 
 export interface WorktreeManagerOptions {
@@ -462,7 +464,7 @@ export class WorktreeManager {
       // to prevent. Enumerated ONCE and reused: the list the eviction acts on
       // has to be the same one the message names, or a holder could be killed
       // and then not reported, or reported and never killed.
-      if (holders.length > 0) await this.evictHolders(record, repoPath, holders);
+      if (holders.length > 0 && args.evictHolders !== false) await this.evictHolders(record, repoPath, holders);
       if (existsSync(record.path)) {
         if (holders.length > 0) {
           throw new WorktreeError(

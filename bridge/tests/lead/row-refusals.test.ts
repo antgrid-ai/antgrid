@@ -162,7 +162,7 @@ describe("other rows and internal calls", () => {
     expect(code(row, "session:start")).toBe("LEAD_ROW_LOCKED");
     expect(code(row, "bus:start")).toBe("LEAD_ROW_LOCKED");
     // The marker is never the current lead, so an internal start has to refuse it too.
-    expect(isCurrentLead(row, { lead: { sessionId: "r1", tool: "claude-code", concurrency: 3, workerMode: "auto", status: "running", openedAt: 1 } })).toBe(false);
+    expect(isCurrentLead(row, { lead: { sessionId: "r1", tool: "claude-code", concurrency: 3, workerMode: "auto", cleanupAfterDays: 7, status: "running", openedAt: 1 } })).toBe(false);
     expect(code({ id: "r2", leadTaskId: taskId }, "session:start")).toBe("LEAD_WORKER_GATED");
   });
 

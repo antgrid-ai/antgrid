@@ -248,6 +248,43 @@ void main() {
     expect(leadPanelApprovalLine('Merge', 'Run it?'), 'Merge · Run it?');
   });
 
+  test('the close preview says what goes and what stays', () {
+    String? line(int r, int b, int u, int n) => leadClosePreviewLine(
+      removable: r,
+      branchesKept: b,
+      uncommitted: u,
+      notOnBranch: n,
+    );
+    expect(line(0, 0, 0, 0), isNull);
+    expect(line(1, 0, 0, 0), 'Removes 1 copy.');
+    expect(line(2, 0, 0, 0), 'Removes 2 copies.');
+    expect(line(1, 1, 0, 0), 'Removes 1 copy. Its branch is kept.');
+    expect(line(2, 2, 0, 0), 'Removes 2 copies. Their branches are kept.');
+    expect(line(2, 1, 0, 0), 'Removes 2 copies. 1 branch is kept.');
+    expect(line(3, 2, 0, 0), 'Removes 3 copies. 2 branches are kept.');
+    expect(line(0, 0, 1, 0), '1 copy has uncommitted changes and is kept.');
+    expect(line(0, 0, 2, 0), '2 copies have uncommitted changes and are kept.');
+    expect(line(0, 0, 0, 1), '1 copy is not on a branch and is kept.');
+    expect(
+      line(2, 2, 1, 1),
+      'Removes 2 copies. Their branches are kept. '
+      '1 copy has uncommitted changes and is kept. '
+      '1 copy is not on a branch and is kept.',
+    );
+  });
+
+  test('cleanup labels read in days, and never', () {
+    expect(leadCleanupTrigger(LeadCleanupAfter.oneDay), 'Clean up after 1 day');
+    expect(leadCleanupTrigger(LeadCleanupAfter.threeDays), 'Clean up after 3 days');
+    expect(leadCleanupTrigger(LeadCleanupAfter.sevenDays), 'Clean up after 7 days');
+    expect(leadCleanupTrigger(LeadCleanupAfter.never), 'Never clean up');
+    expect(
+      [for (final a in LeadCleanupAfter.values) leadCleanupOption(a)],
+      ['1 day', '3 days', '7 days', 'Never'],
+    );
+    expect(leadClosesOn('Dec 28'), 'Closes by itself on Dec 28');
+  });
+
   test('the new-branch note says the branch is made when the agent starts', () {
     final note = leadPlanNewBranchNote(2, 'feat/x', 'main');
     expect(note, contains('when its agent starts'));
