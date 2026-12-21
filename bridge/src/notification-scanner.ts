@@ -1,9 +1,55 @@
-export type NotificationKind = "osc9" | "osc777" | "title";
+export type NotificationKind = "osc9" | "osc777" | "title" | "status";
+
+/** One OSC 7501 program-status report (spec rev 0.4), decoded. */
+export interface ProgramStatus {
+  state: "idle" | "working" | "done" | "blocked" | "error" | "clear";
+  /** `blocked` only. */
+  kind?: "permission" | "question" | "auth";
+  app?: string;
+  id?: string;
+  /** The agent's own words, already base64-decoded. */
+  msg?: string;
+}
 
 export interface NotificationEvent {
   kind: NotificationKind;
   title?: string;
   body?: string;
+  status?: ProgramStatus;
+}
+
+// agy 1.4 spoke `waiting` and `failed` before it adopted the rev 0.4 names.
+const STATE_ALIASES: Record<string, ProgramStatus["state"]> = {
+  idle: "idle", working: "working", done: "done", blocked: "blocked", error: "error", clear: "clear",
+  waiting: "blocked", failed: "error",
+};
+const BLOCKED_KINDS = new Set(["permission", "question", "auth"]);
+
+/** Decodes the body after `7501;`; null for a query, an unknown state or anything malformed. */
+export function parseProgramStatus(body: string): ProgramStatus | null {
+  if (body.startsWith("?")) return null;
+  const fields = new Map<string, string>();
+  for (const pair of body.split(":")) {
+    const eq = pair.indexOf("=");
+    if (eq > 0) fields.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+  }
+  const state = STATE_ALIASES[fields.get("state") ?? ""];
+  if (!state) return null;
+  const out: ProgramStatus = { state };
+  const kind = fields.get("kind");
+  if (state === "blocked" && kind && BLOCKED_KINDS.has(kind)) out.kind = kind as ProgramStatus["kind"];
+  const app = fields.get("app");
+  if (app && /^[A-Za-z0-9_.+-]{1,32}$/.test(app)) out.app = app;
+  const id = fields.get("id");
+  if (id) out.id = id;
+  const msg = fields.get("msg");
+  if (msg) {
+    try {
+      const text = Buffer.from(msg, "base64").toString("utf8").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+      if (text) out.msg = text;
+    } catch { /* A bad msg costs the text, never the state. */ }
+  }
+  return out;
 }
 
 const MAX_OSC_BYTES = 2048;
@@ -87,6 +133,9 @@ export class TerminalNotificationScanner {
       const parts = rest.split(";");
       if (parts[0] !== "notify") return;
       events.push({ kind: "osc777", title: parts[1] ?? "", body: parts.slice(2).join(";") });
+    } else if (prefix === "7501") {
+      const status = parseProgramStatus(rest);
+      if (status) events.push({ kind: "status", status });
     } else if (prefix === "0" || prefix === "2") {
       // OSC 0 sets icon name + window title; OSC 2 sets window title. `rest` is
       // the title (embedded ';' kept). Empty = clear; emit it and let the

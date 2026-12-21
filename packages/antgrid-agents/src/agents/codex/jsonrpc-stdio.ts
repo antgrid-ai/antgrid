@@ -122,9 +122,10 @@ export class JsonRpcEndpoint {
       const pending = this.pending.get(id);
       if (!pending) return;
       this.pending.delete(id);
-      const err = msg["error"] as { message?: string } | undefined;
+      const err = msg["error"] as { message?: string; data?: unknown } | undefined;
       if (err) {
-        pending.reject(new Error(err.message ?? "json-rpc error"));
+        // data carries codex's closed {type, reason} for typed failures.
+        pending.reject(Object.assign(new Error(err.message ?? "json-rpc error"), { data: err.data }));
       } else {
         pending.resolve(msg["result"]);
       }

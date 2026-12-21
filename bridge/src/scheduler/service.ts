@@ -106,6 +106,7 @@ export class SchedulerService {
   private readonly cleanupFailures = new Set<string>();
   private readonly cancelling = new Set<string>();
   private closed = false;
+  private readonly dispatching = new Set<Promise<void>>();
   private carryOver?: Promise<void>;
 
   constructor(private readonly options: SchedulerOptions) {
@@ -364,7 +365,7 @@ export class SchedulerService {
     options.guard?.({ op: "runNow", patchKeys: [], original: schedule, next: schedule });
     const run = this.guarded(() => this.store.claim(schedule, this.newRun(schedule, this.now(), "manual")));
     if (!run) throw new Error("Schedule was deleted");
-    if (isActiveRun(run)) void this.dispatch(schedule, run).catch(() => {});
+    if (isActiveRun(run)) void this.launch(schedule, run);
     return run;
   }
   /** A one-off has one occurrence and no timetable, so it never reaches the missed-interval arithmetic. */
@@ -377,7 +378,7 @@ export class SchedulerService {
     const run = skipped ? this.missedRecord(schedule, 1, runAt, MISSED_REASONS.unavailable, now)
       : this.newRun(schedule, runAt, onTime ? "cron" : "catch-up");
     const claimed = this.guarded(() => this.store.claim(schedule, run, undefined, undefined, true));
-    if (claimed && isActiveRun(claimed)) void this.dispatch(schedule, claimed).catch(() => {});
+    if (claimed && isActiveRun(claimed)) void this.launch(schedule, claimed);
   }
   private reconcile(schedule: Schedule, now: number): void {
     if (schedule.runAt !== undefined) return this.reconcileOneOff(schedule, schedule.runAt, now);
@@ -392,7 +393,7 @@ export class SchedulerService {
     const earlier = count > 1
       ? this.missedRecord(schedule, count - 1, previous!, catchUp ? MISSED_REASONS.superseded : MISSED_REASONS.unavailable, now) : undefined;
     const run = this.guarded(() => this.store.claim(schedule, this.newRun(schedule, latest, catchUp ? "catch-up" : "cron"), next, earlier));
-    if (run && isActiveRun(run)) void this.dispatch(schedule, run).catch(() => {});
+    if (run && isActiveRun(run)) void this.launch(schedule, run);
   }
   async tick(): Promise<void> {
     if (this.ticking || this.closed || this.fault || !this.options.desktopOwned) return;
@@ -413,6 +414,11 @@ export class SchedulerService {
     this.guarded(() => this.store.updateRun(id, (r) => isActiveRun(r)
       ? { ...r, status, ...(reason ? { reason } : {}), ...(status === "running" || status === "needs-input" ? {} : { finishedAt: this.now() }) }
       : r));
+  }
+  /** Fire-and-forget for the caller, but remembered so `close` can wait: a dispatch that outlives shutdown reopens its project and leaves a watcher on the folder. */
+  private launch(schedule: Schedule, run: SchedulerRun): void {
+    const task = this.dispatch(schedule, run).catch(() => {}).finally(() => this.dispatching.delete(task));
+    this.dispatching.add(task);
   }
   private async dispatch(schedule: Schedule, run: SchedulerRun): Promise<void> {
     let reservation: SchedulerRun | undefined;
@@ -496,10 +502,13 @@ export class SchedulerService {
     try { return this.schedules().some((s) => s.projectId === projectId && s.checkoutId === checkoutId); }
     catch { return true; }
   }
-  close(): void {
+  /** Closes the store before returning when nothing is in flight, so a caller that does not await still reopens cleanly. */
+  async close(): Promise<void> {
     if (this.closed) return;
     if (this.timer) clearInterval(this.timer);
     this.closed = true;
+    // The store stays open until in-flight launches finish with it; they see `closed` and wind down.
+    if (this.dispatching.size > 0) await Promise.all([...this.dispatching]);
     this.store.close();
   }
 }

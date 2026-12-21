@@ -425,6 +425,58 @@ void main() {
       );
     });
 
+    // The bridge maps Codex's openai/userVerification onto a permission:
+    // title, description as the reason, challenge as the detail.
+    testWidgets('a user verification shows title, description and challenge '
+        'with Verify primary', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [
+              _permission(
+                title: 'Approve payment',
+                reason: 'Send \$5 to Ada',
+                detail: 'AQID',
+                options: const [
+                  PermissionOption(
+                    optionId: 'verify',
+                    label: 'Verify',
+                    kind: 'allow_once',
+                  ),
+                  PermissionOption(
+                    optionId: 'decline',
+                    label: 'Decline',
+                    kind: 'reject',
+                  ),
+                ],
+              ),
+            ],
+            questions: const [],
+            onPermission: (req, opt, {note}) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      final context = tester.element(find.byType(PendingPromptPanel));
+      final top = tester.getTopLeft(find.text('Approve payment')).dy;
+      final description = tester.getTopLeft(find.text('Send \$5 to Ada')).dy;
+      expect(description, greaterThan(top));
+      expect(
+        tester.getTopLeft(find.text('AQID')).dy,
+        greaterThan(description),
+      );
+      expect(
+        tester.widget<Text>(find.text('AQID')).style?.fontFamily,
+        CarbonTheme.of(context).typography.code.fontFamily,
+      );
+      expect(_buttonWidget(tester, 'Verify').kind, CarbonButtonKind.primary);
+      expect(
+        _buttonWidget(tester, 'Decline').kind,
+        CarbonButtonKind.dangerTertiary,
+      );
+    });
+
     // Mounted the way the transcript mounts it: a non-flex child under the
     // transcript's Expanded, which is what let a long command push the
     // buttons off screen.

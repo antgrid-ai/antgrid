@@ -10,8 +10,8 @@ const dirs: string[] = [];
 const services: SchedulerService[] = [];
 const stores: SchedulerStore[] = [];
 const fresh = () => { const dir = mkdtempSync(join(tmpdir(), "antgrid-scheduler-")); dirs.push(dir); return dir; };
-afterEach(() => {
-  for (const s of services.splice(0)) s.close();
+afterEach(async () => {
+  for (const s of services.splice(0)) await s.close();
   for (const s of stores.splice(0)) s.close();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -162,7 +162,7 @@ describe("scheduler runtime", () => {
   });
   test("restart records nothing until the first tick, never replays an interrupted run, then catches up", async () => {
     const dir = fresh(); const f = fixture({}, dir); const schedule = await f.service.create(daily);
-    await f.service.runNow(schedule.id); await settle(); f.service.close();
+    await f.service.runNow(schedule.id); await settle(); await f.service.close();
     const time = f.now() + 7 * DAY + 12 * 3_600_000;
     const next = fixture({ now: () => time }, dir);
     expect(next.service.runs().map((r) => r.status)).toEqual(["interrupted"]);
@@ -175,7 +175,7 @@ describe("scheduler runtime", () => {
     await f.service.runNow(schedule.id); await settle();
     const first = f.service.runs()[0]!;
     f.service.observe({ projectId: first.projectId, sessionId: first.sessionId!, runtimeGeneration: first.runtimeGeneration!, status: "completed" });
-    f.service.close(); const next = fixture({}, dir);
+    await f.service.close(); const next = fixture({}, dir);
     await next.service.runNow(schedule.id); await settle();
     expect(next.prepared[0]!.checkoutId).toBe("checkout");
     expect(next.service.runs().every((run) => run.checkoutId === "checkout")).toBe(true);
@@ -307,7 +307,7 @@ describe("scheduler runtime", () => {
   });
   test("startup retries ownership releases for tombstoned schedules", async () => {
     const dir = fresh(); const f = fixture({ releaseWorkspace: async () => { throw new Error("Unavailable"); } }, dir);
-    const schedule = await f.service.create(input); await expect(f.service.delete(schedule.id)).rejects.toThrow(); f.service.close();
+    const schedule = await f.service.create(input); await expect(f.service.delete(schedule.id)).rejects.toThrow(); await f.service.close();
     const released: string[] = []; const next = fixture({ releaseWorkspace: async (s) => { released.push(s.id); } }, dir);
     next.service.start(); await settle(); expect(released).toEqual([schedule.id]); expect(next.service.schedules()).toHaveLength(0);
   });
@@ -410,9 +410,11 @@ describe("scheduler runtime", () => {
     expect(show(missedOccurrences("30 1 * * *", "America/New_York", at("2026-11-01T05:30:00Z"), at("2026-11-01T06:30:20Z"), 10)))
       .toEqual({ count: 1, latest: "2026-11-01T05:30:00.000Z", previous: undefined, following: "2026-11-02T06:30:00.000Z" });
     // Past the cap the tail is re-seeded; it must still agree with the uncapped forward walk.
-    for (const now of [at("2026-03-08T07:10:00Z"), at("2026-11-01T06:35:00Z"), at("2026-11-01T05:55:00Z")]) {
-      const full = show(missedOccurrences("*/10 * * * *", "America/New_York", at("2026-03-01T00:00:00Z"), now, 1_000_000))!;
-      const capped = show(missedOccurrences("*/10 * * * *", "America/New_York", at("2026-03-01T00:00:00Z"), now, 5))!;
+    // Each walk starts a day or so before its transition: a months-long uncapped reference walk costs seconds in
+    // cron-parser's zone arithmetic and adds no DST coverage.
+    for (const [first, now] of [["2026-03-07T00:00:00Z", "2026-03-08T07:10:00Z"], ["2026-10-31T00:00:00Z", "2026-11-01T06:35:00Z"], ["2026-10-31T00:00:00Z", "2026-11-01T05:55:00Z"]].map((p) => p.map(at))) {
+      const full = show(missedOccurrences("*/10 * * * *", "America/New_York", first!, now!, 1_000_000))!;
+      const capped = show(missedOccurrences("*/10 * * * *", "America/New_York", first!, now!, 5))!;
       expect({ ...capped, count: full.count }).toEqual(full);
       expect(capped.count).toBe(5);
     }

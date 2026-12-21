@@ -216,6 +216,8 @@ export interface TerminalManagerCallbacks {
   onTerminalExited?: (terminalId: string, runId?: string, readOutputTail?: () => string) => void;
   onTerminalNotification?: (terminalId: string) => void;
   onTerminalTitle?: (terminalId: string, title: string) => void;
+  /** An OSC 7501 program-status report the terminal's agent wrote. */
+  onTerminalProgramStatus?: (terminalId: string, status: import("./notification-scanner").ProgramStatus) => void;
   /** This terminal is gone for good — not exited, FORGOTTEN: nothing will name
    *  it again and `getStatus` will never report it. The one signal an owner of
    *  per-terminal state outside this class can key its own release on. */
@@ -294,6 +296,10 @@ export class TerminalManager {
    *  probe. Read live: a same-id respawn replaces the TerminalSession. */
   hookAliveProbeAgent(terminalId: string): string | undefined {
     return this.sessions.get(terminalId)?.hookAliveProbeAgent;
+  }
+  /** See {@link SubmitGate.startupPromptShowing}. */
+  startupPromptShowing(terminalId: string): boolean {
+    return this.submitGate.startupPromptShowing(terminalId);
   }
   /** Live and not already on its way out — narrower than {@link has}. */
   isRunning(terminalId: string): boolean {
@@ -473,6 +479,7 @@ export class TerminalManager {
       gracefulAsk: config.gracefulAsk,
       submitGapMs: config.submitGapMs,
       onTitle: (title: string) => this.callbacks.onTerminalTitle?.(terminalId, title),
+      onProgramStatus: (status) => this.callbacks.onTerminalProgramStatus?.(terminalId, status),
       onMessage: (msg: AbMessage) => {
         if (msg.type === "terminal:output") {
           const moved = modes.feed(msg.data);

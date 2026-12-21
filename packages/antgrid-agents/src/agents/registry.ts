@@ -44,6 +44,8 @@ import { readTranscript as readOpencodeTranscript } from "./opencode/transcript"
 import { claudeFork } from "./claude-code/fork";
 import { codexFork } from "./codex/fork";
 import { opencodeFork } from "./opencode/fork";
+import { prepareKiloTerminal } from "./kilo/terminal";
+import { installedKiloLine } from "./kilo/version";
 import { resolveOpencodeNamingModel } from "./opencode/naming-model";
 import { opencodeUpgradeArgs } from "./opencode/version";
 import { resolveKiloNamingModel } from "./kilo/naming-model";
@@ -211,10 +213,12 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     driver: createCodexDriver,
     // Measured against the installed 0.156.1 binary: single Esc, double Esc
     // and single Ctrl+C all interrupt an active turn (mid-generation and
-    // mid-tool alike) with no hook or notify firing at all — the rollout
-    // transcript's turn_aborted/interrupted event is the only trace this
-    // agent leaves. A single Ctrl+C on an IDLE prompt exits the CLI instead,
-    // but that is a different case from a turn to confirm closed.
+    // mid-tool alike) with no hook or notify firing — the rollout transcript's
+    // turn_aborted/interrupted event was the only trace. Later builds (0.167.1
+    // and up, measured through 0.177.4) fire an Interrupt hook on Esc and Ctrl+C
+    // (./codex/hooks.ts); this stays for older CLIs. A single Ctrl+C on an IDLE
+    // prompt exits the CLI instead, but that is a different case from a turn to
+    // confirm closed.
     transcriptInterrupt: isCodexInterruptRecord,
     // Measured against 0.163.0 in an untrusted folder: "Trust and continue" is
     // highlighted, and the decision is saved for the whole repository. The
@@ -439,8 +443,14 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
         sessionId,
         copilotHome ?? process.env.COPILOT_HOME ?? join(homedir(), ".copilot"),
       ),
-    // No `update`: github-copilot ships no self-updater (IDE-bound), so a
-    // request for one fails soft via updateSpecFor → null.
+    // `copilot update` replaces the binary in place and leaves the npm package.json
+    // version behind, so the installed version is only ever read from
+    // `copilot --version` (execToolVersion); npm is the authority for "latest" alone.
+    update: {
+      npmPackage: "@github/copilot",
+      command: "copilot",
+      updateArgs: ["update"],
+    },
     //
     // No `cheapNamingModel`, and its absence is measured rather than unexamined:
     // `--model` is inert on this account (`model_picker_enabled: false` on every
@@ -502,6 +512,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
   antigravity: {
     platformIntegration: { matches: isAntigravityBinary, windowsShell: true, prepare: primeAntigravityCertCache },
     bin: "agy",
+    programStatus: true,
     observeTitles: observeAntigravityTitles,
     label: "Antigravity",
     installUrl: "https://antigravity.google/docs/getting-started?tab=cli",
@@ -534,6 +545,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
   // (DEC 1004) supplies the blur it waits on.
   kilo: {
     bin: "kilo",
+    prepareTerminal: prepareKiloTerminal,
     label: "Kilo",
     installUrl: "https://kilo.ai/docs/code-with-ai/platforms/cli",
     defaultApprovalGated: true,
@@ -562,8 +574,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       // data dir (auth lives beside the DB, not inside it).
       transcript: {
         cmd: (prompt, model) =>
-          ["kilo", "run", "--agent", "plan", ...(model ? ["--model", model] : []), prompt],
-        env: { KILO_DB: ":memory:" },
+          ["kilo", "run", ...(installedKiloLine("kilo") === "v2" ? [OPENCODE_STANDALONE] : []), "--agent", "plan", ...(model ? ["--model", model] : []), prompt],
+        // Kilo 2 has no KILO_DB and reads OPENCODE_DB; setting both keeps the
+        // store in memory on either line. Without --standalone a 2.x run would
+        // also start the user's shared service holding this variable.
+        env: { KILO_DB: ":memory:", OPENCODE_DB: ":memory:" },
         noHistory: "ephemeral-store",
         // No usage descriptor. `kilo run --format json` exists and its event
         // shape was read out of the shipped binary, but no successful run has
@@ -578,9 +593,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       },
     },
   },
-  // Signals only with a bare terminal bell (no OSC 9/777). Since the bell now
-  // rings audibly instead of raising a desktop notification, kimi is heard, not
-  // notified — no OSC notification source exists to coerce it into.
+  // Kimi emits OSC 9 only when TERM_PROGRAM names a terminal it knows (ghostty,
+  // WezTerm, iTerm.app, WarpTerminal; supportsOsc9Notification) and otherwise
+  // rings the bell. Our PTY sets TERM_PROGRAM=ghostty, so the notification
+  // source is OSC. Its hooks report turn start (UserPromptSubmit) and end
+  // (Stop, Interrupt).
   kimi: {
     bin: "kimi",
     label: "Kimi",
@@ -615,6 +632,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
   // reports session identity and titles.
   "mistral-vibe": {
     bin: "vibe",
+    programStatus: true,
     label: "Mistral Vibe",
     installUrl: "https://github.com/mistralai/mistral-vibe",
     defaultApprovalGated: true,

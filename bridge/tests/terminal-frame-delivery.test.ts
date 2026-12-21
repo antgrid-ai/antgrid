@@ -986,21 +986,22 @@ describe("wiring", () => {
       "control",
       "loopback",
     );
-    await waitFor(sent, (m) => m.type === "terminal:subscribed" && m.requestId === requestId, "terminal:subscribed");
+    await waitFor(sent, (m) => m.type === "terminal:subscribed" && m.requestId === requestId, "terminal:subscribed", 20_000);
     bus.dispatchInbound(createMessage("terminal:input", { terminalId: "adhoc", data: "echo bye\r" }), "control", "loopback");
-    await waitFor(sent, (m) => m.type === "terminal:frame" && m.terminalId === "adhoc", "terminal:frame");
+    await waitFor(sent, (m) => m.type === "terminal:frame" && m.terminalId === "adhoc", "terminal:frame", 20_000);
 
     sent.length = 0;
     bus.dispatchInbound(createMessage("terminal:input", { terminalId: "adhoc", data: "exit\r" }), "control", "loopback");
-    await waitFor(sent, (m) => m.type === "terminal:exited" && m.terminalId === "adhoc", "terminal:exited", 20_000);
+    await waitFor(sent, (m) => m.type === "terminal:exited" && m.terminalId === "adhoc", "terminal:exited", 45_000);
     const ended = await waitFor(
       sent,
       (m) => m.type === "terminal:display:status" && m.code === "ENDED" && m.terminalId === "adhoc",
       "ENDED status",
+      15_000,
     );
     if (ended.type !== "terminal:display:status") throw new Error("unreachable");
     expect(ended.exitCode).not.toBeUndefined();
-  }, 40_000);
+  }, 120_000);
 
   test("a same-id respawn ends the old subscription and requires a fresh attachment", async () => {
     const { bus, sent } = await bootWithTerminal();

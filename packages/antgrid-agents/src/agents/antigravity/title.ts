@@ -1,3 +1,5 @@
+import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ResolvedTitle } from "../types";
@@ -10,10 +12,12 @@ import { firstMessage, manualTitle, readOrNull } from "../title-read";
  * Falls back to the raw content for any shape that doesn't match — the wrapper
  * format is observed, not documented. Resolved bridge-side rather than in the
  * hook script itself: the hook runs under bare `node`, which has no reliable
- * sqlite reader for agy's global conversation_summaries.db (confirmed NOT
- * populated during a live CLI session, even after a clean exit), so
- * transcriptPath — handed to us directly on every hook payload — is the only
- * reliable source. See assets/antigravity/post-title.js and ./hooks.ts.
+ * sqlite reader. agy's global conversation_summaries.db IS populated for CLI
+ * sessions, but its `title` is agy's own generated name (or the user's F2
+ * rename — see readAntigravitySummaries) and its `preview` is either that
+ * generated name or the raw prompt, so it is no substitute for the opening
+ * message. transcriptPath — handed to us directly on every hook payload — is
+ * the source. See assets/antigravity/post-title.js and ./hooks.ts.
  */
 function extractAntigravityTitle(content: unknown): string | null {
   if (typeof content !== "string") return null;
@@ -23,10 +27,11 @@ function extractAntigravityTitle(content: unknown): string | null {
 }
 
 /** Absolute path to agy's CLI home (`~/.gemini/antigravity-cli`), where the
- *  global command `history.jsonl` and per-conversation `brain/<id>` dirs live.
- *  The `/rename` slash command is logged here — the only live source for a
- *  user-chosen conversation title (conversation_summaries.db is IDE-written and
- *  stale for CLI sessions). */
+ *  global command `history.jsonl`, `conversation_summaries.db` and the
+ *  per-conversation `brain/<id>` dirs live. A user-chosen title reaches one of
+ *  the two stores depending on how it was set: `/rename` is logged to
+ *  history.jsonl, a rename from the `/resume` picker (F2) only rewrites the
+ *  DB's `title`. */
 export function antigravityCliHome(): string {
   return join(homedir(), ".gemini", "antigravity-cli");
 }
@@ -50,6 +55,15 @@ function renameArg(display: unknown): string | null {
  */
 export function parseAntigravityRenames(raw: string): Map<string, string> {
   const out = new Map<string, string>();
+  for (const [cid, { title }] of parseAntigravityRenameEvents(raw)) out.set(cid, title);
+  return out;
+}
+
+/** {@link parseAntigravityRenames} plus how many `/rename` lines each
+ *  conversation has. The watcher keys on the count, not the title alone, so
+ *  `/rename a` → F2 `b` → `/rename a` still reports the second `a`. */
+export function parseAntigravityRenameEvents(raw: string): Map<string, { title: string; seq: number }> {
+  const out = new Map<string, { title: string; seq: number }>();
   for (const line of raw.split("\n")) {
     const t = line.trim();
     if (!t) continue;
@@ -59,9 +73,68 @@ export function parseAntigravityRenames(raw: string): Map<string, string> {
     const cid = obj?.conversationId;
     if (typeof cid !== "string" || !cid) continue;
     const name = renameArg(obj.display);
-    if (name) out.set(cid, name); // later line overwrites → latest wins
+    if (name) out.set(cid, { title: name, seq: (out.get(cid)?.seq ?? 0) + 1 }); // latest wins
   }
   return out;
+}
+
+/** One row of agy's conversation_summaries.db, as far as naming cares. */
+export interface AntigravitySummary {
+  title: string;
+  preview: string;
+}
+
+/**
+ * Every conversation's `title` and `preview` from agy's global
+ * conversation_summaries.db, or null when the DB is absent or unreadable (so a
+ * caller can keep what it last saw rather than mistake a failed read for every
+ * title vanishing).
+ *
+ * `title` alone cannot say who named the conversation. agy writes its own
+ * generated name there too (current builds put the same string in `preview`;
+ * older ones left the raw prompt in `preview`), and a rename from the `/resume`
+ * picker (F2) rewrites `title` only. So the two callers each infer a rename
+ * from context rather than from the value: the watcher from a named title
+ * CHANGING, the resolver from a `/rename` the DB has since moved away from.
+ *
+ * Opened read-only and never copied: a copy would miss rows still in the -wal.
+ */
+export function readAntigravitySummaries(antigravityHome: string): Map<string, AntigravitySummary> | null {
+  const path = join(antigravityHome, "conversation_summaries.db");
+  if (!existsSync(path)) return null;
+  let db: Database | null = null;
+  try {
+    db = new Database(path, { readonly: true });
+    // Never wait on agy's own writer; the next change event re-reads.
+    db.run("PRAGMA busy_timeout = 0");
+    const rows = db
+      .query("SELECT conversation_id AS id, title, preview FROM conversation_summaries")
+      .all() as Array<{ id: unknown; title: unknown; preview: unknown }>;
+    const out = new Map<string, AntigravitySummary>();
+    for (const r of rows) {
+      if (typeof r.id !== "string" || !r.id) continue;
+      out.set(r.id, {
+        title: typeof r.title === "string" ? r.title.trim() : "",
+        preview: typeof r.preview === "string" ? r.preview.trim() : "",
+      });
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
+/**
+ * The F2 rename that superseded `rename` (the conversation's latest `/rename`),
+ * or null. A DB title that differs from both the `/rename` and agy's `preview`
+ * was set after the `/rename` and was not agy's generated name, so it is the
+ * user's later choice.
+ */
+function laterPickerRename(rename: string, row: AntigravitySummary | undefined): string | null {
+  if (!row?.title || row.title === rename || row.title === row.preview) return null;
+  return row.title;
 }
 
 /** The latest `/rename` title the user set for `conversationId`, or null. Reads
@@ -94,17 +167,21 @@ export async function resolveAntigravityTranscriptTitle(transcriptPath: string):
 /**
  * agy's best available conversation name, in the same precedence order every
  * other resolver uses (manual rename > first message):
- *   1. `/rename` from history.jsonl — the user's own name, captured live.
+ *   1. the user's own name: the latest `/rename` from history.jsonl, or an F2
+ *      rename from the `/resume` picker that has since replaced it in
+ *      conversation_summaries.db.
  *   2. first user message from the transcript — until our generated name lands.
  *
- * agy's OWN name (conversation_summaries.db: its copy of the rename, or the
- * generated `preview`) would sit between the two and is deliberately not read —
- * see ResolvedTitle. Leaving it out costs nothing on (1): `/rename` is logged to
- * history.jsonl, so the user's intent still reaches us from a source agy writes
- * synchronously, rather than one it fills in a beat later.
+ * agy's OWN name (the DB's generated `title`/`preview`) is deliberately not
+ * reported — see ResolvedTitle. That is why the DB is consulted only when a
+ * `/rename` exists: with no `/rename` to compare against, a DB title cannot be
+ * told apart from agy's own name, and an F2 rename then reaches the slot through
+ * the watcher alone (whose manual rank the per-turn first-message read cannot
+ * displace — see TitleRank in the bridge's session-namer.ts).
  *
- * Resolving both here (not only in the watcher) keeps a Stop/PreInvocation
- * re-derive from clobbering the rename back down, and makes it survive resume.
+ * Resolving the rename here (not only in the watcher) keeps a Stop/PreInvocation
+ * re-derive from clobbering it back down — including an older `/rename`
+ * clobbering a newer F2 rename — and makes it survive resume.
  */
 export async function resolveAntigravityTitle(
   conversationId: string,
@@ -112,7 +189,10 @@ export async function resolveAntigravityTitle(
   transcriptPath?: string,
 ): Promise<ResolvedTitle | null> {
   const rename = await resolveAntigravityRename(conversationId, antigravityHome);
-  if (rename) return manualTitle(rename);
+  if (rename) {
+    const row = readAntigravitySummaries(antigravityHome)?.get(conversationId);
+    return manualTitle(laterPickerRename(rename, row) ?? rename);
+  }
   if (!transcriptPath) return null;
   const first = await resolveAntigravityTranscriptTitle(transcriptPath);
   return first ? firstMessage(first) : null;
