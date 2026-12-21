@@ -61,6 +61,25 @@ enum LeadWorkerMode {
       values.firstWhereOrNull((v) => v.wire == s);
 }
 
+/// How long a finished task waits before the bridge closes it by itself.
+enum LeadCleanupAfter {
+  oneDay(1),
+  threeDays(3),
+  sevenDays(7),
+  never(null);
+
+  const LeadCleanupAfter(this.days);
+
+  /// The wire value; null is the user's "never".
+  final int? days;
+
+  /// Null for a period this app does not know, so the picker hides rather
+  /// than guesses.
+  static LeadCleanupAfter? fromWire(Object? days) => days == null
+      ? never
+      : values.firstWhereOrNull((v) => v.days != null && v.days == days);
+}
+
 enum LeadRunStatus {
   starting('starting'),
   running('running'),
@@ -433,6 +452,7 @@ class LeadRunModel {
     this.slotsUsed = 0,
     this.since,
     this.workerMode,
+    this.cleanupAfter = LeadCleanupAfter.sevenDays,
     this.quietPushes = const {},
     this.freshFrom,
     this.compacting = false,
@@ -450,6 +470,9 @@ class LeadRunModel {
   /// Null when the bridge sent nothing or a value this app does not know, so
   /// the picker hides rather than guesses.
   final LeadWorkerMode? workerMode;
+
+  /// Null only for a value this app does not know, which hides the picker.
+  final LeadCleanupAfter? cleanupAfter;
 
   /// Notices the user muted for this project; empty when none or when an older
   /// bridge sent none.
@@ -484,6 +507,11 @@ class LeadRunModel {
       slotsUsed: (_int(json['slotsUsed']) ?? 0).clamp(0, 5),
       since: _int(json['since']),
       workerMode: LeadWorkerMode.fromWire(json['workerMode']),
+      // Presence decides: null is the user's "never", and a frame without the
+      // key reads as the bridge's own default.
+      cleanupAfter: json.containsKey('cleanupAfterDays')
+          ? LeadCleanupAfter.fromWire(json['cleanupAfterDays'])
+          : LeadCleanupAfter.sevenDays,
       quietPushes: _quietPushes(json['quietPushes']),
       freshFrom: json['freshFrom'] is String ? json['freshFrom'] as String : null,
       compacting: json['compacting'] == true,
@@ -2255,6 +2283,7 @@ class LeadTaskModel {
     required this.firstMessageId,
     this.firstWords = '',
     this.finishedAt,
+    this.closesAt,
     this.n = 0,
     this.m = 0,
     this.goals = const [],
@@ -2298,6 +2327,10 @@ class LeadTaskModel {
 
   /// When the task became done or cancelled.
   final int? finishedAt;
+
+  /// When the bridge will close this finished task by itself. Null when it
+  /// never will, or while something on the task still waits for an answer.
+  final int? closesAt;
 
   /// Goals done, and goals counted.
   final int n;
@@ -2434,6 +2467,7 @@ class LeadTaskModel {
       firstMessageId: firstMessageId,
       firstWords: firstWords,
       finishedAt: _int(json['finishedAt']),
+      closesAt: _int(json['closesAt']),
       n: _int(json['n']) ?? 0,
       m: _int(json['m']) ?? 0,
       goals: _list(goals, LeadGoalModel.fromJson),

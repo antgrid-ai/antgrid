@@ -184,6 +184,7 @@ void main() {
   group('worker settings', () {
     final mode = find.byKey(const ValueKey('lead-worker-mode'));
     final count = find.byKey(const ValueKey('lead-concurrency'));
+    final cleanup = find.byKey(const ValueKey('lead-cleanup-after'));
 
     // The settings live in the Tasks tab, which the status bar opens as a sheet on the phone.
     Future<LeadChatRig> pumpWithTasksOpen(WidgetTester tester, LeadStateModel state) async {
@@ -202,6 +203,7 @@ void main() {
       String? workerMode, {
       String status = 'running',
       List<Map<String, Object?>>? tasks,
+      Map<String, Object?> lead = const {},
     }) => leadStateFixture(
       tasks: tasks,
       lead: {
@@ -210,6 +212,7 @@ void main() {
         'status': status,
         'concurrency': 3,
         'workerMode': ?workerMode,
+        ...lead,
       },
     );
 
@@ -257,6 +260,76 @@ void main() {
       await unmountLeadChat(tester);
     });
 
+    List<Map<String, Object?>> cleanupSent(LeadChatRig rig) => [
+      for (final a in rig.sent)
+        if (a['kind'] == LeadActionKind.setCleanupAfter) a,
+    ];
+
+    testWidgets('clean up shows 7 days when the bridge sends none, and sends a pick', (
+      tester,
+    ) async {
+      final rig = await pumpWithTasksOpen(tester, withMode('auto'));
+      expect(find.text('Clean up after 7 days'), findsOneWidget);
+      await tester.tap(cleanup);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1 day'));
+      await tester.pumpAndSettle();
+      expect(cleanupSent(rig), [
+        {'kind': 'set_cleanup_after', 'days': 1},
+      ]);
+      expect(find.text('Clean up after 7 days'), findsOneWidget);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('Never sends days null', (tester) async {
+      final rig = await pumpWithTasksOpen(
+        tester,
+        withMode('auto', lead: {'cleanupAfterDays': 3}),
+      );
+      expect(find.text('Clean up after 3 days'), findsOneWidget);
+      await tester.tap(cleanup);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Never'));
+      await tester.pumpAndSettle();
+      final sent = cleanupSent(rig).single;
+      expect(sent.containsKey('days'), isTrue);
+      expect(sent['days'], isNull);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('never reads Never clean up', (tester) async {
+      final rig = await pumpWithTasksOpen(
+        tester,
+        withMode('auto', lead: {'cleanupAfterDays': null}),
+      );
+      expect(find.text('Never clean up'), findsOneWidget);
+      await tester.tap(cleanup);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('7 days'));
+      await tester.pumpAndSettle();
+      expect(cleanupSent(rig), [
+        {'kind': 'set_cleanup_after', 'days': 7},
+      ]);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('an unknown period hides only the cleanup menu', (tester) async {
+      await pumpWithTasksOpen(
+        tester,
+        withMode('auto', lead: {'cleanupAfterDays': 14}),
+      );
+      expect(cleanup, findsNothing);
+      expect(mode, findsOneWidget);
+      expect(count, findsOneWidget);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('phone: the cleanup trigger is at least 44 tall', (tester) async {
+      await pumpWithTasksOpen(tester, withMode('auto'));
+      expect(tester.getRect(cleanup).height, greaterThanOrEqualTo(44));
+      await unmountLeadChat(tester);
+    });
+
     testWidgets('before any task starts they are on the draft, not the chat', (
       tester,
     ) async {
@@ -282,6 +355,7 @@ void main() {
         state: withMode(null),
       );
       expect(mode, findsNothing);
+      expect(cleanup, findsNothing);
       await unmountLeadChat(tester);
       await pumpLeadChat(
         tester,
@@ -289,6 +363,7 @@ void main() {
         state: withMode('auto', status: 'closed'),
       );
       expect(mode, findsNothing);
+      expect(cleanup, findsNothing);
       await unmountLeadChat(tester);
     });
 

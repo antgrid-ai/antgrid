@@ -1,5 +1,6 @@
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
@@ -57,6 +58,64 @@ void main() {
     expect(sent.single.keys.toSet(), {'kind', 'text', 'targetTaskId'});
     expect(sent.single['kind'], 'say');
     expect(sent.single['text'], 'hello');
+  });
+
+  testWidgets('setCleanupAfter sends the days, and a null days for never', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.setCleanupAfter(LeadCleanupAfter.threeDays);
+      await a.setCleanupAfter(LeadCleanupAfter.never);
+    });
+    expect(sent.first, {'kind': 'set_cleanup_after', 'days': 3});
+    expect(sent.last.containsKey('days'), isTrue);
+    expect(sent.last['days'], isNull);
+  });
+
+  test('the close preview reads what goes, the branches kept and why', () async {
+    final sent = <Map<String, Object?>>[];
+    final container = ProviderContainer(
+      overrides: leadTestOverrides(
+        sentLog: sent,
+        reply: (_) => const LeadOk({
+          'removable': 2,
+          'branchesKept': ['orchestrator/a', 'orchestrator/b', 7],
+          'kept': [
+            {'branch': 'orchestrator/c', 'reason': 'uncommitted'},
+            {'branch': 'orchestrator/d', 'reason': 'no_branch'},
+            {'branch': 'x', 'reason': 'held'},
+          ],
+        }),
+      ),
+    );
+    addTearDown(container.dispose);
+    const key = (taskId: 't1', workerSig: '');
+    final sub = container.listen(leadClosePreviewProvider(key), (_, _) {});
+    addTearDown(sub.close);
+    final p = (await container.read(leadClosePreviewProvider(key).future))!;
+    expect(p.removable, 2);
+    expect(p.branchesKept, ['orchestrator/a', 'orchestrator/b']);
+    expect(p.keptFor(LeadCopyKeptReason.uncommitted), 1);
+    expect(p.keptFor(LeadCopyKeptReason.noBranch), 1);
+    expect(p.keptFor(LeadCopyKeptReason.unknown), 1);
+    expect(sent, [
+      {'kind': 'close_preview', 'taskId': 't1'},
+    ]);
+  });
+
+  test('a preview without branchesKept reads as none', () async {
+    final container = ProviderContainer(
+      overrides: leadTestOverrides(
+        reply: (_) => const LeadOk({'removable': 1, 'kept': []}),
+      ),
+    );
+    addTearDown(container.dispose);
+    const key = (taskId: 't1', workerSig: '');
+    final sub = container.listen(leadClosePreviewProvider(key), (_, _) {});
+    addTearDown(sub.close);
+    final p = (await container.read(leadClosePreviewProvider(key).future))!;
+    expect(p.branchesKept, isEmpty);
   });
 
   testWidgets('say without a target omits the key', (tester) async {

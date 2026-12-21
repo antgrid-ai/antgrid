@@ -567,6 +567,11 @@ class LeadActions {
   Future<LeadOutcome> setWorkerMode(LeadWorkerMode mode) =>
       send({'kind': LeadActionKind.setWorkerMode, 'mode': mode.wire});
 
+  /// The key is sent even for [LeadCleanupAfter.never]: the bridge's action is
+  /// strict and reads a missing `days` as malformed, not as never.
+  Future<LeadOutcome> setCleanupAfter(LeadCleanupAfter after) =>
+      send({'kind': LeadActionKind.setCleanupAfter, 'days': after.days});
+
   Future<LeadOutcome> switchTool(String tool) =>
       send({'kind': LeadActionKind.switchTool, 'tool': tool});
 
@@ -592,11 +597,39 @@ List<Map<String, Object?>> _answersWire(
 
 // ---- Reads -----------------------------------------------------------------
 
-class LeadClosePreviewView {
-  const LeadClosePreviewView({required this.removable, required this.kept});
+/// Why closing leaves a copy whole, from `close_preview`'s `kept`.
+enum LeadCopyKeptReason {
+  uncommitted,
+  noBranch,
+  unowned,
+  unknown;
 
+  static LeadCopyKeptReason fromWire(Object? s) => switch (s) {
+    'uncommitted' => uncommitted,
+    'no_branch' => noBranch,
+    'unowned' => unowned,
+    _ => unknown,
+  };
+}
+
+class LeadClosePreviewView {
+  const LeadClosePreviewView({
+    required this.removable,
+    this.branchesKept = const [],
+    this.kept = const [],
+  });
+
+  /// Copies whose folders go.
   final int removable;
-  final List<({String branch, String reason})> kept;
+
+  /// Branches left behind by the copies that go.
+  final List<String> branchesKept;
+
+  /// Copies left whole.
+  final List<({String branch, LeadCopyKeptReason reason})> kept;
+
+  int keptFor(LeadCopyKeptReason reason) =>
+      kept.where((k) => k.reason == reason).length;
 }
 
 /// The sorted session ids of a task's workers, so a change in who works on it
@@ -625,16 +658,22 @@ final leadClosePreviewProvider = FutureProvider.autoDispose
       if (outcome is! LeadOk) return null;
       final removable = outcome.result['removable'];
       final kept = outcome.result['kept'];
+      final branchesKept = outcome.result['branchesKept'];
       if (removable is! num) return null;
       return LeadClosePreviewView(
         removable: removable.toInt(),
+        branchesKept: [
+          if (branchesKept is List)
+            for (final b in branchesKept)
+              if (b is String) b,
+        ],
         kept: [
           if (kept is List)
             for (final k in kept)
               if (k is Map && k['branch'] is String)
                 (
                   branch: k['branch'] as String,
-                  reason: k['reason'] is String ? k['reason'] as String : '',
+                  reason: LeadCopyKeptReason.fromWire(k['reason']),
                 ),
         ],
       );

@@ -33,6 +33,12 @@ void main() {
     expect(leadAskedLabel(DateTime(2026, 12, 9, 9, 0), now), 'Dec 9 09:00');
   });
 
+  test('leadCloseDay names the day, and an overdue close reads as today', () {
+    final today = DateTime(2026, 12, 21, 11);
+    expect(leadCloseDay(DateTime(2026, 12, 28, 10), today), 'Dec 28');
+    expect(leadCloseDay(DateTime(2026, 12, 20, 10), today), 'Dec 21');
+  });
+
   test('leadTime reads epoch milliseconds', () {
     expect(leadTime(1000), DateTime.fromMillisecondsSinceEpoch(1000));
   });

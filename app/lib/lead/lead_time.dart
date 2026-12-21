@@ -27,5 +27,11 @@ String leadAskedLabel(DateTime at, DateTime now) {
 
 DateTime leadTime(num ms) => DateTime.fromMillisecondsSinceEpoch(ms.toInt());
 
+/// The day a finished task closes by itself. A close the bridge is still
+/// waiting to run (a worker mid-turn, the next hourly check) reads as today,
+/// never as a day already past.
+String leadCloseDay(DateTime closesAt, DateTime now) =>
+    monthDay(closesAt.isBefore(now) ? now : closesAt);
+
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;

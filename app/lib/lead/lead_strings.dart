@@ -328,7 +328,6 @@ String leadOwnCopy(String branch) => 'its own copy · $branch';
 const String kLeadReview = 'Review';
 const String kLeadCloseTask = 'Close task';
 const String kLeadReopenGoal = 'Reopen a goal';
-const String kLeadUnmergedKept = 'Unmerged work is kept.';
 
 String leadDoneOnBranch(String branch) => 'The work is on $branch';
 /// "The work is on {branch} · {area} · {area}"; either half may be absent.
@@ -337,12 +336,40 @@ String leadDoneWhere(String? branch, List<String> areas) => [
   ...areas,
 ].join(' · ');
 
-/// What closing the task cleans up, from `close_preview`.
-String leadClosePreviewLine(int removable) => switch (removable) {
-  <= 0 => kLeadUnmergedKept,
-  1 => 'Cleans up 1 copy. $kLeadUnmergedKept',
-  _ => 'Cleans up $removable copies. $kLeadUnmergedKept',
-};
+/// What closing the task removes and keeps, from `close_preview`. Null when it
+/// touches no copy: a task in the project folder, or one with no agents.
+String? leadClosePreviewLine({
+  required int removable,
+  required int branchesKept,
+  required int uncommitted,
+  required int notOnBranch,
+}) {
+  final parts = [
+    if (removable > 0) _leadRemoves(removable, branchesKept),
+    if (uncommitted == 1) '1 copy has uncommitted changes and is kept.',
+    if (uncommitted > 1)
+      '$uncommitted copies have uncommitted changes and are kept.',
+    if (notOnBranch == 1) '1 copy is not on a branch and is kept.',
+    if (notOnBranch > 1) '$notOnBranch copies are not on a branch and are kept.',
+  ];
+  return parts.isEmpty ? null : parts.join(' ');
+}
+
+String _leadRemoves(int copies, int branches) {
+  final removes = copies == 1 ? 'Removes 1 copy.' : 'Removes $copies copies.';
+  if (branches <= 0) return removes;
+  if (branches >= copies) {
+    return copies == 1
+        ? '$removes Its branch is kept.'
+        : '$removes Their branches are kept.';
+  }
+  return branches == 1
+      ? '$removes 1 branch is kept.'
+      : '$removes $branches branches are kept.';
+}
+
+/// [day] is a date such as "Dec 28".
+String leadClosesOn(String day) => 'Closes by itself on $day';
 
 // ---- Developer setting -----------------------------------------------------
 
@@ -810,6 +837,27 @@ String leadWorkerModeHelp(LeadWorkerMode m) => switch (m) {
   LeadWorkerMode.auto => kLeadWorkerModeAutoHelp,
   LeadWorkerMode.standard => kLeadWorkerModeDefaultHelp,
   LeadWorkerMode.full => kLeadWorkerModeFullHelp,
+};
+
+// ---- Finished-task cleanup -------------------------------------------------
+
+/// The cleanup menu's announced name.
+const String kLeadCleanupField = 'Clean up finished tasks';
+const String kLeadCleanupNever = 'Never';
+const String kLeadCleanupNeverTrigger = 'Never clean up';
+
+String leadCleanupDays(int days) => days == 1 ? '1 day' : '$days days';
+
+/// A menu option: "1 day", "3 days", "7 days", "Never".
+String leadCleanupOption(LeadCleanupAfter a) => switch (a.days) {
+  null => kLeadCleanupNever,
+  final int d => leadCleanupDays(d),
+};
+
+/// The trigger: "Clean up after 7 days", or "Never clean up".
+String leadCleanupTrigger(LeadCleanupAfter a) => switch (a.days) {
+  null => kLeadCleanupNeverTrigger,
+  final int d => 'Clean up after ${leadCleanupDays(d)}',
 };
 
 // ---- First run -------------------------------------------------------------
