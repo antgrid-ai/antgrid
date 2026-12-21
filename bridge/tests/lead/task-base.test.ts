@@ -112,7 +112,7 @@ describe("task base", () => {
     expect(code((await propose(rig, id, "merge into orchestrator/t/w now", { base: mk("orchestrator/t/w", "into orchestrator/t/w") })).res)).toBe("ok");
   });
 
-  test("a worker's own branch cannot be a base", async () => {
+  test("a worker's own branch can be a base, and the result says its agent is writing there", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const { taskId } = await draftTask(rig, id);
@@ -120,7 +120,8 @@ describe("task base", () => {
     await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Go." });
     const wb = rig.svc.state().workers[0]!.branch!;
     const r = await propose(rig, id, `merge into ${wb} please`, { base: (m) => ({ branch: wb, quote: `into ${wb}`, userMessageId: m }) });
-    expect(code(r.res)).toBe("INVALID_ARGUMENT");
+    expect(code(r.res)).toBe("ok");
+    expect(String((r.res as any).result.note)).toContain(wb);
   });
 
   test("edit_draft sets the owner's base from the desktop or the phone", async () => {

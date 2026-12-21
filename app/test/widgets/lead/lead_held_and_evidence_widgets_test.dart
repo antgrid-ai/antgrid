@@ -4,7 +4,6 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
-import 'package:antgrid/models/lead_open_cards.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/widgets/lead/lead_confirm_card.dart';
@@ -13,7 +12,6 @@ import 'package:antgrid/widgets/lead/lead_task_card_row.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:antgrid/widgets/file_download.dart';
 import 'package:antgrid/widgets/file_viewer_router.dart';
-import 'package:antgrid/widgets/lead/lead_waiting_on_you.dart';
 import 'package:antgrid/widgets/viewer_header.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -115,49 +113,6 @@ Future<void> _pumpPanel(
 }
 
 void main() {
-  group('waiting on you', () {
-    testWidgets('draws nothing while no card is open', (tester) async {
-      final state = leadStateFixture(
-        tasks: [leadTaskJson('t1')],
-        approvals: const [],
-        needsYou: const [],
-      );
-      await _pumpWidget(
-        tester,
-        LeadWaitingOnYou(state: state),
-        overrides: leadTestOverrides(state: state),
-      );
-      expect(find.textContaining('Waiting on you'), findsNothing);
-    });
-
-    testWidgets('lists open cards under their task and names one on tap', (
-      tester,
-    ) async {
-      final state = leadStateFixture(
-        tasks: [leadTaskJson('t1', title: 'Rate limit')],
-        approvals: [leadApprovalJson(goalId: null)],
-        needsYou: [leadNeedsYouJson(approvalId: 'a1')],
-      );
-      late ProviderContainer container;
-      await _pumpWidget(
-        tester,
-        Consumer(
-          builder: (context, ref, _) {
-            container = ProviderScope.containerOf(context);
-            return LeadWaitingOnYou(state: state);
-          },
-        ),
-        overrides: leadTestOverrides(state: state),
-      );
-      expect(find.text(leadWaitingOnYouTitle(1)), findsOneWidget);
-      expect(find.text('Rate limit'), findsOneWidget);
-      final card = leadOpenCards(state).single.cards.single;
-      await tester.tap(find.byType(CarbonInteraction).first);
-      await tester.pump();
-      expect(container.read(leadRevealCardProvider), card.key);
-    });
-  });
-
   group('project folder tasks', () {
     testWidgets('the draft says where it works and offers no base picker', (
       tester,
@@ -389,7 +344,7 @@ void main() {
           'waitingOn': 'the design',
         },
       );
-      expect(find.text(leadWaitingOnLine('the design')), findsOneWidget);
+      expect(find.text('the design'), findsOneWidget);
     });
 
     testWidgets('the wake line can be cancelled', (tester) async {

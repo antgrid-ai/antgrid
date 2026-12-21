@@ -13,6 +13,8 @@ export interface StructuredDriver {
   // agent:cancel case in handleAgentMessage.
   cancel(turnId?: string): Promise<boolean>;
   compact?(): Promise<void>;
+  // Like compact, and also says when the compaction is over; absent when the compaction runs as a turn whose end says so (Codex).
+  beginCompaction?(): { finished: Promise<void> };
   revert?(target: { turnId?: string; itemId?: string; messageId?: string; partId?: string }): Promise<void>;
   // Store a session-scoped selection (model/effort/mode); applied on the next
   // turn. Unknown keys/ids are ignored (no error round-trip — the absent

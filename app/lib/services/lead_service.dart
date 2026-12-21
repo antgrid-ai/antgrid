@@ -85,6 +85,8 @@ abstract final class LeadActionKind {
   static const setQuietPushes = 'set_quiet_pushes';
   static const getEvidence = 'get_evidence';
   static const switchTool = 'switch_tool';
+  static const compactLead = 'compact_lead';
+  static const startFresh = 'start_fresh';
 
   static const all = <String>{
     open,
@@ -138,6 +140,8 @@ abstract final class LeadActionKind {
     setQuietPushes,
     getEvidence,
     switchTool,
+    compactLead,
+    startFresh,
   };
 }
 

@@ -106,14 +106,39 @@ describe("propose and confirm", () => {
     expect((await rig.call(id, "propose_todos", filePlan([item(1, { goals: [merge, backport] })]))).ok).toBe(true);
   });
 
-  test("a second plan must replace the waiting one, and only a waiting plan can be replaced", async () => {
+  test("a second plan replaces the waiting one with or without naming it, and only a waiting plan can be named", async () => {
     const id = await setup();
     const first = await propose(id, [item(1)]);
-    expect(await rig.call(id, "propose_todos", filePlan([item(2)]))).toMatchObject({ ok: false });
-    const r = await rig.call(id, "propose_todos", filePlan([item(2)], { replacesPlanId: first }));
-    expect(r.ok).toBe(true);
+    const unnamed = await rig.call(id, "propose_todos", filePlan([item(2)]));
+    expect(unnamed.ok).toBe(true);
+    const second = String((unnamed as any).result.planId);
+    expect((unnamed as any).result.replacedPlanIds).toEqual([first]);
+    expect(String((unnamed as any).result.replaced)).toContain("replaced");
     expect(state().todos.plans.find((p) => p.id === first)!.status).toBe("replaced");
-    expect(await rig.call(id, "propose_todos", filePlan([item(3)], { replacesPlanId: first }))).toMatchObject({ ok: false, error: { code: "PLAN_NOT_WAITING" } });
+    expect(state().todos.plans.filter((p) => p.status === "waiting").map((p) => p.id)).toEqual([second]);
+    const named = await rig.call(id, "propose_todos", filePlan([item(3)], { replacesPlanId: second }));
+    expect(named.ok).toBe(true);
+    expect(state().todos.plans.find((p) => p.id === second)!.status).toBe("replaced");
+    expect(await rig.call(id, "propose_todos", filePlan([item(4)], { replacesPlanId: second }))).toMatchObject({ ok: false, error: { code: "PLAN_NOT_WAITING" } });
+    const fresh = await rig.call(id, "propose_todos", filePlan([item(1)]));
+    expect((fresh as any).result.replacedPlanIds).toHaveLength(1);
+  });
+
+  test("a plan with nothing waiting reports no replacement", async () => {
+    const id = await setup();
+    const r = await rig.call(id, "propose_todos", filePlan([item(1)]));
+    expect((r as any).result.replacedPlanIds).toBeUndefined();
+  });
+
+  test("a replacing plan that is not named still restates the old card's item index", async () => {
+    const id = await setup();
+    const said = await chat("which parser should we use?");
+    const asked = await rig.call(id, "ask_user", { aboutMessageIds: [said], questions: [{ text: "Which?", options: [{ label: "A", recommended: true }, { label: "B" }] }] });
+    const one = String(((asked as any).result as { needsYouId: string }).needsYouId);
+    await propose(id, [item(1), item(2)], { questionIds: [one], questionItems: [{ questionId: one, itemIndex: 1 }] });
+    expect(state().needsYou.find((n) => n.id === one)!.ask!.itemIndex).toBe(1);
+    await propose(id, [item(1)]);
+    expect(state().needsYou.find((n) => n.id === one)!.ask!.itemIndex).toBeUndefined();
   });
 
   test("confirming makes one draft per item, each with its own plan_ok, and starts the first", async () => {
@@ -167,7 +192,68 @@ describe("propose and confirm", () => {
     await expect(confirm(planId)).rejects.toMatchObject({ code: "PLAN_NOT_WAITING" });
   });
 
-  test("the plan's questions must be answered first, and the answers are recorded", async () => {
+  test("confirming with a whole-plan question open confirms, shows the question, starts nothing and leaves the card open", async () => {
+    const id = await setup();
+    const said = await chat("which parser should we use?");
+    await rig.call(id, "ask_user", { aboutMessageIds: [said], questions: [{ text: "Item 1 or Item 2 first?", options: [{ label: "Item 1", recommended: true }, { label: "Item 2" }] }] });
+    const row = state().needsYou.find((n) => n.kind === "lead_question")!;
+    const planId = await propose(id, [item(1), item(2)], { questionIds: [row.id] });
+    const out = (await confirm(planId)) as any;
+    expect(state().todos.plans.find((p) => p.id === planId)!.status).toBe("confirmed");
+    expect(out.started).toBeUndefined();
+    expect(String(out.notStarted)).toContain("not started");
+    expect(out.openQuestions).toEqual([{ needsYouId: row.id, questions: ["Item 1 or Item 2 first?"] }]);
+    expect(state().needsYou.find((n) => n.id === row.id)!.resolvedAt).toBeUndefined();
+    expect(state().tasks.filter((t) => t.state !== "draft")).toHaveLength(0);
+  });
+
+  test("with keep going on, an open question still holds the item it is about, and the bridge starts nothing the question covers", async () => {
+    const id = await setup();
+    await rig.svc.request({ kind: "set_keep_going", on: true } as never, LOCAL);
+    const said = await chat("which parser should we use?");
+    await rig.call(id, "ask_user", { aboutMessageIds: [said], questions: [{ text: "Item 1 or Item 2 first?", options: [{ label: "Item 1", recommended: true }, { label: "Item 2" }] }] });
+    const row = state().needsYou.find((n) => n.kind === "lead_question")!;
+    const planId = await propose(id, [item(1), item(2)], { questionIds: [row.id] });
+    await confirm(planId);
+    await wait(80);
+    expect(state().tasks.filter((t) => t.state !== "draft")).toHaveLength(0);
+  });
+
+  test("a question about a later item does not hold item 1, which starts", async () => {
+    const id = await setup();
+    const said = await chat("which parser should we use?");
+    await rig.call(id, "ask_user", { aboutMessageIds: [said], questions: [{ text: "Which parser for item 2?", options: [{ label: "A", recommended: true }, { label: "B" }] }] });
+    const row = state().needsYou.find((n) => n.kind === "lead_question")!;
+    const planId = await propose(id, [item(1), item(2)], { questionIds: [row.id], questionItems: [{ questionId: row.id, itemIndex: 1 }] });
+    const out = (await confirm(planId)) as any;
+    expect(out.started).toBeDefined();
+    expect(out.notStarted).toBeUndefined();
+    expect(out.openQuestions).toEqual([{ needsYouId: row.id, questions: ["Which parser for item 2?"], aboutItem: 1 }]);
+    expect(state().needsYou.find((n) => n.id === row.id)!.resolvedAt).toBeUndefined();
+  });
+
+  test("a question about item 1 holds item 1; a card with only some of its questions answered stays open untouched", async () => {
+    const id = await setup();
+    const said = await chat("which parser should we use?");
+    await rig.call(id, "ask_user", {
+      aboutMessageIds: [said],
+      questions: [
+        { text: "First?", options: [{ label: "A", recommended: true }, { label: "B" }] },
+        { text: "Second?", options: [{ label: "C", recommended: true }, { label: "D" }] },
+      ],
+    });
+    const row = state().needsYou.find((n) => n.kind === "lead_question")!;
+    const planId = await propose(id, [item(1), item(2)], { questionIds: [row.id], questionItems: [{ questionId: row.id, itemIndex: 0 }] });
+    const q = row.ask!.questions[0]!;
+    const out = (await confirm(planId, [{ questionId: q.id, optionId: q.options[0]!.id }])) as any;
+    expect(out.started).toBeUndefined();
+    expect(out.openQuestions).toHaveLength(1);
+    expect(out.partialAnswersNotRecorded).toEqual([row.id]);
+    expect(state().needsYou.find((n) => n.id === row.id)!.resolvedAt).toBeUndefined();
+    expect(state().needsYou.find((n) => n.id === row.id)!.ask!.answerMessageIds ?? []).toHaveLength(0);
+  });
+
+  test("the plan's questions answered at the confirm are recorded, and nothing is reported open", async () => {
     const id = await setup();
     const said = await chat("which parser should we use?");
     const asked = await rig.call(id, "ask_user", {
@@ -177,7 +263,6 @@ describe("propose and confirm", () => {
     expect(asked.ok).toBe(true);
     const row = state().needsYou.find((n) => n.kind === "lead_question")!;
     const planId = await propose(id, [item(1), item(2)], { questionIds: [row.id] });
-    await expect(confirm(planId)).rejects.toMatchObject({ code: "PLAN_QUESTION_OPEN" });
     const q = row.ask!.questions[0]!;
     await confirm(planId, [{ questionId: q.id, optionId: q.options[0]!.id }]);
     expect(state().todos.plans.find((p) => p.id === planId)!.status).toBe("confirmed");

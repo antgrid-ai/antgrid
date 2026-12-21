@@ -261,8 +261,8 @@ describe("lead service: user messages and slots", () => {
     for (const taskId of ids) await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
     const tasks = ids.map((t) => rig.svc.state().tasks.find((x) => x.id === t)!);
     expect(tasks.map((t) => t.state)).toEqual(["working", "working", "working", "queued"]);
-    expect(tasks[3]!.now).toMatchObject({ by: "bridge", text: "Queued · Starts when a slot frees up" });
-    expect(leadEvents(rig)).toContain('Task "Fix bug 4" is queued: Queued · Starts when a slot frees up.');
+    expect(tasks[3]!.now).toMatchObject({ by: "bridge", text: "Queued · No free slot (3 of 3 in use), starts when one frees up" });
+    expect(leadEvents(rig)).toContain('Task "Fix bug 4" is queued: no free slot (3 of 3 in use: "Fix bug 1", "Fix bug 2", "Fix bug 3").');
 
     // A finished task frees the slot and the queued one starts on its own.
     await rig.svc.request({ kind: "cancel_task", taskId: ids[0], confirmed: true } as never, LOCAL);
@@ -416,7 +416,7 @@ describe("lead service: the user takes control and gives it back", () => {
     await new Promise((r) => setTimeout(r, 30));
     const told = rig.injected.filter((l) => l.kind === "lead-report" && l.text.includes("wrote to agent"));
     expect(told.length).toBe(2);
-    expect(told.filter((l) => l.text.includes("The user now has control")).length).toBe(1);
+    expect(told.filter((l) => l.text.includes("Messages to it are refused until the user returns")).length).toBe(1);
     const refused = await rig.call(id, "send_to_worker", { workerId, text: "hello" });
     expect(refused.ok === false && refused.error.code).toBe("WORKER_BUSY_USER");
     await rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, REMOTE);

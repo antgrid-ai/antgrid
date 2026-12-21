@@ -1050,6 +1050,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         projectId: project.id,
         projectPath: project.path,
         abDir,
+        // An internal call: the guard on a Lead row locks the session-action frame, which stays blocked for everyone else.
+        compactLead: (id) => {
+          if (!structured) throw new Error("Chat runtime is unavailable");
+          return structured.beginCompaction(id);
+        },
         sessions: {
           get: (id) => sessions?.get(id),
           list: () => sessions?.list(true) ?? [],

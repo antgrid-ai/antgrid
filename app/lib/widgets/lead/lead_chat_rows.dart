@@ -340,30 +340,59 @@ class LeadAnswerCaption extends StatelessWidget {
 /// Opens a chat that took over from another tool's Lead. The earlier chat is
 /// the session this one was forked from; it is offered only while the app
 /// knows that session.
-class LeadSwitchedCaption extends ConsumerWidget {
+class LeadSwitchedCaption extends StatelessWidget {
   const LeadSwitchedCaption({super.key, required this.from, this.at});
 
   final String from;
   final DateTime? at;
 
   @override
+  Widget build(BuildContext context) {
+    final at = this.at;
+    return _LeadForkCaption(
+      text: [leadSwitchedFrom(from), if (at != null) clockTime(at)].join(' · '),
+      linkLabel: kLeadEarlierConversation,
+    );
+  }
+}
+
+/// The first line of a Lead chat the user started fresh, linking the chat it
+/// replaced; the same fork link a switched Lead shows.
+class LeadStartedFreshCaption extends StatelessWidget {
+  const LeadStartedFreshCaption({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const _LeadForkCaption(text: kLeadStartedFresh, linkLabel: kLeadPreviousChat);
+}
+
+class _LeadForkCaption extends ConsumerWidget {
+  const _LeadForkCaption({required this.text, required this.linkLabel});
+
+  final String text;
+  final String linkLabel;
+
+  @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
-    final earlier = ref.watch(
-      activeSessionProvider.select((s) => s?.forkedFromSessionId),
+    final active = ref.watch(
+      activeSessionProvider.select(
+        (s) => s == null ? null : (id: s.id, from: s.forkedFromSessionId),
+      ),
     );
+    final earlier =
+        active?.from ??
+        (active == null ? null : ref.watch(leadFreshFromProvider(active.id)));
     final entryId = ref.watch(selectedRegistrationIdProvider);
-    final at = this.at;
-    final words = [leadSwitchedFrom(from), if (at != null) clockTime(at)];
     final style = t.typography.body.copyWith(color: t.colors.textSecondary);
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text(words.join(' · '), style: style),
+        Text(text, style: style),
         if (earlier != null && entryId != null) ...[
           Text(' · ', style: style),
           CarbonLink(
-            label: kLeadEarlierConversation,
+            label: linkLabel,
             button: true,
             onPressed: () => unawaited(
               openLeadChat(

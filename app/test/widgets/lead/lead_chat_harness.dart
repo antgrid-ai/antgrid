@@ -54,7 +54,12 @@ AgentSessionState harnessTranscript(int turns) => AgentSessionState(
   ],
 );
 
-SessionEntry harnessEntry(String id, {String? role}) => SessionEntry(
+SessionEntry harnessEntry(
+  String id, {
+  String? role,
+  String? forkedFrom,
+}) =>
+    SessionEntry(
   id: id,
   name: id,
   createdAt: 0,
@@ -62,6 +67,7 @@ SessionEntry harnessEntry(String id, {String? role}) => SessionEntry(
   archived: false,
   running: false,
   role: role,
+  forkedFromSessionId: forkedFrom,
 );
 
 class LeadChatRig {
@@ -82,6 +88,7 @@ Future<LeadChatRig> pumpLeadChat(
   bool phone = false,
   String sessionId = kHarnessLeadSession,
   String? role = 'lead',
+  String? forkedFrom,
   LeadOutcome Function(Map<String, Object?> action)? reply,
 }) async {
   final prefs = await openAppSettingsPrefs();
@@ -113,7 +120,9 @@ Future<LeadChatRig> pumpLeadChat(
       freshSessionsStateProvider.overrideWithValue(
         SessionsState(
           projectId: 'p',
-          sessions: [harnessEntry(sessionId, role: role)],
+          sessions: [
+            harnessEntry(sessionId, role: role, forkedFrom: forkedFrom),
+          ],
         ),
       ),
       agentSessionStateProvider.overrideWith((ref, id) => Stream.value(transcript)),

@@ -430,15 +430,21 @@ class LeadRunModel {
     required this.tool,
     required this.status,
     required this.concurrency,
+    this.slotsUsed = 0,
     this.since,
     this.workerMode,
     this.quietPushes = const {},
+    this.freshFrom,
+    this.compacting = false,
   });
 
   final String sessionId;
   final String tool;
   final LeadRunStatus status;
   final int concurrency;
+
+  /// Slots taken now, as the bridge counts them; never derived from tasks here.
+  final int slotsUsed;
   final int? since;
 
   /// Null when the bridge sent nothing or a value this app does not know, so
@@ -448,6 +454,12 @@ class LeadRunModel {
   /// Notices the user muted for this project; empty when none or when an older
   /// bridge sent none.
   final Set<LeadQuietPushKind> quietPushes;
+
+  /// The Lead chat a fresh start replaced; null for one opened or switched.
+  final String? freshFrom;
+
+  /// The user's compaction is running; lines wait until it ends.
+  final bool compacting;
 
   /// Whether the user still wants [kind] as a notification.
   bool notifies(LeadQuietPushKind kind) => !quietPushes.contains(kind);
@@ -469,9 +481,12 @@ class LeadRunModel {
       tool: tool,
       status: LeadRunStatus.fromWire(status),
       concurrency: concurrency.toInt().clamp(1, 5),
+      slotsUsed: (_int(json['slotsUsed']) ?? 0).clamp(0, 5),
       since: _int(json['since']),
       workerMode: LeadWorkerMode.fromWire(json['workerMode']),
       quietPushes: _quietPushes(json['quietPushes']),
+      freshFrom: json['freshFrom'] is String ? json['freshFrom'] as String : null,
+      compacting: json['compacting'] == true,
     );
   }
 }
@@ -2098,6 +2113,7 @@ class LeadTaskDetailModel {
     this.needsYouIds = const [],
     this.noBranch = false,
     this.waitingOn,
+    this.waitingOnTaskId,
   });
 
   final String id;
@@ -2149,6 +2165,9 @@ class LeadTaskDetailModel {
 
   /// Why the user holds this task while it is paused.
   final String? waitingOn;
+
+  /// The task this paused task waits for, when one was named.
+  final String? waitingOnTaskId;
 
   /// The issue the task's to-do came from.
   LeadTodoLink? get link => todos?.link;
@@ -2216,6 +2235,7 @@ class LeadTaskDetailModel {
       needsYouIds: _strings(json['needsYouIds']),
       noBranch: json['noBranch'] == true,
       waitingOn: _str(json['waitingOn']),
+      waitingOnTaskId: _str(json['waitingOnTaskId']),
     );
   }
 }
@@ -2252,6 +2272,7 @@ class LeadTaskModel {
     this.noBranch = false,
     this.link,
     this.waitingOn,
+    this.waitingOnTaskId,
     this.needsYouIds = const [],
     this.safeguardCount = 0,
     this.routineCount = 0,
@@ -2310,6 +2331,9 @@ class LeadTaskModel {
 
   /// Why the user holds this task, present only while it is paused.
   final String? waitingOn;
+
+  /// The task a paused task waits for, when one was named.
+  final String? waitingOnTaskId;
   final List<String> needsYouIds;
   final int safeguardCount;
   final int routineCount;
@@ -2382,6 +2406,7 @@ class LeadTaskModel {
         noBranch: draft.noBranch,
         link: draft.link,
         waitingOn: draft.waitingOn,
+        waitingOnTaskId: draft.waitingOnTaskId,
         needsYouIds: needsYouIds,
         reportOnly:
             live.isNotEmpty &&
@@ -2428,6 +2453,7 @@ class LeadTaskModel {
       noBranch: json['noBranch'] == true,
       link: LeadTodoLink.parse(json['link']),
       waitingOn: _str(json['waitingOn']),
+      waitingOnTaskId: _str(json['waitingOnTaskId']),
       needsYouIds: needsYouIds,
       safeguardCount: _int(json['safeguardCount']) ?? 0,
       routineCount: _int(json['routineCount']) ?? 0,

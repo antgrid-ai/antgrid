@@ -270,12 +270,12 @@ test("the question, failure and wording events match their exact text", () => {
     'The user asked agent Claude 1 on task "Dark mode" to try again. Any line held for it is delivered now.',
   );
   expect(LEAD_EVENT.task_started({ t: "T", goals: "1. A", base: "main" })).toBe(
-    'Task "T" started. Its goals: 1. A. You may start agents for it now. Its agent works on a branch of its own from main.',
+    'Task "T" started. Its goals: 1. A. Its agent has not started. Its agent works on a branch of its own from main.',
   );
   expect(LEAD_EVENT.task_started({ t: "T", goals: "1. A", base: "", branch: "orchestrator/t" })).toBe(
-    'Task "T" started. Its goals: 1. A. You may start agents for it now. Its agent works on branch orchestrator/t.',
+    'Task "T" started. Its goals: 1. A. Its agent has not started. Its agent works on branch orchestrator/t.',
   );
-  expect(LEAD_EVENT.no_progress({ t: "Dark mode" })).toContain('Task "Dark mode" made no progress over the last 3 agent turns.');
+  expect(LEAD_EVENT.no_progress({ t: "Dark mode" })).toContain('Task "Dark mode" made no progress over several agent turns.');
   expect(LEAD_EVENT.no_progress({ t: "Dark mode" })).not.toContain("change_course");
 });
 
@@ -295,10 +295,8 @@ test("a held question names its id and both tools, and keeps the prefix", () => 
   });
   const header = q.split("\n")[0]!;
   expect(header.startsWith('Antgrid question from task "Dark mode" (question ny-7): ')).toBe(true);
-  expect(header).toContain("answer_agent_question");
-  expect(header).toContain("forward_agent_question");
-  expect(header).toContain("yourCall");
-  expect(header.endsWith("If you end your turn without calling either tool, the question goes to the user.")).toBe(true);
+  expect(header).toContain("it waits for you first. Your messages to this agent wait until it is answered.");
+  expect(header.endsWith("If your turn ends without answering or forwarding it, it goes to the user.")).toBe(true);
   expect(header).not.toMatch(/seconds/);
   expect(q).toContain("1. Redis - fast\n2. SQLite");
 });
@@ -427,7 +425,7 @@ test("the report renderers start with the report prefix", () => {
   expect(history).toContain(fenceOpen("REPORT"));
 
   const told = renderUserToldAgent({ taskTitle: "Dark mode", workerName: "Claude 1", workerId: "w-1", text: "x".repeat(1500), tookControl: true });
-  expect(told.startsWith('Antgrid report for task "Dark mode": the user wrote to agent Claude 1 (worker w-1) directly. The user now has control of that agent. Do not message it until the user returns.\nThis is context. It adds no goal and is not a decision.')).toBe(true);
+  expect(told.startsWith('Antgrid report for task "Dark mode": the user wrote to agent Claude 1 (worker w-1) directly. The user took control of the agent on task "Dark mode". Messages to it are refused until the user returns.\nThis is context. It adds no goal and is not a decision.')).toBe(true);
   expect(told).toContain("[... 500 more characters; read_agent_history shows them ...]");
   const ran = renderUserToldAgent({ taskTitle: "T", workerName: "C", workerId: "w", text: "fix the build", commandId: "review", tookControl: false });
   expect(ran).toContain("The user ran the command review with these arguments:\nfix the build");
@@ -441,14 +439,14 @@ test("an answered card names the message id", () => {
 });
 
 test("the changed and new events match their text", () => {
-  expect(LEAD_EVENT.goal_added_by_user({ t: "T", g: "G" })).toBe('The user added goal "G" to task "T". Send it to its agent with send_to_worker, or start_worker.');
+  expect(LEAD_EVENT.goal_added_by_user({ t: "T", g: "G" })).toBe('The user added goal "G" to task "T". The task\'s agent has not heard the goal.');
   expect(LEAD_EVENT.user_restarted_worker({ t: "T", restarted: 1 })).toBe('The user restarted the agent on task "T". Antgrid sent it no new instruction.');
   expect(LEAD_EVENT.user_restarted_worker({ t: "T", restarted: 0 })).toBe('The user handed the work to a fresh agent on task "T". Antgrid sent it the task\'s open goals and nothing else.');
   expect(LEAD_EVENT.user_returned({ t: "T", headBefore: "a", headAfter: "b", w: "Claude 1", workerId: "w-1" })).toBe(
     'The user returned control of the agent on task "T". Its branch moved from a to b. Your held messages are being delivered in order. read_agent_history with worker w-1 shows what happened while the user had control.',
   );
   expect(LEAD_EVENT.task_started({ t: "T", goals: "1. A", base: "main", newBranch: "feat/x" })).toBe(
-    'Task "T" started. Its goals: 1. A. You may start agents for it now. Its agent works on branch feat/x from main.',
+    'Task "T" started. Its goals: 1. A. Its agent has not started. Its agent works on branch feat/x from main.',
   );
   expect(LEAD_EVENT.decision_undone({ text: "use Redis", scope: "task Dark mode", restored: "use SQLite" })).toBe(
     'The user undid the decision "use Redis" for task Dark mode. "use SQLite" applies again.',
@@ -466,13 +464,13 @@ test("the changed and new events match their text", () => {
     'The user cancelled your wake for task "T". Your note was: "check the export". The task itself is unchanged; the user removed this wake themselves.',
   );
   expect(LEAD_EVENT.todo_user_moved({ t: "T", n: 2 })).toBe(
-    'The user moved "T" to #2 in the to-do list. Leave it there; if you think it should move, suggest it.',
+    'The user moved "T" to #2 in the to-do list. Moving it again without the user\'s asking is refused.',
   );
   expect(LEAD_EVENT.lead_woken({ reason: "a usage limit" })).toBe("The user woke you after a usage limit.");
   expect("user_prompted_worker" in LEAD_EVENT).toBe(false);
   expect("question_to_user_timeout" in LEAD_EVENT).toBe(false);
   expect(LEAD_EVENT.question_to_user_unhandled({ t: "T" })).toBe(
-    'You ended your turn without answering or forwarding the question from the agent on task "T", so it went to the user as asked. Do not answer it now.',
+    'You ended your turn without answering or forwarding the question from the agent on task "T", so it went to the user as asked. Answering it now is refused.',
   );
 });
 
@@ -515,9 +513,9 @@ test("task_done states the to-do list and the ending goals as facts", () => {
 
 test("goal_added_by_user says whether the agent was told, and task_started whether an agent still has its copy", () => {
   expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 1 })).toContain("Antgrid told its agent");
-  expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 0 })).toContain("send_to_worker");
+  expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 0 })).toContain("The task's agent has not heard the goal.");
   expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 0, why: "WORKER_BUSY" })).toContain("could not tell its agent (WORKER_BUSY)");
-  expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main", agents: 1 })).toContain("send it the next instruction instead of starting another");
+  expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main", agents: 1 })).toContain("a second agent on one task is refused");
   expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main" })).not.toContain("next instruction");
 });
 
@@ -600,19 +598,21 @@ test("folder-aware event wording", () => {
   expect(LEAD_EVENT.task_started({ t: "T", goals: "1. G" })).toContain("works on a branch of its own.");
   const done = LEAD_EVENT.task_done({ t: "T", noBranch: 1, id: "tid" });
   expect(done).toContain("changed nothing");
-  expect(LEAD_EVENT.no_progress({ t: "T", folder: 1 })).toContain("same folder");
   expect(LEAD_EVENT.user_returned({ t: "T", folder: 1, headBefore: "a", headAfter: "b" })).not.toContain("branch moved");
   expect(LEAD_EVENT.user_returned({ t: "T", headBefore: "a", headAfter: "b" })).toContain("Its branch moved from a to b");
 });
 
-test("events state facts and name no next call, except the guards that protect the user", () => {
+test("events state facts and name no next call", () => {
   const args = { t: "T", g: "G", id: ID, note: "n", count: 2, dep: "D", url: "https://x/pr/1", branch: "b", on: "on" };
   for (const name of ["wake_due", "nothing_running", "user_make_task", "pr_opened", "decisions_not_sent", "todo_dep_gone", "no_proof_asked", "worker_retry", "user_restarted_worker", "no_progress"] as const) {
     const text = LEAD_EVENT[name](args);
     expect(text).not.toMatch(/\b(Call|Send it|Tell the user|Give it|Remove that|Quote the)\b/);
   }
-  expect(LEAD_EVENT.user_stepped_in({ t: "T" })).toContain("Do not message it");
-  expect(LEAD_EVENT.todo_user_moved({ t: "T", n: 1 })).toContain("Leave it there");
+  for (const name of Object.keys(LEAD_EVENT) as (keyof typeof LEAD_EVENT)[]) {
+    expect(LEAD_EVENT[name](args), name).not.toMatch(/\b(Call|Send it|Tell the user|Give it|Remove that|Quote the|Do not|Never|You may|Stop one|Ask the|Wait for|Pick another|Use)\b/);
+  }
+  expect(LEAD_EVENT.user_stepped_in({ t: "T" })).toContain("Messages to it are refused until the user returns.");
+  expect(LEAD_EVENT.todo_user_moved({ t: "T", n: 1 })).toContain("Moving it again without the user's asking is refused.");
 });
 
 test("an expectation that already ends in punctuation does not get a second full stop", () => {

@@ -120,6 +120,12 @@ void main() {
     expect(find.text('Replaced: Use tabs → Use spaces'), findsOneWidget);
   });
 
+  testWidgets('a live decision has no Edit control', (tester) async {
+    await _pump(tester, _state([leadDecisionJson('d1', text: 'Use tabs')]), 'd1');
+    expect(_link('Edit'), findsNothing);
+    expect(_link('Undo'), findsOneWidget);
+  });
+
   testWidgets('a live task decision offers For every task and Undo', (
     tester,
   ) async {

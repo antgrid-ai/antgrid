@@ -5,14 +5,14 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_strings.dart';
+import '../../lead/lead_tasks_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
-import '../../util/external_url.dart';
 import '../../util/relative_time.dart';
 import 'lead_glyph.dart';
-import 'lead_issue_link.dart';
 
 /// "Lead · HH:mm": the byline of a row the lead writes into its own chat.
 String leadByline(int? at) =>
@@ -122,16 +122,9 @@ String _statusLine(
   DateTime now,
 ) => switch (task.state) {
   LeadTaskState.needsYou => _needsYouLine(task, state),
-  LeadTaskState.queued => () {
-    final dep = task.afterTaskIds
-        .map(state.taskById)
-        .nonNulls
-        .where((t) => t.state != LeadTaskState.done)
-        .map((t) => t.title)
-        .firstOrNull;
-    return dep == null ? kLeadQueuedSlot : leadQueuedStarts(dep);
-  }(),
-  LeadTaskState.paused => kLeadStatePaused,
+  LeadTaskState.queued || LeadTaskState.paused => leadWaitLine(
+    leadWaitReason(state, task)!,
+  ),
   LeadTaskState.inControl => kLeadStateInControl,
   _ =>
     task.questionWithLead != null
@@ -277,17 +270,6 @@ class _CardTile extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
               style: _body(t, color: c.textSecondary),
             ),
-            if (task.state == LeadTaskState.paused &&
-                task.waitingOn != null &&
-                task.waitingOn!.isNotEmpty) ...[
-              const SizedBox(height: CarbonSpacing.spacing02),
-              Text(
-                leadWaitingOnLine(task.waitingOn!),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: _body(t, color: c.textSecondary),
-              ),
-            ],
             if (wake != null) ...[
               const SizedBox(height: CarbonSpacing.spacing02),
               Row(
@@ -389,192 +371,6 @@ class _FoldedRow extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// The report the lead writes when a task finishes: what it did, which branch
-/// holds the work, the pull request when one was opened, and the buttons to
-/// review it or close it.
-class LeadDoneCard extends ConsumerStatefulWidget {
-  const LeadDoneCard({
-    super.key,
-    required this.task,
-    required this.state,
-    required this.onOpenTask,
-    required this.onClose,
-    this.openUrl = openExternalUrl,
-  });
-
-  final LeadTaskModel task;
-  final LeadStateModel state;
-  final void Function(String taskId) onOpenTask;
-  final Future<void> Function(String taskId) onClose;
-
-  /// Replaceable so a test can see which address would open.
-  final Future<void> Function(BuildContext context, String url) openUrl;
-
-  @override
-  ConsumerState<LeadDoneCard> createState() => _LeadDoneCardState();
-}
-
-class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
-  bool _closing = false;
-
-  Future<void> _close() async {
-    if (_closing) return;
-    setState(() => _closing = true);
-    try {
-      await widget.onClose(widget.task.id);
-    } finally {
-      if (mounted) setState(() => _closing = false);
-    }
-  }
-
-  /// The task's own new branch, else the branch its worker runs on.
-  String? _branch() {
-    final own = widget.task.newBranch;
-    if (own != null && own.isNotEmpty) return own;
-    for (final w in widget.state.workers) {
-      if (w.taskId == widget.task.id && w.branch != null && w.branch!.isNotEmpty) {
-        return w.branch;
-      }
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final task = widget.task;
-    final t = CarbonTheme.of(context);
-    final c = t.colors;
-    final branch = _branch();
-    final summary = task.doneSummary;
-    final prUrl = task.pr?.url;
-    final prUri = prUrl == null ? null : Uri.tryParse(prUrl);
-    final prOpenable = prUri != null && (prUri.scheme == 'https' || prUri.scheme == 'http');
-    final preview = ref
-        .watch(
-          leadClosePreviewProvider((
-            taskId: task.id,
-            workerSig: leadWorkerSig(widget.state, task.id),
-          )),
-        )
-        .value;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          leadByline(task.finishedAt ?? task.lastActivityAt),
-          style: t.typography.label.copyWith(color: c.linkVisited),
-        ),
-        const SizedBox(height: CarbonSpacing.spacing02),
-        Text(leadDoneHeader(task.title), style: _body(t)),
-        const SizedBox(height: CarbonSpacing.spacing03),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: c.layer01,
-            border: Border.all(color: c.borderSubtle01),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.heading.copyWith(
-                          color: c.textPrimary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: CarbonSpacing.spacing03),
-                    Text(
-                      leadDoneCardTitle(task.n, task.m),
-                      maxLines: 1,
-                      style: _mono(t),
-                    ),
-                  ],
-                ),
-                if (summary != null && summary.isNotEmpty) ...[
-                  const SizedBox(height: CarbonSpacing.spacing03),
-                  Text(summary, style: _body(t)),
-                ],
-                if (branch != null || task.areas.isNotEmpty) ...[
-                  const SizedBox(height: CarbonSpacing.spacing03),
-                  Text(
-                    leadDoneWhere(branch, task.areas),
-                    style: _body(t, color: c.textSecondary),
-                  ),
-                ],
-                if (task.noBranch) ...[
-                  const SizedBox(height: CarbonSpacing.spacing03),
-                  Text(
-                    kLeadNoBranchTag,
-                    style: t.typography.helper.copyWith(color: c.textHelper),
-                  ),
-                ],
-                if (task.link != null) ...[
-                  const SizedBox(height: CarbonSpacing.spacing03),
-                  LeadIssueLink(link: task.link!, open: widget.openUrl),
-                ],
-                if (prOpenable) ...[
-                  const SizedBox(height: CarbonSpacing.spacing02),
-                  Text(
-                    prUri.host,
-                    style: t.typography.code.copyWith(color: c.textSecondary),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: CarbonLink(
-                      label: kLeadOpenPr,
-                      button: true,
-                      onPressed: () =>
-                          unawaited(widget.openUrl(context, prUrl!)),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: CarbonSpacing.spacing04),
-                SizedBox(
-                  width: double.infinity,
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: CarbonSpacing.spacing03,
-                    runSpacing: CarbonSpacing.spacing03,
-                    children: [
-                      CarbonButton(
-                        label: kLeadReview,
-                        kind: CarbonButtonKind.secondary,
-                        onPressed: () => widget.onOpenTask(task.id),
-                      ),
-                      CarbonButton(
-                        label: kLeadCloseTask,
-                        kind: CarbonButtonKind.primary,
-                        onPressed: _closing ? null : () => unawaited(_close()),
-                      ),
-                    ],
-                  ),
-                ),
-                if (preview != null) ...[
-                  const SizedBox(height: CarbonSpacing.spacing03),
-                  Text(
-                    leadClosePreviewLine(preview.removable),
-                    style: t.typography.helper.copyWith(color: c.textHelper),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

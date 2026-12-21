@@ -190,7 +190,27 @@ describe("buildLeadStateWire", () => {
     });
     const w = wire(s);
     expect((w.tasks[0] as any).lastActivityAt).toBe(123);
-    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, workerMode: "auto", quietPushes: [], since: 77 });
+    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, slotsUsed: 1, workerMode: "auto", quietPushes: [], since: 77 });
+  });
+});
+
+describe("the task view's wire fields", () => {
+  test("a paused task carries waitingOnTaskId, and a task in any other state does not", () => {
+    const paused = task({ id: "p1", state: "paused", waitingOn: "the API", waitingOnTaskId: "t0" });
+    const noId = task({ id: "p2", state: "paused", waitingOn: "the user's call" });
+    const working = task({ id: "w1", waitingOnTaskId: "t0" });
+    const w = wire(store({ tasks: [task({ id: "t0" }), paused, noId, working] }));
+    const byId = (id: string) => w.tasks.find((x) => x.id === id) as any;
+    expect(byId("p1")).toMatchObject({ waitingOn: "the API", waitingOnTaskId: "t0" });
+    expect("waitingOnTaskId" in byId("p2")).toBe(false);
+    expect("waitingOnTaskId" in byId("w1")).toBe(false);
+    expect(frame(w).success).toBe(true);
+  });
+
+  test("lead.slotsUsed is the bridge's own slot count", () => {
+    const w = wire(store({ tasks: [task({ id: "a", order: 1 }), task({ id: "b", order: 2 }), task({ id: "c", state: "queued", order: 3 })] }));
+    expect(w.lead?.slotsUsed).toBe(2);
+    expect(frame(w).success).toBe(true);
   });
 });
 

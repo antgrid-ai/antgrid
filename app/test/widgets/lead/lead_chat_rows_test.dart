@@ -642,5 +642,29 @@ void main() {
       );
       expect(find.text(kLeadEarlierConversation), findsNothing);
     });
+
+    testWidgets('a fresh start says so and links the previous chat', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        const LeadStartedFreshCaption(),
+        overrides: forkedFrom('s-old'),
+      );
+      expect(find.text(kLeadStartedFresh), findsOneWidget);
+      expect(find.text(kLeadPreviousChat), findsOneWidget);
+    });
+
+    testWidgets('a fresh start has no link while the previous chat is unknown', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        const LeadStartedFreshCaption(),
+        overrides: forkedFrom(null),
+      );
+      expect(find.text(kLeadStartedFresh), findsOneWidget);
+      expect(find.text(kLeadPreviousChat), findsNothing);
+    });
   });
 }

@@ -126,15 +126,15 @@ test("LEAD_TOOL_SPECS names are unique and match LeadToolName", () => {
   expect(names).toEqual([
     "get_state", "read_file", "list_files", "search", "read_agent_history", "create_task",
     "triage_message", "add_goal", "replace_goal", "change_task", "record_decision", "drop_decision", "ask_user",
-    "withdraw_question", "propose_todos", "update_todos", "start_items", "wake_me", "start_worker",
+    "withdraw_question", "propose_todos", "update_todos", "start_items", "start_task", "wake_me", "start_worker",
     "send_to_worker", "stop_worker", "restart_worker", "answer_agent_question", "forward_agent_question",
     "mark_goal_done",
   ]);
   const areas = (from: number, to: number) => LEAD_TOOL_SPECS.slice(from, to).map((s) => s.area);
   expect(new Set(areas(0, 5))).toEqual(new Set(["read"]));
-  expect(new Set(areas(5, 18))).toEqual(new Set(["tasks"]));
-  expect(new Set(areas(18, 24))).toEqual(new Set(["workers"]));
-  expect(new Set(areas(24, 25))).toEqual(new Set(["proof"]));
+  expect(new Set(areas(5, 19))).toEqual(new Set(["tasks"]));
+  expect(new Set(areas(19, 25))).toEqual(new Set(["workers"]));
+  expect(new Set(areas(25, 26))).toEqual(new Set(["proof"]));
   for (const s of LEAD_TOOL_SPECS) expect(s.description.length).toBeGreaterThan(20);
 });
 
@@ -213,7 +213,7 @@ test("create_task refuses a plan key, a research flag and a goal without expects
 
 test("create_task keeps the new-branch guidance in its description", () => {
   const d = LEAD_TOOL_SPECS.find((s) => s.name === "create_task")!.description;
-  expect(d).toContain("Pass newBranch instead of base");
+  expect(d).toContain("newBranch asks for a new branch of exactly that name");
   expect(d).toContain("To-do items change only through update_todos.");
 });
 
@@ -462,9 +462,9 @@ test("isReadOnlyLeadTool is true for exactly the read tools", () => {
   expect(isReadOnlyLeadTool("nope")).toBe(false);
 });
 
-test("the triage_message description states when to use it", () => {
+test("the triage_message description states what it files", () => {
   const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
-  expect(text("triage_message")).toContain("Use only for a follow-up to a task");
+  expect(text("triage_message")).toContain("Files a user message as a follow-up to a task");
   expect(text("triage_message")).toContain("recorded as discussion when your turn ends");
   expect(LEAD_TOOL_SPECS.some((t) => t.name === ("describe_approval" as string))).toBe(false);
 });
@@ -583,4 +583,11 @@ test("get_evidence is a user action with an optional offset", () => {
   expect(LeadActionSchema.safeParse({ kind: "get_evidence", taskId: "t", goalId: "g", evidenceId: "abcdef01", offset: -1 }).success).toBe(false);
   expect(LeadActionSchema.safeParse({ kind: "get_evidence", taskId: "t", goalId: "g", evidenceId: "ab" }).success).toBe(false);
   expect(LeadActionSchema.safeParse({ kind: "get_evidence", taskId: "t", goalId: "g", evidenceId: "abcdef01", path: "/etc/passwd" }).success).toBe(false);
+});
+
+test("change_task pause can declare the task it waits for, and no other op can", () => {
+  const spec = LEAD_TOOL_SPECS.find((t) => t.name === "change_task")!;
+  expect(spec.input.safeParse({ taskId: "t", op: "pause", waitingOnTaskId: "u", waitingOn: "needs u" }).success).toBe(true);
+  expect(spec.input.safeParse({ taskId: "t", op: "resume", waitingOnTaskId: "u" }).success).toBe(false);
+  expect(spec.description).toContain("waitingOnTaskId");
 });

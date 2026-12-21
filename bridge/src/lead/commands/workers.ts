@@ -59,7 +59,7 @@ import {
   openApproval,
   openNeedsYou,
   raiseNeedsYou,
-  refuseLiveWriter,
+  liveWriterFact,
   requireUser,
   resolveNeedsYou,
   stopWorkerSessions,
@@ -309,14 +309,14 @@ export async function startWorker(
 
   const branch = inFolder ? null : task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
   const attemptId = randomUUID();
-  await ctx.mutate(
+  const baseFact = await ctx.mutate(
     (d) => {
       const t = findTask(d, task.id);
       notBusy(t);
       if (t.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
-      // The base may have been an agent's branch that is being written on again since the task was planned.
-      if (!inFolder && t.base) refuseLiveWriter(d, t.base.branch, t.id);
       t.busy = { op: "start_worker", attemptId, since: ctx.now(), ...(branch !== null ? { branch } : {}) };
+      // The base may be an agent's branch that is being written on again since the task was planned; the copy is cut from what is committed.
+      return !inFolder && t.base ? liveWriterFact(d, t.base.branch, t.id) : undefined;
     },
     { durable: true },
   );
@@ -414,6 +414,7 @@ export async function startWorker(
     return {
       workerId: entry.id,
       ...(branch !== null ? { branch } : {}),
+      ...(baseFact !== undefined ? { note: baseFact } : {}),
       ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
     };
@@ -1038,6 +1039,8 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     if (!d.lead) return [];
     const at = ctx.now();
     for (const t of d.tasks) {
+      // A closed orchestrator brings nothing back by itself, so a declared wait does not outlive it.
+      delete t.waitingOnTaskId;
       if (t.state === "working") {
         t.state = "paused";
         hist(t, at, "task_paused", "The orchestrator was closed.");
@@ -1115,6 +1118,8 @@ export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
     delete d.todos.replanPending;
     handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     for (const t of d.tasks) {
+      // Only the user's resume brings a stopped task back, so a declared wait is dropped with the rest.
+      delete t.waitingOnTaskId;
       if (t.state === "working" || t.state === "queued") {
         t.state = "paused";
         hist(t, at, "task_paused", "The user stopped all work.");
@@ -1154,52 +1159,91 @@ export async function restartLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
   return {};
 }
 
+type OpenLead = NonNullable<LeadStoreState["lead"]>;
+
+/** The open Lead, and the tool checks every replacement of its row shares. */
+function leadToReplace(ctx: LeadCtx, tool: string): OpenLead {
+  const lead = ctx.read().lead;
+  if (!lead || lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
+  const status = ctx.deps.leadToolStatus(tool);
+  if (status === "unknown") throw new LeadRefusal("LEAD_VENDOR_UNKNOWN", `${tool} is not a tool this computer knows.`);
+  if (status === "not_capable") throw new LeadRefusal("LEAD_NOT_CAPABLE", `${tool} cannot be the orchestrator on this computer.`);
+  return lead;
+}
+
 /** Hands the Lead to another tool. Workers, tasks, held questions, wakes and the
  *  re-plan flag belong to the project rather than to one Lead session, so they
  *  all stay, and lines waiting for the old Lead wait for the new one. Only the
  *  old run's own permission cards go with it. */
 export async function switchLeadTool(ctx: LeadCtx, actor: Actor, input: { tool: string }): Promise<Result> {
   requireUser(actor, "switch the orchestrator to another tool");
-  const lead = ctx.read().lead;
-  if (!lead || lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
-  const status = ctx.deps.leadToolStatus(input.tool);
-  if (status === "unknown") throw new LeadRefusal("LEAD_VENDOR_UNKNOWN", `${input.tool} is not a tool this computer knows.`);
-  if (status === "not_capable") throw new LeadRefusal("LEAD_NOT_CAPABLE", `${input.tool} cannot be the orchestrator on this computer.`);
+  const lead = leadToReplace(ctx, input.tool);
   if (input.tool === lead.tool) throw new LeadRefusal("LEAD_SAME_TOOL", `${input.tool} is already the orchestrator.`);
+  return replaceLeadRow(ctx, lead, input.tool, "lead_switched", { from: lead.tool, to: input.tool }, () =>
+    ctx.deps.sessions.forkLead(lead.sessionId, input.tool),
+  );
+}
+
+/** The same tool in a new row that opens as a first Lead does, with nothing of
+ *  the old conversation handed over. Everything else stays as in a switch. */
+export async function startLeadFresh(ctx: LeadCtx, actor: Actor): Promise<Result> {
+  requireUser(actor, "start the orchestrator fresh");
+  const current = ctx.read().lead;
+  const lead = leadToReplace(ctx, current?.tool ?? "");
+  return replaceLeadRow(ctx, lead, lead.tool, "lead_started_fresh", {}, () =>
+    ctx.deps.sessions.create("Orchestrator", { tool: lead.tool, mode: "chat", approvalPolicy: "default", leadRole: "lead" }),
+  );
+}
+
+async function replaceLeadRow(
+  ctx: LeadCtx,
+  lead: OpenLead,
+  tool: string,
+  event: "lead_switched" | "lead_started_fresh",
+  eventArgs: Record<string, string>,
+  makeRow: () => Promise<{ id: string }> | { id: string },
+): Promise<Result> {
   const oldId = lead.sessionId;
-  const entry = await ctx.deps.sessions.forkLead(oldId, input.tool);
+  const toolChanged = tool !== lead.tool;
+  const entry = await makeRow();
   let paused: boolean;
   try {
     // Written before the new row starts, as in openLead: a crash in between
     // leaves a Lead the store knows, never a running agent with no record.
     paused = await ctx.mutate((d) => {
       if (!d.lead || d.lead.status === "closed" || d.lead.sessionId !== oldId) {
-        throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator changed while it was being switched.");
+        throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator changed while it was being replaced.");
       }
       const at = ctx.now();
       withdrawLeadPromptRows(ctx, d, at);
       ring.pastLead(d, oldId);
       const wasPaused = d.lead.status === "paused";
       d.lead.sessionId = entry.id;
-      d.lead.tool = input.tool;
+      d.lead.tool = tool;
       d.lead.openedAt = at;
+      if (event === "lead_started_fresh") d.lead.freshFrom = oldId;
+      else delete d.lead.freshFrom;
       if (!wasPaused) d.lead.status = "running";
       delete d.lead.stoppedAt;
-      // A usage limit or a failed sign-in belonged to the old tool.
-      delete d.lead.unavailable;
+      // A usage limit or a failed sign-in belongs to the tool, so the same tool
+      // keeps it; repeated failures may have been this conversation's, which a
+      // fresh row does not have.
+      const clearUnavailable = toolChanged || d.lead.unavailable?.reason === "error";
+      if (clearUnavailable) delete d.lead.unavailable;
       for (const t of d.tasks) if (t.hold?.kind === "lead_stopped") delete t.hold;
-      resolveNeedsYou(d, at, (n) => n.kind === "lead_stopped" || n.kind === "lead_unavailable");
+      resolveNeedsYou(d, at, (n) => n.kind === "lead_stopped" || (clearUnavailable && n.kind === "lead_unavailable"));
       return wasPaused;
     });
   } catch (err) {
     // Never recorded, so nothing would ever start or retire it.
-    try { await ctx.deps.sessions.delete(entry.id); } catch (e) { ctx.deps.reportError(e, "lead:switchLeadTool"); }
+    try { await ctx.deps.sessions.delete(entry.id); } catch (e) { ctx.deps.reportError(e, "lead:replaceLeadRow"); }
     throw err;
   }
   // The old Lead's open turn will never end, so its line is read again by the
   // new Lead unless that turn already changed something, as after a failed turn.
   const cut = ctx.leadTurn;
   ctx.leadTurn = undefined;
+  ctx.endLeadCompaction();
   ctx.outbox.moveSession(oldId, entry.id);
   const retry = cut?.line !== undefined && cut.changes === 0 ? cut.line : undefined;
   if (retry) {
@@ -1216,14 +1260,41 @@ export async function switchLeadTool(ctx: LeadCtx, actor: Actor, input: { tool: 
   ctx.leadFailures = 0;
   ctx.idleTold.clear();
   ctx.bridgeStopped.add(oldId);
-  try { await ctx.deps.sessions.stop(oldId); } catch (err) { ctx.deps.reportError(err, "lead:switchLeadTool"); }
-  ctx.event("lead_switched", { from: lead.tool, to: input.tool }, []);
+  try { await ctx.deps.sessions.stop(oldId); } catch (err) { ctx.deps.reportError(err, "lead:replaceLeadRow"); }
+  ctx.event(event, eventArgs, []);
   // A paused Lead's row is started by resumeLead, which starts any Lead row that is not running.
   if (!paused) {
     await ctx.deps.sessions.start(entry.id);
     ctx.outbox.drainAll();
   }
   return { sessionId: entry.id };
+}
+
+/** Summarises the Lead's conversation in place. Lines wait for the Lead while
+ *  it runs, because a line handed over mid-compaction would be read against a
+ *  context that is being rewritten. */
+export async function compactLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
+  requireUser(actor, "compact the orchestrator's context");
+  const lead = ctx.read().lead;
+  if (!lead || lead.status === "closed" || !ctx.deps.sessions.isRunning(lead.sessionId)) {
+    throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not running.");
+  }
+  if (ctx.leadTurn || ctx.leadCompacting() || !ctx.deps.delivery.busDeliverable(lead.sessionId)) {
+    throw new LeadRefusal("LEAD_TURN_OPEN", "The orchestrator is working. Try again once its turn ends.");
+  }
+  const compact = ctx.deps.compactLead;
+  if (!compact) throw new LeadRefusal("LEAD_CANNOT_COMPACT", `${lead.tool} cannot compact its context here.`);
+  ctx.beginLeadCompaction();
+  try {
+    const started = await compact(lead.sessionId);
+    if (started.finished) ctx.endLeadCompactionWhen(started.finished);
+  } catch (err) {
+    ctx.endLeadCompaction();
+    ctx.outbox.drainAll();
+    ctx.deps.reportError(err, "lead:compactLead");
+    throw new LeadRefusal("LEAD_CANNOT_COMPACT", `${lead.tool} could not compact its context.`);
+  }
+  return {};
 }
 
 export async function setConcurrency(ctx: LeadCtx, actor: Actor, input: { concurrency: number }): Promise<Result> {

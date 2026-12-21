@@ -1,13 +1,9 @@
 import '../models/agent_event.dart';
 import '../models/lead_state.dart';
-import '../widgets/lead/lead_task_card_row.dart' show LeadTaskRowKind;
 import '../widgets/transcript/transcript_rows.dart';
-import 'lead_ui_api.dart';
 import 'lead_user_prefix.dart';
 
-const kLeadRowTask = 'lead.task';
 const kLeadRowConfirm = 'lead.confirm';
-const kLeadRowDone = 'lead.done';
 const kLeadRowTriage = 'lead.triage';
 const kLeadRowLeadAnswered = 'lead.answered';
 const kLeadRowDecision = 'lead.decision';
@@ -18,6 +14,9 @@ const kLeadRowCancelConfirm = 'lead.cancel_confirm';
 const kLeadRowStoreUnreadable = 'lead.store_unreadable';
 const kLeadRowReady = 'lead.ready';
 const kLeadRowSwitched = 'lead.switched';
+const kLeadRowStartedFresh = 'lead.started_fresh';
+const kLeadRowStopped = 'lead.stopped';
+const kLeadRowCompacting = 'lead.compacting';
 
 /// How the bridge's report, event and question deliveries begin; the gate test
 /// reads the bridge templates and fails when one drifts.
@@ -62,7 +61,7 @@ class _Insertion {
 }
 
 /// Turns a Lead session's transcript rows into the Lead's chat: conversation
-/// only, with each task's card, confirmation and summary placed in it.
+/// only, with each draft's confirmation placed in it.
 class LeadRowMerger {
   // Keyed on the source item so a stripped user message keeps one identity
   // across merges and the transcript's row cache can reuse its widget.
@@ -207,25 +206,16 @@ class LeadRowMerger {
     final messageById = {for (final m in state.userMessages) m.id: m};
     final taskById = {for (final t in state.tasks) t.id: t};
 
-    // Task rows.
+    // Draft confirmations. Only a draft is in the chat: every other task is a
+    // row in the Tasks tab, so the chat stays the conversation.
     for (final task in state.tasks) {
+      if (task.state != LeadTaskState.draft) continue;
       final anchorId = _anchorId(task, state);
       final anchorIndex = anchorId == null ? null : ids[anchorId];
-      final TranscriptRow row;
-      if (task.state == LeadTaskState.draft) {
-        row = TranscriptRow.extension(kLeadRowConfirm, (
-          task: task,
-          full: state.tasks.length == 1,
-        ), key: task.id);
-      } else {
-        row = TranscriptRow.extension(kLeadRowTask, (
-          task: task,
-          kind: leadTaskFinished(task)
-              ? LeadTaskRowKind.folded
-              : LeadTaskRowKind.card,
-          state: state,
-        ), key: task.id);
-      }
+      final row = TranscriptRow.extension(kLeadRowConfirm, (
+        task: task,
+        full: state.tasks.length == 1,
+      ), key: task.id);
       if (anchorIndex != null) {
         add(turnEnd(anchorIndex), _rankTask, task.order, row);
       } else {
@@ -320,37 +310,6 @@ class LeadRowMerger {
           plan: plan,
           state: state,
         ), key: plan.id),
-      ));
-    }
-    final done = <({int at, LeadTaskModel task})>[];
-    for (final task in state.tasks) {
-      if (task.state != LeadTaskState.done) continue;
-      final at = task.finishedAt ?? task.lastActivityAt;
-      if (at == null) continue;
-      done.add((at: at, task: task));
-    }
-    // The fallback offer rides only the newest Done row: older rows would all
-    // repeat the same item, and a change set that names the task already
-    // made its offer.
-    ({int at, LeadTaskModel task})? newest;
-    for (final d in done) {
-      if (newest == null || d.at >= newest.at) newest = d;
-    }
-    final newestId = newest?.task.id;
-    final fallbackFor =
-        state.todos.changeSets.any((c) => c.finishedTaskId == newestId)
-        ? null
-        : newestId;
-    for (final d in done) {
-      timed.add((
-        at: d.at,
-        row: TranscriptRow.extension(kLeadRowDone, (
-          task: d.task,
-          state: state,
-          nextReadyId: d.task.id == fallbackFor
-              ? state.todos.nextReadyId
-              : null,
-        ), key: d.task.id),
       ));
     }
     for (final answer in state.leadAnswers) {

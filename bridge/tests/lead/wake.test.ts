@@ -60,6 +60,10 @@ describe("wake_me", () => {
     await ctxOf(rig).mutate((d) => { d.tasks[0].state = "draft"; });
     const draft = await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "x" });
     expect(draft.ok === false && draft.error.code).toBe("TASK_NOT_ACTIVE");
+    expect(draft.ok === false && draft.error.message).toBe(
+      "This task has not started. A wake is kept only for a queued, working or paused task.",
+    );
+    expect(task(rig).wake).toBeUndefined();
   });
 
   test("a paused or queued task takes a wake, and the pause keeps it", async () => {

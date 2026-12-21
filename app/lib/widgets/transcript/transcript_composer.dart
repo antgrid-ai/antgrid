@@ -1003,7 +1003,13 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     final hasText = !_input.isEmpty;
     final o = _override;
     final showAttach = o?.attachments ?? true;
-    final showStop = o?.stopKey ?? true;
+    final showStop =
+        o == null ||
+        (o.stopKey &&
+            o.showStopKey(draftEmpty: !hasText && _attachments.isEmpty));
+    final contextActions =
+        o?.contextActions(turnRunning: isRunning) ??
+        const <ComposerContextAction>[];
 
     return CarbonComposerFrame(
       focusNode: _inputFocus,
@@ -1095,6 +1101,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                         ? capabilities
                         : o.capabilities(capabilities),
                     usage: usage,
+                    contextActions: contextActions,
                     onSetConfig: (key, value) => _service()?.setConfig(
                       widget.sessionId,
                       key,

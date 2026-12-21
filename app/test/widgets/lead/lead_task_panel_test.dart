@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
@@ -34,6 +36,7 @@ Future<void> _pump(
   Map<String, Object?>? detailPatch,
   List<Map<String, Object?>>? decisions,
   List<Override> extraOverrides = const [],
+  bool pushed = false,
 }) async {
   tester.view.physicalSize = phone
       ? const Size(390, 900)
@@ -69,12 +72,7 @@ Future<void> _pump(
     // The error override replaces the helper's detail override (its third).
     overrides.removeAt(2);
   }
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: overrides,
-      child: MaterialApp(
-        theme: buildAbTheme(),
-        home: Scaffold(
+  Widget content() => Scaffold(
           body: AbCarbonScope(
             density: phone ? CarbonDensity.touch : CarbonDensity.compact,
             child: Align(
@@ -82,20 +80,38 @@ Future<void> _pump(
               child: SizedBox(
                 width: phone ? 390 : 400,
                 height: 880,
-                child: LeadTaskPanel(
-                  taskId: 't1',
-                  sheet: phone,
-                  onClose: () {},
-                  onAnswer: (_) {},
-                  onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
+                child: Builder(
+                  builder: (context) => LeadTaskPanel(
+                    taskId: 't1',
+                    sheet: phone,
+                    onClose: () {
+                      if (pushed) Navigator.of(context).pop();
+                    },
+                    onAnswer: (_) {},
+                    onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
+        );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: overrides,
+      child: MaterialApp(
+        theme: buildAbTheme(),
+        home: pushed ? const SizedBox() : content(),
       ),
     ),
   );
+  if (pushed) {
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(MaterialPageRoute<void>(builder: (_) => content())),
+    );
+    await tester.pumpAndSettle();
+  }
   await tester.pump();
 }
 
@@ -627,5 +643,47 @@ void main() {
       tasks: t1With({'state': 'paused', 'wake': leadWakeJson()}),
     );
     expect(find.textContaining('Orchestrator checks back'), findsOneWidget);
+  });
+
+  testWidgets('Open session shows only when the task has a worker', (
+    tester,
+  ) async {
+    Finder open() => find.byWidgetPredicate(
+      (w) => w is CarbonLink && w.label == 'Open session',
+    );
+    await _pump(tester);
+    expect(open(), findsOneWidget);
+    await _pump(tester, workers: const []);
+    expect(open(), findsNothing);
+  });
+
+  testWidgets('Open session closes the phone sheet first', (tester) async {
+    await _pump(tester, phone: true, pushed: true);
+    final nav = find.byType(Navigator);
+    expect(tester.state<NavigatorState>(nav).canPop(), isTrue);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is CarbonLink && w.label == 'Open session',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.state<NavigatorState>(nav).canPop(), isFalse);
+  });
+
+  testWidgets('a paused task names the task it waits on', (tester) async {
+    await _pump(
+      tester,
+      tasks: [
+        {
+          ...leadStoryTasks().first,
+          'state': 'paused',
+          'waitingOn': 'the API',
+          'waitingOnTaskId': 't2',
+        },
+        ...leadStoryTasks().skip(1),
+      ],
+    );
+    expect(find.text('Waits on ${leadStoryTasks()[1]['title']}'), findsOneWidget);
+    expect(find.text('Waiting on: the API'), findsNothing);
   });
 }

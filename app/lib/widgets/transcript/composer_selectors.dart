@@ -1,11 +1,14 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import '../../models/agent_event.dart';
 import '../../util/detached.dart';
 import '../carbon_bottom_sheet.dart';
 import '../composer/composer_summary.dart';
+import 'composer_override.dart' show ComposerContextAction;
 import 'context_meter.dart';
+import 'context_meter_menu.dart';
 
 typedef _SetConfig = void Function(String key, String value);
 
@@ -21,11 +24,16 @@ class ComposerSelectors extends StatelessWidget {
     super.key,
     this.capabilities,
     this.usage,
+    this.contextActions = const [],
     required this.onSetConfig,
   });
 
   final AgentCapabilities? capabilities;
   final AgentUsage? usage;
+
+  /// Commands the session offers beside the context reading; any turns the
+  /// meter into a menu on desktop and adds buttons to the phone's sheet.
+  final List<ComposerContextAction> contextActions;
   final void Function(String key, String value) onSetConfig;
 
   @override
@@ -63,6 +71,7 @@ class ComposerSelectors extends StatelessWidget {
         child: ComposerSettingsSummary(
           capabilities: settingCaps,
           usage: usage,
+          contextActions: contextActions,
           onSetConfig: onSetConfig,
         ),
       );
@@ -71,7 +80,10 @@ class ComposerSelectors extends StatelessWidget {
     return Row(
       children: [
         if (usage != null) ...[
-          ContextMeter(usage: usage),
+          if (contextActions.isNotEmpty && ContextMeter.shows(usage))
+            ContextMeterMenu(usage: usage, actions: contextActions)
+          else
+            ContextMeter(usage: usage),
           const SizedBox(width: CarbonSpacing.spacing03),
         ],
         Expanded(
@@ -108,12 +120,14 @@ class ComposerSettingsSummary extends StatefulWidget {
     super.key,
     required this.capabilities,
     required this.usage,
+    this.contextActions = const [],
     required this.onSetConfig,
   });
 
   /// Null when the agent offers no setting and only the gauge is left.
   final AgentCapabilities? capabilities;
   final AgentUsage? usage;
+  final List<ComposerContextAction> contextActions;
   final void Function(String key, String value) onSetConfig;
 
   /// The button's text for [caps], listing only settings that have a value. A
@@ -142,7 +156,11 @@ class ComposerSettingsSummary extends StatefulWidget {
       _ComposerSettingsSummaryState();
 }
 
-typedef _SheetState = ({AgentCapabilities? capabilities, AgentUsage? usage});
+typedef _SheetState = ({
+  AgentCapabilities? capabilities,
+  AgentUsage? usage,
+  List<ComposerContextAction> actions,
+});
 
 class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
   // The open sheet lives on its own route, outside this subtree, so it reads
@@ -154,7 +172,11 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
   static const _fallbackLabel = 'Settings';
 
   _SheetState get _current =>
-      (capabilities: widget.capabilities, usage: widget.usage);
+      (
+        capabilities: widget.capabilities,
+        usage: widget.usage,
+        actions: widget.contextActions,
+      );
 
   @override
   void didUpdateWidget(ComposerSettingsSummary oldWidget) {
@@ -163,7 +185,8 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
     // to an open sheet.
     if (!_sheetOpen ||
         (oldWidget.capabilities == widget.capabilities &&
-            oldWidget.usage == widget.usage)) {
+            oldWidget.usage == widget.usage &&
+            listEquals(oldWidget.contextActions, widget.contextActions))) {
       return;
     }
     // Post-frame: notifying during this build would mark the sheet's route
@@ -192,6 +215,7 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
             builder: (_, state, _) => ComposerSettingsSheet(
               capabilities: state.capabilities,
               usage: state.usage,
+              contextActions: state.actions,
               onSetConfig: widget.onSetConfig,
             ),
           ),
@@ -250,11 +274,13 @@ class ComposerSettingsSheet extends StatelessWidget {
     super.key,
     required this.capabilities,
     required this.usage,
+    this.contextActions = const [],
     required this.onSetConfig,
   });
 
   final AgentCapabilities? capabilities;
   final AgentUsage? usage;
+  final List<ComposerContextAction> contextActions;
   final void Function(String key, String value) onSetConfig;
 
   @override
@@ -269,23 +295,31 @@ class ComposerSettingsSheet extends StatelessWidget {
       if (tokens != null)
         (
           'Context',
-          Row(
+          Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (usage != null && _hasContextReading(usage)) ...[
-                ContextMeter(usage: usage, bare: true),
-                const SizedBox(width: CarbonSpacing.spacing03),
-              ],
-              Flexible(
-                child: Text(
-                  tokens,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.body.copyWith(
-                    color: t.colors.textPrimary,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (usage != null && _hasContextReading(usage)) ...[
+                    ContextMeter(usage: usage, bare: true),
+                    const SizedBox(width: CarbonSpacing.spacing03),
+                  ],
+                  Flexible(
+                    child: Text(
+                      tokens,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.body.copyWith(
+                        color: t.colors.textPrimary,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
+              if (contextActions.isNotEmpty)
+                _ContextActionButtons(actions: contextActions),
             ],
           ),
         ),
@@ -306,6 +340,74 @@ class ComposerSettingsSheet extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// The session's context commands as buttons under the reading. A command
+/// that is unavailable says why beneath, since a disabled button has no hover
+/// to carry the reason on a phone.
+class _ContextActionButtons extends StatefulWidget {
+  const _ContextActionButtons({required this.actions});
+
+  final List<ComposerContextAction> actions;
+
+  @override
+  State<_ContextActionButtons> createState() => _ContextActionButtonsState();
+}
+
+class _ContextActionButtonsState extends State<_ContextActionButtons> {
+  // One command at a time: the sheet stays open until the request returns, and
+  // a second tap would send the same command again.
+  bool _busy = false;
+
+  Future<void> _run(BuildContext context, ComposerContextAction a) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final went = await a.onPressed(context);
+      if (went && context.mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final actions = widget.actions;
+    final t = CarbonTheme.of(context);
+    final reasons = {
+      for (final a in actions)
+        if (a.disabledReason != null) a.disabledReason!,
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          children: [
+            for (final a in actions)
+              CarbonButton(
+                label: a.label,
+                kind: a.ghost
+                    ? CarbonButtonKind.ghost
+                    : CarbonButtonKind.tertiary,
+                onPressed: a.enabled && !_busy
+                    ? () => detached(
+                        'ComposerSettingsSheet',
+                        a.label,
+                        () => _run(context, a),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+        for (final reason in reasons)
+          Text(
+            reason,
+            style: t.typography.helper.copyWith(color: t.colors.textHelper),
+          ),
+      ],
     );
   }
 }

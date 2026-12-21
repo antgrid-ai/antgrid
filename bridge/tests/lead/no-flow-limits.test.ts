@@ -151,8 +151,8 @@ describe("a done task still takes a decision and a replaced goal", () => {
   });
 });
 
-describe("an agent's branch may be a base once nobody is writing on it", () => {
-  test("a task can start from a finished task's branch, and is refused while that task's agent works", async () => {
+describe("an agent's branch may be a base whether or not its agent is still writing", () => {
+  test("a task can start from a branch while its agent works, told what that means, and after it finishes", async () => {
     rig = makeRig();
     const t = await provenTask(rig, { merge: false });
     const msg = await say(`then build the rest on top of ${t.branch}`);
@@ -162,9 +162,13 @@ describe("an agent's branch may be a base once nobody is writing on it", () => {
         goals: [{ title: "Rest", quote: "build the rest", userMessageId: msg, proof: { kind: "report" }, expects: "the report" }],
         base: { branch: t.branch, quote: `on top of ${t.branch}`, userMessageId: msg },
       });
-    expect(code(await stack())).toBe("INVALID_ARGUMENT");
+    const live = await stack();
+    expect(code(live)).toBe("ok");
+    expect(String((live as any).result.note)).toContain("committed there now");
     await rig.svc.request({ kind: "cancel_task", taskId: t.taskId, confirmed: true } as never, LOCAL);
-    expect(code(await stack())).toBe("ok");
+    const settled = await stack();
+    expect(code(settled)).toBe("ok");
+    expect((settled as any).result.note).toBeUndefined();
   });
 });
 

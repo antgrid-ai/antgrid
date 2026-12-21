@@ -61,6 +61,13 @@ class _Recorder extends ComposerOverride {
   }
 }
 
+class _StopWhenEmpty extends _Recorder {
+  @override
+  bool get stopKey => true;
+  @override
+  bool showStopKey({required bool draftEmpty}) => draftEmpty;
+}
+
 AgentSessionState get _running => AgentSessionState(
   turns: [
     AgentTurn(
@@ -165,6 +172,20 @@ void main() {
     await tester.pump();
     expect(o.submitted, ['/rev']);
     expect(_prompts(t), isEmpty);
+    await _unmount(tester);
+  });
+
+  testWidgets('a stop key that yields to typing shows only on an empty box', (
+    tester,
+  ) async {
+    registerComposerOverride((ref, id) => _StopWhenEmpty());
+    await _pump(tester, state: _running);
+    expect(_stop, findsOneWidget);
+    expect(_send, findsNothing);
+
+    await _type(tester, 'next');
+    expect(_stop, findsNothing);
+    expect(_send, findsOneWidget);
     await _unmount(tester);
   });
 

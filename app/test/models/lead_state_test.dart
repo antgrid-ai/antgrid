@@ -323,6 +323,37 @@ void main() {
     expect(detail.safeguards.length, 2);
   });
 
+  test('slotsUsed and waitingOnTaskId are read, and default to absent', () {
+    LeadRunModel? run(Map<String, dynamic> extra) => LeadStateModel.fromJson(
+      _frame(
+        extra: {
+          'lead': {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            ...extra,
+          },
+        },
+      ),
+    )!.lead;
+    expect(run({'slotsUsed': 2})!.slotsUsed, 2);
+    expect(run({})!.slotsUsed, 0);
+    expect(run({'slotsUsed': 99})!.slotsUsed, 5);
+
+    final t = LeadTaskModel.fromJson(
+      _task('1')..addAll({'state': 'paused', 'waitingOnTaskId': 't0'}),
+    )!;
+    expect(t.waitingOnTaskId, 't0');
+    expect(LeadTaskModel.fromJson(_task('2'))!.waitingOnTaskId, isNull);
+    final detail = LeadTaskDetailModel.fromJson({
+      ..._draft(),
+      'state': 'paused',
+      'waitingOnTaskId': 't0',
+    })!;
+    expect(detail.waitingOnTaskId, 't0');
+  });
+
   test('summaryHash changes only with the task', () {
     final a = LeadTaskModel.fromJson(_task('1', now: _now('a')))!;
     final b = LeadTaskModel.fromJson(_task('1', now: _now('a')))!;

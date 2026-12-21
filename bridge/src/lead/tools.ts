@@ -18,6 +18,7 @@ import {
   getState,
   markGoalDone,
   replaceGoal,
+  startTaskOnWords,
   type Result,
 } from "./commands/tasks";
 import { triageMessage } from "./commands/triage";
@@ -57,6 +58,7 @@ const HANDLERS: Handlers = {
   propose_todos: (ctx, i) => proposeTodos(ctx, roots(ctx), "lead", i),
   update_todos: (ctx, i) => updateTodos(ctx, "lead", i),
   start_items: (ctx, i) => startItems(ctx, "lead", i),
+  start_task: (ctx, i) => startTaskOnWords(ctx, "lead", i),
   wake_me: (ctx, i) => wakeMe(ctx, "lead", i),
   start_worker: (ctx, i) => startWorker(ctx, "lead", i),
   send_to_worker: (ctx, i) => sendToWorker(ctx, "lead", i),

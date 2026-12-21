@@ -1,5 +1,6 @@
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, positionOf, readyItems } from "./todo-order";
 import { draftDigest } from "./draft-digest";
+import { slotUsage } from "./slots";
 import {
   DECISION_WIRE_ENDED_MAX,
   LEAD_ANSWERS_WIRE_WINDOW_MS,
@@ -126,6 +127,7 @@ function startedTaskWire(
     afterTaskIds: task.afterTaskIds,
     ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
     ...(task.waitingOn !== undefined ? { waitingOn: task.waitingOn } : {}),
+    ...(task.state === "paused" && task.waitingOnTaskId !== undefined ? { waitingOnTaskId: task.waitingOnTaskId } : {}),
     questionWithLead: held
       ? { id: held.id, since: held.since, ...(held.workerId ? { workerId: held.workerId } : {}), ...(held.goalId ? { goalId: held.goalId } : {}) }
       : null,
@@ -524,6 +526,7 @@ export function buildLeadStateWire(input: {
   storeWriteFailing: boolean;
   quiet: boolean;
   running: (sessionId: string) => boolean;
+  compacting?: boolean;
 }): LeadStateWire {
   const { state, projectId, now, quiet } = input;
   if (input.storeUnreadable) {
@@ -590,9 +593,12 @@ export function buildLeadStateWire(input: {
     lead: lead
       ? {
           sessionId: lead.sessionId, tool: lead.tool, status: lead.status, concurrency: lead.concurrency,
+          slotsUsed: slotUsage(state).used,
           workerMode: lead.workerMode,
           quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
+          ...(lead.freshFrom ? { freshFrom: lead.freshFrom } : {}),
+          ...(input.compacting ? { compacting: true } : {}),
         }
       : null,
     tasks,

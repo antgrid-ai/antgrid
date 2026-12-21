@@ -115,6 +115,22 @@ describe("keep going and cards", () => {
     expect(heldByCard(withCards(tasks, [], [{ taskId: "mid", state: "denied" }]), a)).toBe(false);
   });
 
+  test("a question left open on a confirmed plan holds the item it is about, or every item when it names none", () => {
+    const tasks = [item("a", 1), item("b", 2)];
+    const plan = (rows: Row[]): LeadStoreState =>
+      ({
+        tasks, needsYou: rows, approvals: [],
+        todos: { keepGoing: true, plans: [{ id: "p", status: "confirmed", taskIds: ["a", "b"], questionIds: rows.map((r) => r.id) }] },
+      }) as unknown as LeadStoreState;
+    const ask = (itemIndex?: number): Row => ({ id: "q", taskId: null, kind: "lead_question", since: 1, ask: { questions: [], ...(itemIndex === undefined ? {} : { itemIndex }) } });
+    expect(candidates(plan([ask(0)]))).toEqual(["b"]);
+    expect(candidates(plan([ask(1)]))).toEqual(["a"]);
+    expect(candidates(plan([ask()]))).toEqual([]);
+    expect(candidates(plan([{ ...ask(0), resolvedAt: 2 }]))).toEqual(["a", "b"]);
+    expect(candidates(plan([{ ...ask(0), waitsOn: "lead" }]))).toEqual(["a", "b"]);
+    expect(keepGoingWaits(plan([ask()]), true)).toBe(true);
+  });
+
   test("the waits flag is set exactly when keep going has nothing to start and a card holds an item", () => {
     const cases: [Row[], Row[]][] = [
       [[item("a", 1), item("b", 2)], []],
