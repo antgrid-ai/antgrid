@@ -28,6 +28,8 @@ import { BUS_MCP_SERVER } from "../mcp-commands";
 /** Servers a Codex Lead must never run: the session bus, and the ones Codex starts for its own apps
  *  and computer-use features, which the Lead's thread config turns off. */
 const LEAD_FORBIDDEN_MCP_SERVERS: ReadonlySet<string> = new Set([BUS_MCP_SERVER, "codex_apps", "cua_repl"]);
+/** Thread items that mean the Lead is running a subagent, which its thread config turns off. */
+const LEAD_FORBIDDEN_ITEM_TYPES: ReadonlySet<unknown> = new Set(["collabAgentToolCall", "subAgentActivity"]);
 import type { WorkerPermissionMode } from "../types";
 import { logger } from "../../host";
 const log = logger.child({ component: "codex-driver" });
@@ -41,6 +43,18 @@ const AUTO_APPROVALS_REVIEWER = "auto_review" as const;
 // Config keys whose warning means the Lead may still hold a browser or desktop-control tool. The shell is on
 // by design, so a shell key warning is not one.
 const LEAD_FAIL_CLOSED_WARNING = /browser_use|in_app_browser|computer_use/;
+
+// `agents.enabled` arrived in 0.145. Before it no config key takes the subagent tools away from a model
+// the catalog marks multi-agent v2, and `[agents]` reads an unknown key as the name of a custom role.
+const LEAD_MIN_CODEX = "0.145.0";
+
+/** The app-server's initialize userAgent is `<clientInfo.name>/<codex version> (<os>) ...`. The prerelease
+ *  tag is dropped: a semver range would otherwise refuse every alpha, however new. A source build reports
+ *  0.0.0, the codex-rs workspace version only release builds overwrite, so it says nothing either. */
+function codexVersion(userAgent: unknown): string | undefined {
+  const m = typeof userAgent === "string" ? /^[^/\s]+\/(\d+\.\d+\.\d+)/.exec(userAgent) : null;
+  return m && m[1] !== "0.0.0" ? m[1] : undefined;
+}
 
 class WorkerSandboxMismatch extends Error {
   constructor(detail: string) {
@@ -191,11 +205,11 @@ export class CodexDriver extends ChatSession {
   }
 
   private async startInner(resumeId?: string): Promise<string> {
-    await this.ep.request("initialize", {
+    const init = (await this.ep.request("initialize", {
       clientInfo: { name: "antgrid-bridge", version: "0.1.0" },
       capabilities: { experimentalApi: true },
-    });
-    if (this.lead) return this.startLead(resumeId);
+    })) as any;
+    if (this.lead) return this.startLead(resumeId, codexVersion(init?.userAgent));
     const guidance = await this.memoryGuidance?.();
     const developerInstructions = guidance ? await this.developerInstructionsWith(guidance) : undefined;
     const instructions = developerInstructions ? { developerInstructions } : {};
@@ -317,17 +331,24 @@ export class CodexDriver extends ChatSession {
     return { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: this.workerReviewer(), config };
   }
 
-  private async startLead(resumeId?: string): Promise<string> {
+  private async startLead(resumeId?: string, version?: string): Promise<string> {
     const lead = this.lead!;
     // Shares failLeadClosed's latch: a watch that fires before thread/start answers disposes
     // the endpoint, and the start it rejects must not report a second, different violation.
-    const violate = (kind: Parameters<typeof leadViolation>[0], extra?: string): never => {
+    const violate = (kind: Parameters<typeof leadViolation>[0], extra?: string, message = "The orchestrator could not start read-only."): never => {
       if (!this.leadFailed) {
         this.leadFailed = true;
         try { lead.onReadOnlyViolation(leadViolation(kind, extra)); } catch (err) { log.warn({ err }, "lead violation callback threw"); }
       }
-      throw new Error("The orchestrator could not start read-only.");
+      throw new Error(message);
     };
+
+    // An unreadable version is taken as a newer Codex, so a changed userAgent format cannot lock every
+    // Lead out; the subagent watch in registerHandlers still stops a Lead that spawns one.
+    if (version && !Bun.semver.satisfies(version, `>=${LEAD_MIN_CODEX}`)) {
+      return violate("toolsMismatch", `codex ${version} cannot turn subagents off`,
+        `The orchestrator needs Codex ${LEAD_MIN_CODEX} or later.`);
+    }
 
     let res: any;
     try {
@@ -363,7 +384,12 @@ export class CodexDriver extends ChatSession {
         "features.plugins": false,
         "features.shell_tool": true,
         "features.unified_exec": true,
+        // features.multi_agent decides only for models the catalog gives no multi-agent version.
+        // A v2 model keeps its subagent tools unless agents are off, and the multi_agent_v2
+        // feature turns them back on over that, so it is pinned off against the user's config.
         "features.multi_agent": false,
+        "agents.enabled": false,
+        "features.multi_agent_v2": false,
         "features.browser_use": false,
         "features.in_app_browser": false,
         "features.computer_use": false,
@@ -788,6 +814,10 @@ export class CodexDriver extends ChatSession {
     });
 
     this.ep.onNotification("item/started", (p) => {
+      // Registered here, not in registerLeadWatches: the endpoint keeps one handler per method.
+      if (this.lead && LEAD_FORBIDDEN_ITEM_TYPES.has(p?.item?.type)) {
+        return this.failLeadClosed(leadViolation("toolsMismatch", `subagent ${String(p.item.tool ?? p.item.kind ?? p.item.type)}`));
+      }
       if (p?.item?.type === "fileChange") {
         const changes: any[] = Array.isArray(p.item.changes) ? p.item.changes : [];
         this.fileChangePaths.set(String(p.item.id ?? ""), changes.map((c) => String(c?.path ?? "")));
