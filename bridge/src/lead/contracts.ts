@@ -820,10 +820,8 @@ export const LeadWorkerSchema = z.object({
   stoppedAt: Ms.optional(),
   wantRunning: z.boolean(),
   gone: z.boolean().optional(),
-  /** First time a copy removal for this row was held; the timer retries and asks the user after a day. */
+  /** First time a copy removal for this row was held; a retry skips the folder checks Git may have half-deleted, and the timer asks the user after a day. */
   cleanupHeldSince: Ms.optional(),
-  /** What the first inspection decided, so a retry never re-inspects a folder Git has already half-deleted. */
-  cleanupDeleteBranch: z.boolean().optional(),
   inControl: z.object({ since: Ms, via: z.enum(["step_in", "typed"]), baseSha: z.string().optional() }).optional(),
   failedTurns: z
     .object({

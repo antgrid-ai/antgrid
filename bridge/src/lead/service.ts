@@ -1339,8 +1339,7 @@ export class LeadService implements LeadServiceHost {
     });
   }
 
-  /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */
-  /** One pass at a time; the hourly tick and a start-up run can otherwise overlap on one task's git and deletes. */
+  /** One pass at a time; each task is claimed on its own, so this only saves a second scan when the tick and a start-up run meet. */
   private runAutoClose(): Promise<void> {
     if (this.autoClosing) return this.autoClosing;
     if (this.shutdown || this.disposed || this.store.unreadable) return Promise.resolve();
@@ -1352,6 +1351,7 @@ export class LeadService implements LeadServiceHost {
     return this.autoClosing;
   }
 
+  /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */
   private async sweepHandlerLeftovers(): Promise<void> {
     if (this.disposed || this.store.unreadable || this.store.state().sweptHandlerDataAt !== undefined) return;
     // A linked worktree's `.git` is a file, so existence rather than directory-ness.

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { copyDirty } from "../../src/lead/cleanup-rules";
+import { copyDirty, copyState } from "../../src/lead/cleanup-rules";
 import { defaultLeadGit } from "../../src/lead/contracts";
 import { commitFile, git, gitCode, makeRepo } from "./support/git-repo";
 
@@ -77,5 +77,32 @@ describe("copyDirty", () => {
     extra.push(dir);
     mkdirSync(join(dir, "sub"));
     expect(await copyDirty(defaultLeadGit, join(dir, "sub"))).toBe(true);
+  });
+});
+
+describe("copyState of a copy whose removal already started", () => {
+  test("a file that is only missing is not work", async () => {
+    const r = await repo();
+    rmSync(join(r, "readme.txt"));
+    expect(await copyState(defaultLeadGit, r)).toBe("dirty");
+    expect(await copyState(defaultLeadGit, r, true)).toBe("clean");
+  });
+
+  test("an edit or a new file beside the missing ones is still work", async () => {
+    const r = await repo();
+    await commitFile(r, "b.txt", "b\n", "second file");
+    rmSync(join(r, "readme.txt"));
+    writeFileSync(join(r, "b.txt"), "edited\n");
+    expect(await copyState(defaultLeadGit, r, true)).toBe("dirty");
+    writeFileSync(join(r, "b.txt"), "b\n");
+    writeFileSync(join(r, "new.txt"), "x\n");
+    expect(await copyState(defaultLeadGit, r, true)).toBe("dirty");
+  });
+
+  test("a folder Git cannot read is unreadable, not clean", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "antgrid-not-a-repo-"));
+    extra.push(dir);
+    mkdirSync(join(dir, "sub"));
+    expect(await copyState(defaultLeadGit, join(dir, "sub"), true)).toBe("unreadable");
   });
 });

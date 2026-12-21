@@ -5,13 +5,15 @@ import { LEAD_TOOL_SPECS, DAY_MS, CLEANUP_HELD_CARD_MS, type LeadStoreState } fr
 import { raiseNeedsYou, autoCloseFinished, closeFinishedTask, setCleanupAfter } from "../../src/lead/commands/tasks";
 import type { LeadCtx } from "../../src/lead/service";
 import { LeadService } from "../../src/lead/service";
-import { LOCAL, REMOTE, git, makeRig, openLeadRow, restartedService, until, working, type Rig } from "./support";
+import { LOCAL, REMOTE, commitIn, git, makeRig, openLeadRow, restartedService, until, working, type Rig } from "./support";
 
 const START = 1_000_000;
 const HOUR = 3_600_000;
 const clock = { t: START };
 const holds: { fail: string | null; wipeGit: string | null } = { fail: null, wipeGit: null };
 const removals: { checkoutId: string; deleteBranch?: boolean }[] = [];
+/** Whether each removal attempt, held or not, may kill what holds the folder. */
+const evicts: (boolean | undefined)[] = [];
 
 let rig: Rig;
 let extras: LeadService[] = [];
@@ -26,15 +28,11 @@ const mutate = (fn: (d: LeadStoreState) => void) => ctxOf().mutate(fn);
 const taskOf = (id: string) => rig.svc.state().tasks.find((t) => t.id === id)!;
 const closesAtOf = (id: string) => (rig.svc.wire().tasks.find((t) => t.id === id) as { closesAt?: number } | undefined)?.closesAt;
 const pass = () => autoCloseFinished(ctxOf(), () => false);
-const commit = (cwd: string, file: string) => {
-  writeFileSync(join(cwd, file), `${file}\n`);
-  git(cwd, "add", ".");
-  git(cwd, "commit", "-q", "-m", `add ${file}`);
-};
 
 const worktrees = () => ({
   recordFor: async (_p: string, id: string) => rig.records.get(id),
-  remove: async (a: { checkoutId: string; deleteBranch?: boolean }) => {
+  remove: async (a: { checkoutId: string; deleteBranch?: boolean; evictHolders?: boolean }) => {
+    evicts.push(a.evictHolders);
     // Git deletes the checkout's `.git` even when it cannot delete the folder the machine holds.
     if (holds.fail && holds.wipeGit) rmSync(join(holds.wipeGit, ".git"), { force: true });
     if (holds.fail) throw Object.assign(new Error("held"), { code: holds.fail });
@@ -52,6 +50,7 @@ async function finished(opts: { how?: "cancel" | "done" | "none";before?: (w: Wo
   holds.fail = null;
   holds.wipeGit = null;
   removals.length = 0;
+  evicts.length = 0;
   rig = makeRig({ now: () => clock.t, worktrees: worktrees() });
   git(rig.repo, "config", "core.autocrlf", "false");
   const { id, taskId, workerId } = await working(rig);
@@ -82,10 +81,10 @@ describe("what a close does with a copy", () => {
   });
 
   test("a clean unmerged copy loses its folder and keeps its branch", async () => {
-    const { taskId, w } = await finished({ before: (x) => commit(x.profile.checkoutPath, "b.txt") });
+    const { taskId, w } = await finished({ before: (x) => commitIn(x.profile.checkoutPath, "b.txt") });
     expect(await rig.svc.closePreview(taskId)).toEqual({ removable: 1, branchesKept: [w.branch!], kept: [] });
     const out = await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
-    expect(out).toMatchObject({ removed: 1, branchesKept: [w.branch!], kept: [] });
+    expect(out).toMatchObject({ removed: 1, kept: [] });
     expect(removals[0]!.deleteBranch).toBe(false);
     expect(git(rig.repo, "branch", "--list", w.branch!)).toContain(w.branch!);
   });
@@ -116,7 +115,7 @@ describe("what a close does with a copy", () => {
     const { taskId, w } = await finished({
       before: (x) => {
         git(x.profile.checkoutPath, "checkout", "-q", "--detach");
-        commit(x.profile.checkoutPath, "lost.txt");
+        commitIn(x.profile.checkoutPath, "lost.txt");
       },
     });
     expect(await rig.svc.closePreview(taskId)).toEqual({ removable: 0, branchesKept: [], kept: [{ branch: w.branch!, reason: "no_branch" }] });
@@ -363,6 +362,23 @@ describe("a copy the machine will not release", () => {
     expect(rig.svc.state().workers.find((w) => w.sessionId === workerId)!.gone).toBe(true);
     expect(heldCards()).toHaveLength(0);
   });
+
+  test("only the user's own Close or Retry may kill what holds the folder; the timer and its retries never do", async () => {
+    const { taskId } = await finished();
+    holds.fail = "WORKTREE_DELETE_HELD";
+    clock.t = START + 7 * DAY_MS;
+    await pass();
+    clock.t += CLEANUP_HELD_CARD_MS;
+    await pass();
+    expect(evicts).toEqual([false, false]);
+    await rig.svc.request({ kind: "answer_needs_you", needsYouId: heldCards()[0]!.id, choice: "retry" } as never, LOCAL);
+    expect(evicts).toEqual([false, false, true]);
+
+    const second = await finished();
+    holds.fail = "WORKTREE_DELETE_HELD";
+    await rig.svc.request({ kind: "close_task", taskId: second.taskId } as never, LOCAL);
+    expect(evicts).toEqual([true]);
+  });
 });
 
 describe("a held copy whose .git is already gone", () => {
@@ -372,7 +388,6 @@ describe("a held copy whose .git is already gone", () => {
     holds.wipeGit = w.profile.checkoutPath;
     await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
     const row = () => rig.svc.state().workers.find((x) => x.sessionId === workerId)!;
-    expect(row().cleanupDeleteBranch).toBe(true);
     await pass();
     expect(row().cleanupHeldSince).toBeDefined();
     expect(heldCards()).toHaveLength(1);
@@ -384,8 +399,33 @@ describe("a held copy whose .git is already gone", () => {
     expect(heldCards()).toHaveLength(0);
   });
 
+  test("a retry removes a copy Git had partly deleted, whose files are only missing", async () => {
+    const { taskId, workerId, w } = await finished();
+    holds.fail = "WORKTREE_DELETE_HELD";
+    await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
+    rmSync(join(w.profile.checkoutPath, "a.txt"));
+    holds.fail = null;
+    await pass();
+    expect(removals).toHaveLength(1);
+    expect(rig.svc.state().workers.find((x) => x.sessionId === workerId)!.gone).toBe(true);
+  });
+
+  test("a retry keeps a copy the user edited after the first try, and does not ask again", async () => {
+    const { taskId, workerId, w } = await finished();
+    holds.fail = "WORKTREE_DELETE_HELD";
+    await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
+    writeFileSync(join(w.profile.checkoutPath, "a.txt"), "the user's edit\n");
+    holds.fail = null;
+    await pass();
+    expect(removals).toHaveLength(0);
+    const row = rig.svc.state().workers.find((x) => x.sessionId === workerId)!;
+    expect(row.gone).toBeFalsy();
+    expect(row.cleanupHeldSince).toBeUndefined();
+    expect(heldCards()).toHaveLength(0);
+  });
+
   test("a retry keeps the branch the first decision kept", async () => {
-    const { taskId, workerId } = await finished({ before: (x) => commit(x.profile.checkoutPath, "b.txt") });
+    const { taskId, workerId } = await finished({ before: (x) => commitIn(x.profile.checkoutPath, "b.txt") });
     holds.fail = "WORKTREE_DELETE_HELD";
     await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
     holds.fail = null;

@@ -1,6 +1,7 @@
 // Shared by the wire, get_state, the close commands and the service so one rule
-// decides when a finished task is closed. Imports only contracts: tasks.ts
+// decides when a finished task is closed. Imports no other lead module: tasks.ts
 // already imports wire.ts, so the rule cannot live in either.
+import { isConflictCode } from "../git";
 import {
   citesTask,
   DAY_MS,
@@ -42,18 +43,30 @@ export function autoCloseDueAt(state: Pick<LeadStoreState, "lead" | "approvals" 
   return Math.max(task.finishedAt, lastUserWordOn(state, task.id)) + period * DAY_MS;
 }
 
-/** Uncommitted work in a copy. A change that is only line endings is not work: numstat with --ignore-cr-at-eol leaves it out, and --name-only would not. An unreadable answer counts as work. */
-export async function copyDirty(git: LeadGit, cwd: string): Promise<boolean> {
+export type CopyState = "clean" | "dirty" | "unreadable";
+
+/**
+ * Uncommitted work in a copy. A change that is only line endings is not work: numstat with --ignore-cr-at-eol leaves it out, and --name-only would not.
+ * `partlyRemoved` is for a copy whose removal already started: Git deletes files as it goes, so a file that is only missing is not work, while an edit or a new file still is.
+ */
+export async function copyState(git: LeadGit, cwd: string, partlyRemoved = false): Promise<CopyState> {
   const status = await git(cwd, ["status", "--porcelain=v1", "-uall"]);
-  if (status.exitCode !== 0) return true;
+  if (status.exitCode !== 0) return "unreadable";
+  let staged = false;
+  let unstaged = false;
   for (const line of status.stdout.split("\n")) {
     if (line.trim().length === 0) continue;
     const xy = line.slice(0, 2);
-    if (xy === "??" || xy.includes("U") || xy === "AA" || xy === "DD") return true;
+    if (xy === "??" || isConflictCode(xy)) return "dirty";
+    if (partlyRemoved && xy === " D") continue;
+    staged ||= xy[0] !== " ";
+    unstaged ||= xy[1] !== " ";
   }
-  for (const staged of [false, true]) {
-    const diff = await git(cwd, ["diff", ...(staged ? ["--cached"] : []), "--numstat", "--ignore-cr-at-eol", "--no-ext-diff", "--no-textconv"]);
-    if (diff.exitCode !== 0 || diff.stdout.trim().length > 0) return true;
-  }
-  return false;
+  const diffs = [...(staged ? [["--cached"]] : []), ...(unstaged ? [partlyRemoved ? ["--diff-filter=d"] : []] : [])].map((side) =>
+    git(cwd, ["diff", ...side, "--numstat", "--ignore-cr-at-eol", "--no-ext-diff", "--no-textconv"]),
+  );
+  return (await Promise.all(diffs)).some((d) => d.exitCode !== 0 || d.stdout.trim().length > 0) ? "dirty" : "clean";
 }
+
+/** An unreadable copy counts as work. */
+export const copyDirty = async (git: LeadGit, cwd: string): Promise<boolean> => (await copyState(git, cwd)) !== "clean";

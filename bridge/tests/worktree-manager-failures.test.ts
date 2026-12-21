@@ -348,6 +348,20 @@ describe("WorktreeManager delete failures", () => {
         expect(await store().get(record.id)).toBeUndefined();
       });
 
+      test("a removal that may not evict leaves the holder alive and reports it", async () => {
+        const record = await seed({ path: managedPath });
+        const git = fakeGit(managedPath, { removeExitCode: 1 });
+        let asked = 0;
+        await expect(
+          manager(git.run, {
+            listHolders: () => [{ ...entry, cwd: managedPath }],
+            terminateHolders: () => { asked++; return 1; },
+          }).remove({ checkoutId: record.id, force: true, deleteBranch: false, evictHolders: false }),
+        ).rejects.toMatchObject({ code: "WORKTREE_DELETE_HELD" });
+        expect(asked).toBe(0);
+        expect(existsSync(managedPath)).toBe(true);
+      });
+
       test("still reports the holders when the eviction frees nothing", async () => {
         const record = await seed({ path: managedPath });
         const git = fakeGit(managedPath, { removeExitCode: 1 });

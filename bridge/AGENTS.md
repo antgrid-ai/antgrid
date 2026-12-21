@@ -334,7 +334,8 @@ finishes itself** (`reclaimOwnedPath`, guarded on the path being under
 `<abDir>/wt/`, never on store metadata); **naming a holder is why that failure
 has its own code** — `WORKTREE_DELETE_HELD` must never gain a
 `friendlyErrorCopy` arm in the app or the clause goes silent; **eviction is
-wired only into the explicit delete**, never the reconcile sweep; **reconcile
+wired only into a delete the user just asked for**, never the reconcile sweep,
+and a caller acting on a timer passes `evictHolders: false`; **reconcile
 may only DELETE on a complete store read**, and **an unowned row whose worktree is gone
 must be pruned** (`isStranded` needs both signals). Gated by
 `worktree-shared-root`, `worktree-reclaim`, `worktree-reconcile` and
@@ -517,7 +518,7 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   `lead-instructions.ts` as guidance, and event and tool text states facts and what a tool refuses,
   not the next call. No freeze runs on a clock. The one close that does is the cleanup timer: it closes a
   done or cancelled task with nothing open on it (approval, needs-you card, Lead question, worker
-  question) once the user's `lead.cleanupAfterDays` (1, 3 or 7; null never; default 7) have passed
+  question) once the user's `lead.cleanupAfterDays` (`LeadCleanupAfterDaysSchema`) have passed
   since it finished or since the user last answered a card on it or cited it (an answer must reach
   the Lead before the task can close), on the hourly tick and once at start-up, whether or not the
   Lead is open.
@@ -529,9 +530,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   name, so removing its copy keeps the branch even when it reads as merged (an empty new branch is
   an ancestor of its base). A clean copy loses its folder; its branch goes only when its work is in
   the base or a done merge goal's target, otherwise the branch is kept. A change that is only line
-  endings counts as clean (`git diff --numstat --ignore-cr-at-eol`, staged and not; `--name-only`
-  still lists such a file). A dirty copy, one the task does not own and one whose commits are on no
-  branch are kept whole. A removal Windows holds is retried on each tick; the timer's card waits a
+  endings counts as clean (`copyDirty`). A dirty copy, one the task does not own and one whose
+  commits are on no branch are kept whole. A removal Windows holds is retried on each tick; the timer's card waits a
   day, a manual Close raises it at once.
 - **Store mutations are claim, work, commit.** The store lock is never held across git, a session
   start or a delete; the commit step re-reads the task, because one held across an await is stale.

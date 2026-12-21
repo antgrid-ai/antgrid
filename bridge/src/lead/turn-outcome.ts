@@ -4,7 +4,7 @@
 
 import type { AgentError } from "../protocol";
 import { classifyTurnEndError } from "../turn-end-classify";
-import type { WorkerTurnEndInfo } from "./contracts";
+import { DAY_MS, type WorkerTurnEndInfo } from "./contracts";
 
 export type TurnOutcomeKind =
   | "finished"
@@ -24,7 +24,6 @@ export interface TurnOutcome {
   excerpt?: string;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function excerptOf(message: unknown): string | undefined {
