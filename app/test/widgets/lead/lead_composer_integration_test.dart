@@ -212,6 +212,7 @@ void main() {
         'status': status,
         'concurrency': 3,
         'workerMode': ?workerMode,
+        'cleanupAfterDays': 7,
         ...lead,
       },
     );
@@ -265,7 +266,7 @@ void main() {
         if (a['kind'] == LeadActionKind.setCleanupAfter) a,
     ];
 
-    testWidgets('clean up shows 7 days when the bridge sends none, and sends a pick', (
+    testWidgets('clean up shows the period it is sent and sends a pick', (
       tester,
     ) async {
       final rig = await pumpWithTasksOpen(tester, withMode('auto'));

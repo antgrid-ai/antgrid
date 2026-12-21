@@ -77,7 +77,7 @@ enum LeadCleanupAfter {
   /// than guesses.
   static LeadCleanupAfter? fromWire(Object? days) => days == null
       ? never
-      : values.firstWhereOrNull((v) => v.days != null && v.days == days);
+      : values.firstWhereOrNull((v) => v.days == days);
 }
 
 enum LeadRunStatus {
@@ -452,7 +452,7 @@ class LeadRunModel {
     this.slotsUsed = 0,
     this.since,
     this.workerMode,
-    this.cleanupAfter = LeadCleanupAfter.sevenDays,
+    this.cleanupAfter,
     this.quietPushes = const {},
     this.freshFrom,
     this.compacting = false,
@@ -511,7 +511,7 @@ class LeadRunModel {
       // key reads as the bridge's own default.
       cleanupAfter: json.containsKey('cleanupAfterDays')
           ? LeadCleanupAfter.fromWire(json['cleanupAfterDays'])
-          : LeadCleanupAfter.sevenDays,
+          : null,
       quietPushes: _quietPushes(json['quietPushes']),
       freshFrom: json['freshFrom'] is String ? json['freshFrom'] as String : null,
       compacting: json['compacting'] == true,

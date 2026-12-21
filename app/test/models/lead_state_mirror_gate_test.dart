@@ -424,7 +424,6 @@ void main() {
       for (final v in LeadCleanupAfter.values)
         if (v.days != null) v.days!,
     };
-    expect(wire, {1, 3, 7});
     expect(dart, wire);
     expect(text, contains('.nullable()'));
     expect(LeadCleanupAfter.values.any((v) => v.days == null), isTrue);

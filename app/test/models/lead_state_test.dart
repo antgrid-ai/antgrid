@@ -932,7 +932,7 @@ void main() {
     expect(run('yolo')!.sessionId, 's-lead');
   });
 
-  test('cleanupAfterDays: 1, 3 and 7 parse; null is never; absent is 7 days; '
+  test('cleanupAfterDays: 1, 3 and 7 parse; null is never; absent is unknown; '
       'unknown is null', () {
     LeadRunModel? run(Map<String, Object?> extra) => LeadStateModel.fromJson(
       _frame(
@@ -951,7 +951,7 @@ void main() {
     expect(run({'cleanupAfterDays': 3})!.cleanupAfter, LeadCleanupAfter.threeDays);
     expect(run({'cleanupAfterDays': 7})!.cleanupAfter, LeadCleanupAfter.sevenDays);
     expect(run({'cleanupAfterDays': null})!.cleanupAfter, LeadCleanupAfter.never);
-    expect(run({})!.cleanupAfter, LeadCleanupAfter.sevenDays);
+    expect(run({})!.cleanupAfter, isNull);
     expect(run({'cleanupAfterDays': 14})!.cleanupAfter, isNull);
     expect(run({'cleanupAfterDays': '7'})!.cleanupAfter, isNull);
     expect(run({'cleanupAfterDays': 14})!.sessionId, 's-lead');
