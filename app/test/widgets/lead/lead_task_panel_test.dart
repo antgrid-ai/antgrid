@@ -690,7 +690,7 @@ void main() {
 
   group('finished task cleanup', () {
     final clock = nowMinuteProvider.overrideWith(
-      (ref) => Stream.value(DateTime(2026, 12, 21, 11)),
+      (ref) => Stream.value(DateTime(2026, 12, 12, 11)),
     );
 
     Future<void> pumpFinished(
@@ -793,11 +793,11 @@ void main() {
         await pumpFinished(
           tester,
           'done',
-          patch: {'closesAt': DateTime(2026, 12, 28, 10).millisecondsSinceEpoch},
+          patch: {'closesAt': DateTime(2026, 12, 19, 10).millisecondsSinceEpoch},
           reply: previewReply,
         );
         await tester.pump();
-        final day = find.text('Closes by itself on Dec 28');
+        final day = find.text('Closes by itself on Dec 19');
         expect(day, findsOneWidget);
         final preview = find.textContaining('Removes 2 copies');
         expect(preview, findsOneWidget);
@@ -816,9 +816,9 @@ void main() {
       await pumpFinished(
         tester,
         'cancelled',
-        patch: {'closesAt': DateTime(2026, 12, 20, 10).millisecondsSinceEpoch},
+        patch: {'closesAt': DateTime(2026, 12, 11, 10).millisecondsSinceEpoch},
       );
-      expect(find.text('Closes by itself on Dec 21'), findsOneWidget);
+      expect(find.text('Closes by itself on Dec 12'), findsOneWidget);
     });
 
     testWidgets('without closesAt there is no close-by line', (tester) async {
