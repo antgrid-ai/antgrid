@@ -3,11 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_ui_api.dart';
-import 'lead_decisions_panel.dart';
+import 'lead_tasks_panel.dart';
 import 'lead_todos_panel.dart';
 import 'lead_task_panel.dart';
 
-/// Puts the lead's task, to-do or Decisions panel over the workspace tabs
+/// Puts the lead's task, to-do or Tasks panel over the workspace tabs
 /// while one is open.
 ///
 /// The tabs stay in the tree, offstage and with tickers off, so a terminal or
@@ -21,6 +21,12 @@ class LeadWorkspaceCover extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final slot = ref.watch(leadPanelSlotProvider);
     final covered = slot != null;
+    final tasksShown = ref.watch(leadTasksPanelShownProvider);
+    final todosShown = ref.watch(leadTodosPanelShownProvider);
+    final listBeneath =
+        slot is LeadSlotTask &&
+        todosShown == null &&
+        tasksShown?.sessionId == slot.target.sessionId;
     // One stable shape either way: a different tree for the covered state would
     // re-parent the tabs and drop their state.
     return Stack(
@@ -41,8 +47,15 @@ class LeadWorkspaceCover extends ConsumerWidget {
               LeadSlotTask(:final target) => LeadTaskPanel(
                 taskId: target.taskId,
                 sheet: false,
-                onClose: () =>
-                    ref.read(leadPanelTaskProvider.notifier).set(null),
+                // A task opened over the Tasks list steps back to it; the
+                // list is what the slot shows once the task is cleared.
+                onBack: listBeneath
+                    ? () => ref.read(leadPanelTaskProvider.notifier).set(null)
+                    : null,
+                onClose: () {
+                  ref.read(leadPanelTaskProvider.notifier).set(null);
+                  ref.read(leadTasksPanelProvider.notifier).set(null);
+                },
                 onAnswer: (id) =>
                     ref.read(leadRevealApprovalProvider.notifier).set(id),
               ),
@@ -52,10 +65,12 @@ class LeadWorkspaceCover extends ConsumerWidget {
                 onClose: () =>
                     ref.read(leadTodosPanelProvider.notifier).set(null),
               ),
-              LeadSlotDecisions() => LeadDecisionsPanel(
+              LeadSlotTasks(:final sessionId, :final tab) => LeadTasksPanel(
+                sessionId: sessionId,
+                tab: tab,
                 sheet: false,
                 onClose: () =>
-                    ref.read(leadDecisionsPanelProvider.notifier).set(null),
+                    ref.read(leadTasksPanelProvider.notifier).set(null),
               ),
             },
           ),

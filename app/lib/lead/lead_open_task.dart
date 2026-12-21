@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/sessions.dart';
-import '../widgets/lead/lead_decisions_panel.dart' show showLeadDecisionsSheet;
+import '../widgets/lead/lead_tasks_panel.dart' show showLeadTasksSheet;
 import '../widgets/lead/lead_todos_panel.dart' show showLeadTodosSheet;
 import '../widgets/lead/lead_task_panel.dart' show showLeadTaskSheet;
 import 'lead_ui_api.dart';
@@ -45,21 +45,31 @@ void openLeadTodos(
   panel.set(sessionId);
 }
 
-/// Shows the project's decisions: the phone's sheet, or the desktop panel in
+/// Shows the Tasks panel on [tab]: the phone's sheet, or the desktop panel in
 /// the same slot a task panel uses.
+void openLeadTasks(
+  BuildContext context,
+  WidgetRef ref,
+  String sessionId, {
+  LeadTasksTab tab = LeadTasksTab.tasks,
+}) {
+  if (leadIsPhone(context)) {
+    showLeadTasksSheet(context, sessionId: sessionId, tab: tab);
+    return;
+  }
+  // Cleared first for the same reason as a task: an equal value would not
+  // reveal a pane the user hid.
+  final panel = ref.read(leadTasksPanelProvider.notifier);
+  panel.set(null);
+  panel.set((sessionId: sessionId, tab: tab));
+}
+
+/// Shows the project's decisions: the Tasks panel on its Decisions tab.
 void openLeadDecisions(
   BuildContext context,
   WidgetRef ref,
   String sessionId,
-) {
-  if (leadIsPhone(context)) {
-    showLeadDecisionsSheet(context);
-    return;
-  }
-  final panel = ref.read(leadDecisionsPanelProvider.notifier);
-  panel.set(null);
-  panel.set(sessionId);
-}
+) => openLeadTasks(context, ref, sessionId, tab: LeadTasksTab.decisions);
 
 /// What the desktop slot over the workspace tabs holds.
 sealed class LeadSlot {
@@ -76,9 +86,10 @@ final class LeadSlotTodos extends LeadSlot {
   final String sessionId;
 }
 
-final class LeadSlotDecisions extends LeadSlot {
-  const LeadSlotDecisions(this.sessionId);
+final class LeadSlotTasks extends LeadSlot {
+  const LeadSlotTasks(this.sessionId, this.tab);
   final String sessionId;
+  final LeadTasksTab tab;
 }
 
 /// Whether [sessionId] is the active Lead chat in its current-chat mode. A
@@ -104,22 +115,22 @@ final leadTodosPanelShownProvider = Provider<String?>((ref) {
   return _chatIsShowing(ref, sessionId) ? sessionId : null;
 });
 
-/// The Lead chat whose desktop Decisions panel is on screen.
-final leadDecisionsPanelShownProvider = Provider<String?>((ref) {
-  final sessionId = ref.watch(leadDecisionsPanelProvider);
-  if (sessionId == null) return null;
-  return _chatIsShowing(ref, sessionId) ? sessionId : null;
+/// The desktop Tasks panel target while it is on screen.
+final leadTasksPanelShownProvider = Provider<LeadTasksPanelTarget?>((ref) {
+  final target = ref.watch(leadTasksPanelProvider);
+  if (target == null) return null;
+  return _chatIsShowing(ref, target.sessionId) ? target : null;
 });
 
-/// The single desktop panel slot: a task, the to-do list or the decisions,
+/// The single desktop panel slot: a task, the to-do list or the Tasks panel,
 /// one at a time.
 final leadPanelSlotProvider = Provider<LeadSlot?>((ref) {
   final task = ref.watch(leadTaskPanelShownProvider);
   if (task != null) return LeadSlotTask(task);
   final todos = ref.watch(leadTodosPanelShownProvider);
   if (todos != null) return LeadSlotTodos(todos);
-  final decisions = ref.watch(leadDecisionsPanelShownProvider);
-  return decisions == null ? null : LeadSlotDecisions(decisions);
+  final tasks = ref.watch(leadTasksPanelShownProvider);
+  return tasks == null ? null : LeadSlotTasks(tasks.sessionId, tasks.tab);
 });
 
 /// Whether a Lead panel is covering the workspace tabs.

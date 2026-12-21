@@ -8,9 +8,10 @@ import '../../models/lead_state.dart';
 import '../../screens/leads_screen.dart' show kLeadMaxConcurrency;
 import '../../util/detached.dart';
 
-/// The workers' permission mode and how many agents run at once. Shown where
-/// those choices bite: on a draft before the first task starts, then beside
-/// the task strip. Each shows the value the bridge echoed, with no optimistic
+/// The workers' permission mode, how many agents run at once, and how long a
+/// finished task waits before it closes by itself. Shown where
+/// those choices bite: on a draft before the first task starts, then at the
+/// top of the Tasks tab. Each shows the value the bridge echoed, with no optimistic
 /// state, and nothing for a closed Lead.
 class LeadWorkerSettings extends ConsumerWidget {
   const LeadWorkerSettings({super.key, this.preferAbove = false});
@@ -27,6 +28,7 @@ class LeadWorkerSettings extends ConsumerWidget {
     }
     final modeLabel = leadWorkerModeTrigger(leadWorkerModeLabel(mode));
     final countLabel = leadAtOnce(run.concurrency);
+    final cleanup = run.cleanupAfter;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
@@ -91,6 +93,36 @@ class LeadWorkerSettings extends ConsumerWidget {
             ),
           ],
         ),
+        if (cleanup != null)
+          CarbonMenuButton(
+            key: const ValueKey('lead-cleanup-after'),
+            label: leadCleanupTrigger(cleanup),
+            kind: CarbonButtonKind.ghost,
+            neutral: true,
+            maxLines: 1,
+            preferAbove: preferAbove,
+            semanticLabel: kLeadCleanupField,
+            entries: [
+              // The enum, not int?: a null radio value means nothing selected,
+              // which would leave "Never" unchecked.
+              CarbonMenuRadioGroup<LeadCleanupAfter>(
+                value: cleanup,
+                options: [
+                  for (final a in LeadCleanupAfter.values)
+                    CarbonOption(value: a, label: leadCleanupOption(a)),
+                ],
+                onChanged: (picked) {
+                  if (picked == cleanup) return;
+                  final actions = LeadActions.of(context, ref);
+                  detached(
+                    'LeadWorkerSettings',
+                    'set cleanup period failed',
+                    () => actions.setCleanupAfter(picked),
+                  );
+                },
+              ),
+            ],
+          ),
       ],
     );
   }

@@ -147,7 +147,7 @@ describe("lead: triage", () => {
     expect(prompt).toContain("Antgrid events for this project");
   }, 90_000);
 
-  test("a question to the user pushes once, is answered over the peer path with the exact label, and is not asked twice", async () => {
+  test("a question to the user pushes once, is answered over the peer path with the exact label", async () => {
     const keys = generateEphemeralKeypair();
     const ask = {
       tool: "ask_user",
@@ -162,7 +162,7 @@ describe("lead: triage", () => {
     const r = await boot([{
       on: `${MESSAGE_ID}[\\s\\S]*Rename the thing`,
       capture: { mid: 1 },
-      calls: [ask, ask],
+      calls: [ask],
       reply: "Asked.",
     }]);
     const streamId = await firstProjectStream(r.env.app, r.projectId, 10_000);
@@ -179,12 +179,9 @@ describe("lead: triage", () => {
       (s) => s.needsYou.some((n: any) => n.kind === "lead_question" && n.resolvedAt === undefined),
     );
     const card = raised.needsYou.find((n: any) => n.kind === "lead_question");
-    const asks = (await waitSink<any[]>(r.sink, "lead-calls.jsonl", (l) => l.filter((c) => c.tool === "ask_user").length === 2))
+    const asks = (await waitSink<any[]>(r.sink, "lead-calls.jsonl", (l) => l.filter((c) => c.tool === "ask_user").length === 1))
       .filter((c) => c.tool === "ask_user");
     expect(asks[0].result.ok).toBe(true);
-    expect(asks[1].result.ok).toBe(false);
-    expect(asks[1].result.error.code).toBe("ALREADY_ASKED");
-    expect(asks[1].result.error.message).toContain("Your question about this message is still open");
 
     const deadline = Date.now() + 20_000;
     while (r.env.relay.pushDeliveries().length < 1 && Date.now() < deadline) await Bun.sleep(100);

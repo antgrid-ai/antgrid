@@ -20,7 +20,7 @@ import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
 import '../lead/lead_open_task.dart' show leadWorkspaceCoveredProvider;
 import '../lead/lead_ui_api.dart'
-    show leadDecisionsPanelProvider, leadTodosPanelProvider, leadPanelTaskProvider;
+    show leadTasksPanelProvider, leadTodosPanelProvider, leadPanelTaskProvider;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
 import '../project/checkout_readiness.dart' show CheckoutReadiness;
@@ -30,8 +30,9 @@ import '../providers/checkout_readiness.dart'
     show checkoutReadinessProvider, focusedWaitStartedAtProvider;
 import '../providers/demo_mode.dart';
 import '../providers/local_transport_fault.dart';
+import '../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../providers/new_session_picker.dart'
-    show newSessionStartInFlightProvider;
+    show newSessionStartInFlightProvider, sessionAgentDisplayLabel;
 import '../providers/providers.dart';
 import '../providers/relay_error_banner.dart';
 import '../providers/session_search.dart';
@@ -60,7 +61,6 @@ import '../widgets/pane_swipe_exclusion.dart';
 import '../widgets/projects_drawer.dart';
 import '../widgets/session_search_modal.dart';
 import '../widgets/session_start_refusal.dart';
-import '../design/widgets/pulsing_opacity.dart';
 import '../widgets/resizable_pane.dart';
 import '../widgets/terminal_elapsed.dart';
 import '../widgets/workspace_tab_bar.dart';
@@ -752,7 +752,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // the one on screen.
     ref.read(leadPanelTaskProvider.notifier).set(null);
     ref.read(leadTodosPanelProvider.notifier).set(null);
-    ref.read(leadDecisionsPanelProvider.notifier).set(null);
+    ref.read(leadTasksPanelProvider.notifier).set(null);
     _openContextPanel();
     _selectView(view);
     _goToPage(_MobilePage.workspace);
@@ -940,7 +940,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     ref.listen(leadTodosPanelProvider, (_, next) {
       if (next != null) _openContextPanel();
     });
-    ref.listen(leadDecisionsPanelProvider, (_, next) {
+    ref.listen(leadTasksPanelProvider, (_, next) {
       if (next != null) _openContextPanel();
     });
 
@@ -2322,10 +2322,10 @@ class _HorizontalFlingDetectorState extends State<_HorizontalFlingDetector> {
   }
 }
 
-/// Boot-log style status panel rendered while the workspace is coming up.
-/// Each phase is one line with a leading glyph (`▸` running, `✓` done, `×`
-/// failed); the running phase pulses in the accent. When `loading terminal`
-/// flips to failed, an inline retry card appears beneath the log.
+/// Status panel rendered while the workspace is coming up. Each phase is one
+/// row led by a Carbon inline-loading indicator (spinner running, filled
+/// checkmark done, filled error failed, dashed circle not started). When
+/// `Loading terminal` flips to failed, an inline retry card appears beneath.
 class _WorkspaceBootStatus extends ConsumerStatefulWidget {
   const _WorkspaceBootStatus();
 
@@ -2341,7 +2341,17 @@ class _Phase {
   final String label;
   final String detail;
   final _PhaseStatus status;
-  const _Phase(this.id, this.label, this.detail, this.status);
+
+  /// Live `Ns` wait on the running step, kept apart from [detail] because
+  /// [detail] is data (mono) and this is progress prose (sans).
+  final String elapsed;
+  const _Phase(
+    this.id,
+    this.label,
+    this.detail,
+    this.status, [
+    this.elapsed = '',
+  ]);
 }
 
 class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
@@ -2445,7 +2455,7 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
   List<_Phase> _phases({
     required RelayConnectionState? conn,
     required AgentReachability reach,
-    required String agentLabel,
+    required String machineName,
     required CheckoutReadiness readiness,
   }) {
     // disconnected / null collapse to "before connecting" — the relay row
@@ -2460,7 +2470,7 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
       // Only the supervisor's Connected — not mere socket auth — proves the
       // agent actually answered (see agentReachabilityProvider).
       pairStatus = _PhaseStatus.done;
-      pairDetail = agentLabel;
+      pairDetail = machineName;
     } else if (reached >= _kReachedAuthenticated) {
       // Socket is up but the ladder hasn't confirmed the agent yet.
       pairStatus = _PhaseStatus.running;
@@ -2473,7 +2483,7 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
     return [
       _Phase(
         'relay',
-        'relay',
+        'Relay',
         'ws://…',
         reached >= _kReachedAuthenticating
             ? _PhaseStatus.done
@@ -2481,20 +2491,20 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
       ),
       _Phase(
         'auth',
-        'authenticate',
+        'Authenticate',
         'license token',
         _phaseFor(reached, _kReachedAuthenticating),
       ),
-      _Phase('agent', 'agent link', pairDetail, pairStatus),
+      _Phase('agent', 'Agent link', pairDetail, pairStatus),
       _Phase(
         'opening-session',
-        'opening session',
+        'Opening session',
         '',
         _openingSessionStatus(readiness),
       ),
       _Phase(
         'loading-terminal',
-        'loading terminal',
+        'Loading terminal',
         '',
         _loadingTerminalStatus(readiness),
       ),
@@ -2505,14 +2515,14 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
   Widget build(BuildContext context) {
     final connAsync = ref.watch(connectionStateProvider);
     final reach = ref.watch(agentReachabilityProvider);
-    final agentLabel = ref.watch(focusedMachineNameProvider) ?? 'agent';
+    final machineName = ref.watch(focusedMachineNameProvider);
     final readiness = ref.watch(checkoutReadinessProvider);
     final waitStartedAtMs = ref.watch(focusedWaitStartedAtProvider);
 
     final rawPhases = _phases(
       conn: connAsync.value?.connectionState,
       reach: reach,
-      agentLabel: agentLabel,
+      machineName: machineName ?? 'agent',
       readiness: readiness,
     );
     // Identify the currently-running phase (if any) and decorate its detail
@@ -2530,14 +2540,16 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
     if (running != null && _activeSince != null) {
       final secs = DateTime.now().difference(_activeSince!).inSeconds;
       if (secs >= 1) {
-        final suffix = '${secs}s';
-        final newDetail = running.detail.isEmpty
-            ? suffix
-            : '${running.detail} · $suffix';
         phases = [
           for (var i = 0; i < rawPhases.length; i++)
             if (i == runningIdx)
-              _Phase(running.id, running.label, newDetail, running.status)
+              _Phase(
+                running.id,
+                running.label,
+                running.detail,
+                running.status,
+                '${secs}s',
+              )
             else
               rawPhases[i],
         ];
@@ -2545,15 +2557,81 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
     }
 
     final hasFailed = phases.any((p) => p.status == _PhaseStatus.failed);
-    final machineName = ref.watch(focusedMachineNameProvider);
 
-    return _EscToCancel(
+    return _BootFrame(
       onCancel: _cancel,
+      // Total wait, distinct from each phase's own `· Ns` ([_activeSince]
+      // resets on every phase change, so it can only ever show the CURRENT
+      // phase's time) — stamped once, at activation, so this counts the whole
+      // wait the user has actually sat through.
+      trailing: waitStartedAtMs == null
+          ? null
+          : (t) => TerminalElapsed(
+              startedAtMs: waitStartedAtMs,
+              style: t.typography.helper.copyWith(
+                color: t.colors.textSecondary,
+              ),
+            ),
+      body: (t) => [
+        // Boot log pane
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: t.colors.layer01,
+            border: Border.all(color: t.colors.borderSubtle01),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < phases.length; i++) ...[
+                  if (i > 0) const SizedBox(height: CarbonSpacing.spacing02),
+                  _PhaseRow(phase: phases[i]),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (hasFailed) ...[
+          const SizedBox(height: CarbonSpacing.spacing04),
+          _AgentLinkFailureFooter(
+            retrying: _retrying,
+            machineName: machineName,
+            onRetry: () =>
+                detached('workspace_boot', 'retry agent connection', _retry),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// What both boot screens share, so the local one keeps mirroring the
+/// connecting one: Esc to back out, a heading naming the agent, the screen's
+/// own [body], and a cancel link under it.
+class _BootFrame extends ConsumerWidget {
+  const _BootFrame({required this.onCancel, required this.body, this.trailing});
+
+  final VoidCallback onCancel;
+
+  /// Beside the heading, at its end.
+  final Widget Function(CarbonThemeData t)? trailing;
+  final List<Widget> Function(CarbonThemeData t) body;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(activeSessionOrCachedProvider);
+    final catalog = ref.watch(agentCatalogProvider);
+    final agentLabel = session == null
+        ? 'agent'
+        : sessionAgentDisplayLabel(session, catalog);
+    return _EscToCancel(
+      onCancel: onCancel,
       child: AbCarbonScope(
         child: Builder(
           builder: (scoped) {
             final t = CarbonTheme.of(scoped);
-            final mono = t.typography.code;
             return ColoredBox(
               color: t.colors.background,
               child: Center(
@@ -2565,95 +2643,29 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Terminal-style header: dim prompt + path
                         Row(
                           children: [
-                            Text(
-                              '\$',
-                              style: mono.copyWith(
-                                color: t.colors.interactive,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(width: CarbonSpacing.spacing02),
-                            Text(
-                              'antgrid ',
-                              style: mono.copyWith(
-                                color: t.colors.textSecondary,
-                              ),
-                            ),
-                            Text(
-                              agentLabel,
-                              style: mono.copyWith(
-                                color: t.colors.textPrimary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            // Total wait, distinct from each phase's own `· Ns`
-                            // ([_activeSince] resets on every phase change, so
-                            // it can only ever show the CURRENT phase's time) —
-                            // stamped once, at activation, so this counts the
-                            // whole wait the user has actually sat through.
-                            if (waitStartedAtMs != null) ...[
-                              const Spacer(),
-                              TerminalElapsed(
-                                startedAtMs: waitStartedAtMs,
-                                style: t.typography.helper.copyWith(
-                                  color: t.colors.textHelper,
+                            Expanded(
+                              child: Text(
+                                'Starting $agentLabel',
+                                style: t.typography.heading.copyWith(
+                                  color: t.colors.textPrimary,
                                 ),
                               ),
-                            ],
+                            ),
+                            ?trailing?.call(t),
                           ],
                         ),
                         const SizedBox(height: CarbonSpacing.spacing04),
-
-                        // Boot log pane
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: t.colors.layer01,
-                            border: Border.all(color: t.colors.borderSubtle01),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(
-                              CarbonSpacing.spacing04,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                for (var i = 0; i < phases.length; i++) ...[
-                                  if (i > 0)
-                                    const SizedBox(
-                                      height: CarbonSpacing.spacing02,
-                                    ),
-                                  _PhaseRow(phase: phases[i]),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-
-                        if (hasFailed) ...[
-                          const SizedBox(height: CarbonSpacing.spacing04),
-                          _AgentLinkFailureFooter(
-                            retrying: _retrying,
-                            machineName: machineName,
-                            onRetry: () => detached(
-                              'workspace_boot',
-                              'retry agent connection',
-                              _retry,
-                            ),
-                          ),
-                        ],
-
-                        // Always offer an escape hatch so the user is never
-                        // stuck on this screen — placed below the pane (and
-                        // below the failure card when one is present) so it
-                        // doesn't compete with the primary action (retry).
+                        ...body(t),
+                        // Always offer an escape hatch so no boot screen is
+                        // ever a dead end — below the body (and below a
+                        // failure card when one is present) so it doesn't
+                        // compete with the primary action (retry).
                         const SizedBox(height: CarbonSpacing.spacing04),
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: _CancelLink(onTap: _cancel),
+                          child: _CancelLink(onTap: onCancel),
                         ),
                       ],
                     ),
@@ -2708,44 +2720,17 @@ class _CancelLink extends StatelessWidget {
 }
 
 class _PhaseStyle {
-  final String glyph;
-  final Color glyphColor;
   final Color labelColor;
   final Color detailColor;
-  const _PhaseStyle(
-    this.glyph,
-    this.glyphColor,
-    this.labelColor,
-    this.detailColor,
-  );
+  const _PhaseStyle(this.labelColor, this.detailColor);
 }
 
 Map<_PhaseStatus, _PhaseStyle> _phaseStyles(CarbonColors c) {
   return <_PhaseStatus, _PhaseStyle>{
-    _PhaseStatus.pending: _PhaseStyle(
-      '·',
-      c.textHelper,
-      c.textHelper,
-      c.textHelper,
-    ),
-    _PhaseStatus.running: _PhaseStyle(
-      '▸',
-      c.interactive,
-      c.textPrimary,
-      c.textSecondary,
-    ),
-    _PhaseStatus.done: _PhaseStyle(
-      '✓',
-      c.supportSuccess,
-      c.textSecondary,
-      c.textHelper,
-    ),
-    _PhaseStatus.failed: _PhaseStyle(
-      '×',
-      c.supportError,
-      c.textPrimary,
-      c.textError,
-    ),
+    _PhaseStatus.pending: _PhaseStyle(c.textHelper, c.textSecondary),
+    _PhaseStatus.running: _PhaseStyle(c.textPrimary, c.textSecondary),
+    _PhaseStatus.done: _PhaseStyle(c.textSecondary, c.textSecondary),
+    _PhaseStatus.failed: _PhaseStyle(c.textPrimary, c.textError),
   };
 }
 
@@ -2753,49 +2738,76 @@ class _PhaseRow extends StatelessWidget {
   final _Phase phase;
   const _PhaseRow({required this.phase});
 
+  static const double _indicator = 16;
+
+  /// Same icons and colours as [CarbonInlineLoading]'s states, drawn here
+  /// because its description is one string in one style and a row needs the
+  /// label and a data detail styled apart. Not-started has no inline-loading
+  /// icon, so it borrows the dashed circle.
+  Widget _indicatorFor(CarbonColors c) => switch (phase.status) {
+    _PhaseStatus.running => const CarbonSpinner(size: _indicator),
+    _PhaseStatus.done => CarbonIcon(
+      CarbonIcons.checkmarkFilled,
+      size: _indicator,
+      color: c.supportSuccess,
+    ),
+    _PhaseStatus.failed => CarbonIcon(
+      CarbonIcons.errorFilled,
+      size: _indicator,
+      color: c.supportError,
+    ),
+    _PhaseStatus.pending => CarbonIcon(
+      CarbonIcons.circleDash,
+      size: _indicator,
+      color: c.iconSecondary,
+    ),
+  };
+
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
-    final mono = t.typography.code;
     final s = _phaseStyles(t.colors)[phase.status]!;
-
-    Widget glyphWidget = SizedBox(
-      width: CarbonSpacing.spacing05,
-      child: Text(
-        s.glyph,
-        textAlign: TextAlign.center,
-        style: mono.copyWith(color: s.glyphColor, fontWeight: FontWeight.w600),
-      ),
-    );
-    if (phase.status == _PhaseStatus.running) {
-      glyphWidget = PulsingOpacity(child: glyphWidget);
-    }
+    final sans = t.isTouch ? t.typography.body : t.typography.control;
+    final dataStyle = t.typography.code.copyWith(color: s.detailColor);
+    final liveStyle = sans.copyWith(color: s.detailColor);
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        glyphWidget,
+        SizedBox.square(dimension: _indicator, child: _indicatorFor(t.colors)),
         const SizedBox(width: CarbonSpacing.spacing03),
-        Text(
-          phase.label,
-          style: mono.copyWith(
-            color: s.labelColor,
-            fontWeight: phase.status == _PhaseStatus.running
-                ? FontWeight.w600
-                : FontWeight.w400,
+        // Flexible, so a long label at a large text scale ellipsizes rather
+        // than overflowing the pane.
+        Flexible(
+          child: Text(
+            phase.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: sans.copyWith(color: s.labelColor),
           ),
         ),
-        if (phase.detail.isNotEmpty) ...[
+        if (phase.detail.isNotEmpty || phase.elapsed.isNotEmpty) ...[
           const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
-            child: Text(
-              phase.detail,
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  if (phase.detail.isNotEmpty)
+                    TextSpan(text: phase.detail, style: dataStyle),
+                  if (phase.elapsed.isNotEmpty)
+                    TextSpan(
+                      text: phase.detail.isEmpty
+                          ? phase.elapsed
+                          : ' · ${phase.elapsed}',
+                      style: liveStyle,
+                    ),
+                ],
+              ),
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: mono.copyWith(color: s.detailColor),
             ),
           ),
-        ] else
-          const Spacer(),
+        ],
       ],
     );
   }
@@ -3187,56 +3199,19 @@ class _LocalBootStatusState extends ConsumerState<_LocalBootStatus> {
   @override
   Widget build(BuildContext context) {
     final secs = DateTime.now().difference(_since).inSeconds;
-    final detail = secs >= 1 ? ' · ${secs}s' : '';
-    return _EscToCancel(
+    return _BootFrame(
       onCancel: _cancel,
-      child: AbCarbonScope(
-        child: Builder(
-          builder: (scoped) {
-            final t = CarbonTheme.of(scoped);
-            final mono = t.typography.code;
-            return ColoredBox(
-              color: t.colors.background,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '▸ ',
-                            style: mono.copyWith(
-                              color: t.colors.interactive,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            'starting agent',
-                            style: mono.copyWith(color: t.colors.textPrimary),
-                          ),
-                          Text(
-                            detail,
-                            style: mono.copyWith(color: t.colors.textHelper),
-                          ),
-                        ],
-                      ),
-                      // A local bridge that never says hello strands here just as
-                      // hard as a remote one on the phased screen — the same
-                      // escape hatch, so no boot surface is ever a dead end.
-                      const SizedBox(height: CarbonSpacing.spacing04),
-                      _CancelLink(onTap: _cancel),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
+      body: (_) => [
+        _PhaseRow(
+          phase: _Phase(
+            'local',
+            'Connecting to this computer',
+            '',
+            _PhaseStatus.running,
+            secs >= 1 ? '${secs}s' : '',
+          ),
         ),
-      ),
+      ],
     );
   }
 }

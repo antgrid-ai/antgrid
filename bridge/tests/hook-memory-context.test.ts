@@ -147,7 +147,6 @@ describe("Claude Code memory notice", () => {
 });
 
 test("source hook emits only validated JSON and bounds bootstrap transport", async () => {
-  let reply = "enabled";
   let redirected = 0;
   const received: { url: string; body: unknown }[] = [];
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
@@ -156,6 +155,9 @@ test("source hook emits only validated JSON and bounds bootstrap transport", asy
     const body = await request.json();
     if (url.pathname !== "/memory/bootstrap") return Response.json({});
     received.push({ url: url.pathname + url.search, body });
+    // The case rides in the terminal id so the five hooks can run at once; spawning the whole bridge entry five
+    // times in a row is what outran the limit under a loaded suite.
+    const reply = decodeURIComponent(url.searchParams.get("terminalId") ?? "").split("-with-")[0];
     if (reply === "redirect") return new Response(null, { status: 307, headers: { location: "/redirected" } });
     if (reply === "error") return Response.json(enabled, { status: 403 });
     if (reply === "oversized") return new Response(JSON.stringify(enabled) + " ".repeat(1024));
@@ -163,9 +165,10 @@ test("source hook emits only validated JSON and bounds bootstrap transport", asy
     return Response.json(enabled);
   } });
   try {
-    for (reply of ["enabled", "error", "oversized", "redirect", "slow"]) {
+    const replies = ["enabled", "error", "oversized", "redirect", "slow"];
+    await Promise.all(replies.map(async (reply) => {
       const proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "index.ts"), "hook", "codex", "session-start"], {
-        env: { ...process.env, ANTGRID_API_PORT: String(server.port), ANTGRID_TERMINAL_ID: "session-with-?&", ANTGRID_RUN_ID: "run", ANTGRID_MEMORY_MCP: "1" },
+        env: { ...process.env, ANTGRID_API_PORT: String(server.port), ANTGRID_TERMINAL_ID: `${reply}-with-?&`, ANTGRID_RUN_ID: "run", ANTGRID_MEMORY_MCP: "1" },
         stdin: "pipe", stdout: "pipe", stderr: "pipe",
       });
       proc.stdin.write(JSON.stringify({ source: "startup", session_id: "native" }));
@@ -175,11 +178,11 @@ test("source hook emits only validated JSON and bounds bootstrap transport", asy
       expect(errors).toBe("");
       if (reply === "enabled") expect(JSON.parse(output)).toEqual({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: MEMORY_AGENT_GUIDANCE } });
       else expect(output).toBe("");
-    }
+    }));
     expect(redirected).toBe(0);
     expect(received).toHaveLength(5);
     for (const request of received) {
-      expect(request.url).toBe("/memory/bootstrap?terminalId=session-with-%3F%26");
+      expect(request.url).toMatch(/^\/memory\/bootstrap\?terminalId=(enabled|error|oversized|redirect|slow)-with-%3F%26$/);
       expect(request.body).toEqual({ runId: "run" });
     }
   } finally { server.stop(true); }

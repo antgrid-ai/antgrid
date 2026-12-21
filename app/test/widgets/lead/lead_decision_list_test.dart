@@ -62,6 +62,9 @@ Finder _menuButton() => find.byWidgetPredicate(
 Finder _link(String label) =>
     find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
 
+Finder _button(String label) =>
+    find.byWidgetPredicate((w) => w is CarbonButton && w.label == label);
+
 void main() {
   testWidgets('an item shows its words, the quote in curly quotes and why', (
     tester,
@@ -167,17 +170,23 @@ void main() {
         leadDecisionJson('d3', text: 'Ship it', state: 'dropped'),
       ],
     );
+    CarbonIcons? earlierChevron() => (tester
+        .widget<CarbonButton>(_button('Earlier · 2'))
+        .icon as CarbonIcon?)
+        ?.icon;
     expect(find.text('Use tabs'), findsNothing);
-    await tester.tap(_link('Earlier · 2'));
+    expect(earlierChevron(), CarbonIcons.chevronDown);
+    await tester.tap(_button('Earlier · 2'));
     await tester.pump();
     expect(find.text('Use tabs'), findsOneWidget);
+    expect(earlierChevron(), CarbonIcons.chevronUp);
     expect(find.text('Undone'), findsOneWidget);
     expect(find.text('Removed'), findsOneWidget);
     final struck = tester.widget<Text>(find.text('Use tabs'));
     expect(struck.style?.decoration, TextDecoration.lineThrough);
     // Ended items cannot be changed.
     expect(_menuButton(), findsOneWidget);
-    await tester.tap(_link('Earlier · 2'));
+    await tester.tap(_button('Earlier · 2'));
     await tester.pump();
     expect(find.text('Use tabs'), findsNothing);
   });
@@ -210,8 +219,8 @@ void main() {
     final scrollable = tester.state<ScrollableState>(
       find.byType(Scrollable).first,
     );
-    await tester.ensureVisible(_link('Earlier · 1'));
-    await tester.tap(_link('Earlier · 1'));
+    await tester.ensureVisible(_button('Earlier · 1'));
+    await tester.tap(_button('Earlier · 1'));
     await tester.pump();
     await tester.ensureVisible(_link('Replaced by: Use spaces'));
     await tester.pump();

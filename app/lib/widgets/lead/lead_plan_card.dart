@@ -127,6 +127,7 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
               const SizedBox(height: CarbonSpacing.spacing02),
               CarbonLink(
                 label: kLeadOpenTodos,
+                icon: const CarbonIcon(CarbonIcons.arrowRight),
                 button: true,
                 onPressed: () => openLeadTodos(context, ref, sessionId),
               ),
@@ -171,9 +172,6 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
         ? model.items[itemIndex].title
         : leadPlanHeading(_file);
 
-    final firstTitle = model?.items.firstOrNull?.title ??
-        plan.itemTitles.firstOrNull ??
-        '';
     final canConfirm =
         model != null && !_busy && (questions.isEmpty || _answers != null);
 
@@ -265,7 +263,7 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
           const SizedBox(height: CarbonSpacing.spacing02),
           LeadQuestionChoices(
             questions: questions,
-            sendLabel: leadPlanOkButton(firstTitle),
+            sendLabel: kLeadStartTask,
             onChanged: (answers) {
               if (mounted) setState(() => _answers = answers);
             },
@@ -282,7 +280,7 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
               ? AlignmentDirectional.center
               : AlignmentDirectional.centerEnd,
           child: CarbonButton(
-            label: leadPlanOkButton(firstTitle),
+            label: kLeadStartTask,
             kind: CarbonButtonKind.primary,
             expand: phone,
             onPressed: canConfirm ? () => unawaited(_confirm()) : null,

@@ -499,7 +499,7 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
             alignment: AlignmentDirectional.centerStart,
             child: CarbonButton(
               label: _kResetAppearance,
-              kind: CarbonButtonKind.tertiary,
+              kind: CarbonButtonKind.ghost,
               onPressed: () =>
                   _run('reset appearance', service.resetAppearance),
             ),

@@ -1,5 +1,5 @@
 export * from "./agents/types";
-export type { StructuredDriver, DriverRunContext } from "./structured/structured-driver";
+export type { StructuredDriver, DriverRunContext, PromptOrigin } from "./structured/structured-driver";
 export type { AgentMessage, AgentOutputEvent } from "./protocol";
 export { AgentOutputEventSchema } from "./protocol";
 export type { TerminalConversation, TerminalLaunchRequest, PreparedTerminalLaunch } from "./agents/terminal-launch";

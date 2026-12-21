@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/icon_beside.dart';
 import '../../lead/lead_fixtures.dart';
 
 LeadTaskDetailModel _detail(String id, {Map<String, Object?>? todos}) {
@@ -150,10 +151,23 @@ void main() {
     expect(find.text('You · TODO.md'), findsNothing);
     expect(find.text('Agent found'), findsNothing, reason: 'needs OK wins');
     expect(find.text('Needs your OK'), findsOneWidget);
+    expect(
+      find.widgetWithText(Row, 'Needs your OK').evaluate().isNotEmpty,
+      isTrue,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CarbonStatusIcon && w.kind == CarbonStatusKind.warning,
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(CarbonTag).evaluate().where((e) =>
+        (e.widget as CarbonTag).label == 'Needs your OK'), isEmpty);
     expect(find.text('adds a command'), findsOneWidget);
     expect(find.text('Orchestrator suggests · 1'), findsOneWidget);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
-    expect(find.text('Dropped · 2 ▸'), findsOneWidget);
+    expect(find.text('Dropped · 2'), findsOneWidget);
     expect(
       find.text('To split, rewrite or add items, ask the orchestrator in the chat.'),
       findsNothing,
@@ -184,8 +198,15 @@ void main() {
     expect(sent.last, {'kind': LeadActionKind.setKeepGoing, 'on': false});
 
     expect(find.textContaining('dropped by you'), findsNothing);
-    await _tap(tester, find.text('Dropped · 2 ▸'));
-    expect(find.text('Dropped · 2 ▾'), findsOneWidget);
+    expect(
+      iconBeside(tester, find.text('Dropped · 2')),
+      CarbonIcons.chevronDown,
+    );
+    await _tap(tester, find.text('Dropped · 2'));
+    expect(
+      iconBeside(tester, find.text('Dropped · 2')),
+      CarbonIcons.chevronUp,
+    );
     expect(
       find.text('Old sidebar tweaks · dropped by you, 10:07'),
       findsOneWidget,
@@ -213,7 +234,7 @@ void main() {
         ],
       ),
     );
-    await _tap(tester, find.text('Dropped · 1 ▸'));
+    await _tap(tester, find.text('Dropped · 1'));
     expect(
       find.text('Stale idea · dropped, 10:07 · Its message moved to another task'),
       findsOneWidget,
@@ -475,10 +496,12 @@ void main() {
   ) async {
     final sent = await _pump(tester, phone: true);
 
-    expect(find.text('Orchestrator suggests · 1 ▸'), findsOneWidget);
+    final suggests = find.text('Orchestrator suggests · 1');
+    expect(iconBeside(tester, suggests), CarbonIcons.chevronDown);
     expect(find.text('Add a test for the theme switch'), findsNothing);
-    await _tap(tester, find.text('Orchestrator suggests · 1 ▸'));
+    await _tap(tester, suggests);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
+    expect(iconBeside(tester, suggests), CarbonIcons.chevronUp);
     expect(find.text('Start confirmed items in order'), findsOneWidget);
 
     for (final b in find.byType(CarbonButton).evaluate()) {

@@ -127,6 +127,8 @@ Map<String, Object?> leadTaskJson(
   String? newBranch,
   Map<String, Object?>? pr,
   Map<String, Object?>? wake,
+  String? waitingOn,
+  String? waitingOnTaskId,
   List<String> needsYouIds = const [],
   int asked = 0,
   String? firstMessageId,
@@ -155,6 +157,8 @@ Map<String, Object?> leadTaskJson(
   'newBranch': ?newBranch,
   'pr': ?pr,
   'wake': ?wake,
+  'waitingOn': ?waitingOn,
+  'waitingOnTaskId': ?waitingOnTaskId,
   'busy': false,
   'needsYouIds': needsYouIds,
   'safeguardCount': safeguardCount,
@@ -843,3 +847,72 @@ Map<String, Object?> leadPlanJson({
   ],
   'questionIds': <String>[],
 };
+
+/// The `lead` object of a state frame, with the slot count the bridge sends.
+Map<String, Object?> leadRunJson({
+  String status = 'running',
+  int concurrency = 3,
+  int slotsUsed = 0,
+}) => {
+  'sessionId': 's-lead',
+  'tool': 'claude',
+  'status': status,
+  'concurrency': concurrency,
+  'slotsUsed': slotsUsed,
+};
+
+/// A multi-question `ask` (three questions, each with a recommended option).
+Map<String, Object?> leadMultiQuestionAskJson() => leadAskJson(
+  questions: [
+    for (final (i, text) in [
+      'Which branch should this land on?',
+      'Should the migration run on deploy?',
+      'Keep the old endpoint?',
+    ].indexed)
+      {
+        'id': 'q${i + 1}',
+        'text': text,
+        'options': [
+          {'id': 'a', 'label': 'Yes', 'recommended': true},
+          {'id': 'b', 'label': 'No'},
+        ],
+      },
+  ],
+);
+
+/// A project with every Tasks-tab group: two tasks needing the user (one with
+/// a lead question), one working, a queued task on full slots, a queued task
+/// behind a dependency, a paused task waiting on a task, a paused task with a
+/// declared reason, and a done one. Task ids are t-need1, t-need2, t-work,
+/// t-slot, t-dep, t-pwait, t-pdecl, t-done.
+LeadStateModel leadTasksViewFixture({Map<String, Object?>? lead}) =>
+    leadStateFixture(
+      lead: lead ?? leadRunJson(slotsUsed: 3),
+      tasks: [
+        leadTaskJson('t-need1', state: 'needs_you', order: 1, needsYouIds: ['ny1']),
+        leadTaskJson('t-need2', state: 'needs_you', order: 2, needsYouIds: ['ny2']),
+        leadTaskJson('t-work', order: 3),
+        leadTaskJson('t-slot', state: 'queued', order: 4),
+        leadTaskJson('t-dep', state: 'queued', order: 5, afterTaskIds: ['t-work']),
+        leadTaskJson(
+          't-pwait',
+          state: 'paused',
+          order: 6,
+          waitingOn: 'the API',
+          waitingOnTaskId: 't-work',
+        ),
+        leadTaskJson('t-pdecl', state: 'paused', order: 7, waitingOn: 'a design call'),
+        leadTaskJson('t-done', state: 'done', order: 8, finishedAt: leadAt(11, 0)),
+      ],
+      approvals: const [],
+      needsYou: [
+        leadNeedsYouJson(id: 'ny1', taskId: 't-need1', kind: 'worker_question'),
+        leadNeedsYouJson(
+          id: 'ny2',
+          taskId: null,
+          kind: 'lead_question',
+          ask: leadMultiQuestionAskJson(),
+        ),
+      ],
+      workers: [leadWorkerJson(sessionId: 'w-work', taskId: 't-work')],
+    );

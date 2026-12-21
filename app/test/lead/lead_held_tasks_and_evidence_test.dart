@@ -242,21 +242,13 @@ void main() {
     });
   });
 
-  group('open cards', () {
-    test('groups by task, newest first, with one line on what each holds up', () {
+  group('open card count', () {
+    test('leaves out resolved, denied and held-for-the-Lead cards', () {
       final state = LeadStateModel.fromJson(
         _frame(
-          tasks: [
-            _task(
-              't1',
-              extra: {
-                'goals': [leadGoalSummary('g1')],
-              },
-            ),
-            _task('t2'),
-          ],
+          tasks: [_task('t1'), _task('t2')],
           approvals: [
-            _approval('a1', taskId: 't1', goalId: 'g1', createdAt: 300),
+            _approval('a1', taskId: 't1', createdAt: 300),
             _approval('a2', taskId: 't2', createdAt: 200),
             _approval('gone', taskId: 't2', state: 'denied'),
           ],
@@ -268,31 +260,10 @@ void main() {
           ],
         ),
       )!;
-      final groups = leadOpenCards(state);
-      expect(groups.map((g) => g.taskId), [null, 't1', 't2']);
-      expect(leadOpenCardCount(groups), 4);
-
-      final t1 = groups[1];
-      expect(t1.cards.map((c) => c.key), ['approval:a1', 'needs_you:n1']);
-      expect(leadOpenCardHolds(t1.cards[0]), 'Holds up the goal “Goal g1”');
-      expect(leadOpenCardHolds(t1.cards[1]), 'Holds up this task');
-      expect(leadOpenCardHolds(groups[2].cards.single), 'Holds up this task');
-      expect(leadOpenCardHolds(groups[0].cards.single), 'Holds up the orchestrator');
-      expect(leadOpenGroupTitle(groups[0]), 'The orchestrator');
-      expect(leadOpenGroupTitle(t1), 'Task t1');
+      expect(leadOpenCardCount(state), 4);
     });
 
-    test('a question about no task says only dependent work waits', () {
-      const question = LeadOpenCard(
-        kind: LeadOpenCardKind.leadQuestion,
-        needsYouKind: LeadNeedsYouKind.leadQuestion,
-        since: 1,
-        holds: LeadHolds.lead,
-      );
-      expect(leadOpenCardHolds(question), 'Only the work that depends on it waits');
-    });
-
-    test('an approval its needs-you row mirrors is one card with the approval key', () {
+    test('an approval its needs-you row mirrors counts once', () {
       final state = LeadStateModel.fromJson(
         _frame(
           tasks: [_task('t1')],
@@ -302,38 +273,11 @@ void main() {
           ],
         ),
       )!;
-      final cards = leadOpenCards(state).single.cards;
-      expect(cards, hasLength(1));
-      expect(cards.single.kind, LeadOpenCardKind.approval);
-      expect(cards.single.key, 'approval:a1');
+      expect(leadOpenCardCount(state), 1);
     });
 
-    test('nothing open gives no groups', () {
-      expect(leadOpenCards(LeadStateModel.fromJson(_frame())!), isEmpty);
-    });
-
-    test('a question uses its own words and a kind without any gets fallback wording', () {
-      final state = LeadStateModel.fromJson(
-        _frame(
-          tasks: [_task('t1')],
-          needsYou: [
-            _needsYou(
-              'q1',
-              kind: 'worker_question',
-              taskId: 't1',
-              question: {
-                'questionId': 'x',
-                'kind': 'choice',
-                'prompt': 'Which   database?',
-              },
-            ),
-            _needsYou('n2', taskId: 't1', since: 50),
-          ],
-        ),
-      )!;
-      final cards = leadOpenCards(state).single.cards;
-      expect(leadOpenCardPrompt(cards[0]), 'Which database?');
-      expect(leadOpenCardPrompt(cards[1]), 'A goal was marked done without proof.');
+    test('nothing open counts nothing', () {
+      expect(leadOpenCardCount(LeadStateModel.fromJson(_frame())!), 0);
     });
   });
 

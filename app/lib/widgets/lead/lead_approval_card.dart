@@ -34,6 +34,42 @@ class LeadCardTile extends StatelessWidget {
   }
 }
 
+/// A card's content above its buttons. Given a bounded height, as in the
+/// pinned stack, the content scrolls and the buttons stay in view: a tall
+/// question otherwise left its Next or Send below the fold. Unbounded, as in a
+/// panel that scrolls as a whole, the two simply stack.
+class LeadCardScroll extends StatelessWidget {
+  const LeadCardScroll({super.key, required this.content, this.footer});
+
+  final List<Widget> content;
+  final List<Widget>? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final footer = this.footer ?? const <Widget>[];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final content = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: this.content,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (box.hasBoundedHeight)
+              Flexible(child: SingleChildScrollView(child: content))
+            else
+              content,
+            ...footer,
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// A request to run a command, from a worker or from the Lead itself, pinned
 /// above the composer. Only its buttons answer it: the bridge ignores any chat
 /// message as an approval.
@@ -144,10 +180,8 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
       explicitChildNodes: true,
       label: leadNeedsYouCard(question),
       child: LeadCardTile(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        child: LeadCardScroll(
+          content: [
             Row(
               children: [
                 Expanded(
@@ -193,6 +227,8 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
               const SizedBox(height: CarbonSpacing.spacing03),
               Text(place, style: secondary),
             ],
+          ],
+          footer: [
             const SizedBox(height: CarbonSpacing.spacing04),
             if (_denying)
               DenyReasonForm(

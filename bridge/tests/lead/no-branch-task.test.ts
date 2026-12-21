@@ -201,7 +201,7 @@ describe("cancelling and closing a task whose worker is in the user's folder", (
 
   test("the close preview counts no copy and keeps nothing", async () => {
     const t = await finished("cancel");
-    expect(await rig.svc.closePreview(t.taskId)).toEqual({ removable: 0, kept: [] });
+    expect(await rig.svc.closePreview(t.taskId)).toEqual({ removable: 0, branchesKept: [], kept: [] });
   });
 
   test("closing deletes the row, never touches the folder or a worktree, and removes the evidence inbox", async () => {

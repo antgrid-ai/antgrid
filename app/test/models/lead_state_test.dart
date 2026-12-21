@@ -323,6 +323,37 @@ void main() {
     expect(detail.safeguards.length, 2);
   });
 
+  test('slotsUsed and waitingOnTaskId are read, and default to absent', () {
+    LeadRunModel? run(Map<String, dynamic> extra) => LeadStateModel.fromJson(
+      _frame(
+        extra: {
+          'lead': {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            ...extra,
+          },
+        },
+      ),
+    )!.lead;
+    expect(run({'slotsUsed': 2})!.slotsUsed, 2);
+    expect(run({})!.slotsUsed, 0);
+    expect(run({'slotsUsed': 99})!.slotsUsed, 5);
+
+    final t = LeadTaskModel.fromJson(
+      _task('1')..addAll({'state': 'paused', 'waitingOnTaskId': 't0'}),
+    )!;
+    expect(t.waitingOnTaskId, 't0');
+    expect(LeadTaskModel.fromJson(_task('2'))!.waitingOnTaskId, isNull);
+    final detail = LeadTaskDetailModel.fromJson({
+      ..._draft(),
+      'state': 'paused',
+      'waitingOnTaskId': 't0',
+    })!;
+    expect(detail.waitingOnTaskId, 't0');
+  });
+
   test('summaryHash changes only with the task', () {
     final a = LeadTaskModel.fromJson(_task('1', now: _now('a')))!;
     final b = LeadTaskModel.fromJson(_task('1', now: _now('a')))!;
@@ -899,6 +930,43 @@ void main() {
     expect(run(null)!.workerMode, isNull);
     expect(run('yolo')!.workerMode, isNull);
     expect(run('yolo')!.sessionId, 's-lead');
+  });
+
+  test('cleanupAfterDays: 1, 3 and 7 parse; null is never; absent is unknown; '
+      'unknown is null', () {
+    LeadRunModel? run(Map<String, Object?> extra) => LeadStateModel.fromJson(
+      _frame(
+        extra: {
+          'lead': {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            ...extra,
+          },
+        },
+      ),
+    )!.lead;
+    expect(run({'cleanupAfterDays': 1})!.cleanupAfter, LeadCleanupAfter.oneDay);
+    expect(run({'cleanupAfterDays': 3})!.cleanupAfter, LeadCleanupAfter.threeDays);
+    expect(run({'cleanupAfterDays': 7})!.cleanupAfter, LeadCleanupAfter.sevenDays);
+    expect(run({'cleanupAfterDays': null})!.cleanupAfter, LeadCleanupAfter.never);
+    expect(run({})!.cleanupAfter, isNull);
+    expect(run({'cleanupAfterDays': 14})!.cleanupAfter, isNull);
+    expect(run({'cleanupAfterDays': '7'})!.cleanupAfter, isNull);
+    expect(run({'cleanupAfterDays': 14})!.sessionId, 's-lead');
+  });
+
+  test('a finished task reads closesAt; absent is null', () {
+    final done = LeadTaskModel.fromJson(
+      _task(
+        '1',
+        state: 'done',
+        extra: {'finishedAt': 1700, 'closesAt': 1700 + 86400000},
+      ),
+    )!;
+    expect(done.closesAt, 1700 + 86400000);
+    expect(LeadTaskModel.fromJson(_task('2'))!.closesAt, isNull);
   });
 
   test('a goal reads what the report must say and where a merge goes', () {

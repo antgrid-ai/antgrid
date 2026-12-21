@@ -229,9 +229,11 @@ class _MemoryListPaneState extends ConsumerState<MemoryListPane> {
       ),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: CarbonLink(
+        child: CarbonButton(
           label: 'Show more',
-          button: true,
+          kind: CarbonButtonKind.ghost,
+          neutral: true,
+          flushStart: true,
           onPressed: widget.onShowMore,
         ),
       ),

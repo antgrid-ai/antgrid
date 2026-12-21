@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 /// section label; a tone is for the one section that asks for the user.
 enum SidebarSectionTone { warning }
 
-/// The label above a sidebar section ("SESSIONS", "NEEDS YOU · 2"), with an
+/// The label above a sidebar section ("Sessions", "Needs you · 2"), with an
 /// optional control at its end.
 ///
 /// Sits at the side nav's own inset, so its text starts where the rows' leading
@@ -38,9 +38,7 @@ class SidebarSectionHeader extends StatelessWidget {
       SidebarSectionTone.warning => t.colors.supportWarning,
       null => t.colors.textSecondary,
     };
-    final text = count == null
-        ? label.toUpperCase()
-        : '${label.toUpperCase()} · $count';
+    final text = count == null ? label : '$label · $count';
     return Padding(
       padding: EdgeInsetsDirectional.only(
         start: scope.inset,

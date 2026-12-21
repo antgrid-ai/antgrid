@@ -79,6 +79,12 @@ String dayAwareTime(DateTime when, {DateTime? now}) {
   return sameDay ? clock : '${_months[local.month - 1]} ${local.day} $clock';
 }
 
+/// Day without a clock (`Dec 28`), for a moment known only to the day.
+String monthDay(DateTime when) {
+  final local = when.toLocal();
+  return '${_months[local.month - 1]} ${local.day}';
+}
+
 const _months = [
   'Jan',
   'Feb',

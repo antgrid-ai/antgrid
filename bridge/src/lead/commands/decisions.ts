@@ -127,7 +127,7 @@ export async function recordDecision(
 
     const duplicate = findLiveDuplicate(d, { sourceMessageId: m.id, quote: i.quote, scope, taskId });
     if (duplicate) {
-      return { decision: duplicate, replaced: undefined, workers: [] as string[], duplicate: true, others: [] as ReturnType<typeof otherCopies> };
+      return { decision: duplicate, replaced: undefined, replacedScope: undefined, workers: [] as string[], duplicate: true, others: [] as ReturnType<typeof otherCopies> };
     }
 
     let old: LeadDecision | undefined;
@@ -135,13 +135,8 @@ export async function recordDecision(
       old = d.decisions.find((x) => x.id === i.supersedes);
       if (!old) throw new LeadRefusal("UNKNOWN_DECISION", "There is no decision with that id.");
       if (old.state !== "live") throw new LeadRefusal("INVALID_ARGUMENT", "That decision is no longer live; there is nothing to supersede.");
-      if (old.scope !== scope) {
-        throw new LeadRefusal(
-          "INVALID_ARGUMENT",
-          "That decision has another scope. A decision for a task already wins over one for every task; do not supersede across them.",
-        );
-      }
-      if (scope === "task" && old.taskId !== taskId) {
+      // Another task's copy is the user's rule held there too; ending it from here would change that task unseen.
+      if (scope === "task" && old.scope === "task" && old.taskId !== taskId) {
         const owner = d.tasks.find((t) => t.id === old!.taskId);
         throw new LeadRefusal(
           "INVALID_ARGUMENT",
@@ -150,7 +145,9 @@ export async function recordDecision(
       }
       if (!saidAfterSource(d, m, old)) throw new LeadRefusal("MESSAGE_NOT_ASKING", NOT_NEWER);
     }
-    if (liveIn(d, scope, taskId).length - (old ? 1 : 0) >= MAX_LIVE_DECISIONS_PER_SCOPE) {
+    // The replaced decision frees a place only in the scope it was counted in.
+    const frees = old !== undefined && old.scope === scope && (scope !== "task" || old.taskId === taskId) ? 1 : 0;
+    if (liveIn(d, scope, taskId).length - frees >= MAX_LIVE_DECISIONS_PER_SCOPE) {
       throw new LeadRefusal("INVALID_ARGUMENT", "Supersede one or ask the user which to drop.");
     }
 
@@ -174,8 +171,16 @@ export async function recordDecision(
       old.replacedBy = decision.id;
     }
     ring.decision(d, decision);
-    const workers = workersToSync(d, scope === "project" ? "all" : taskId === null ? [] : [taskId]).map((w) => w.sessionId);
-    return { decision, replaced: old?.id, workers, duplicate: false, others: old ? otherCopies(d, old) : [] };
+    const reach = [...(taskId === null ? [] : [taskId]), ...(old ? reachedTaskIds(old) : [])];
+    const workers = workersToSync(d, scope === "project" || old?.scope === "project" ? "all" : reach).map((w) => w.sessionId);
+    return {
+      decision,
+      replaced: old?.id,
+      replacedScope: old ? scopeLabel(d, old) : undefined,
+      workers,
+      duplicate: false,
+      others: old ? otherCopies(d, old) : [],
+    };
   });
 
   if (out.workers.length > 0) await syncWorkerDecisions(ctx, out.workers);
@@ -186,7 +191,7 @@ export async function recordDecision(
     scope: decision.scope,
     taskId: decision.taskId,
     unused: decision.scope === "task" && decision.taskId === null,
-    ...(out.replaced ? { replaced: out.replaced } : {}),
+    ...(out.replaced ? { replaced: out.replaced, replacedScope: out.replacedScope } : {}),
     ...(out.duplicate ? { existing: true } : {}),
     workersToUpdate: out.workers.length,
     ...(out.others.length > 0 ? { otherCopies: out.others } : {}),
@@ -244,7 +249,8 @@ export async function undoDecision(ctx: LeadCtx, actor: Actor, a: { decisionId: 
       scope: scopeLabel(d, decision),
       taskIds: reachedTaskIds(decision),
       ...(restored ? { restored: restored.text } : {}),
-      workers: workersToSync(d, decision.scope === "project" ? "all" : reachedTaskIds(decision)).map((w) => w.sessionId),
+      // A restored project rule comes back for every task, including those that lost it when it was replaced by a narrower one.
+      workers: workersToSync(d, decision.scope === "project" || restored?.scope === "project" ? "all" : [...reachedTaskIds(decision), ...(restored ? reachedTaskIds(restored) : [])]).map((w) => w.sessionId),
     };
   });
   ctx.event(

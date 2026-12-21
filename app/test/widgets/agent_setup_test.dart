@@ -318,4 +318,32 @@ void main() {
       tester.getTopLeft(find.textContaining('Make sure Work laptop')).dx,
     );
   });
+
+  testWidgets('the troubleshoot toggle is a neutral ghost with a down/up chevron', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(const AgentSetupHelp(showComputerChoice: false), [
+        agentSetupMachineProvider.overrideWithValue((
+          uuid: 'work',
+          label: 'Work laptop',
+        )),
+        agentSetupToolsProvider.overrideWithValue(const AsyncData({})),
+      ]),
+    );
+    await tester.pump();
+    CarbonButton toggle() => tester.widget<CarbonButton>(
+      find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.label == 'Already installed?',
+      ),
+    );
+    expect(toggle().kind, CarbonButtonKind.ghost);
+    expect(toggle().neutral, isTrue);
+    expect(toggle().expanded, isFalse);
+    expect((toggle().icon! as CarbonIcon).icon, CarbonIcons.chevronDown);
+    await tester.tap(find.text('Already installed?'));
+    await tester.pump();
+    expect(toggle().expanded, isTrue);
+    expect((toggle().icon! as CarbonIcon).icon, CarbonIcons.chevronUp);
+  });
 }

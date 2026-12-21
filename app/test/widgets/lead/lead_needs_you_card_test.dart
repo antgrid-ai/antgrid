@@ -1,7 +1,14 @@
+import 'dart:async';
+
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_stepper_strings.dart';
 import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/lead_tasks_view.dart';
+import 'package:antgrid/providers/providers.dart' show focusAgentInputProvider;
+import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -62,7 +69,6 @@ Future<void> _card(
       child: LeadNeedsYouCard(
         item: s.needsYou.single,
         state: s,
-        onOpenTask: (_) {},
         onCloseLead: onCloseLead,
       ),
     ),
@@ -71,7 +77,34 @@ Future<void> _card(
   );
 }
 
+/// One question with enough options that its step outgrows a phone sheet.
+Map<String, Object?> _tallAsk([int extra = 0]) => leadAskJson(
+  questions: [
+    {
+      'id': 'q1',
+      'text': 'Which branch should this land on?',
+      'options': [
+        for (final (i, l) in [
+          'development', 'main', 'release', 'staging', 'hotfix',
+          for (var k = 0; k < extra; k++) 'branch-$k',
+        ].indexed)
+          {'id': 'o$i', 'label': l, 'recommended': i == 0},
+      ],
+    },
+  ],
+);
+
 /// Labels of the card's buttons, left to right.
+List<CarbonButtonKind> _kinds(WidgetTester tester) {
+  final found = <MapEntry<double, CarbonButtonKind>>[];
+  for (final e in tester.widgetList<CarbonButton>(find.byType(CarbonButton))) {
+    if (e.label == null) continue;
+    found.add(MapEntry(tester.getTopLeft(find.byWidget(e)).dx, e.kind));
+  }
+  found.sort((a, b) => a.key.compareTo(b.key));
+  return [for (final f in found) f.value];
+}
+
 List<String> _buttons(WidgetTester tester) {
   final found = <MapEntry<double, String>>[];
   for (final e in tester.widgetList<CarbonButton>(find.byType(CarbonButton))) {
@@ -92,7 +125,7 @@ void main() {
     await _card(tester, _ny('worker_exited', detail: {'exitCode': 1, 'during': 'bun test'}));
     expect(find.text('Toggle in app settings stopped unexpectedly'), findsOneWidget);
     expect(find.textContaining('It stopped with exit 1 during', findRichText: true), findsOneWidget);
-    expect(_buttons(tester), ['Open its terminal', 'Hand to a fresh agent', 'Restart']);
+    expect(_buttons(tester), ['Restart', 'Hand to a fresh agent', 'Open its terminal']);
   });
 
   testWidgets('worker exited with null code uses the plain sentence', (tester) async {
@@ -108,7 +141,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('The toggle stays open.'), findsOneWidget);
-    expect(_buttons(tester), ['Open its terminal', 'Mark done anyway', 'Ask for proof']);
+    expect(_buttons(tester), ['Ask for proof', 'Mark done anyway', 'Open its terminal']);
   });
 
   testWidgets('lead_stopped card', (tester) async {
@@ -123,7 +156,7 @@ void main() {
       find.text("Your tasks finish their current step, then wait until it's back."),
       findsOneWidget,
     );
-    expect(_buttons(tester), ['Close orchestrator', 'Restart orchestrator']);
+    expect(_buttons(tester), ['Restart orchestrator', 'Close orchestrator']);
   });
 
   testWidgets('orchestrator stopped Restart orchestrator answers restart_lead', (tester) async {
@@ -154,8 +187,14 @@ void main() {
     expect(sent.single['choice'], 'retry');
   });
 
-  testWidgets('pinned stack orders by time and excludes mirror, cancel_confirm and unknown', (tester) async {
-    final state = leadStateFixture(
+  group('pinned stepper', () {
+    Finder step(String label) => find.byWidgetPredicate(
+      (w) => w is CarbonButton && w.semanticLabel == label,
+    );
+    Finder labelled(String label) =>
+        find.byWidgetPredicate((w) => w is CarbonButton && w.label == label);
+
+    LeadStateModel three() => leadStateFixture(
       approvals: [leadApprovalJson(id: 'a1', createdAt: leadAt(11, 20))],
       needsYou: [
         leadNeedsYouJson(id: 'm', kind: 'approval', approvalId: 'a1'),
@@ -165,85 +204,628 @@ void main() {
         leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
       ],
     );
-    await _mount(
-      tester,
-      state,
-      (s) => LeadPinnedStack(
-        state: s,
-        onOpenTask: (_) {},
-        approvalKeys: {},
-      ),
-    );
-    expect(find.byType(LeadNeedsYouCard), findsNWidgets(2));
-    double y(Finder f) => tester.getTopLeft(f).dy;
-    final exited = y(find.text('Rate limit on relay hello stopped unexpectedly'));
-    final approval = y(find.text(kLeadApprovalDefaultQuestion));
-    final cleanup = y(find.text("Couldn't clean up Rate limit on relay hello"));
-    expect(exited, lessThan(approval));
-    expect(approval, lessThan(cleanup));
-  });
 
-  testWidgets('pinned stack shows an orchestrator prompt that has no task', (tester) async {
-    final state = leadStateFixture(
-      approvals: [
-        leadApprovalJson(
-          id: 'lp',
-          taskId: null,
-          goalId: null,
-          kind: 'lead_prompt',
-        ),
-      ],
-    );
-    await _mount(
-      tester,
-      state,
-      (s) => LeadPinnedStack(
-        state: s,
-        onOpenTask: (_) {},
-        approvalKeys: {},
-      ),
-    );
-    expect(find.text(kLeadApprovalLeadQuestion), findsOneWidget);
-    expect(find.text(kLeadNeedsYouLead), findsOneWidget);
-  });
+    Widget stack(LeadStateModel s) =>
+        LeadPinnedStack(state: s);
 
-  testWidgets('pinned stack caps at half the screen and scrolls', (tester) async {
-    final state = leadStateFixture(
-      needsYou: [
-        for (var i = 0; i < 6; i++)
-          leadNeedsYouJson(id: 'n$i', kind: 'cleanup_held', since: leadAt(11, i), detail: {'reason': 'busy'}),
-      ],
-      approvals: const [],
-    );
-    await _mount(
-      tester,
-      state,
-      (s) => Column(
-        children: [
-          const Spacer(),
-          LeadPinnedStack(state: s, onOpenTask: (_) {}, approvalKeys: {}),
+    ProviderContainer container(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(LeadPinnedStack)));
+
+    testWidgets('shows one card at a time, oldest first, without mirror, cancel_confirm or unknown', (tester) async {
+      await _mount(tester, three(), stack);
+      expect(find.byType(LeadNeedsYouCard), findsOneWidget);
+      expect(find.text('1 of 3'), findsOneWidget);
+      expect(find.text('Rate limit on relay hello stopped unexpectedly'), findsOneWidget);
+      expect(find.text(kLeadApprovalDefaultQuestion), findsNothing);
+      expect(tester.widget<CarbonButton>(step(kLeadStepperPrevious)).onPressed, isNull);
+
+      await tester.tap(step(kLeadStepperNext));
+      await tester.pump();
+      expect(find.text('2 of 3'), findsOneWidget);
+      expect(find.text(kLeadApprovalDefaultQuestion), findsOneWidget);
+      expect(labelled(kLeadStepperCollapse), findsOneWidget);
+      expect(find.text('Rate limit on relay hello stopped unexpectedly'), findsNothing);
+
+      await tester.tap(step(kLeadStepperNext));
+      await tester.pump();
+      expect(find.text('3 of 3'), findsOneWidget);
+      expect(find.text("Couldn't clean up Rate limit on relay hello"), findsOneWidget);
+      expect(tester.widget<CarbonButton>(step(kLeadStepperNext)).onPressed, isNull);
+
+      await tester.tap(step(kLeadStepperPrevious));
+      await tester.pump();
+      expect(find.text('2 of 3'), findsOneWidget);
+    });
+
+    testWidgets('the total is the bridge count of cards that need you', (tester) async {
+      final state = leadTasksViewFixture();
+      await _mount(tester, state, stack);
+      expect(leadTasksView(state).needsYouCards, 2);
+      expect(find.text('1 of ${leadTasksView(state).needsYouCards}'), findsOneWidget);
+    });
+
+    testWidgets('shows an orchestrator prompt that has no task', (tester) async {
+      final state = leadStateFixture(
+        approvals: [leadApprovalJson(id: 'lp', taskId: null, goalId: null, kind: 'lead_prompt')],
+      );
+      await _mount(tester, state, stack);
+      expect(find.text(kLeadApprovalLeadQuestion), findsOneWidget);
+      expect(find.text(kLeadNeedsYouLead), findsOneWidget);
+    });
+
+    testWidgets('a new card does not move the user off the one they are on', (tester) async {
+      final older = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(id: 'r', kind: 'worker_exited', since: leadAt(11, 10), detail: {'exitCode': 1}),
+          leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
         ],
-      ),
-    );
-    final stack = tester.getSize(find.byType(LeadPinnedStack));
-    expect(stack.height, lessThanOrEqualTo(400));
-    expect(find.descendant(of: find.byType(LeadPinnedStack), matching: find.byType(SingleChildScrollView)), findsOneWidget);
-  });
+      );
+      final newer = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(id: 'n', kind: 'cleanup_held', since: leadAt(11, 5), detail: {'reason': 'locked'}),
+          leadNeedsYouJson(id: 'r', kind: 'worker_exited', since: leadAt(11, 10), detail: {'exitCode': 1}),
+          leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
+        ],
+      );
+      final current = ValueNotifier(older);
+      addTearDown(current.dispose);
+      await _mount(
+        tester,
+        older,
+        (_) => ValueListenableBuilder(
+          valueListenable: current,
+          builder: (_, s, _) => stack(s),
+        ),
+      );
+      await tester.tap(step(kLeadStepperNext));
+      await tester.pump();
+      expect(find.text('2 of 2'), findsOneWidget);
+      expect(find.text("Couldn't clean up Rate limit on relay hello"), findsOneWidget);
 
-  testWidgets('store write failing shows the warning on top', (tester) async {
-    final state = leadStateFixture(
-      storeWriteFailing: true,
-      approvals: const [],
-      needsYou: [leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'})],
-    );
-    await _mount(
-      tester,
-      state,
-      (s) => LeadPinnedStack(state: s, onOpenTask: (_) {}, approvalKeys: {}),
-    );
-    final warn = tester.getTopLeft(find.text("Couldn't save the orchestrator's tasks. Retrying.")).dy;
-    final card = tester.getTopLeft(find.text("Couldn't clean up Rate limit on relay hello")).dy;
-    expect(warn, lessThan(card));
+      current.value = newer;
+      await tester.pump();
+      expect(find.text('3 of 3'), findsOneWidget);
+      expect(find.text("Couldn't clean up Rate limit on relay hello"), findsOneWidget);
+    });
+
+    testWidgets('a card that leaves hands the place to the next one', (tester) async {
+      final both = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(id: 'r', kind: 'worker_exited', since: leadAt(11, 10), detail: {'exitCode': 1}),
+          leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
+        ],
+      );
+      final only = leadStateFixture(
+        approvals: const [],
+        needsYou: [leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'})],
+      );
+      final current = ValueNotifier(both);
+      addTearDown(current.dispose);
+      await _mount(
+        tester,
+        both,
+        (_) => ValueListenableBuilder(
+          valueListenable: current,
+          builder: (_, s, _) => stack(s),
+        ),
+      );
+      current.value = only;
+      await tester.pump();
+      expect(find.text('1 of 1'), findsNothing);
+      expect(step(kLeadStepperNext), findsNothing);
+      expect(labelled(kLeadStepperCollapse), findsOneWidget);
+      expect(find.text("Couldn't clean up Rate limit on relay hello"), findsOneWidget);
+    });
+
+    testWidgets('Collapse hides the whole stack, a new card stays folded and unfolding shows the same card', (tester) async {
+      final two = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(id: 'r', kind: 'worker_exited', since: leadAt(11, 10), detail: {'exitCode': 1}),
+          leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
+        ],
+      );
+      final withNew = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(id: 'r', kind: 'worker_exited', since: leadAt(11, 10), detail: {'exitCode': 1}),
+          leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
+          leadNeedsYouJson(id: 'n', kind: 'no_proof', since: leadAt(11, 50)),
+        ],
+      );
+      final current = ValueNotifier(two);
+      addTearDown(current.dispose);
+      await _mount(
+        tester,
+        two,
+        (_) => ValueListenableBuilder(
+          valueListenable: current,
+          builder: (_, s, _) => stack(s),
+        ),
+      );
+      await tester.tap(step(kLeadStepperNext));
+      await tester.pump();
+      expect(find.text('2 of 2'), findsOneWidget);
+      final expandedHeight = tester.getSize(find.byType(LeadPinnedStack)).height;
+
+      await tester.tap(labelled(kLeadStepperCollapse));
+      await tester.pump();
+      expect(container(tester).read(leadNeedsYouFoldedProvider), isNotEmpty);
+      expect(find.textContaining(' of '), findsNothing);
+      expect(find.text("Couldn't clean up Rate limit on relay hello"), findsNothing);
+      expect(find.text(kLeadChatAboutThis), findsNothing);
+      expect(labelled(kLeadStepperCollapse), findsNothing);
+      expect(tester.getSize(find.byType(LeadPinnedStack)).height, lessThan(expandedHeight));
+
+      current.value = withNew;
+      await tester.pump();
+      expect(find.textContaining(' of '), findsNothing);
+      expect(find.text('Marked done without proof'), findsNothing);
+
+      container(tester).read(leadNeedsYouFoldedProvider.notifier).set(const <String>{});
+      await tester.pump();
+      expect(find.text('2 of 3'), findsOneWidget);
+      expect(find.text("Couldn't clean up Rate limit on relay hello"), findsOneWidget);
+    });
+
+    testWidgets('a half-typed answer survives a fold', (tester) async {
+      final state = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(id: 'lq', kind: 'lead_question', taskId: null, since: leadAt(11, 10), ask: leadAskJson()),
+          leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
+        ],
+      );
+      await _mount(tester, state, stack);
+      await tester.tap(find.text(kLeadSomethingElse));
+      await tester.pump();
+      await tester.enterText(find.byType(EditableText), 'Release branch');
+      await tester.pump();
+      await tester.tap(labelled(kLeadStepperCollapse));
+      await tester.pump();
+      expect(find.byType(EditableText), findsNothing);
+      container(tester).read(leadNeedsYouFoldedProvider.notifier).set(const <String>{});
+      await tester.pump();
+      expect(find.text('Release branch'), findsOneWidget);
+    });
+
+    testWidgets('cards resolved while folded leave the next card unfolded', (tester) async {
+      final one = leadStateFixture(
+        approvals: const [],
+        needsYou: [leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'})],
+      );
+      final none = leadStateFixture(approvals: const [], needsYou: const []);
+      final other = leadStateFixture(
+        approvals: const [],
+        needsYou: [leadNeedsYouJson(id: 'c', kind: 'cleanup_held', detail: {'reason': 'locked'})],
+      );
+      final current = ValueNotifier(one);
+      addTearDown(current.dispose);
+      await _mount(
+        tester,
+        one,
+        (_) => ValueListenableBuilder(
+          valueListenable: current,
+          builder: (_, s, _) => stack(s),
+        ),
+      );
+      await tester.tap(labelled(kLeadStepperCollapse));
+      await tester.pump();
+      expect(container(tester).read(leadNeedsYouFoldedProvider), {'needs_you:b'});
+
+      current.value = none;
+      await tester.pump();
+      await tester.pump();
+
+      current.value = other;
+      await tester.pump();
+      expect(find.text('Couldn\'t clean up Rate limit on relay hello'), findsOneWidget);
+      expect(labelled(kLeadStepperCollapse), findsOneWidget);
+    });
+
+    test('the fold is derived from the ids pinned at the fold', () {
+      LeadStateModel only(List<String> ids) => leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          for (final id in ids)
+            leadNeedsYouJson(id: id, kind: 'cleanup_held', detail: {'reason': 'busy'}),
+        ],
+      );
+      expect(leadPinnedIds(only(['b'])), {'needs_you:b'});
+      expect(leadNeedsYouFolded(const {}, only(['b'])), isFalse);
+      expect(leadNeedsYouFolded({'needs_you:b'}, only(['b'])), isTrue);
+      // A card arriving while folded stays folded.
+      expect(leadNeedsYouFolded({'needs_you:b'}, only(['b', 'c'])), isTrue);
+      // Every folded card resolved: the next batch is unfolded with no write,
+      // whether or not a stack was mounted while they resolved.
+      expect(leadNeedsYouFolded({'needs_you:b'}, only(['c'])), isFalse);
+      expect(leadNeedsYouFolded({'needs_you:b'}, only(const [])), isFalse);
+    });
+
+    test("one chat's fold and unfold leave another chat's fold alone", () {
+      LeadStateModel only(String id) => leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(id: id, kind: 'cleanup_held', detail: {'reason': 'busy'}),
+        ],
+      );
+      final x = only('x');
+      final y = only('y');
+      var folded = leadFoldIds(const {}, x);
+      folded = leadFoldIds(folded, y);
+      expect(leadNeedsYouFolded(folded, x), isTrue);
+      expect(leadNeedsYouFolded(folded, y), isTrue);
+      folded = leadUnfoldIds(folded, y);
+      expect(leadNeedsYouFolded(folded, y), isFalse);
+      expect(leadNeedsYouFolded(folded, x), isTrue);
+    });
+
+    testWidgets('a half-typed answer survives a step to another card and back', (tester) async {
+      final state = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(
+            id: 'lq',
+            kind: 'lead_question',
+            taskId: null,
+            since: leadAt(11, 10),
+            ask: leadAskJson(),
+          ),
+          leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
+        ],
+      );
+      await _mount(tester, state, stack);
+      await tester.tap(find.text(kLeadSomethingElse));
+      await tester.pump();
+      await tester.enterText(find.byType(EditableText), 'Release branch');
+      await tester.pump();
+      await tester.tap(step(kLeadStepperNext));
+      await tester.pump();
+      expect(find.byType(EditableText), findsNothing);
+      await tester.tap(step(kLeadStepperPrevious));
+      await tester.pump();
+      expect(find.text('Release branch'), findsOneWidget);
+    });
+
+    testWidgets('Chat about this folds the stack, focuses the composer and sends nothing', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _mount(tester, three(), stack, sent: sent);
+      var focused = 0;
+      container(tester).read(focusAgentInputProvider.notifier).set(() => focused++);
+      await tester.tap(find.text(kLeadChatAboutThis));
+      await tester.pump();
+      expect(focused, 1);
+      expect(sent, isEmpty);
+      expect(container(tester).read(leadNeedsYouFoldedProvider), isNotEmpty);
+      expect(find.text('Rate limit on relay hello stopped unexpectedly'), findsNothing);
+      expect(find.textContaining(' of '), findsNothing);
+    });
+
+    testWidgets('a reveal request unfolds the stack and selects that approval', (tester) async {
+      await _mount(tester, three(), stack);
+      await tester.tap(labelled(kLeadStepperCollapse));
+      await tester.pump();
+      expect(container(tester).read(leadNeedsYouFoldedProvider), isNotEmpty);
+      container(tester).read(leadRevealApprovalProvider.notifier).set('a1');
+      await tester.pump();
+      await tester.pump();
+      expect(container(tester).read(leadNeedsYouFoldedProvider), isEmpty);
+      expect(find.text('2 of 3'), findsOneWidget);
+      expect(find.text(kLeadApprovalDefaultQuestion), findsOneWidget);
+      expect(container(tester).read(leadRevealApprovalProvider), isNull);
+    });
+
+    testWidgets('a reveal for a card that is not pinned changes nothing and is cleared', (tester) async {
+      await _mount(tester, three(), stack);
+      container(tester).read(leadRevealApprovalProvider.notifier).set('gone');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('1 of 3'), findsOneWidget);
+      expect(container(tester).read(leadRevealApprovalProvider), isNull);
+    });
+
+    testWidgets('a withdrawn orchestrator question is one line with no answer buttons', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      final state = leadStateFixture(
+        approvals: const [],
+        needsYou: [
+          leadNeedsYouJson(
+            id: 'lq',
+            kind: 'lead_question',
+            taskId: null,
+            ask: leadAskJson(withdrawnBy: 'lead'),
+          ),
+        ],
+      );
+      await _mount(tester, state, stack, sent: sent);
+      expect(find.text(kLeadAskWithdrawn), findsOneWidget);
+      expect(find.text('development (recommended)'), findsNothing);
+      expect(labelled('Send'), findsNothing);
+      expect(find.text('1 of 1'), findsNothing);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('caps at half the screen on desktop, scrolls inside and keeps the way out in view', (tester) async {
+      final state = leadStateFixture(
+        approvals: const [],
+        needsYou: [leadNeedsYouJson(id: 'lq', kind: 'lead_question', taskId: null, ask: _tallAsk())],
+      );
+      await _mount(
+        tester,
+        state,
+        (s) => Column(children: [const Spacer(), stack(s)]),
+      );
+      expect(tester.getSize(find.byType(LeadPinnedStack)).height, lessThanOrEqualTo(400.01));
+      final scroll = find.descendant(of: find.byType(LeadPinnedStack), matching: find.byType(Scrollable));
+      expect(scroll, findsWidgets);
+      expect(tester.state<ScrollableState>(scroll.first).position.maxScrollExtent, greaterThan(0));
+      final tell = find.text(kLeadChatAboutThis);
+      expect(tell, findsOneWidget);
+      expect(find.descendant(of: scroll.first, matching: tell), findsNothing);
+      final stackBox = tester.getRect(find.byType(LeadPinnedStack));
+      expect(tester.getRect(tell).bottom, lessThanOrEqualTo(stackBox.bottom + 0.01));
+    });
+
+    testWidgets('the step and collapse controls are at least 44pt on a phone', (tester) async {
+      await _mount(tester, three(), stack, size: const Size(390, 844));
+      for (final f in [step(kLeadStepperPrevious), step(kLeadStepperNext), labelled(kLeadStepperCollapse)]) {
+        final size = tester.getSize(f);
+        expect(size.height, greaterThanOrEqualTo(44));
+        expect(size.width, greaterThanOrEqualTo(44));
+      }
+    });
+
+    group('sheet', () {
+      late NotifierProvider<ValueController<LeadStateModel>, LeadStateModel> liveState;
+
+      Finder inSheet(Finder f) =>
+          find.descendant(of: find.byType(LeadPinnedStack), matching: f);
+
+      Future<ProviderContainer> openSheet(
+        WidgetTester tester,
+        LeadStateModel state, {
+        List<Map<String, Object?>>? sent,
+        VoidCallback? onCloseLead,
+        PageStorageBucket? drafts,
+      }) async {
+        useInMemoryPrefs();
+        final prefs = await openAppSettingsPrefs();
+        final service = AppSettingsService(prefs, AppSettings.fromPrefs(prefs));
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final live = NotifierProvider<ValueController<LeadStateModel>, LeadStateModel>(
+          () => ValueController(state),
+        );
+        liveState = live;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appSettingsServiceProvider.overrideWith(() => service),
+              // Not leadTestOverrides: its fixed state would be a second
+              // override of the live one.
+              focusedLeadSupportedProvider.overrideWithValue(true),
+              focusedLeadTaskDetailProvider.overrideWith((ref, taskId) => const AsyncData(null)),
+              leadRequestFnProvider.overrideWithValue((action) async {
+                sent?.add(action);
+                return const LeadOk({});
+              }),
+              focusedLeadStateProvider.overrideWith((ref) => ref.watch(live)),
+            ],
+            child: MaterialApp(
+              theme: buildAbTheme(),
+              builder: (context, child) =>
+                  AbCarbonScope(density: CarbonDensity.touch, child: child!),
+              home: const Scaffold(body: SizedBox.expand()),
+            ),
+          ),
+        );
+        final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold)));
+        unawaited(
+          showLeadNeedsYouSheet(
+            tester.element(find.byType(Scaffold)),
+            onCloseLead: onCloseLead,
+            drafts: drafts,
+          ),
+        );
+        await tester.pumpAndSettle();
+        return container;
+      }
+
+      LeadStateModel tall() => leadStateFixture(
+        approvals: const [],
+        needsYou: [leadNeedsYouJson(id: 'lq', kind: 'lead_question', taskId: null, ask: _tallAsk(14))],
+      );
+
+      testWidgets('is at most 85% of the screen, scrolls the question and keeps Send in view', (tester) async {
+        await openSheet(tester, tall());
+        final frame = find.ancestor(of: find.byType(LeadPinnedStack), matching: find.byType(CarbonModalFrame));
+        expect(frame, findsOneWidget);
+        expect(tester.getSize(frame).height, lessThanOrEqualTo(844 * 0.85 + 0.01));
+        final scroll = inSheet(find.byType(Scrollable));
+        expect(tester.state<ScrollableState>(scroll.first).position.maxScrollExtent, greaterThan(0));
+        final send = find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Send');
+        expect(send, findsOneWidget);
+        expect(find.descendant(of: scroll.first, matching: send), findsNothing);
+        expect(tester.getRect(send).top, greaterThanOrEqualTo(tester.getRect(scroll.first).bottom - 0.01));
+        expect(tester.getRect(send).bottom, lessThanOrEqualTo(tester.getRect(frame).bottom + 0.01));
+      });
+
+      testWidgets('a tall approval keeps its buttons in view', (tester) async {
+        final state = leadStateFixture(
+          approvals: [
+            leadApprovalJson(id: 'a1', command: List.filled(60, 'git push origin some/long-branch-name').join(' && ')),
+          ],
+        );
+        await openSheet(tester, state);
+        final frame = find.ancestor(of: find.byType(LeadPinnedStack), matching: find.byType(CarbonModalFrame));
+        expect(tester.getSize(frame).height, lessThanOrEqualTo(844 * 0.85 + 0.01));
+        final scroll = inSheet(find.byType(Scrollable));
+        expect(tester.state<ScrollableState>(scroll.first).position.maxScrollExtent, greaterThan(0));
+        final approve = find.byWidgetPredicate((w) => w is CarbonButton && w.label == kLeadApproveOnce);
+        expect(find.descendant(of: scroll.first, matching: approve), findsNothing);
+        expect(tester.getRect(approve).bottom, lessThanOrEqualTo(tester.getRect(frame).bottom + 0.01));
+      });
+
+      testWidgets('ignores the fold flag, shows no Collapse and has 44pt controls', (tester) async {
+        final container = await openSheet(tester, three());
+        // Opened with the flag false; folding it afterwards must not hide the sheet's cards.
+        container.read(leadNeedsYouFoldedProvider.notifier).set({'needs_you:ny-x'});
+        await tester.pump();
+        expect(find.text('1 of 3'), findsOneWidget);
+        expect(labelled(kLeadStepperCollapse), findsNothing);
+        for (final f in [step(kLeadStepperPrevious), step(kLeadStepperNext), step(kLeadStepperClose)]) {
+          final size = tester.getSize(f);
+          expect(size.height, greaterThanOrEqualTo(44));
+          expect(size.width, greaterThanOrEqualTo(44));
+        }
+      });
+
+      testWidgets('a single card says how many in its header, with no arrows', (tester) async {
+        await openSheet(
+          tester,
+          leadStateFixture(
+            approvals: const [],
+            needsYou: [leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'})],
+          ),
+        );
+        expect(inSheet(find.text('1 needs you')), findsOneWidget);
+        expect(step(kLeadStepperNext), findsNothing);
+      });
+
+      testWidgets('the close button closes the sheet', (tester) async {
+        await openSheet(tester, three());
+        await tester.tap(step(kLeadStepperClose));
+        await tester.pumpAndSettle();
+        expect(find.byType(LeadPinnedStack), findsNothing);
+      });
+
+      testWidgets('answering the last card closes the sheet', (tester) async {
+        final container = await openSheet(tester, tall());
+        expect(find.byType(LeadPinnedStack), findsOneWidget);
+        container
+            .read(liveState.notifier)
+            .set(leadStateFixture(approvals: const [], needsYou: const []));
+        await tester.pump();
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(find.byType(LeadPinnedStack), findsNothing);
+      });
+
+      testWidgets('a half-typed answer is back after the sheet closes and reopens', (tester) async {
+        final drafts = PageStorageBucket();
+        final state = leadStateFixture(
+          approvals: const [],
+          needsYou: [leadNeedsYouJson(id: 'lq', kind: 'lead_question', taskId: null, ask: leadAskJson())],
+        );
+        await openSheet(tester, state, drafts: drafts);
+        await tester.tap(find.text(kLeadSomethingElse));
+        await tester.pump();
+        await tester.enterText(find.byType(EditableText), 'Release branch');
+        await tester.pump();
+        await tester.tap(step(kLeadStepperClose));
+        await tester.pumpAndSettle();
+        expect(find.byType(LeadPinnedStack), findsNothing);
+
+        unawaited(
+          showLeadNeedsYouSheet(
+            tester.element(find.byType(Scaffold)),
+            drafts: drafts,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Release branch'), findsOneWidget);
+      });
+
+      testWidgets("a worker question's typed answer is back after the sheet closes and reopens", (tester) async {
+        final drafts = PageStorageBucket();
+        final state = leadStateFixture(
+          approvals: const [],
+          needsYou: [
+            leadNeedsYouJson(id: 'q1', kind: 'worker_question')
+              ..['workerId'] = 'w1'
+              ..['question'] = {
+                'questionId': 'qq1',
+                'kind': 'text',
+                'prompt': 'Which database?',
+                'isSecret': false,
+                'options': const <Object>[],
+                'more': 0,
+              },
+          ],
+        );
+        await openSheet(tester, state, drafts: drafts);
+        await tester.enterText(find.byType(EditableText), 'Postgres');
+        await tester.pump();
+        await tester.tap(step(kLeadStepperClose));
+        await tester.pumpAndSettle();
+        expect(find.byType(LeadPinnedStack), findsNothing);
+
+        unawaited(
+          showLeadNeedsYouSheet(
+            tester.element(find.byType(Scaffold)),
+            drafts: drafts,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Postgres'), findsOneWidget);
+      });
+
+      testWidgets('Open its terminal closes the sheet', (tester) async {
+        final state = leadStateFixture(
+          approvals: const [],
+          needsYou: [
+            leadNeedsYouJson(id: 'r', kind: 'worker_exited', detail: {'exitCode': 1})
+              ..['workerId'] = 'w1',
+          ],
+        );
+        await openSheet(tester, state);
+        await tester.tap(find.text(kLeadOpenItsTerminal));
+        await tester.pumpAndSettle();
+        expect(find.byType(LeadPinnedStack), findsNothing);
+        expect(find.byType(Scaffold), findsOneWidget);
+      });
+
+      testWidgets('a card emptying the stack while the sheet is leaving does not pop the route under it', (tester) async {
+        final container = await openSheet(tester, tall());
+        await tester.tap(step(kLeadStepperClose));
+        await tester.pump();
+        container
+            .read(liveState.notifier)
+            .set(leadStateFixture(approvals: const [], needsYou: const []));
+        await tester.pumpAndSettle();
+        expect(find.byType(LeadPinnedStack), findsNothing);
+        expect(find.byType(Scaffold), findsOneWidget);
+      });
+
+      testWidgets('shows no store-write warning', (tester) async {
+        final state = leadStateFixture(
+          storeWriteFailing: true,
+          approvals: const [],
+          needsYou: [leadNeedsYouJson(id: 'b', kind: 'cleanup_held', detail: {'reason': 'busy'})],
+        );
+        await openSheet(tester, state);
+        expect(find.text("Couldn't save the orchestrator's tasks. Retrying."), findsNothing);
+        expect(find.text("Couldn't clean up Rate limit on relay hello"), findsOneWidget);
+      });
+
+      testWidgets('Chat about this closes the sheet and focuses the composer, sending nothing', (tester) async {
+        final sent = <Map<String, Object?>>[];
+        var focused = 0;
+        final container = await openSheet(tester, three(), sent: sent);
+        container.read(focusAgentInputProvider.notifier).set(() => focused++);
+        await tester.tap(find.text(kLeadChatAboutThis));
+        await tester.pumpAndSettle();
+        expect(find.byType(LeadPinnedStack), findsNothing);
+        expect(focused, 1);
+        expect(sent, isEmpty);
+        expect(container.read(leadNeedsYouFoldedProvider), isEmpty);
+      });
+    });
+
   });
 
   Map<String, Object?> question(
@@ -289,6 +871,16 @@ void main() {
       expect(sent.single['optionIds'], ['a']);
       expect(find.text('Step in on your computer.'), findsNothing);
       expect(find.text('Open its terminal'), findsOneWidget);
+      final lone = tester.widget<CarbonButton>(
+        find.widgetWithText(CarbonButton, 'Open its terminal'),
+      );
+      expect(lone.kind, CarbonButtonKind.ghost);
+      expect(lone.flushStart, isTrue);
+      expect(
+        tester.getTopLeft(find.text('Open its terminal')).dx,
+        closeTo(tester.getTopLeft(find.text('Which database?')).dx, 0.5),
+        reason: 'the label lines up with the text above it',
+      );
     });
   }
 
@@ -412,7 +1004,18 @@ void main() {
         expect(mono.style?.fontFamily, ty.code.fontFamily);
         expect(find.text('The orchestrator sends it nothing until you press Retry.'), findsOneWidget);
         expect(find.textContaining('Your other tasks keep working.'), findsNothing);
-        expect(_buttons(tester), ['Open its terminal', 'Stop task', 'Retry']);
+        expect(_buttons(tester), ['Retry', 'Open its terminal', 'Stop task']);
+        expect(_kinds(tester), [
+          CarbonButtonKind.primary,
+          CarbonButtonKind.tertiary,
+          CarbonButtonKind.dangerTertiary,
+        ]);
+        expect(find.byType(CarbonOverflowMenu), findsNothing);
+        expect(
+          tester.getTopLeft(find.byType(CarbonButton).first).dx,
+          tester.getTopLeft(find.text("Claude Code can't sign in")).dx,
+          reason: 'the group is left-aligned under the text',
+        );
         await tester.tap(find.text('Retry'));
         await tester.pump();
         expect(sent.single['choice'], 'retry');
@@ -512,6 +1115,8 @@ void main() {
     testWidgets('typed words are sent as text', (tester) async {
       final sent = <Map<String, Object?>>[];
       await _card(tester, plainQuestion(), sent: sent);
+      await tester.tap(find.text(kLeadSomethingElse));
+      await tester.pump();
       await tester.enterText(find.byType(EditableText), 'Archive it first');
       await tester.pump();
       await tester.tap(find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Send'));
@@ -597,6 +1202,8 @@ void main() {
     testWidgets('typing sends the words', (tester) async {
       final sent = <Map<String, Object?>>[];
       await _card(tester, ask(1), sent: sent);
+      await tester.tap(find.text(kLeadSomethingElse));
+      await tester.pump();
       await tester.enterText(find.byType(EditableText), 'Something else');
       await tester.pump();
       await tester.tap(btn('Send'));
@@ -606,19 +1213,40 @@ void main() {
       ]);
     });
 
-    testWidgets('three questions stay disabled until complete', (tester) async {
+    testWidgets('three questions are a wizard with step dots and a review step', (tester) async {
       final sent = <Map<String, Object?>>[];
       await _card(tester, ask(3), sent: sent);
+      expect(find.text('Question 1 of 3'), findsOneWidget);
+      expect(find.text('Question text 1'), findsOneWidget);
+      expect(find.text('Question text 2'), findsNothing);
+      expect(btn('Send answers'), findsNothing);
+      expect(tester.widget<CarbonButton>(btn('Next')).onPressed, isNotNull);
+
+      await tester.tap(btn('Next'));
+      await tester.pump();
       expect(find.text('Question 2 of 3'), findsOneWidget);
-      expect(tester.widget<CarbonButton>(btn('Send answers')).onPressed, isNull);
+      expect(tester.widget<CarbonButton>(btn('Next')).onPressed, isNull);
       await tester.tap(find.text('No 2'));
+      await tester.pump();
+      await tester.tap(btn('Next'));
       await tester.pump();
       await tester.tap(find.text('Yes 3'));
       await tester.pump();
-      expect(tester.widget<CarbonButton>(btn('Send answers')).onPressed, isNotNull);
+      await tester.tap(btn('Review answers'));
+      await tester.pump();
+
+      expect(find.text('Check your answers'), findsOneWidget);
+      expect(find.text('Yes 1'), findsOneWidget);
+      expect(find.text('No 2'), findsOneWidget);
+      expect(find.text('Yes 3'), findsOneWidget);
+      expect(sent, isEmpty);
       await tester.tap(btn('Send answers'));
       await tester.pump();
-      expect((sent.single['answers'] as List).length, 3);
+      expect(sent.single['answers'], [
+        {'questionId': 'q1', 'optionId': 'a'},
+        {'questionId': 'q2', 'optionId': 'b'},
+        {'questionId': 'q3', 'optionId': 'a'},
+      ]);
     });
 
     testWidgets('the header names the orchestrator without a task', (tester) async {

@@ -54,3 +54,19 @@ test("a prompt written before records carried an origin still names the session"
   const path = transcript([{ ...base, version: "2.1.200", type: "user", message: { role: "user", content: "Explain the cache layer" } }]);
   expect(await resolveClaudeTranscriptTitle(path)).toEqual({ title: "Explain the cache layer", kind: "first-message" });
 });
+
+// A session opened with a slash command can reach a prompt typed mid-turn
+// before any user record a person wrote; that prompt is written only as a
+// queued_command attachment.
+test("a prompt typed mid-turn names the session, but a queued task notification or peer hand-back does not", async () => {
+  const queued = (prompt: string, origin: object, commandMode = "prompt") =>
+    ({ ...base, type: "attachment", attachment: { type: "queued_command", prompt, commandMode, origin } });
+  const path = transcript([
+    { ...base, type: "user", message: { role: "user", content: "<command-name>/clear</command-name><command-args></command-args>" } },
+    queued("<task-notification>done</task-notification>", { kind: "task-notification", producer: "session-task" }, "task-notification"),
+    queued("[Subagent hand-back] report", { kind: "peer", from: "a3a0", senderTaskId: "a3a0" }),
+    queued("Retry the flaky upload", { kind: "human" }),
+    { ...base, type: "user", origin: { kind: "human" }, message: { role: "user", content: "Later prompt" } },
+  ]);
+  expect(await resolveClaudeTranscriptTitle(path)).toEqual({ title: "Retry the flaky upload", kind: "first-message" });
+});

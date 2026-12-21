@@ -2097,7 +2097,6 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
                 action: CarbonButton(
                   label: 'Retry',
                   icon: const CarbonIcon(CarbonIcons.renew),
-                  kind: CarbonButtonKind.tertiary,
                   // The dev server may be fine and this device's listener the
                   // thing that died, so the listener is checked first.
                   onPressed: () => _webViewDetached('retry dead port', () async {

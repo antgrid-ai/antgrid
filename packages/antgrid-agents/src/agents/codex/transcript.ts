@@ -3,8 +3,9 @@ import type { TranscriptOpts } from "../types";
 
 /**
  * Whether one parsed rollout-JSONL record marks Codex's turn as aborted by
- * the user — the only trace an interrupt leaves, since no installed build
- * fires a hook or notify on Esc/Ctrl+C. `reason` is what tells a user abort
+ * the user. Codex builds that fire an Interrupt hook report the abort through
+ * it (./hooks.ts); this is the fallback for builds that predate the hook.
+ * `reason` is what tells a user abort
  * apart from any other kind this event type may carry; an absent reason is
  * never read as a match.
  */

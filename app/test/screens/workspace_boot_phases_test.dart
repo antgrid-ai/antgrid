@@ -8,7 +8,11 @@
 import 'dart:async';
 
 import 'package:antgrid/connection/supervisor_state.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
+import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/session_target.dart';
+import 'package:antgrid/providers/agent_catalog.dart';
+import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/models/preferences_models.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/providers.dart';
@@ -25,8 +29,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/workspace_shell_harness.dart';
 
-/// Bounded pumps rather than `pumpAndSettle`: the running phase's glyph
-/// pulses (`PulsingOpacity`) and the shell always has a connection indicator
+/// Bounded pumps rather than `pumpAndSettle`: the running phase's spinner
+/// animates and the shell always has a connection indicator
 /// animating too, so settling never terminates.
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
@@ -44,19 +48,27 @@ const _remoteTarget = RemoteProject(
   projectId: 'test-project',
 );
 
-/// Reads the leading glyph beside a phase row's label ('·' pending, '▸'
-/// running, '✓' done, '×' failed) — the only way to observe a phase's status
-/// from outside the shell, since `_PhaseStatus`/`_PhaseRow` are private to
-/// workspace_shell.dart. The glyph is always the row's first `Text`
-/// descendant, `PulsingOpacity`-wrapped or not.
-String _phaseGlyph(WidgetTester tester, String label) {
-  final row = find
-      .ancestor(of: find.text(label), matching: find.byType(Row))
-      .first;
+/// The row a phase label sits in; `_PhaseRow` is private to
+/// workspace_shell.dart, so tests reach it through its label.
+Finder _row(String label) =>
+    find.ancestor(of: find.text(label), matching: find.byType(Row)).first;
+
+/// Which Carbon inline-loading indicator leads a phase row: 'spinner'
+/// (running), or the icon's name for done/failed/not-started.
+String _indicator(WidgetTester tester, String label) {
+  final row = _row(label);
+  if (find
+      .descendant(of: row, matching: find.byType(CarbonSpinner))
+      .evaluate()
+      .isNotEmpty) {
+    return 'spinner';
+  }
   return tester
-      .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
-      .first
-      .data!;
+      .widget<CarbonIcon>(
+        find.descendant(of: row, matching: find.byType(CarbonIcon)).first,
+      )
+      .icon
+      .name;
 }
 
 /// Pumps the real shell with a controllable [TerminalState] stream, and
@@ -111,20 +123,54 @@ Future<void> _withBootShell(
   }
 }
 
+class _FixedCatalog extends AgentCatalogNotifier {
+  @override
+  Map<String, AgentDescriptor> build() => const {
+    'claude-code': AgentDescriptor(
+      tool: 'claude-code',
+      label: 'Claude Code',
+      chatCapable: true,
+      leadCapable: true,
+    ),
+  };
+}
+
+/// A focused Claude Code session, so the heading names the agent.
+final List<Override> _claudeSession = [
+  agentCatalogProvider.overrideWith(_FixedCatalog.new),
+  activeSessionOrCachedProvider.overrideWithValue(
+    const SessionEntry(
+      id: 's1',
+      name: 's1',
+      createdAt: 0,
+      lastUsedAt: 0,
+      archived: false,
+      running: true,
+      tool: 'claude-code',
+    ),
+  ),
+];
+
 void main() {
-  testWidgets('a local target renders the phase-less local boot status', (
-    tester,
-  ) async {
-    // No terminal state ever emitted, so readiness is pinned at
-    // openingSession (a holding state) for the life of the test — no race
-    // against the fake transport's own session-resolve time.
-    await _withBootShell(tester, (container, terminal) async {
-      expect(find.text('starting agent'), findsOneWidget);
-      expect(find.text('Cancel, back to projects'), findsOneWidget);
-      expect(find.byType(AgentPanel), findsNothing);
-      expect(find.text('opening session'), findsNothing);
-    });
-  });
+  testWidgets(
+    'a local target renders one connecting step under the Starting heading',
+    (tester) async {
+      // No terminal state ever emitted, so readiness is pinned at
+      // openingSession (a holding state) for the life of the test — no race
+      // against the fake transport's own session-resolve time.
+      await _withBootShell(
+        tester,
+        (container, terminal) async {
+          expect(find.text('Starting Claude Code'), findsOneWidget);
+          expect(find.text('Connecting to this computer'), findsOneWidget);
+          expect(find.text('Cancel, back to projects'), findsOneWidget);
+          expect(find.byType(AgentPanel), findsNothing);
+          expect(find.text('Opening session'), findsNothing);
+        },
+        extraOverrides: _claudeSession,
+      );
+    },
+  );
 
   testWidgets(
     'a remote target with a resolved registration id renders the phased boot status',
@@ -132,9 +178,9 @@ void main() {
       await _withBootShell(
         tester,
         (container, terminal) async {
-          expect(find.text('opening session'), findsOneWidget);
-          expect(find.text('loading terminal'), findsOneWidget);
-          expect(find.text('starting agent'), findsNothing);
+          expect(find.text('Opening session'), findsOneWidget);
+          expect(find.text('Loading terminal'), findsOneWidget);
+          expect(find.text('Connecting to this computer'), findsNothing);
           expect(find.byType(AgentPanel), findsNothing);
         },
         target: _remoteTarget,
@@ -154,8 +200,8 @@ void main() {
       // target routes the same as a remote one — never the phase-less local
       // screen, which is a claim about the target, not an absence of one.
       await _withBootShell(tester, (container, terminal) async {
-        expect(find.text('opening session'), findsOneWidget);
-        expect(find.text('loading terminal'), findsOneWidget);
+        expect(find.text('Opening session'), findsOneWidget);
+        expect(find.text('Loading terminal'), findsOneWidget);
         expect(find.byType(AgentPanel), findsNothing);
       }, overrideTarget: true);
     },
@@ -169,8 +215,8 @@ void main() {
         (container, terminal) async {
           // Nothing emitted yet: terminal == null forces openingSession
           // regardless of session resolution.
-          expect(_phaseGlyph(tester, 'opening session'), '▸');
-          expect(_phaseGlyph(tester, 'loading terminal'), '·');
+          expect(_indicator(tester, 'Opening session'), 'spinner');
+          expect(_indicator(tester, 'Loading terminal'), 'circleDash');
 
           terminal.add(const TerminalState());
           await _settle(tester);
@@ -178,8 +224,8 @@ void main() {
           // loadingScreen: opening-session has completed, loading-terminal is
           // now the running one — and loadingScreen is itself a holding
           // state, so the boot screen must still be up, not the workspace.
-          expect(_phaseGlyph(tester, 'opening session'), '✓');
-          expect(_phaseGlyph(tester, 'loading terminal'), '▸');
+          expect(_indicator(tester, 'Opening session'), 'checkmarkFilled');
+          expect(_indicator(tester, 'Loading terminal'), 'spinner');
           expect(find.byType(AgentPanel), findsNothing);
         },
         target: _remoteTarget,
@@ -192,6 +238,86 @@ void main() {
     },
   );
 
+  testWidgets(
+    'the phased screen is sentence-case sans with Regular labels and a '
+    'Starting heading, no shell prompt',
+    (tester) async {
+      await _withBootShell(
+        tester,
+        (container, terminal) async {
+          expect(find.text('Starting Claude Code'), findsOneWidget);
+          expect(find.text(r'$'), findsNothing);
+          for (final label in [
+            'Relay',
+            'Authenticate',
+            'Agent link',
+            'Opening session',
+            'Loading terminal',
+          ]) {
+            expect(find.text(label), findsOneWidget, reason: label);
+          }
+
+          // No semibold on any step label, including the active one.
+          for (final label in ['Opening session', 'Loading terminal']) {
+            final style = tester.widget<Text>(find.text(label)).style!;
+            expect(style.fontWeight, FontWeight.w400, reason: label);
+          }
+
+          // Geometry: the active step's label sits right of its 16px
+          // indicator, and every label shares one left edge.
+          final left = tester.getTopLeft(find.text('Opening session')).dx;
+          expect(tester.getTopLeft(find.text('Loading terminal')).dx, left);
+          expect(tester.getTopLeft(find.text('Relay')).dx, left);
+          final spinner = tester.getTopLeft(
+            find.descendant(
+              of: _row('Opening session'),
+              matching: find.byType(CarbonSpinner),
+            ),
+          );
+          expect(left - spinner.dx, greaterThanOrEqualTo(16));
+        },
+        target: _remoteTarget,
+        extraOverrides: [
+          supervisorStatusProvider(
+            testAgentDeviceId,
+          ).overrideWith((ref) => Stream.value(const Connected())),
+          focusedMachineNameProvider.overrideWithValue('build-server'),
+          ..._claudeSession,
+        ],
+      );
+    },
+  );
+
+  testWidgets('a running step keeps its data detail in the mono face', (
+    tester,
+  ) async {
+    await _withBootShell(
+      tester,
+      (container, terminal) async {
+        final detail = tester.widget<RichText>(
+          find.textContaining('ws://', findRichText: true),
+        );
+        TextStyle? detailStyle;
+        detail.text.visitChildren((s) {
+          if (s is TextSpan && s.text == 'ws://…') detailStyle = s.style;
+          return true;
+        });
+        final t = CarbonTheme.of(tester.element(find.text('Relay')));
+        expect(detailStyle!.fontFamily, t.typography.code.fontFamily);
+        expect(
+          tester.widget<Text>(find.text('Relay')).style!.fontFamily,
+          isNot(t.typography.code.fontFamily),
+        );
+      },
+      target: _remoteTarget,
+      extraOverrides: [
+        supervisorStatusProvider(
+          testAgentDeviceId,
+        ).overrideWith((ref) => Stream.value(const Connected())),
+      ],
+    );
+  });
+
   testWidgets('hands off to the workspace at ready', (tester) async {
     await _withBootShell(
       tester,
@@ -201,7 +327,7 @@ void main() {
 
         expect(find.byType(AgentPanel), findsOneWidget);
         expect(find.byType(WorkspacePanel), findsOneWidget);
-        expect(find.text('opening session'), findsNothing);
+        expect(find.text('Opening session'), findsNothing);
       },
       target: _remoteTarget,
       extraOverrides: [
@@ -227,7 +353,7 @@ void main() {
           // workspaceBlockingError's full-screen takeover, which only a
           // transport/session error or a Blocked supervisor status reaches.
           expect(find.byType(AgentPanel), findsOneWidget);
-          expect(find.text('opening session'), findsNothing);
+          expect(find.text('Opening session'), findsNothing);
         },
         target: _remoteTarget,
         extraOverrides: [
@@ -259,8 +385,8 @@ void main() {
           await _settle(tester);
 
           expect(find.byType(AgentPanel), findsOneWidget);
-          expect(find.text('opening session'), findsNothing);
-          expect(find.text('starting agent'), findsNothing);
+          expect(find.text('Opening session'), findsNothing);
+          expect(find.text('Connecting to this computer'), findsNothing);
         },
         target: _remoteTarget,
         extraOverrides: [
@@ -298,7 +424,7 @@ void main() {
             ),
             findsOneWidget,
           );
-          expect(_phaseGlyph(tester, 'loading terminal'), '×');
+          expect(_indicator(tester, 'Loading terminal'), 'errorFilled');
           expect(find.byType(AgentPanel), findsNothing);
 
           await tester.tap(find.text('Retry'));

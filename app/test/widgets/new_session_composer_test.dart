@@ -395,8 +395,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Advanced: Use a custom command'));
-    await tester.tap(find.text('Advanced: Use a custom command'));
+    await tester.ensureVisible(find.text('Use a custom command'));
+    await tester.tap(find.text('Use a custom command'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Use this command'));
     expect(find.text('Use this command').hitTestable(), findsOneWidget);
@@ -422,7 +422,7 @@ void main() {
       final container = ProviderScope.containerOf(
         tester.element(find.byType(NewSessionComposer)),
       );
-      await tester.tap(find.text('Advanced: Use a custom command'));
+      await tester.tap(find.text('Use a custom command'));
       await tester.pumpAndSettle();
       final command = find.byKey(const Key('new-session-setup-command'));
       await tester.enterText(command, '   ');
@@ -520,7 +520,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Connect a computer to start coding'), findsOneWidget);
       expect(_promptField, findsNothing);
-      expect(find.text('Advanced: Use a custom command'), findsNothing);
+      expect(find.text('Use a custom command'), findsNothing);
       expect(localScans, 0);
     },
   );
@@ -1335,7 +1335,7 @@ void main() {
     expect(_promptField, findsNothing);
     expect(find.text('Retry'), findsOneWidget);
     expect(find.text('Cursor'), findsNothing);
-    expect(find.text('Advanced: Use a custom command'), findsOneWidget);
+    expect(find.text('Use a custom command'), findsOneWidget);
   });
 
   testWidgets('manual mode toggle survives a chat-capability re-emission', (

@@ -2,7 +2,6 @@
 // with the design canvas. The app never shows a bridge error `message`: codes map here.
 
 import '../models/device_stats.dart' show formatBytes;
-import '../models/lead_open_cards.dart';
 import '../models/lead_state.dart';
 
 const String kLeadStateQueued = 'Queued';
@@ -76,6 +75,8 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
   'LEAD_SAME_TOOL' => 'The orchestrator already runs on that tool.',
+  'LEAD_TURN_OPEN' => kLeadCompactDisabled,
+  'LEAD_CANNOT_COMPACT' => kLeadCannotCompact,
   'LEAD_NOT_CAPABLE' ||
   'LEAD_VENDOR_UNKNOWN' => "That tool can't be the orchestrator on this computer.",
   _ => kLeadRequestRefused,
@@ -117,9 +118,8 @@ const String kLeadAddGoalAria = 'Add a goal';
 
 /// "Edit goal {i}" for the inline goal field's accessible name.
 String leadEditGoalAria(int i) => 'Edit goal $i';
-String leadDecisionsToggle(int n, {required bool open}) =>
-    '$n ${n == 1 ? 'decision' : 'decisions'} ${open ? '▾' : '▸'}';
-const String kLeadDetails = 'Details ▸';
+String leadDecisionsToggle(int n) => '$n ${n == 1 ? 'decision' : 'decisions'}';
+const String kLeadDetails = 'Details';
 
 /// "{i} · {title} “{quote}”"; the quote is left off when there is none.
 String leadGoalRow(int i, String title, String? quote) =>
@@ -149,9 +149,8 @@ String leadPickerRow(String task, String stateWord) => '$task · $stateWord';
 String leadCardNote(String time, String preview) =>
     '+ from you · $time · $preview';
 
-// ---- Task card, strip, panel -----------------------------------------------
+// ---- Task card and panel ---------------------------------------------------
 
-const String kLeadQueuedSlot = 'Queued · Starts when a slot frees up';
 const String kLeadOpenTasksAria = 'Open tasks';
 const String kLeadTasksAria = 'Tasks';
 const String kLeadNeedsYouPinnedAria = 'Needs you, pinned';
@@ -160,10 +159,10 @@ const String kLeadMoreAria = 'More';
 const String kLeadTaskMenuAria =
     "Task menu: Rename, Move up, Cancel task, Show how it's done";
 const String kLeadClosePanelAria = 'Close task panel';
+const String kLeadBackToTasks = 'Back to tasks';
 const String kLeadAnswerIt = 'Answer it';
-const String kLeadStepInArrow = 'Step in ▸';
 const String kLeadAddToTask = 'Add to this task…';
-const String kLeadMoreProofSafeguards = 'More ▸ Proof · Safeguards';
+const String kLeadMoreProofSafeguards = 'More · Proof · Safeguards';
 const String kLeadMoveUp = 'Move up';
 const String kLeadCancelTask = 'Cancel task';
 const String kLeadShowHowItsDone = "Show how it's done";
@@ -171,43 +170,18 @@ const String kLeadShowHowItsDone = "Show how it's done";
 String leadCardTitle(String title, int n, int m) => '$title · $n of $m';
 String leadNowLine(String now, String ago) => 'Now: $now · $ago';
 String leadNeedsYouCard(String question) => 'Needs you: $question';
-String leadDoneCardTitle(int n, int m) => 'Done · $n of $m';
 String leadFoldedDone(String title, String? summary) =>
     summary == null || summary.isEmpty
     ? '$title · Done'
     : '$title · Done · $summary';
-String leadQueuedStarts(String dependency) =>
-    'Queued · Starts when $dependency finishes';
 
 String leadChip(String short, int n, int m) => '$short $n/$m';
-String leadChipQueued(String short) => '$short Queued';
 String leadChipDone(String short) => '$short Done';
 String leadChipNeedsYouTitle(String task) => '$task · needs you';
 
-/// Collapsed strip label. The arrow points where the list goes: down from the
-/// phone's top strip, right-then-down on desktop.
-String leadStripCollapsed(
-  int n,
-  int needsYou, {
-  required bool phone,
-  bool open = false,
-  int upNext = 0,
-}) {
-  final arrow = phone ? (open ? '▴' : '▾') : (open ? '▾' : '▸');
-  final tasks = n == 1 ? 'task' : 'tasks';
-  final queued = upNext > 0 ? ' · $upNext up next' : '';
-  if (needsYou == 0) return '$n $tasks$queued $arrow';
-  final verb = needsYou == 1 ? 'needs' : 'need';
-  return '$n $tasks · $needsYou $verb you$queued $arrow';
-}
 
-String leadDoneToggle(int n, {required bool open}) =>
-    '$n done ${open ? '▾' : '▸'}';
+String leadDoneToggle(int n) => '$n done';
 
-String leadDoneStripRow(String task, String time, String? summary) =>
-    summary == null || summary.isEmpty
-    ? '$task · Done $time ▸'
-    : '$task · Done $time · $summary ▸';
 
 String leadWaitsOn(String goalRef) => 'Waits on $goalRef';
 
@@ -329,7 +303,6 @@ String leadCancelConfirmBody(
 const String kLeadLedger = 'Ledger';
 const String kLeadProofHeading = 'Proof';
 const String kLeadProofCaption = 'what each goal needs to count as done';
-const String kLeadLedgerOpen = 'Open ▸';
 const String kLeadNeedsReport =
     "needs the agent's findings, quoted from its output";
 const String kLeadNeedsPullRequest =
@@ -341,13 +314,13 @@ const String kLeadUndoUntilNextCommit = 'Undo · until its next commit';
 const String kLeadHowItsDoneIntro =
     'The orchestrator picked these agents. You never need to manage them.';
 const String kLeadHowItsDoneHidden =
-    "These sessions stay out of your session list. Turn on “Show orchestrator's sessions” in the SESSIONS ▾ menu to list them.";
+    "These sessions stay out of your session list. Turn on “Show orchestrator's sessions” in the Sessions menu to list them.";
 
 String leadNeedsReportOf(String expects) =>
     "needs the agent's report to say $expects";
 String leadNeedsMerge(String base) =>
     "needs the agent's report to confirm the merge into $base";
-String leadRoutineToggle(int n) => '$n routine ▸';
+String leadRoutineToggle(int n) => '$n routine';
 String leadOwnCopy(String branch) => 'its own copy · $branch';
 
 // ---- Done card -------------------------------------------------------------
@@ -355,9 +328,6 @@ String leadOwnCopy(String branch) => 'its own copy · $branch';
 const String kLeadReview = 'Review';
 const String kLeadCloseTask = 'Close task';
 const String kLeadReopenGoal = 'Reopen a goal';
-const String kLeadUnmergedKept = 'Unmerged work is kept.';
-/// Header line of the Done card.
-String leadDoneHeader(String task) => '$task is done.';
 
 String leadDoneOnBranch(String branch) => 'The work is on $branch';
 /// "The work is on {branch} · {area} · {area}"; either half may be absent.
@@ -366,12 +336,40 @@ String leadDoneWhere(String? branch, List<String> areas) => [
   ...areas,
 ].join(' · ');
 
-/// What closing the task cleans up, from `close_preview`.
-String leadClosePreviewLine(int removable) => switch (removable) {
-  <= 0 => kLeadUnmergedKept,
-  1 => 'Cleans up 1 copy. $kLeadUnmergedKept',
-  _ => 'Cleans up $removable copies. $kLeadUnmergedKept',
-};
+/// What closing the task removes and keeps, from `close_preview`. Null when it
+/// touches no copy: a task in the project folder, or one with no agents.
+String? leadClosePreviewLine({
+  required int removable,
+  required int branchesKept,
+  required int uncommitted,
+  required int notOnBranch,
+}) {
+  final parts = [
+    if (removable > 0) _leadRemoves(removable, branchesKept),
+    if (uncommitted == 1) '1 copy has uncommitted changes and is kept.',
+    if (uncommitted > 1)
+      '$uncommitted copies have uncommitted changes and are kept.',
+    if (notOnBranch == 1) '1 copy is not on a branch and is kept.',
+    if (notOnBranch > 1) '$notOnBranch copies are not on a branch and are kept.',
+  ];
+  return parts.isEmpty ? null : parts.join(' ');
+}
+
+String _leadRemoves(int copies, int branches) {
+  final removes = copies == 1 ? 'Removes 1 copy.' : 'Removes $copies copies.';
+  if (branches <= 0) return removes;
+  if (branches >= copies) {
+    return copies == 1
+        ? '$removes Its branch is kept.'
+        : '$removes Their branches are kept.';
+  }
+  return branches == 1
+      ? '$removes 1 branch is kept.'
+      : '$removes $branches branches are kept.';
+}
+
+/// [day] is a date such as "Dec 28".
+String leadClosesOn(String day) => 'Closes by itself on $day';
 
 // ---- Developer setting -----------------------------------------------------
 
@@ -404,14 +402,19 @@ const String kLeadTaskMenuAriaPhone =
     "Task menu: rename, move up, cancel task, show how it's done";
 const String kLeadAddToTaskAria = 'Add to this task';
 const String kLeadOpenTheDiff = 'Open the diff';
-const String kLeadMoreExpanded = 'More ▾';
+const String kLeadMoreExpanded = 'More';
 const String kLeadUndo = 'Undo';
 const String kLeadUntilNextCommit = '· until its next commit';
 
 String leadTaskAria(String title) => 'Task: $title';
-String leadPanelStatus(String word, int n, int m) => '$word · $n of $m';
-String leadPanelDoneStatus(int n, int m, String? time) =>
-    time == null ? 'Done · $n of $m' : 'Done · $n of $m · $time';
+/// Goal progress says what it counts: it sits beside a state word such as
+/// "Needs you", where a bare "1 of 3" reads as things waiting.
+String _goalsDone(int n, int m) =>
+    m == 1 ? '$n of 1 goal done' : '$n of $m goals done';
+String leadPanelStatus(String word, int n, int m) => '$word · ${_goalsDone(n, m)}';
+String leadPanelDoneStatus(int n, int m, String? time) => time == null
+    ? 'Done · ${_goalsDone(n, m)}'
+    : 'Done · ${_goalsDone(n, m)} · $time';
 String leadPanelApprovalLine(String? goal, String question) =>
     goal == null ? question : '$goal · $question';
 String leadProofNeedsLine(String title, String needs) => '$title · $needs';
@@ -430,9 +433,8 @@ const String kLeadsColProject = 'Project';
 const String kLeadsColLead = 'Orchestrator';
 const String kLeadsColTasks = 'Tasks';
 const String kLeadsNoLead = 'No orchestrator';
-const String kLeadsOpen = 'Open';
 String leadsStartWith(String tool) => 'Start with $tool';
-const String kLeadsChooseTool = 'Choose the orchestrator tool';
+const String kLeadsMoreStartOptions = 'More start options';
 String leadsLeadCell(String state, String? tool) =>
     tool == null || tool.isEmpty ? state : '$state · $tool';
 String leadsTasksCell(int tasks, int needsYou) =>
@@ -443,8 +445,6 @@ const String kLeadsMachineUnsupported =
     "This machine's Antgrid can't run an orchestrator. Update it to use orchestrators.";
 const String kLeadsNoMachine = 'Connect a machine to start an orchestrator.';
 const String kLeadStateStopped = 'Stopped';
-const String kLeadPickerGroupCan = 'Orchestrator runs on';
-const String kLeadPickerGroupCannot = "Can't be the orchestrator";
 const String kLeadUnavailableNotYet =
     'Not available as the orchestrator yet. The orchestrator can still use it for the work.';
 const String kLeadUnavailableNoReadOnly =
@@ -473,12 +473,30 @@ const String kLeadSwitchCancel = 'Cancel';
 String leadSwitchedFrom(String tool) => 'Took over from $tool';
 const String kLeadEarlierConversation = 'Earlier conversation';
 
+// ---- Context: compact or start fresh ---------------------------------------
+
+const String kLeadCompactContext = 'Compact context';
+const String kLeadStartFreshItem = 'Start fresh…';
+const String kLeadCompactDisabled = 'Available once its turn ends';
+const String kLeadCannotCompact = "Couldn't compact the context.";
+const String kLeadCompacting = 'Compacting context…';
+const String kLeadStartFreshTitle = 'Start this orchestrator fresh?';
+String leadStartFreshBody(String tool) =>
+    '$tool continues in a new chat; this one moves to past chats. Tasks, '
+    'to-dos, decisions and cards stay. Anything only discussed here is '
+    'forgotten.';
+const String kLeadStartFreshStopsTurn = 'Its current turn stops.';
+const String kLeadStartFreshConfirm = 'Start fresh';
+const String kLeadStartedFresh = 'Started fresh';
+const String kLeadPreviousChat = 'Previous chat';
+const String kLeadStoppedTurn = 'You stopped this turn.';
+
 // ---- Sidebar ---------------------------------------------------------------
 
 String leadNeedsYouTaskRow(String task, String question) => '$task · $question';
 String leadNeedsYouLeadRow(String project, String question) =>
     '$project orchestrator · $question';
-const String kLeadSectionLabel = 'ORCHESTRATORS';
+const String kLeadSectionLabel = 'Orchestrators';
 String leadRowTasks(int n) => n == 1 ? '1 task' : '$n tasks';
 String leadRowDone(int n) => n == 1 ? 'Done · 1 task' : 'Done · $n tasks';
 String _leadDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
@@ -623,18 +641,14 @@ const String kLeadDecisionReplacedTag = 'Replaced';
 String leadDecisionReplacedBy(String t) => 'Replaced by: $t';
 String leadDecisionWhy(String q) => 'Why: “$q”';
 /// The task panel's one decisions link: "Decisions · 1 here, 2 from the
-/// project ▸".
-String leadDecisionsLink({
-  required int here,
-  required int project,
-  required bool open,
-}) {
+/// project".
+String leadDecisionsLink({required int here, required int project}) {
   final parts = [
     if (here > 0) '$here here',
     if (project > 0) '$project from the project',
   ];
   final counts = parts.isEmpty ? '' : ' · ${parts.join(', ')}';
-  return 'Decisions$counts ${open ? '▾' : '▸'}';
+  return 'Decisions$counts';
 }
 const String kLeadDecisionsAria = 'Decisions for this task';
 String leadDecisionsEarlier(int n) => 'Earlier · $n';
@@ -645,13 +659,8 @@ String leadProjectDecisionsTitle(int n) => 'Project decisions · $n';
 const String kLeadProjectDecisionsEmpty =
     'None yet. Tell the orchestrator what should hold for every task.';
 String leadUnusedDecisionsTitle(int n) => 'Not on a task yet · $n';
+String leadTaskDecisionsTitle(String task, int n) => 'Only for $task · $n';
 const String kLeadDecisionsTitle = 'Decisions';
-const String kLeadCloseDecisionsAria = 'Close decisions';
-
-/// The task strip's way into the Decisions panel; the count is the live
-/// decisions the panel lists.
-String leadDecisionsRow(int n, {bool open = false}) =>
-    '${n == 0 ? 'Decisions' : 'Decisions · $n'} ${open ? '▾' : '▸'}';
 const String kLeadDecisionMenuAria = 'Decision options';
 const String kLeadDecisionGone = 'That decision is no longer there.';
 
@@ -681,8 +690,6 @@ String leadReplacedBy(String t) => 'Replaced by $t';
 
 // ---- To-do ---------------------------------------------------------------
 
-String leadUpNextToggle(int n, {required bool open}) =>
-    '$n up next ${open ? '▾' : '▸'}';
 const String kLeadTodosTitle = 'To-do';
 
 /// Null with no [file]: the section headings already carry the counts. The
@@ -701,7 +708,7 @@ const String kLeadKeepGoingHelpPhone = 'Start confirmed items in order';
 const String kLeadKeepGoingWaits = 'Keep going waits for you';
 String leadTodosRunning(int n) => 'Running · $n';
 String leadRunningPhone(String now) => 'Running · $now';
-const String kLeadOpenArrow = 'Open ▸';
+const String kLeadOpen = 'Open';
 String leadUpNextHeading(int n) => 'Up next · $n';
 const String kLeadSourceAgentFound = 'Agent found';
 const String kLeadSourceLeadSuggested = 'Orchestrator suggested';
@@ -717,11 +724,9 @@ const String kLeadMoveToTop = 'Move to top';
 const String kLeadMoveDown = 'Move down';
 const String kLeadDrop = 'Drop';
 String leadSuggestsHeading(int n) => 'Orchestrator suggests · $n';
-String leadSuggestsCollapsed(int n) => 'Orchestrator suggests · $n ▸';
 const String kLeadAdd = 'Add';
 const String kLeadDismiss = 'Dismiss';
-String leadDroppedToggle(int n, {required bool open}) =>
-    'Dropped · $n ${open ? '▾' : '▸'}';
+String leadDroppedToggle(int n) => 'Dropped · $n';
 String leadDroppedRow(
   String title,
   String time, {
@@ -752,7 +757,7 @@ String leadPlanQuestions(int n, String task) =>
     n == 1 ? 'One question · $task' : '$n questions';
 const String kLeadPlanOkNote =
     "Your OK covers these items, goals and order exactly as shown. If I later change a goal, I'll ask again.";
-String leadPlanOkButton(String first) => 'OK, start $first';
+const String kLeadStartTask = 'Start task';
 const String kLeadPlanChangeHint = 'To change something, reply in the chat.';
 String leadPlanConfirmedHeading(String? file, int n) =>
     file == null || file.isEmpty
@@ -760,7 +765,7 @@ String leadPlanConfirmedHeading(String? file, int n) =>
     : 'To-do from $file · $n items';
 String leadPlanConfirmed(String time, int q) =>
     'You confirmed it at $time · $q ${q == 1 ? 'question' : 'questions'} answered';
-const String kLeadOpenTodos = 'Open to-do list ▸';
+const String kLeadOpenTodos = 'Open to-do list';
 String leadPlanNewBranchNote(int item, String name, String from) =>
     'Item #$item is worked on a new branch, $name, made from $from when its agent starts.';
 
@@ -778,11 +783,10 @@ const String kLeadNextUp = 'Next up';
 String leadNextUpReason(String? dep, String time) => dep == null
     ? 'Ready now. You confirmed it at $time.'
     : 'Ready now: $dep was the only thing it waited on. You confirmed it at $time.';
-String leadStartItem(String t) => 'Start $t';
 String leadStartedItem(String t) => 'Started $t';
 const String kLeadNotNow = 'Not now';
 const String kLeadDontAsk = "Don't ask each time?";
-const String kLeadTurnOnKeepGoing = 'Turn on keep going ▸';
+const String kLeadTurnOnKeepGoing = 'Turn on keep going';
 
 // ---- New branches and pull requests ---------------------------------------
 
@@ -833,6 +837,27 @@ String leadWorkerModeHelp(LeadWorkerMode m) => switch (m) {
   LeadWorkerMode.auto => kLeadWorkerModeAutoHelp,
   LeadWorkerMode.standard => kLeadWorkerModeDefaultHelp,
   LeadWorkerMode.full => kLeadWorkerModeFullHelp,
+};
+
+// ---- Finished-task cleanup -------------------------------------------------
+
+/// The cleanup menu's announced name.
+const String kLeadCleanupField = 'Clean up finished tasks';
+const String kLeadCleanupNever = 'Never';
+const String kLeadCleanupNeverTrigger = 'Never clean up';
+
+String leadCleanupDays(int days) => days == 1 ? '1 day' : '$days days';
+
+/// A menu option: "1 day", "3 days", "7 days", "Never".
+String leadCleanupOption(LeadCleanupAfter a) => switch (a.days) {
+  null => kLeadCleanupNever,
+  final int d => leadCleanupDays(d),
+};
+
+/// The trigger: "Clean up after 7 days", or "Never clean up".
+String leadCleanupTrigger(LeadCleanupAfter a) => switch (a.days) {
+  null => kLeadCleanupNeverTrigger,
+  final int d => 'Clean up after ${leadCleanupDays(d)}',
 };
 
 // ---- First run -------------------------------------------------------------
@@ -898,7 +923,6 @@ String leadTodoLinkText(LeadTodoLink link) {
 const int kLeadWaitingOnMax = 120;
 const String kLeadWaitingOnHint = 'Waiting on…';
 const String kLeadWaitingOnOptional = 'Waiting on (optional)';
-String leadWaitingOnLine(String reason) => 'Waiting on: $reason';
 
 /// What pausing a task does, in the code's own terms: the agent is not stopped,
 /// the task gives up its place (a queued task can take it), its check-back
@@ -934,44 +958,3 @@ const String kLeadReportingDecisionsEmpty =
 String leadDecisionNotedLead(String t) => 'Noted for how I report: $t';
 const String kLeadDecisionLeadScopeTag = 'How the orchestrator reports';
 
-// ---- Waiting on you ------------------------------------------------------------------
-
-String leadWaitingOnYouTitle(int n) => 'Waiting on you · $n';
-const String kLeadWaitingOnYouAria = 'Cards waiting on you';
-
-/// A group's heading: the task's title, or the lead for its own cards.
-String leadOpenGroupTitle(LeadOpenCardGroup g) =>
-    g.taskId == null ? 'The orchestrator' : (g.title.isEmpty ? 'A task' : g.title);
-
-/// What the card says, in its own words when it has them.
-String leadOpenCardPrompt(LeadOpenCard c) {
-  final own = c.prompt;
-  if (own != null) return own;
-  return switch (c.needsYouKind) {
-    LeadNeedsYouKind.approval => 'An agent wants to run a command.',
-    LeadNeedsYouKind.workerQuestion => 'An agent has a question.',
-    LeadNeedsYouKind.leadQuestion => 'The orchestrator has a question.',
-    LeadNeedsYouKind.workerExited => 'An agent stopped unexpectedly.',
-    LeadNeedsYouKind.noProof => 'A goal was marked done without proof.',
-    LeadNeedsYouKind.leadStopped => 'The orchestrator stopped.',
-    LeadNeedsYouKind.cancelConfirm => 'A cancel is waiting for your OK.',
-    LeadNeedsYouKind.cleanupHeld => "A cleanup couldn't finish.",
-    LeadNeedsYouKind.workerFailed => 'An agent keeps failing.',
-    LeadNeedsYouKind.leadUnavailable => 'The orchestrator is unavailable.',
-    _ => c.kind == LeadOpenCardKind.approval
-        ? 'An agent wants to run a command.'
-        : 'This needs your decision.',
-  };
-}
-
-/// One line on what the card holds up.
-String leadOpenCardHolds(LeadOpenCard c) {
-  return switch (c.holds) {
-    LeadHolds.goal => 'Holds up the goal “${c.goalTitle}”',
-    LeadHolds.task => 'Holds up this task',
-    // An open question never stops the Lead; its own permission request or a stop does.
-    LeadHolds.lead => c.needsYouKind == LeadNeedsYouKind.leadQuestion
-        ? 'Only the work that depends on it waits'
-        : 'Holds up the orchestrator',
-  };
-}

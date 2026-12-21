@@ -27,7 +27,7 @@ export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<
     const task = findTask(d, i.taskId);
     if (isFinished(task)) throw new LeadRefusal("TASK_FINISHED", "This task is finished.");
     if (!wakeable(task)) {
-      throw new LeadRefusal("TASK_NOT_ACTIVE", "A task still in the to-do list has not started; there is nothing to wake for.");
+      throw new LeadRefusal("TASK_NOT_ACTIVE", "This task has not started. A wake is kept only for a queued, working or paused task.");
     }
     const at = ctx.now();
     if (i.op === "clear") {

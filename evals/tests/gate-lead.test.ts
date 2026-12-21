@@ -331,7 +331,7 @@ describe("lead: bridge core", () => {
       expect(card.handedReason).toBe("lead_passed");
       const held = (readSink(r.sink, "lead-prompts.log") as string).split("\n---\n").find((p) => p.includes("it waits for you first"));
       expect(held).toContain(KEEP.prompt);
-      expect(held).toContain("If you end your turn without calling either tool, the question goes to the user.");
+      expect(held).toContain("If your turn ends without answering or forwarding it, it goes to the user.");
     }, 120_000);
 
     test("a card answer reaches the agent, and the goal is marked done only after it", async () => {

@@ -140,13 +140,48 @@ function webSearchDisplay(raw: any): ToolDisplay | undefined {
   return typeof q === "string" && q.trim() !== "" ? { action: "web", target: firstLine(q) } : undefined;
 }
 
+const HIDDEN_ANSWER = "Codex hid this answer.";
+const HELPLINE_ANSWER =
+  "Codex hid this answer. If you are going through a hard time, you can talk to someone at a helpline: https://findahelpline.com";
+const BLOCKED_ANSWER = "Codex blocked this answer.";
+const BLOCK_REASON_TEXT: Record<string, string> = {
+  protection: "Codex blocked this answer under its safety policy.",
+  cyber: "Codex blocked this answer under its cybersecurity policy.",
+};
+
+/** The text to show for a codex agentMessage, honouring its moderation
+ *  (AgentMessageModeration, app-server 0.171+). A hidden or blocked answer
+ *  never carries its original text past this point: the replacement and the
+ *  reason are tags, so the wording is ours. The completed snapshot supersedes
+ *  streamed deltas app-side, so this also covers text that streamed live. */
+function agentMessageText(raw: any): string {
+  const text = String(raw.text ?? "");
+  const moderation = raw.moderation;
+  if (!moderation || typeof moderation !== "object") return text;
+  const display = moderation.display;
+  if (!display || typeof display !== "object") return text;
+  switch (display.mode) {
+    case "show": return text;
+    case "hide":
+      return display.replacement?.kind === "wellbeingPromptHelpline" ? HELPLINE_ANSWER : HIDDEN_ANSWER;
+    case "block": {
+      const kind = display.reason?.kind;
+      return typeof kind === "string" && Object.hasOwn(BLOCK_REASON_TEXT, kind) ? BLOCK_REASON_TEXT[kind] : BLOCKED_ANSWER;
+    }
+    default:
+      // A display mode newer than this mapping: withhold a flagged answer
+      // rather than show what codex may have meant to hide.
+      return moderation.moderated === true ? HIDDEN_ANSWER : text;
+  }
+}
+
 /** Map one codex v2 ThreadItem to a normalized AgentItem, or null if ignored. */
 export function mapThreadItem(raw: any, ctx: { cwd?: string } = {}): AgentItem | null {
   if (!raw || typeof raw !== "object") return null;
   const itemId: string = raw.id ?? "";
   switch (raw.type) {
     case "agentMessage":
-      return messageItem({ itemId, role: "assistant", text: String(raw.text ?? "") });
+      return messageItem({ itemId, role: "assistant", text: agentMessageText(raw) });
     case "reasoning": {
       // codex carries reasoning in both summary[] and content[]; content is the
       // full text, summary the visible headline. Prefer content, fall back to

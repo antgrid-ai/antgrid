@@ -1,14 +1,21 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_status_bar_strings.dart' show leadStatusNeedYou;
+import '../../lead/lead_stepper_strings.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
+import '../../models/lead_open_cards.dart'
+    show leadApprovalPinned, leadNeedsYouPinned;
 import '../../models/lead_state.dart';
+import '../../providers/providers.dart' show focusAgentInputProvider;
 import '../../util/relative_time.dart';
+import '../carbon_bottom_sheet.dart';
 import 'lead_approval_card.dart';
 import 'lead_question_choices.dart';
 import 'lead_selectable.dart';
@@ -27,11 +34,45 @@ const String _kWakeLead = 'wake_lead';
 const int _kReasonMax = 200;
 
 class _Btn {
-  const _Btn(this.label, this.onPressed, {this.danger = false});
+  const _Btn(this.label, this.onPressed);
 
   final String label;
   final VoidCallback? onPressed;
-  final bool danger;
+}
+
+typedef _Placed = ({_Btn btn, CarbonButtonKind kind, bool flush});
+
+/// Orders a card's actions the way Carbon groups buttons: the primary first
+/// (the group is left-aligned), then the others, a danger action last. One
+/// other action beside a lone primary is a ghost; otherwise they are
+/// tertiary, Carbon's "primary, tertiary and danger tertiary" set. A single
+/// action with nothing beside it is a primary, unless [loneGhost] says it
+/// only points elsewhere: then it is a ghost whose label lines up with the
+/// text above.
+List<_Placed> _arrange({
+  _Btn? primary,
+  List<_Btn> others = const [],
+  _Btn? danger,
+  bool loneGhost = false,
+}) {
+  _Placed as(_Btn b, CarbonButtonKind kind, {bool flush = false}) =>
+      (btn: b, kind: kind, flush: flush);
+  if (primary == null && danger == null && others.length == 1) {
+    final only = others.single;
+    return [
+      loneGhost
+          ? as(only, CarbonButtonKind.ghost, flush: true)
+          : as(only, CarbonButtonKind.primary),
+    ];
+  }
+  final secondary = primary != null && danger == null && others.length == 1
+      ? CarbonButtonKind.ghost
+      : CarbonButtonKind.tertiary;
+  return [
+    if (primary != null) as(primary, CarbonButtonKind.primary),
+    for (final o in others) as(o, secondary),
+    if (danger != null) as(danger, CarbonButtonKind.dangerTertiary),
+  ];
 }
 
 class LeadNeedsYouCard extends ConsumerStatefulWidget {
@@ -39,16 +80,19 @@ class LeadNeedsYouCard extends ConsumerStatefulWidget {
     super.key,
     required this.item,
     required this.state,
-    required this.onOpenTask,
     this.onCloseLead,
+    this.onLeave,
   });
 
   final LeadNeedsYouModel item;
   final LeadStateModel state;
-  final void Function(String taskId) onOpenTask;
 
   /// Null: no Close lead control.
   final VoidCallback? onCloseLead;
+
+  /// Called after a button moves the user elsewhere, so a host drawn over that
+  /// place (the phone's sheet) gets out of the way.
+  final VoidCallback? onLeave;
 
   @override
   ConsumerState<LeadNeedsYouCard> createState() => _LeadNeedsYouCardState();
@@ -66,11 +110,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
 
   LeadTaskModel? get _task {
     final id = _item.taskId;
-    if (id == null) return null;
-    for (final t in widget.state.tasks) {
-      if (t.id == id) return t;
-    }
-    return null;
+    return id == null ? null : widget.state.taskById(id);
   }
 
   LeadGoalModel? get _goal {
@@ -133,7 +173,10 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
 
   VoidCallback? _openWorker(String? sessionId) {
     if (sessionId == null) return null;
-    return () => openLeadWorkerSession(ref, sessionId);
+    return () {
+      openLeadWorkerSession(ref, sessionId);
+      widget.onLeave?.call();
+    };
   }
 
   @override
@@ -151,8 +194,10 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
 
     String title;
     final body = <Widget>[];
-    var buttons = <_Btn>[];
-    var primaryLast = true;
+    var buttons = <_Placed>[];
+    // Questions bring their own scroll so their Next or Send stays fixed with
+    // the card's buttons; they take the card's top and buttons to place.
+    Widget Function(List<Widget> top, List<Widget> buttons)? choices;
 
     Widget line(String text) => Text(text, style: secondary);
 
@@ -180,56 +225,71 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             ),
           ),
         );
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          _Btn(kLeadHandToFresh, _act(_kHandToFresh)),
-          _Btn(kLeadRestart, _act(_kRestart)),
-        ];
+        buttons = _arrange(
+          primary: _Btn(kLeadRestart, _act(_kRestart)),
+          others: [
+            _Btn(kLeadHandToFresh, _act(_kHandToFresh)),
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+        );
       case LeadNeedsYouKind.noProof:
         title = kLeadNoProofTitle;
         final ref = goal?.ref ?? 'the goal';
         body.add(line(leadNoProofBody(ref, goal?.expects)));
         body.add(line(kLeadNoProofNote));
         body.add(line(leadNoProofStaysOpen(ref)));
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          _Btn(kLeadMarkDoneAnyway, _act(_kMarkDoneAnyway)),
-          _Btn(kLeadAskForProof, _act(_kAskForProof)),
-        ];
+        buttons = _arrange(
+          primary: _Btn(kLeadAskForProof, _act(_kAskForProof)),
+          others: [
+            _Btn(kLeadMarkDoneAnyway, _act(_kMarkDoneAnyway)),
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+        );
       case LeadNeedsYouKind.leadStopped:
         title = kLeadStoppedTitle;
         final reasonBody = leadStoppedReasonBody(_detailString('reason'), tool);
         if (reasonBody != null) body.add(line(reasonBody));
         body.add(line(kLeadStoppedNote));
         final close = widget.onCloseLead;
-        buttons = [
-          if (close != null) _Btn(kLeadCloseLead, close),
-          if (reasonBody == null) _Btn(kLeadRestartLead, _act(_kRestartLead)),
-        ];
+        buttons = _arrange(
+          primary: reasonBody == null
+              ? _Btn(kLeadRestartLead, _act(_kRestartLead))
+              : null,
+          others: [if (close != null) _Btn(kLeadCloseLead, close)],
+        );
       case LeadNeedsYouKind.cleanupHeld:
         title = leadCleanupHeldTitle(taskTitle);
         body.add(line(leadCut(_detailString('reason') ?? '', _kReasonMax)));
-        buttons = [_Btn(kLeadRetry, _act(_kRetry))];
+        buttons = _arrange(others: [_Btn(kLeadRetry, _act(_kRetry))]);
       case LeadNeedsYouKind.workerQuestion:
         final question = _item.question;
         if (question == null) return const SizedBox.shrink();
         final plain = _item.plain;
         title = plain != null ? kLeadPlainQuestionTitle : kLeadQuestionTitle;
-        primaryLast = false;
         if (_item.handedReason == LeadHandedReason.leadPassed) {
           body.add(line(kLeadQuestionWentToYou));
         }
         if (plain != null) {
-          body.add(
-            _PlainQuestionBody(
-              key: ValueKey(question.questionId),
-              plain: plain,
-              question: question,
-              busy: _busy,
-              onAnswer: _answer,
-            ),
+          final before = [...body];
+          body.clear();
+          choices = (top, extra) => _PlainQuestionBody(
+            key: ValueKey(question.questionId),
+            plain: plain,
+            question: question,
+            draftKey: _item.id,
+            busy: _busy,
+            onAnswer: _answer,
+            header: [
+              ...top,
+              for (final w in before) ...[
+                const SizedBox(height: CarbonSpacing.spacing02),
+                w,
+              ],
+              const SizedBox(height: CarbonSpacing.spacing02),
+            ],
+            extraButtons: extra,
           );
         } else {
           body.add(
@@ -244,15 +304,19 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             _WorkerQuestionBody(
               key: ValueKey(question.questionId),
               question: question,
+              draftKey: _item.id,
               busy: _busy,
               onAnswer: _answer,
             ),
           );
         }
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-        ];
+        buttons = _arrange(
+          others: [
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+          loneGhost: true,
+        );
       case LeadNeedsYouKind.workerFailed:
         final agent = _detailString('agent') ?? kLeadAnAgent;
         final reason = _detailString('reason');
@@ -268,20 +332,27 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           );
         }
         body.add(line(leadWorkerFailedNote(reason)));
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          _Btn(kLeadStopTask, _act(_kStopTask), danger: true),
-          _Btn(kLeadRetry, _act(_kRetry)),
-        ];
+        buttons = _arrange(
+          primary: _Btn(kLeadRetry, _act(_kRetry)),
+          others: [
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+          danger: _Btn(kLeadStopTask, _act(_kStopTask)),
+        );
       case LeadNeedsYouKind.leadQuestion:
         final ask = _item.ask;
         if (ask == null) return const SizedBox.shrink();
         title = kLeadAskTitle;
-        primaryLast = false;
-        body.add(
-          LeadQuestionChoices(
+        if (ask.withdrawnBy != null) {
+          body.add(line(kLeadAskWithdrawn));
+          break;
+        }
+        choices = (top, extra) => LeadQuestionChoices(
             key: ValueKey(_item.id),
+            draftKey: _item.id,
+            header: [...top, const SizedBox(height: CarbonSpacing.spacing02)],
+            extraButtons: extra,
             questions: [
               for (final q in ask.questions)
                 LeadChoiceQuestion(
@@ -303,8 +374,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             note: kLeadAskNote,
             busy: _busy,
             onSend: (answers) => unawaited(_answerLead(answers)),
-          ),
-        );
+          );
       case LeadNeedsYouKind.leadUnavailable:
         final reason = _detailString('reason');
         final resetsAt = _item.detail['resetsAt'];
@@ -332,12 +402,14 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           );
         }
         final waking = _item.detail['wokenAt'] != null;
-        buttons = [
-          _Btn(
-            waking ? kLeadWaking : kLeadWakeLead,
-            waking ? null : _act(_kWakeLead),
-          ),
-        ];
+        buttons = _arrange(
+          others: [
+            _Btn(
+              waking ? kLeadWaking : kLeadWakeLead,
+              waking ? null : _act(_kWakeLead),
+            ),
+          ],
+        );
       case LeadNeedsYouKind.approval ||
           LeadNeedsYouKind.cancelConfirm ||
           LeadNeedsYouKind.unknown:
@@ -352,17 +424,35 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     final since = leadSince(clockTime(leadTime(_item.since)));
 
     final buttonWidgets = <Widget>[
-      for (var i = 0; i < buttons.length; i++)
+      for (final b in buttons)
         CarbonButton(
-          label: buttons[i].label,
-          onPressed: buttons[i].onPressed,
+          label: b.btn.label,
+          onPressed: b.btn.onPressed,
           expand: phone,
-          kind: primaryLast && i == buttons.length - 1
-              ? CarbonButtonKind.primary
-              : buttons[i].danger
-              ? CarbonButtonKind.dangerTertiary
-              : CarbonButtonKind.secondary,
+          kind: b.kind,
+          // A question's footer is right-aligned, so there is no text edge
+          // for a flush ghost to line up with.
+          flushStart: b.flush && choices == null,
         ),
+    ];
+
+    final top = <Widget>[
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              header,
+              style: ty.label.copyWith(color: c.textSecondary),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: CarbonSpacing.spacing03),
+          Text(since, style: ty.label.copyWith(color: c.textSecondary)),
+        ],
+      ),
+      const SizedBox(height: CarbonSpacing.spacing03),
+      Text(title, style: ty.heading.copyWith(color: c.textPrimary)),
     ];
 
     return Semantics(
@@ -370,55 +460,42 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
       explicitChildNodes: true,
       label: leadNeedsYouCard(title),
       child: LeadCardTile(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    header,
-                    style: ty.label.copyWith(color: c.textSecondary),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: CarbonSpacing.spacing03),
-                Text(since, style: ty.label.copyWith(color: c.textSecondary)),
+        child:
+            choices?.call(top, buttonWidgets) ??
+            LeadCardScroll(
+              content: [
+                ...top,
+                for (final w in body) ...[
+                  const SizedBox(height: CarbonSpacing.spacing02),
+                  w,
+                ],
+              ],
+              footer: [
+                if (buttonWidgets.isNotEmpty) ...[
+                  const SizedBox(height: CarbonSpacing.spacing04),
+                  if (phone)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < buttonWidgets.length; i++) ...[
+                          if (i > 0)
+                            const SizedBox(height: CarbonSpacing.spacing03),
+                          buttonWidgets[i],
+                        ],
+                      ],
+                    )
+                  else
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Wrap(
+                        spacing: CarbonSpacing.spacing03,
+                        runSpacing: CarbonSpacing.spacing03,
+                        children: buttonWidgets,
+                      ),
+                    ),
+                ],
               ],
             ),
-            const SizedBox(height: CarbonSpacing.spacing03),
-            Text(title, style: ty.heading.copyWith(color: c.textPrimary)),
-            for (final w in body) ...[
-              const SizedBox(height: CarbonSpacing.spacing02),
-              w,
-            ],
-            if (buttonWidgets.isNotEmpty) ...[
-              const SizedBox(height: CarbonSpacing.spacing04),
-              if (phone)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < buttonWidgets.length; i++) ...[
-                      if (i > 0) const SizedBox(height: CarbonSpacing.spacing03),
-                      buttonWidgets[i],
-                    ],
-                  ],
-                )
-              else
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: CarbonSpacing.spacing03,
-                    runSpacing: CarbonSpacing.spacing03,
-                    children: buttonWidgets,
-                  ),
-                ),
-            ],
-          ],
-        ),
       ),
     );
   }
@@ -457,10 +534,17 @@ class _PlainQuestionBody extends StatefulWidget {
     super.key,
     required this.plain,
     required this.question,
+    required this.draftKey,
     required this.busy,
     required this.onAnswer,
+    required this.header,
+    required this.extraButtons,
   });
 
+  final Object draftKey;
+
+  final List<Widget> header;
+  final List<Widget> extraButtons;
   final LeadPlainQuestionModel plain;
   final LeadWorkerQuestionModel question;
   final bool busy;
@@ -478,44 +562,61 @@ class _PlainQuestionBody extends StatefulWidget {
 class _PlainQuestionBodyState extends State<_PlainQuestionBody> {
   bool _showOriginal = false;
 
+  String get _draftId => '${widget.draftKey}:original';
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = PageStorage.maybeOf(
+      context,
+    )?.readState(context, identifier: _draftId);
+    if (saved is bool) _showOriginal = saved;
+  }
+
+  void _toggleOriginal() {
+    setState(() => _showOriginal = !_showOriginal);
+    PageStorage.maybeOf(
+      context,
+    )?.writeState(context, _showOriginal, identifier: _draftId);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
     final ty = theme.typography;
     final c = theme.colors;
     final plain = widget.plain;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        LeadQuestionChoices(
-          questions: [
-            LeadChoiceQuestion(
-              id: widget.question.questionId,
-              text: plain.prompt,
-              options: [
-                for (var i = 0; i < plain.options.length; i++)
-                  LeadChoiceOption(
-                    id: '$i',
-                    label: plain.options[i].label,
-                    detail: plain.options[i].detail,
-                    recommended: i == plain.recommended,
-                  ),
-              ],
-            ),
+    return LeadQuestionChoices(
+      draftKey: widget.draftKey,
+      header: widget.header,
+      extraButtons: widget.extraButtons,
+      questions: [
+        LeadChoiceQuestion(
+          id: widget.question.questionId,
+          text: plain.prompt,
+          options: [
+            for (var i = 0; i < plain.options.length; i++)
+              LeadChoiceOption(
+                id: '$i',
+                label: plain.options[i].label,
+                detail: plain.options[i].detail,
+                recommended: i == plain.recommended,
+              ),
           ],
-          sendLabel: kLeadQuestionSend,
-          busy: widget.busy,
-          onSend: (answers) {
-            final a = answers.single;
-            final id = a.optionId;
-            unawaited(
-              id != null
-                  ? widget.onAnswer(plainOptionIndex: int.parse(id))
-                  : widget.onAnswer(text: a.text),
-            );
-          },
         ),
+      ],
+      sendLabel: kLeadQuestionSend,
+      busy: widget.busy,
+      onSend: (answers) {
+        final a = answers.single;
+        final id = a.optionId;
+        unawaited(
+          id != null
+              ? widget.onAnswer(plainOptionIndex: int.parse(id))
+              : widget.onAnswer(text: a.text),
+        );
+      },
+      trailing: [
         const SizedBox(height: CarbonSpacing.spacing03),
         Align(
           alignment: Alignment.centerLeft,
@@ -524,7 +625,7 @@ class _PlainQuestionBodyState extends State<_PlainQuestionBody> {
             label: _showOriginal
                 ? kLeadHideAgentsQuestion
                 : kLeadSeeAgentsQuestion,
-            onPressed: () => setState(() => _showOriginal = !_showOriginal),
+            onPressed: _toggleOriginal,
           ),
         ),
         if (_showOriginal) ...[
@@ -538,6 +639,7 @@ class _PlainQuestionBodyState extends State<_PlainQuestionBody> {
           const SizedBox(height: CarbonSpacing.spacing03),
           _WorkerQuestionBody(
             question: widget.question,
+            draftKey: widget.draftKey,
             busy: widget.busy,
             onAnswer: ({optionIds, text}) =>
                 widget.onAnswer(optionIds: optionIds, text: text),
@@ -552,10 +654,14 @@ class _WorkerQuestionBody extends StatefulWidget {
   const _WorkerQuestionBody({
     super.key,
     required this.question,
+    required this.draftKey,
     required this.busy,
     required this.onAnswer,
   });
 
+  /// Keeps the typed text and ticked boxes in the ambient [PageStorage], as
+  /// [LeadQuestionChoices.draftKey] does for its answers.
+  final Object draftKey;
   final LeadWorkerQuestionModel question;
   final bool busy;
   final Future<void> Function({List<String>? optionIds, String? text})
@@ -585,6 +691,22 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
     return _q.options.isNotEmpty;
   }
 
+  String get _draftId => '${widget.draftKey}:raw';
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = PageStorage.maybeOf(
+      context,
+    )?.readState(context, identifier: _draftId);
+    if (saved is Map) {
+      final text = saved['text'];
+      final picked = saved['picked'];
+      if (text is String) _text.text = text;
+      if (picked is List) _picked = {...picked.whereType<String>()};
+    }
+  }
+
   @override
   void dispose() {
     _text.dispose();
@@ -606,6 +728,11 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
 
   @override
   Widget build(BuildContext context) {
+    // Typing and ticking both end in a rebuild, so saving here covers them.
+    PageStorage.maybeOf(context)?.writeState(context, <String, Object?>{
+      'text': _text.text,
+      'picked': _picked.toList(),
+    }, identifier: _draftId);
     final theme = CarbonTheme.of(context);
     final ty = theme.typography;
     final c = theme.colors;
@@ -721,119 +848,432 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
   }
 }
 
-/// Every open approval and needs-you card, oldest first, pinned between the
-/// chat and the composer.
-class LeadPinnedStack extends ConsumerWidget {
+class _StackEntry {
+  const _StackEntry({
+    required this.id,
+    required this.at,
+    required this.label,
+    required this.build,
+  });
+
+  /// Stable across state frames, and the same ids [leadPinnedIds] gives.
+  final String id;
+  final int at;
+  final String label;
+  final Widget Function() build;
+}
+
+const String _kApprovalPrefix = 'approval:';
+
+/// Every open approval and needs-you card, oldest first, as ONE card with a
+/// stepper. Every card stays mounted while another is shown, and while the
+/// stack is folded, so a half-typed answer survives a step or a fold.
+///
+/// Inline (desktop) it is pinned between the chat and the composer, capped at
+/// half the room above the keyboard, and `leadNeedsYouFoldedProvider` hides it
+/// entirely while a card that was pinned at the fold is still pinned; the
+/// status bar's count unfolds it. With [onCloseSheet] it is the
+/// body of the phone's sheet: the sheet bounds the height, the fold flag does
+/// not apply, and a close button replaces Collapse.
+class LeadPinnedStack extends ConsumerStatefulWidget {
   const LeadPinnedStack({
     super.key,
     required this.state,
-    required this.onOpenTask,
-    required this.approvalKeys,
     this.onCloseLead,
+    this.onCloseSheet,
   });
 
   final LeadStateModel state;
-  final void Function(String taskId) onOpenTask;
 
-  /// Owned by the caller so "Answer it" can scroll an approval into view.
-  final Map<String, GlobalKey> approvalKeys;
+  /// Non-null when the stack is the phone's sheet; closes that sheet.
+  final VoidCallback? onCloseSheet;
   final VoidCallback? onCloseLead;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final entries = <({int at, Widget Function() build})>[];
+  ConsumerState<LeadPinnedStack> createState() => _LeadPinnedStackState();
+}
+
+class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
+  /// Held by id so a card arriving or leaving does not move the user.
+  String? _selected;
+  int _lastIndex = 0;
+  List<String> _ids = const [];
+
+  /// Each card's key by entry id, so a reveal can scroll it into view.
+  final Map<String, GlobalKey> _keys = {};
+
+  bool _sheetCloseScheduled = false;
+
+  bool get _sheet => widget.onCloseSheet != null;
+
+  void _fold() => leadFold(ref.container, widget.state);
+
+  void _unfold() => leadUnfold(ref.container, widget.state);
+
+  List<_StackEntry> _entries() {
+    final state = widget.state;
+    LeadTaskModel? taskOf(String? id) => id == null ? null : state.taskById(id);
+    final entries = <_StackEntry>[];
+    // The same rules as leadPinnedCardCount, which the status bar's link uses.
     for (final a in state.approvals) {
-      if (a.state != LeadApprovalState.open) continue;
-      LeadTaskModel? owner;
-      for (final t in state.tasks) {
-        if (t.id == a.taskId) owner = t;
-      }
-      if (owner == null && a.kind != LeadApprovalKind.leadPrompt) continue;
-      entries.add((
-        at: a.createdAt,
-        // The focus node sits above the keyed subtree so a reveal can move
-        // focus to the card from the key's context.
-        build: () => Focus(
-          skipTraversal: true,
-          child: KeyedSubtree(
-            key: approvalKeys.putIfAbsent(a.id, GlobalKey.new),
-            child: LeadApprovalCard(approval: a, task: owner),
-          ),
+      if (!leadApprovalPinned(state, a)) continue;
+      final task = taskOf(a.taskId);
+      entries.add(
+        _StackEntry(
+          id: '$_kApprovalPrefix${a.id}',
+          at: a.createdAt,
+          label: task?.title ?? kLeadNeedsYouLead,
+          build: () => LeadApprovalCard(approval: a, task: task),
         ),
-      ));
+      );
     }
     for (final n in state.needsYou) {
-      if (n.resolvedAt != null) continue;
-      if (n.kind == LeadNeedsYouKind.approval ||
-          n.kind == LeadNeedsYouKind.cancelConfirm ||
-          n.kind == LeadNeedsYouKind.unknown) {
-        continue;
-      }
-      entries.add((
-        at: n.since,
-        build: () => Focus(
-          skipTraversal: true,
-          child: KeyedSubtree(
-            key: approvalKeys.putIfAbsent('needs_you:${n.id}', GlobalKey.new),
-            child: LeadNeedsYouCard(
-              key: ValueKey(n.id),
-              item: n,
-              state: state,
-              onOpenTask: onOpenTask,
-              onCloseLead: onCloseLead,
-            ),
+      if (!leadNeedsYouPinned(n)) continue;
+      entries.add(
+        _StackEntry(
+          id: 'needs_you:${n.id}',
+          at: n.since,
+          label: taskOf(n.taskId)?.title ?? kLeadNeedsYouLead,
+          build: () => LeadNeedsYouCard(
+            key: ValueKey(n.id),
+            item: n,
+            state: state,
+            onCloseLead: widget.onCloseLead,
+            onLeave: widget.onCloseSheet,
           ),
         ),
-      ));
+      );
     }
     entries.sort((a, b) => a.at.compareTo(b.at));
+    return entries;
+  }
 
-    final writeFailing = state.storeWriteFailing;
-    if (entries.isEmpty && !writeFailing) return const SizedBox.shrink();
+  void _select(String id) => setState(() => _selected = id);
 
-    final cards = <Widget>[];
-    for (final e in entries) {
-      if (cards.isNotEmpty) {
-        cards.add(const SizedBox(height: CarbonSpacing.spacing03));
-      }
-      cards.add(e.build());
+  void _chatAboutThis() {
+    final close = widget.onCloseSheet;
+    if (close == null) {
+      // Folded first so the composer is not behind the keyboard with a tall
+      // card above it.
+      _fold();
+      ref.read(focusAgentInputProvider)?.call();
+      return;
     }
+    // Read before closing: `ref` is unusable once the sheet is disposed, and
+    // the route pop hands focus back to the previous route, which would
+    // override a focus request made any earlier than the next frame.
+    final focus = ref.read(focusAgentInputProvider);
+    close();
+    WidgetsBinding.instance.addPostFrameCallback((_) => focus?.call());
+  }
+
+  void _clearReveals() {
+    if (ref.read(leadRevealApprovalProvider) != null) {
+      ref.read(leadRevealApprovalProvider.notifier).set(null);
+    }
+  }
+
+  /// Selects the named card and unfolds the stack, then scrolls it into view and gives
+  /// it focus so a keyboard user lands on its buttons. A card that is not here
+  /// (a cancel confirmation is a chat row) is ignored. Clearing waits for the
+  /// frame so the chat frame's own listener sees the request too.
+  void _reveal(String id) {
+    if (_ids.contains(id)) {
+      setState(() => _selected = id);
+      if (!_sheet) _unfold();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_ids.contains(id)) {
+        final target = _keys[id]?.currentContext;
+        if (target != null) {
+          Scrollable.ensureVisible(target);
+          Focus.maybeOf(target)?.requestFocus();
+        }
+      }
+      _clearReveals();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(leadRevealApprovalProvider, (_, next) {
+      if (next != null) _reveal('$_kApprovalPrefix$next');
+    });
+
+    final entries = _entries();
+    _ids = [for (final e in entries) e.id];
+
+    final sheet = _sheet;
+    final folded =
+        !sheet &&
+        leadNeedsYouFolded(
+          ref.watch(leadNeedsYouFoldedProvider),
+          widget.state,
+        );
+    if (entries.isEmpty) {
+      if (sheet && !_sheetCloseScheduled) {
+        _sheetCloseScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onCloseSheet?.call();
+        });
+      }
+    } else {
+      _sheetCloseScheduled = false;
+    }
+
+    if (entries.isEmpty) return const SizedBox.shrink();
+
+    var index = entries.indexWhere((e) => e.id == _selected);
+    if (index < 0) {
+      // The shown card left: the next one slides into its place.
+      index = math.min(_lastIndex, entries.length - 1);
+      _selected = entries[index].id;
+    }
+    _lastIndex = index;
 
     // A share of what is left above the on-screen keyboard: a hint typed into
     // a stuck card would otherwise squeeze the transcript list to nothing.
     final room =
         MediaQuery.sizeOf(context).height -
         MediaQuery.viewInsetsOf(context).bottom;
-    return Semantics(
-      container: true,
-      label: kLeadNeedsYouPinnedAria,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: room * 0.4),
-        child: Column(
+    final shown = entries[index];
+    final column = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (writeFailing)
-              const CarbonNotification(
-                kind: CarbonNotificationKind.warning,
-                title: kLeadStoreWriteFailing,
-              ),
-            if (cards.isNotEmpty)
+              if (!folded)
+                _StepperHeader(
+                  position: index + 1,
+                  total: entries.length,
+                  onPrevious: index > 0
+                      ? () => _select(entries[index - 1].id)
+                      : null,
+                  onNext: index < entries.length - 1
+                      ? () => _select(entries[index + 1].id)
+                      : null,
+                  trailing: sheet
+                      ? CarbonButton.iconOnly(
+                          icon: const CarbonIcon(CarbonIcons.close),
+                          semanticLabel: kLeadStepperClose,
+                          kind: CarbonButtonKind.ghost,
+                          onPressed: widget.onCloseSheet,
+                        )
+                      : CarbonButton(
+                          label: kLeadStepperCollapse,
+                          kind: CarbonButtonKind.ghost,
+                          onPressed: _fold,
+                        ),
+                ),
               Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: cards,
+                child: Offstage(
+                  offstage: folded,
+                  child: ExcludeFocus(
+                    excluding: folded,
+                    // Each card scrolls its own content under this height and
+                    // keeps its buttons fixed; a hidden card takes no height.
+                    child: LayoutBuilder(
+                      builder: (context, box) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final e in entries)
+                            KeyedSubtree(
+                              key: ValueKey(e.id),
+                              child: Offstage(
+                                offstage: e.id != shown.id,
+                                child: ExcludeFocus(
+                                  excluding: e.id != shown.id,
+                                  // The focus node sits above the keyed
+                                  // subtree so a reveal can move focus to the
+                                  // card from the key's context.
+                                  child: Focus(
+                                    skipTraversal: true,
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxHeight: box.maxHeight,
+                                      ),
+                                      child: KeyedSubtree(
+                                        key: _keys.putIfAbsent(
+                                          e.id,
+                                          GlobalKey.new,
+                                        ),
+                                        child: e.build(),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
+              // Outside the scroll so a long card never hides the way out of it.
+              if (!folded)
+                Padding(
+                  // Lines up with the card's text.
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: CarbonSpacing.spacing04,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: CarbonLink(
+                      button: true,
+                      label: kLeadChatAboutThis,
+                      onPressed: _chatAboutThis,
+                    ),
+                  ),
+                ),
+          ],
+        );
+    return Semantics(
+      container: true,
+      label: kLeadNeedsYouPinnedAria,
+      child: sheet
+          ? column
+          : ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: room * 0.5),
+              child: column,
+            ),
+    );
+  }
+}
+
+/// Presents the needs-you cards as the phone's bottom sheet. The sheet is its
+/// own route, so it reads the live state itself, and it never opens on its own.
+/// [drafts] outlives the sheet, so a half-picked or half-typed answer is still
+/// there when the sheet reopens.
+Future<void> showLeadNeedsYouSheet(
+  BuildContext context, {
+  VoidCallback? onCloseLead,
+  PageStorageBucket? drafts,
+}) => showCarbonModal<void>(
+  context,
+  presentation: const CarbonBottomSheetPresentation(),
+  builder: (sheetContext) {
+    final route = ModalRoute.of(sheetContext);
+    // Only while the sheet is the top route: a card can empty the stack while
+    // the sheet is already leaving (a swipe, a barrier tap), and a bare pop then
+    // would close the chat underneath.
+    void close() {
+      if (route != null && route.isCurrent) route.navigator?.pop();
+    }
+    return _NeedsYouSheet(
+      drafts: drafts,
+      onClose: close,
+      onCloseLead: onCloseLead == null
+          ? null
+          : () {
+              close();
+              onCloseLead();
+            },
+    );
+  },
+);
+
+class _NeedsYouSheet extends ConsumerWidget {
+  const _NeedsYouSheet({
+    required this.drafts,
+    required this.onClose,
+    required this.onCloseLead,
+  });
+
+  final PageStorageBucket? drafts;
+  final VoidCallback onClose;
+  final VoidCallback? onCloseLead;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(focusedLeadStateProvider);
+    final c = CarbonTheme.of(context).colors;
+    // A reconnect briefly yields no state; waiting keeps the sheet from
+    // closing under someone mid-answer.
+    if (state == null) {
+      return const Center(child: CarbonLoading(size: CarbonLoadingSize.small));
+    }
+    final stack = LeadPinnedStack(
+      state: state,
+      onCloseLead: onCloseLead,
+      onCloseSheet: onClose,
+    );
+    final drafts = this.drafts;
+    return ColoredBox(
+      color: c.background,
+      child: Padding(
+        padding: const EdgeInsets.all(CarbonSpacing.spacing03),
+        child: drafts == null
+            ? stack
+            : PageStorage(bucket: drafts, child: stack),
+      ),
+    );
+  }
+}
+
+/// "2 of 4", the step buttons and the [trailing] control (Collapse inline, a
+/// close button in the sheet).
+class _StepperHeader extends StatelessWidget {
+  const _StepperHeader({
+    required this.position,
+    required this.total,
+    required this.onPrevious,
+    required this.onNext,
+    required this.trailing,
+  });
+
+  final int position;
+  final int total;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final c = theme.colors;
+    final ty = theme.typography;
+    // One card has nowhere to step to, so it says how many instead of where.
+    final stepping = total > 1;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.layer01,
+        border: Border.all(color: c.borderSubtle01),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: CarbonSpacing.spacing04,
+        ),
+        child: Row(
+          children: [
+            Text(
+              stepping
+                  ? leadStepperPosition(position, total)
+                  : leadStatusNeedYou(total),
+              style: ty.label.copyWith(color: c.textPrimary),
+            ),
+            const Spacer(),
+            if (stepping) ...[
+              CarbonButton.iconOnly(
+                icon: const CarbonIcon(CarbonIcons.chevronLeft),
+                semanticLabel: kLeadStepperPrevious,
+                onPressed: onPrevious,
+              ),
+              CarbonButton.iconOnly(
+                icon: const CarbonIcon(CarbonIcons.chevronRight),
+                semanticLabel: kLeadStepperNext,
+                onPressed: onNext,
+              ),
+            ],
+            trailing,
           ],
         ),
       ),
     );
   }
 }
+
 
 /// Replaces the Lead chat when the bridge could not read the lead's data.
 /// Reset keeps the unreadable file aside, so nothing is lost for good and no

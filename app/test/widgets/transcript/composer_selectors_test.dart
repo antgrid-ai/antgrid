@@ -2,8 +2,10 @@ import 'dart:ui' show CheckedState;
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
+import 'package:antgrid/widgets/transcript/composer_override.dart';
 import 'package:antgrid/widgets/transcript/composer_selectors.dart';
 import 'package:antgrid/widgets/transcript/context_meter.dart';
+import 'package:antgrid/widgets/transcript/context_meter_menu.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +38,7 @@ Future<void> _pump(
   Widget child, {
   CarbonDensity density = CarbonDensity.compact,
   double width = 600,
+  Alignment alignment = Alignment.topLeft,
 }) => tester.pumpWidget(
   MaterialApp(
     theme: ThemeData.dark(),
@@ -43,7 +46,7 @@ Future<void> _pump(
       density: density,
       child: Scaffold(
         body: Align(
-          alignment: Alignment.topLeft,
+          alignment: alignment,
           child: SizedBox(width: width, child: child),
         ),
       ),
@@ -592,6 +595,149 @@ void main() {
         CheckedState.isFalse,
       );
       handle.dispose();
+    });
+  });
+
+  group('context actions', () {
+    const usage = AgentUsage(
+      total: AgentTokenUsage(totalTokens: 144000),
+      contextWindow: 200000,
+    );
+    var compacts = 0;
+    var fresh = 0;
+
+    List<ComposerContextAction> actions({String? reason}) => [
+      ComposerContextAction(
+        label: 'Compact context',
+        disabledReason: reason,
+        onPressed: (_) async {
+          compacts++;
+          return true;
+        },
+      ),
+      ComposerContextAction(
+        label: 'Start fresh…',
+        ghost: true,
+        onPressed: (_) async {
+          fresh++;
+          return false;
+        },
+      ),
+    ];
+
+    setUp(() {
+      compacts = 0;
+      fresh = 0;
+    });
+
+    testWidgets('desktop: the meter opens a menu headed by the reading', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        ComposerSelectors(
+          usage: usage,
+          contextActions: actions(),
+          onSetConfig: (_, _) {},
+        ),
+        alignment: Alignment.bottomLeft,
+      );
+      expect(find.byType(ContextMeterMenu), findsOneWidget);
+      await tester.tap(find.byType(ContextMeterMenu));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('144.0k / 200.0k tokens · 56.0k free'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Compact context'));
+      await tester.pumpAndSettle();
+      expect(compacts, 1);
+    });
+
+    testWidgets('desktop: a disabled command carries its reason', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        ComposerSelectors(
+          usage: usage,
+          contextActions: actions(reason: 'Available once its turn ends'),
+          onSetConfig: (_, _) {},
+        ),
+        alignment: Alignment.bottomLeft,
+      );
+      await tester.tap(find.byType(ContextMeterMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Compact context'));
+      await tester.pumpAndSettle();
+      expect(compacts, 0);
+      final item = find.text('Start fresh…');
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(fresh, 1);
+    });
+
+    testWidgets('desktop: without commands the meter stays a tooltip', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        ComposerSelectors(usage: usage, onSetConfig: (_, _) {}),
+      );
+      expect(find.byType(ContextMeterMenu), findsNothing);
+      expect(find.byType(ContextMeter), findsOneWidget);
+    });
+
+    testWidgets('phone: the sheet lists the commands under the reading', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        ComposerSelectors(
+          capabilities: _caps,
+          usage: usage,
+          contextActions: actions(reason: 'Available once its turn ends'),
+          onSetConfig: (_, _) {},
+        ),
+        density: CarbonDensity.touch,
+        width: 320,
+      );
+      await tester.tap(find.byKey(const Key('composer-settings-summary')));
+      await tester.pumpAndSettle();
+      final compact = find.widgetWithText(CarbonButton, 'Compact context');
+      expect(compact, findsOneWidget);
+      expect(tester.widget<CarbonButton>(compact).kind, CarbonButtonKind.tertiary);
+      expect(tester.widget<CarbonButton>(compact).onPressed, isNull);
+      expect(find.text('Available once its turn ends'), findsOneWidget);
+      final startFresh = find.widgetWithText(CarbonButton, 'Start fresh…');
+      expect(tester.widget<CarbonButton>(startFresh).kind, CarbonButtonKind.ghost);
+      await tester.tap(startFresh);
+      await tester.pumpAndSettle();
+      expect(fresh, 1);
+      // The command declined, so the sheet stays open.
+      expect(find.byType(ComposerSettingsSheet), findsOneWidget);
+    });
+
+    testWidgets('phone: a command that went ahead closes the sheet', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        ComposerSelectors(
+          capabilities: _caps,
+          usage: usage,
+          contextActions: actions(),
+          onSetConfig: (_, _) {},
+        ),
+        density: CarbonDensity.touch,
+        width: 320,
+      );
+      await tester.tap(find.byKey(const Key('composer-settings-summary')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CarbonButton, 'Compact context'));
+      await tester.pumpAndSettle();
+      expect(compacts, 1);
+      expect(find.byType(ComposerSettingsSheet), findsNothing);
     });
   });
 }

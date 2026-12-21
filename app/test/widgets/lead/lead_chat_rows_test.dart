@@ -482,7 +482,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(CarbonButton), findsNothing);
+      expect(find.byType(CarbonLink), findsNothing);
     });
 
     testWidgets('See question expands the question and the reason', (
@@ -490,8 +490,18 @@ void main() {
     ) async {
       await _mount(tester, line(answered()));
       expect(find.text('Which endpoint?'), findsNothing);
+      CarbonIcons? chevron(String label) => (tester
+          .widget<CarbonButton>(
+            find.byWidgetPredicate(
+              (w) => w is CarbonButton && w.label == label,
+            ),
+          )
+          .icon as CarbonIcon?)
+          ?.icon;
+      expect(chevron(kLeadSeeQuestion), CarbonIcons.chevronDown);
       await tester.tap(find.text(kLeadSeeQuestion));
       await tester.pump();
+      expect(chevron(kLeadHideAgentsQuestion), CarbonIcons.chevronUp);
       expect(find.text('Which endpoint?'), findsOneWidget);
       expect(find.text('You said so'), findsOneWidget);
     });
@@ -631,6 +641,30 @@ void main() {
         overrides: forkedFrom(null),
       );
       expect(find.text(kLeadEarlierConversation), findsNothing);
+    });
+
+    testWidgets('a fresh start says so and links the previous chat', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        const LeadStartedFreshCaption(),
+        overrides: forkedFrom('s-old'),
+      );
+      expect(find.text(kLeadStartedFresh), findsOneWidget);
+      expect(find.text(kLeadPreviousChat), findsOneWidget);
+    });
+
+    testWidgets('a fresh start has no link while the previous chat is unknown', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        const LeadStartedFreshCaption(),
+        overrides: forkedFrom(null),
+      );
+      expect(find.text(kLeadStartedFresh), findsOneWidget);
+      expect(find.text(kLeadPreviousChat), findsNothing);
     });
   });
 }

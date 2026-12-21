@@ -32,6 +32,7 @@ import {
   type UserMessage,
 } from "../contracts";
 import { itemReady, keepGoingCandidates, openTodoItems, positionOf } from "../todo-order";
+import { waitReaches } from "../slots";
 import { taskSlug } from "../branch-names";
 import { draftDigest } from "../draft-digest";
 import { readLeadFile, type LeadReadRoots } from "../read-tools";
@@ -42,7 +43,7 @@ import {
   assignSlots,
   checkGoalTargets,
   claimedNewBranches,
-  refuseLiveWriter,
+  liveWriterFact,
   findTask,
   GOAL_EXPECTS_DEFAULT,
   gitOut,
@@ -239,29 +240,12 @@ function todosDraft(d: LeadStoreState, taskId: string): LeadTask {
   return t;
 }
 
-function mapOf(d: Pick<LeadStoreState, "tasks">): Map<string, LeadTask> {
-  return new Map(d.tasks.map((t) => [t.id, t]));
-}
 
-/** True when `from` already waits, directly or not, on `target`. */
-function reaches(d: Pick<LeadStoreState, "tasks">, from: string, target: string): boolean {
-  const byId = mapOf(d);
-  const seen = new Set<string>();
-  const stack = [from];
-  while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (id === target) return true;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    stack.push(...(byId.get(id)?.afterTaskIds ?? []));
-  }
-  return false;
-}
 
 function checkDependency(d: LeadStoreState, taskId: string, afterId: string): void {
   if (afterId === taskId) throw new LeadRefusal("BAD_DEPENDENCY", "An item cannot wait on itself.");
   if (!d.tasks.some((t) => t.id === afterId)) throw new LeadRefusal("BAD_DEPENDENCY", `There is no task ${afterId} to wait on.`);
-  if (reaches(d, afterId, taskId)) throw new LeadRefusal("BAD_DEPENDENCY", "That would make the items wait on each other.");
+  if (waitReaches(d, afterId, taskId)) throw new LeadRefusal("BAD_DEPENDENCY", "That would make the items wait on each other.");
 }
 
 /** Hands the order slots the placed items already hold to them in the new sequence, so no other task's order moves. */
@@ -460,9 +444,6 @@ export async function proposeTodos(
       const old = d.todos.plans.find((p) => p.id === i.replacesPlanId);
       if (!old || old.status !== "waiting") throw new LeadRefusal("PLAN_NOT_WAITING", "That plan is not waiting for the user.");
     }
-    if (waiting.some((p) => p.id !== i.replacesPlanId)) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "A plan is already waiting for the user. Pass replacesPlanId to replace it.");
-    }
     if (i.askedBy !== undefined) messageById(d, i.askedBy);
     const tracker = i.source.kind === "tracker";
     if (tracker) {
@@ -563,11 +544,12 @@ export async function proposeTodos(
       itemOf.set(q.questionId, q.itemIndex);
     }
 
-    const replaced = i.replacesPlanId !== undefined ? d.todos.plans.find((p) => p.id === i.replacesPlanId)! : undefined;
-    if (replaced) replaced.status = "replaced";
+    // The user answers whichever plan card is open, so a new plan supersedes every waiting one
+    // whether or not the Lead named it; leaving two open would let an OK land on stale items.
+    for (const p of waiting) p.status = "replaced";
     // An index from a plan this one replaces would point into the wrong item list,
     // including on a card the new plan no longer lists.
-    for (const id of new Set([...(replaced?.questionIds ?? []), ...(i.questionIds ?? [])])) {
+    for (const id of new Set([...waiting.flatMap((p) => p.questionIds), ...(i.questionIds ?? [])])) {
       const ask = d.needsYou.find((n) => n.id === id)?.ask;
       if (!ask) continue;
       const idx = itemOf.get(id);
@@ -617,7 +599,14 @@ export async function proposeTodos(
       plans.splice(gone, 1);
     }
     plans.push(plan);
-    return { planId: plan.id, whatOkDoes: PLAN_OK_FACT, keepGoing: d.todos.keepGoing };
+    return {
+      planId: plan.id,
+      whatOkDoes: PLAN_OK_FACT,
+      keepGoing: d.todos.keepGoing,
+      ...(waiting.length > 0
+        ? { replacedPlanIds: waiting.map((p) => p.id), replaced: `This plan replaced the plan that was waiting for the user (${waiting.length}); only this one is open now.` }
+        : {}),
+    };
   });
 }
 
@@ -652,13 +641,11 @@ export async function confirmPlan(
   const answers = input.answers ?? [];
   const forRow = (row: LeadNeedsYou) =>
     answers.filter((a) => (a.needsYouId ?? row.id) === row.id && row.ask!.questions.some((q) => q.id === a.questionId));
-  for (const row of rows) {
-    for (const q of row.ask!.questions) {
-      if (!forRow(row).some((a) => a.questionId === q.id)) {
-        throw new LeadRefusal("PLAN_QUESTION_OPEN", "Answer the plan's questions before confirming it.");
-      }
-    }
-  }
+  // A card is answered only when every question on it has an answer; any other stays open
+  // untouched, because an unanswered question is never an answer.
+  const answeredRows = rows.filter((row) => row.ask!.questions.every((q) => forRow(row).some((a) => a.questionId === q.id)));
+  const openRows = rows.filter((row) => !answeredRows.includes(row));
+  const partialRows = openRows.filter((row) => forRow(row).length > 0);
 
   // Git reads stay outside the store lock.
   const branches = await localBranches(ctx);
@@ -694,7 +681,7 @@ export async function confirmPlan(
     }
   }
 
-  for (const row of rows) {
+  for (const row of answeredRows) {
     const mine = forRow(row).map(({ needsYouId: _card, ...a }) => a);
     await answerLeadQuestion(ctx, actor, { needsYouId: row.id, answers: mine });
   }
@@ -708,6 +695,7 @@ export async function confirmPlan(
       refuseTakenLinks(d, plan.items.map((it) => it.link), undefined, true);
       const at = ctx.now();
       const ids: string[] = [];
+      const writerFacts: string[] = [];
       const fromFile = plan.source.kind === "file" ? plan.source.path : undefined;
       plan.items.forEach((item, idx) => {
         const taskId = randomUUID();
@@ -722,7 +710,8 @@ export async function confirmPlan(
         } else if (fallback !== null) {
           base = { branch: fallback, by: "default", at };
         }
-        if (base) refuseLiveWriter(d, base.branch);
+        const writerFact = base ? liveWriterFact(d, base.branch) : undefined;
+        if (writerFact !== undefined && !writerFacts.includes(writerFact)) writerFacts.push(writerFact);
         const sources = new Set(item.goals.map((g) => g.userMessageId).filter((x): x is string => x !== undefined));
         let whyMessageId: string | undefined;
         if (item.why && plan.source.kind === "chat") {
@@ -779,7 +768,7 @@ export async function confirmPlan(
       });
 
       // An answer belongs to the item its question names; one that names none stays on the chat.
-      for (const row of rows) {
+      for (const row of answeredRows) {
         const live = d.needsYou.find((n) => n.id === row.id);
         for (const mid of live?.ask?.answerMessageIds ?? []) {
           const m = d.userMessages.find((x) => x.id === mid);
@@ -804,21 +793,43 @@ export async function confirmPlan(
       d.todos.imports = keepRecentImports(d.todos.imports);
       for (const l of plan.leftOut) d.todos.leftOut.push({ id: randomUUID(), text: l.text, why: l.why, planId: plan.id, at });
       if (d.todos.leftOut.length > 50) d.todos.leftOut.splice(0, d.todos.leftOut.length - 50);
-      return { ids, firstTitle: plan.items[0]!.title };
+      return { ids, firstTitle: plan.items[0]!.title, writerFacts };
     },
     { durable: true },
   );
 
   const [first, ...rest] = out.ids as [string, ...string[]];
   ctx.event("plan_confirmed", { t: out.firstTitle, n: out.ids.length }, [first, ...rest]);
+  // The OK starts item 1 only when no open question is about it: a card naming another item
+  // leaves item 1 free, a card about the whole plan (no item) holds all of it.
+  const firstWaits = openRows.some((row) => row.ask!.itemIndex === undefined || row.ask!.itemIndex === 0);
   let started: string | undefined;
-  try {
-    await startTaskAs(ctx, actor, first, { kind: "user" });
-    started = first;
-  } catch (err) {
-    if (!(err instanceof LeadRefusal)) throw err;
+  if (!firstWaits) {
+    try {
+      await startTaskAs(ctx, actor, first, { kind: "user" });
+      started = first;
+    } catch (err) {
+      if (!(err instanceof LeadRefusal)) throw err;
+    }
   }
-  return { taskIds: out.ids, ...(started ? { started } : {}) };
+  return {
+    taskIds: out.ids,
+    ...(started ? { started } : {}),
+    ...(out.writerFacts.length > 0 ? { note: out.writerFacts.join(" ") } : {}),
+    ...(partialRows.length > 0
+      ? { partialAnswersNotRecorded: partialRows.map((row) => row.id) }
+      : {}),
+    ...(openRows.length > 0
+      ? {
+          openQuestions: openRows.map((row) => ({
+            needsYouId: row.id,
+            questions: row.ask!.questions.map((q) => q.text),
+            ...(row.ask!.itemIndex !== undefined ? { aboutItem: row.ask!.itemIndex } : {}),
+          })),
+          ...(firstWaits ? { notStarted: "Item 1 was not started: a question that is still open is about it." } : {}),
+        }
+      : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------

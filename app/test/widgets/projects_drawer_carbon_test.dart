@@ -73,7 +73,7 @@ void main() {
     expect(_navLink('Scheduler'), findsOneWidget);
     expect(_navLink('Memory'), findsOneWidget);
     expect(find.byType(AccountFooter), findsOneWidget);
-    expect(find.text('SESSIONS'), findsNothing);
+    expect(find.text('Sessions'), findsNothing);
     expect(find.text('No projects yet'), findsNothing);
     expect(find.byType(MachineScopeButton), findsNothing);
     expect(abWidgetsInScope(tester), isEmpty);
@@ -86,7 +86,7 @@ void main() {
     await pump(tester, content: DrawerContent.full);
 
     expect(_navLink('New session'), findsOneWidget);
-    expect(find.text('SESSIONS'), findsOneWidget);
+    expect(find.text('Sessions'), findsOneWidget);
     expect(find.byType(MachineScopeButton), findsOneWidget);
     // A one-machine account hides the scope menu, so the header carries the
     // refresh it would have.
@@ -101,7 +101,7 @@ void main() {
       await pump(tester, content: DrawerContent.sessions);
 
       expect(_navLink('New session'), findsOneWidget);
-      expect(find.text('SESSIONS'), findsOneWidget);
+      expect(find.text('Sessions'), findsOneWidget);
       expect(find.byType(AccountFooter), findsOneWidget);
       expect(find.byType(MachineScopeButton), findsNothing);
       // Pull to refresh covers it, and the button is too small for a finger.

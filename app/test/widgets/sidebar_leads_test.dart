@@ -174,8 +174,8 @@ void main() {
 
   testWidgets('ORCHESTRATORS sits between NEEDS YOU and SESSIONS', (tester) async {
     await pump(tester, needsYou: true);
-    expect(top(tester, 'NEEDS YOU · 1'), lessThan(top(tester, 'ORCHESTRATORS')));
-    expect(top(tester, 'ORCHESTRATORS'), lessThan(top(tester, 'SESSIONS')));
+    expect(top(tester, 'Needs you · 1'), lessThan(top(tester, 'Orchestrators')));
+    expect(top(tester, 'Orchestrators'), lessThan(top(tester, 'Sessions')));
   });
 
   testWidgets('an orchestrator row reads project and task count with a needs-you dot', (
@@ -278,7 +278,7 @@ void main() {
 
   testWidgets('the ORCHESTRATORS section hides in project grouping', (tester) async {
     await pump(tester, mode: SidebarGroupBy.project);
-    expect(find.text('ORCHESTRATORS'), findsNothing);
+    expect(find.text('Orchestrators'), findsNothing);
     expect(find.text('antgrid'), findsNothing);
   });
 

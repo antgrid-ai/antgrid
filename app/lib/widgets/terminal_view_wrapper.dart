@@ -3154,7 +3154,7 @@ class _TakeControlStrip extends StatelessWidget {
                     alignment: CarbonTooltipAlignment.end,
                     child: CarbonButton(
                       label: busy ? 'Taking control…' : 'Take control',
-                      kind: CarbonButtonKind.tertiary,
+                      kind: CarbonButtonKind.ghost,
                       size: CarbonButtonSize.small,
                       icon: const CarbonIcon(CarbonIcons.maximize),
                       content: CarbonButtonContent.centered,
@@ -3208,7 +3208,7 @@ class _ProcessExitedRow extends StatelessWidget {
             const SizedBox(width: CarbonSpacing.spacing03),
             CarbonButton(
               label: 'Start',
-              kind: CarbonButtonKind.tertiary,
+              kind: CarbonButtonKind.ghost,
               size: CarbonButtonSize.small,
               icon: const CarbonIcon(CarbonIcons.play),
               maxLines: 1,

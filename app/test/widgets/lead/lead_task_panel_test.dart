@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/lead/lead_decision_list.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -34,6 +37,7 @@ Future<void> _pump(
   Map<String, Object?>? detailPatch,
   List<Map<String, Object?>>? decisions,
   List<Override> extraOverrides = const [],
+  bool pushed = false,
 }) async {
   tester.view.physicalSize = phone
       ? const Size(390, 900)
@@ -69,12 +73,7 @@ Future<void> _pump(
     // The error override replaces the helper's detail override (its third).
     overrides.removeAt(2);
   }
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: overrides,
-      child: MaterialApp(
-        theme: buildAbTheme(),
-        home: Scaffold(
+  Widget content() => Scaffold(
           body: AbCarbonScope(
             density: phone ? CarbonDensity.touch : CarbonDensity.compact,
             child: Align(
@@ -82,20 +81,38 @@ Future<void> _pump(
               child: SizedBox(
                 width: phone ? 390 : 400,
                 height: 880,
-                child: LeadTaskPanel(
-                  taskId: 't1',
-                  sheet: phone,
-                  onClose: () {},
-                  onAnswer: (_) {},
-                  onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
+                child: Builder(
+                  builder: (context) => LeadTaskPanel(
+                    taskId: 't1',
+                    sheet: phone,
+                    onClose: () {
+                      if (pushed) Navigator.of(context).pop();
+                    },
+                    onAnswer: (_) {},
+                    onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
+        );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: overrides,
+      child: MaterialApp(
+        theme: buildAbTheme(),
+        home: pushed ? const SizedBox() : content(),
       ),
     ),
   );
+  if (pushed) {
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(MaterialPageRoute<void>(builder: (_) => content())),
+    );
+    await tester.pumpAndSettle();
+  }
   await tester.pump();
 }
 
@@ -114,7 +131,7 @@ void main() {
     // lives under Show how it's done.
     expect(find.textContaining('“add per-IP'), findsNothing);
     expect(find.textContaining('Working · '), findsNothing);
-    expect(find.text('More ▸ Proof · Safeguards'), findsNothing);
+    expect(find.text('More · Proof · Safeguards'), findsNothing);
   });
 
   testWidgets('goal rows show proof, working, waits on and added after start',
@@ -251,7 +268,7 @@ void main() {
         expect(find.text('Waiting for your answer'), findsOneWidget);
         expect(find.text('Working'), findsNothing);
         expect(find.text('Step in on your computer.'), findsNothing);
-        expect(find.text('Step in ▸'), phone ? findsNothing : findsOneWidget);
+        expect(find.text('Step in'), phone ? findsNothing : findsOneWidget);
         await _pump(
           tester,
           phone: phone,
@@ -290,13 +307,15 @@ void main() {
 
   testWidgets('no Step in without a handler', (tester) async {
     await _pump(tester, stepIn: false);
-    expect(find.text('Step in ▸'), findsNothing);
+    expect(find.text('Step in'), findsNothing);
   });
 
   testWidgets('Step in shows with a handler on desktop', (tester) async {
     String? got;
     await _pump(tester, onStepIn: (s) => got = s);
-    await tester.tap(find.text('Step in ▸'));
+    final stepIn = tester.widget<CarbonLink>(find.widgetWithText(CarbonLink, 'Step in'));
+    expect((stepIn.icon! as CarbonIcon).icon, CarbonIcons.arrowRight);
+    await tester.tap(find.text('Step in'));
     expect(got, 'w1');
   });
 
@@ -335,6 +354,9 @@ void main() {
         w.properties.label == 'Decisions for this task' &&
         w.container,
   );
+
+  Finder button(String label) =>
+      find.byWidgetPredicate((w) => w is CarbonButton && w.label == label);
 
   Finder link(String label) =>
       find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
@@ -448,19 +470,26 @@ void main() {
         leadDecisionJson('d2', taskId: 't1', text: 'No new packages'),
       ],
     );
-    const closed = 'Decisions \u00b7 2 here \u25b8';
-    expect(link(closed), findsOneWidget);
+    const closed = 'Decisions \u00b7 2 here';
+    expect(button(closed), findsOneWidget);
+    expect(
+      (tester.widget<CarbonButton>(button(closed)).icon as CarbonIcon?)?.icon,
+      CarbonIcons.chevronDown,
+    );
     expect(decisionsSection(), findsOneWidget);
     double y(Finder f) => tester.getTopLeft(f.first).dy;
     expect(
       y(find.text('Update the relay README')),
-      lessThan(y(link(closed))),
+      lessThan(y(button(closed))),
     );
-    expect(y(link(closed)), lessThan(y(find.text('Add to this task\u2026'))));
+    expect(y(button(closed)), lessThan(y(find.text('Add to this task\u2026'))));
     expect(find.text('Use the existing token set'), findsNothing);
-    await tester.tap(link(closed));
+    await tester.tap(button(closed));
     await tester.pump();
-    expect(link('Decisions \u00b7 2 here \u25be'), findsOneWidget);
+    expect(
+      (tester.widget<CarbonButton>(button(closed)).icon as CarbonIcon?)?.icon,
+      CarbonIcons.chevronUp,
+    );
     expect(find.text('Use the existing token set'), findsOneWidget);
     expect(find.text('No new packages'), findsOneWidget);
   });
@@ -487,10 +516,10 @@ void main() {
         leadDecisionJson('d2', taskId: 't1', text: 'Use tabs', state: 'undone'),
       ],
     );
-    await tester.tap(link('Decisions \u00b7 1 here \u25b8'));
+    await tester.tap(button('Decisions \u00b7 1 here'));
     await tester.pump();
     expect(find.text('Use tabs'), findsNothing);
-    expect(link('Earlier \u00b7 1'), findsOneWidget);
+    expect(button('Earlier \u00b7 1'), findsOneWidget);
   });
 
   testWidgets('project decisions add a link that opens the to-do list', (
@@ -518,7 +547,7 @@ void main() {
       ],
     );
     await tester.tap(
-      link('Decisions \u00b7 1 here, 2 from the project \u25b8'),
+      button('Decisions \u00b7 1 here, 2 from the project'),
     );
     await tester.pump();
     expect(link('From the project \u00b7 2'), findsOneWidget);
@@ -536,7 +565,7 @@ void main() {
       decisions: [leadDecisionJson('p1', scope: 'project', taskId: null)],
     );
     expect(find.byType(LeadDecisionList), findsNothing);
-    await tester.tap(link('Decisions \u00b7 1 from the project \u25b8'));
+    await tester.tap(button('Decisions \u00b7 1 from the project'));
     await tester.pump();
     expect(find.byType(LeadDecisionList), findsNothing);
     expect(link('From the project \u00b7 1'), findsOneWidget);
@@ -615,5 +644,198 @@ void main() {
       tasks: t1With({'state': 'paused', 'wake': leadWakeJson()}),
     );
     expect(find.textContaining('Orchestrator checks back'), findsOneWidget);
+  });
+
+  testWidgets('Open session shows only when the task has a worker', (
+    tester,
+  ) async {
+    Finder open() => find.byWidgetPredicate(
+      (w) => w is CarbonLink && w.label == 'Open session',
+    );
+    await _pump(tester);
+    expect(open(), findsOneWidget);
+    await _pump(tester, workers: const []);
+    expect(open(), findsNothing);
+  });
+
+  testWidgets('Open session closes the phone sheet first', (tester) async {
+    await _pump(tester, phone: true, pushed: true);
+    final nav = find.byType(Navigator);
+    expect(tester.state<NavigatorState>(nav).canPop(), isTrue);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is CarbonLink && w.label == 'Open session',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.state<NavigatorState>(nav).canPop(), isFalse);
+  });
+
+  testWidgets('a paused task names the task it waits on', (tester) async {
+    await _pump(
+      tester,
+      tasks: [
+        {
+          ...leadStoryTasks().first,
+          'state': 'paused',
+          'waitingOn': 'the API',
+          'waitingOnTaskId': 't2',
+        },
+        ...leadStoryTasks().skip(1),
+      ],
+    );
+    expect(find.text('Waits on ${leadStoryTasks()[1]['title']}'), findsOneWidget);
+    expect(find.text('Waiting on: the API'), findsNothing);
+  });
+
+  group('finished task cleanup', () {
+    final clock = nowMinuteProvider.overrideWith(
+      (ref) => Stream.value(DateTime(2026, 12, 12, 11)),
+    );
+
+    Future<void> pumpFinished(
+      WidgetTester tester,
+      String state, {
+      Map<String, Object?> patch = const {},
+      List<Map<String, Object?>>? sent,
+      LeadOutcome Function(Map<String, Object?>)? reply,
+      bool phone = false,
+    }) => _pump(
+      tester,
+      phone: phone,
+      sent: sent,
+      reply: reply,
+      extraOverrides: [clock],
+      tasks: t1With({'state': state, ...patch}),
+      detailPatch: {'state': state},
+    );
+
+    LeadOutcome previewReply(Map<String, Object?> a) =>
+        a['kind'] == 'close_preview'
+        ? const LeadOk({
+            'removable': 2,
+            'branchesKept': ['a', 'b'],
+            'kept': [
+              {'branch': 'c', 'reason': 'uncommitted'},
+            ],
+          })
+        : const LeadOk({});
+
+    testWidgets('a cancelled task offers Close task and no Reopen a goal', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'cancelled');
+      expect(button('Close task'), findsOneWidget);
+      expect(button('Reopen a goal'), findsNothing);
+      expect(find.text('Open the diff'), findsNothing);
+    });
+
+    testWidgets('a done task offers Close task and Reopen a goal', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'done');
+      expect(button('Close task'), findsOneWidget);
+      expect(button('Reopen a goal'), findsOneWidget);
+    });
+
+    testWidgets('Close task on a cancelled task sends close_task', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await pumpFinished(tester, 'cancelled', sent: sent);
+      await tester.tap(button('Close task'));
+      await tester.pump();
+      expect(sent, anyElement(equals({'kind': 'close_task', 'taskId': 't1'})));
+    });
+
+    testWidgets('a cancelled task asks for the close preview', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await pumpFinished(tester, 'cancelled', sent: sent);
+      expect(sent, anyElement(equals({'kind': 'close_preview', 'taskId': 't1'})));
+    });
+
+    testWidgets('the preview line says what goes and what stays', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'done', reply: previewReply);
+      await tester.pump();
+      expect(
+        find.text(
+          'Removes 2 copies. Their branches are kept. '
+          '1 copy has uncommitted changes and is kept.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a preview that touches no copy shows no line', (tester) async {
+      await pumpFinished(
+        tester,
+        'done',
+        reply: (a) => a['kind'] == 'close_preview'
+            ? const LeadOk({
+                'removable': 0,
+                'branchesKept': [],
+                'kept': [
+                  {'branch': 'x', 'reason': 'unowned'},
+                ],
+              })
+            : const LeadOk({}),
+      );
+      await tester.pump();
+      expect(find.textContaining('kept'), findsNothing);
+      expect(find.textContaining('Removes'), findsNothing);
+    });
+
+    testWidgets(
+      'a finished task with closesAt says the day it closes by itself',
+      (tester) async {
+        await pumpFinished(
+          tester,
+          'done',
+          patch: {'closesAt': DateTime(2026, 12, 19, 10).millisecondsSinceEpoch},
+          reply: previewReply,
+        );
+        await tester.pump();
+        final day = find.text('Closes by itself on Dec 19');
+        expect(day, findsOneWidget);
+        final preview = find.textContaining('Removes 2 copies');
+        expect(preview, findsOneWidget);
+        expect(
+          tester.getTopLeft(day).dy,
+          greaterThan(tester.getBottomLeft(button('Close task')).dy - 1),
+        );
+        expect(
+          tester.getTopLeft(preview).dy,
+          greaterThan(tester.getTopLeft(day).dy),
+        );
+      },
+    );
+
+    testWidgets('an overdue close reads as today', (tester) async {
+      await pumpFinished(
+        tester,
+        'cancelled',
+        patch: {'closesAt': DateTime(2026, 12, 11, 10).millisecondsSinceEpoch},
+      );
+      expect(find.text('Closes by itself on Dec 12'), findsOneWidget);
+    });
+
+    testWidgets('without closesAt there is no close-by line', (tester) async {
+      await pumpFinished(tester, 'done');
+      expect(find.textContaining('Closes by itself'), findsNothing);
+      await pumpFinished(tester, 'cancelled');
+      expect(find.textContaining('Closes by itself'), findsNothing);
+    });
+
+    testWidgets('phone: Close task on a cancelled task is at least 44 tall', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'cancelled', phone: true);
+      expect(
+        tester.getRect(button('Close task')).height,
+        greaterThanOrEqualTo(44),
+      );
+    });
   });
 }

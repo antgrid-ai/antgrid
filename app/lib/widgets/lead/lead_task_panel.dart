@@ -8,15 +8,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart' show openLeadTodos;
 import '../../lead/lead_strings.dart';
+import '../../lead/lead_tasks_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
 import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/external_url.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
+import '../carbon_disclosure_button.dart';
 import 'lead_approval_card.dart';
 import 'lead_decision_list.dart';
 import 'lead_evidence_rows.dart';
@@ -43,10 +46,15 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
     required this.onAnswer,
     required this.sheet,
     this.onStepIn,
+    this.onBack,
   });
 
   final String taskId;
   final VoidCallback onClose;
+
+  /// Set when the Tasks list is under this panel: returns to it. Escape and a
+  /// task that leaves the state go back too, rather than closing both.
+  final VoidCallback? onBack;
 
   /// Called with the approval id. The desktop reveals the pinned card; the
   /// phone sheet closes itself first because that card is behind it.
@@ -129,7 +137,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     if (_closeScheduled) return;
     _closeScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onClose();
+      if (mounted) (widget.onBack ?? widget.onClose)();
     });
   }
 
@@ -248,6 +256,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       for (final g in allGoals)
         if (g.state != LeadGoalState.dropped || g.replacedBy != null) g,
     ];
+    final waitReason = leadWaitReason(state, task);
+    final sessionWorker = leadWorkerForTask(state, task.id);
     final decisionsLive = state.liveFor(task.id);
     final decisionsEnded = state.endedFor(task.id);
     final projectLive = state.projectLive;
@@ -279,6 +289,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       ),
       onCancel: () => unawaited(_cancelTask(task)),
       onClose: widget.onClose,
+      onBack: widget.onBack,
     );
 
     final statusLine = done
@@ -374,7 +385,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                     Text(kLeadStepInOnComputer, style: secondary),
                 ] else
                   CarbonLink(
-                    label: kLeadStepInArrow,
+                    label: kLeadStepIn,
+                    icon: const CarbonIcon(CarbonIcons.arrowRight),
                     size: CarbonLinkSize.small,
                     onPressed: () => onStepIn(worker!.sessionId),
                   ),
@@ -545,12 +557,24 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           // A working task's goal glyphs already say how far it is.
           if (task.state != LeadTaskState.working)
             Text(statusLine, style: _body(t)),
-          if (task.state == LeadTaskState.paused &&
-              task.waitingOn != null &&
-              task.waitingOn!.isNotEmpty)
+          if (waitReason != null && waitReason is! LeadWaitPaused)
             Text(
-              leadWaitingOnLine(task.waitingOn!),
+              leadWaitLine(waitReason),
               style: _body(t, color: c.textSecondary),
+            ),
+          if (sessionWorker != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: CarbonLink(
+                label: kLeadOpenSession,
+                size: phone ? CarbonLinkSize.medium : CarbonLinkSize.small,
+                button: true,
+                onPressed: () {
+                  // Closed first: the sheet covers the session it opens.
+                  if (widget.sheet) widget.onClose();
+                  openLeadWorkerSession(ref, sessionWorker.sessionId);
+                },
+              ),
             ),
           if (!done && !finished && task.now != null)
             Text(
@@ -635,13 +659,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 if (phone && doneGoals.isNotEmpty)
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: CarbonLink(
-                      label: leadDoneToggle(
-                        doneGoals.length,
-                        open: _doneOpen,
-                      ),
-                      button: true,
-                      expanded: _doneOpen,
+                    child: CarbonDisclosureButton(
+                      label: leadDoneToggle(doneGoals.length),
+                      open: _doneOpen,
                       onPressed: () => setState(() => _doneOpen = !_doneOpen),
                     ),
                   ),
@@ -662,15 +682,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 children: [
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: CarbonLink(
+                    child: CarbonDisclosureButton(
                       label: leadDecisionsLink(
                         here: decisionsLive.length,
                         project: projectLive.length,
-                        open: _decisionsOpen,
                       ),
-                      size: CarbonLinkSize.small,
-                      button: true,
-                      expanded: _decisionsOpen,
+                      size: CarbonButtonSize.small,
+                      open: _decisionsOpen,
                       onPressed: () =>
                           setState(() => _decisionsOpen = !_decisionsOpen),
                     ),
@@ -750,22 +768,23 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ],
             ),
           ],
-          if (done) ...[
+          if (finished) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
             Wrap(
               spacing: CarbonSpacing.spacing03,
               runSpacing: CarbonSpacing.spacing03,
               children: [
-                KeyedSubtree(
-                  key: _reopenKey,
-                  child: CarbonButton(
-                    label: kLeadReopenGoal,
-                    kind: CarbonButtonKind.secondary,
-                    onPressed: doneGoals.isEmpty
-                        ? null
-                        : () => _reopenMenu(task),
+                if (done)
+                  KeyedSubtree(
+                    key: _reopenKey,
+                    child: CarbonButton(
+                      label: kLeadReopenGoal,
+                      kind: CarbonButtonKind.secondary,
+                      onPressed: doneGoals.isEmpty
+                          ? null
+                          : () => _reopenMenu(task),
+                    ),
                   ),
-                ),
                 CarbonButton(
                   label: kLeadCloseTask,
                   kind: CarbonButtonKind.primary,
@@ -773,6 +792,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 ),
               ],
             ),
+            if (task.closesAt != null)
+              Padding(
+                padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
+                child: Text(
+                  leadClosesOn(leadCloseDay(leadTime(task.closesAt!), now)),
+                  style: t.typography.helper.copyWith(color: c.textHelper),
+                ),
+              ),
             _ClosePreview(task: task, state: state),
           ],
         ],
@@ -794,7 +821,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     if (phone) return ColoredBox(color: c.layer01, child: panel);
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        const SingleActivator(LogicalKeyboardKey.escape):
+            widget.onBack ?? widget.onClose,
       },
       child: Focus(focusNode: _panelFocus, child: panel),
     );
@@ -889,11 +917,18 @@ class _ClosePreview extends ConsumerWidget {
         )
         .value;
     if (preview == null) return const SizedBox.shrink();
+    final line = leadClosePreviewLine(
+      removable: preview.removable,
+      branchesKept: preview.branchesKept.length,
+      uncommitted: preview.keptFor(LeadCopyKeptReason.uncommitted),
+      notOnBranch: preview.keptFor(LeadCopyKeptReason.noBranch),
+    );
+    if (line == null) return const SizedBox.shrink();
     final t = CarbonTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
       child: Text(
-        leadClosePreviewLine(preview.removable),
+        line,
         style: t.typography.helper.copyWith(color: t.colors.textHelper),
       ),
     );
@@ -917,6 +952,7 @@ class _TopBar extends StatelessWidget {
     required this.onHowItsDone,
     required this.onCancel,
     required this.onClose,
+    required this.onBack,
   });
 
   final LeadTaskModel task;
@@ -934,6 +970,7 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onHowItsDone;
   final VoidCallback onCancel;
   final VoidCallback onClose;
+  final VoidCallback? onBack;
 
   bool get _first {
     for (final other in state.tasks) {
@@ -959,6 +996,15 @@ class _TopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (onBack != null) ...[
+            CarbonButton.iconOnly(
+              icon: const CarbonIcon(CarbonIcons.arrowLeft),
+              semanticLabel: kLeadBackToTasks,
+              kind: CarbonButtonKind.ghost,
+              onPressed: onBack,
+            ),
+            const SizedBox(width: CarbonSpacing.spacing02),
+          ],
           Expanded(
             child: renaming
                 ? CallbackShortcuts(

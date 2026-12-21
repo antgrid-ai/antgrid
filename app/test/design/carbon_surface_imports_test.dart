@@ -69,7 +69,6 @@ const _migrated = <String>[
   'lib/widgets/lead/lead_task_card_row.dart',
   'lib/widgets/lead/lead_confirm_card.dart',
   'lib/widgets/lead/lead_chat_rows.dart',
-  'lib/widgets/lead/lead_task_strip.dart',
   'lib/widgets/lead/lead_approval_card.dart',
   'lib/widgets/lead/lead_needs_you_card.dart',
   'lib/widgets/lead/lead_task_panel.dart',
@@ -85,6 +84,9 @@ const _migrated = <String>[
   'lib/widgets/lead/lead_step_in_bar.dart',
   'lib/screens/leads_screen.dart',
   'lib/widgets/lead/lead_ready_card.dart',
+  'lib/widgets/lead/lead_status_bar.dart',
+  'lib/lead/lead_status_bar_strings.dart',
+  'lib/lead/lead_stepper_strings.dart',
 ];
 
 // Design files a migrated surface may still import, by file. The terminal grid

@@ -93,6 +93,7 @@ import {
   withdrawStoppedWorkerQuestions,
 } from "./commands/questions";
 import { fileUnreadAsDiscussion, makeTaskFrom, notThis } from "./commands/triage";
+import { declaredWaitEnded } from "./slots";
 import { cancelWake, fireDueWakes, clearWakesOffUnfinished, nextWakeAt } from "./commands/wake";
 import {
   addGoalAction,
@@ -116,6 +117,8 @@ import {
   resetStore,
   resumeTask,
   say,
+  autoCloseFinished,
+  setCleanupAfter,
   setQuietPushes,
   setWorkerMode,
   startTask,
@@ -139,9 +142,11 @@ import {
   openLead,
   pauseLead,
   profileFor,
+  compactLead,
   restartLead,
   resumeLead,
   returnToLead,
+  startLeadFresh,
   switchLeadTool,
   setConcurrency,
   stepIn,
@@ -151,6 +156,9 @@ import {
 import { LEAD_TOOLS, unknownTool } from "./tools";
 
 const log = logger.child({ component: "lead" });
+
+/** Longer than any compaction runs; a hold that nothing ended is not allowed to mute the Lead for good. */
+const LEAD_COMPACTION_MAX_MS = 5 * 60_000;
 
 // ---------------------------------------------------------------------------
 // Dependencies
@@ -208,8 +216,12 @@ export interface LeadServiceDeps {
   now?: () => number;
   /** How long an idle Lead waits from the first queued event or report before it is handed the batch. */
   deliverySettleMs?: number;
+  /** Overrides {@link LEAD_COMPACTION_MAX_MS}. */
+  compactionMaxMs?: number;
   tickIntervalMs?: number;
   leadToolStatus?(tool: string): LeadToolStatus;
+  /** Starts the Lead driver's own compaction; resolves once it has begun, and rejects when the driver cannot. `finished` settles when the compaction is over, for a driver that can say so. */
+  compactLead?(sessionId: string): Promise<{ finished?: Promise<void> }>;
   workerToolAvailable?(tool: string): boolean;
   /** The two checks above are synchronous, so whatever they read (which tools are installed) is refreshed here, before each call into the service and at boot. */
   refreshToolAvailability?(): Promise<void>;
@@ -267,6 +279,12 @@ export interface LeadCtx {
   leadFailures: number;
   /** Mirrors "unavailable and not woken" synchronously: the store write that records it lands after the frame that caused it is forwarded. */
   leadHeld: boolean;
+  /** Holds lines back from the Lead while its context is being rewritten; released by the end of a Lead turn, an exit or {@link LEAD_COMPACTION_MAX_MS}. Never by the compaction item: Codex adds it when compaction starts. */
+  beginLeadCompaction(): void;
+  /** Ends the hold when `finished` settles, for a driver whose compaction opens no turn (Claude's `/compact`). */
+  endLeadCompactionWhen(finished: Promise<void>): void;
+  endLeadCompaction(): void;
+  leadCompacting(): boolean;
   /** True when a line handed to the Lead now would be read. */
   leadAvailable(): boolean;
   read(): LeadStoreState;
@@ -327,6 +345,7 @@ export class LeadService implements LeadServiceHost {
   private readonly activityPersistedAt = new Map<string, number>();
   private lastWriteFailing = false;
   private shutdown = false;
+  private compactionTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   private started = false;
   private afterLoaded = false;
@@ -334,6 +353,7 @@ export class LeadService implements LeadServiceHost {
   private ready: Promise<void> = Promise.resolve();
   /** The one-shot Handler data sweep; separate from `ready` so it never delays a call. */
   sweeping: Promise<void> = Promise.resolve();
+  private autoClosing: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private ioRetryTimer: ReturnType<typeof setInterval> | null = null;
   private limitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -402,6 +422,10 @@ export class LeadService implements LeadServiceHost {
       leadTurn: undefined,
       leadFailures: 0,
       leadHeld: false,
+      beginLeadCompaction: () => this.beginLeadCompaction(),
+      endLeadCompactionWhen: (finished) => this.endLeadCompactionWhen(finished),
+      endLeadCompaction: () => this.endLeadCompaction(),
+      leadCompacting: () => this.compactionTimer !== undefined,
       leadAvailable: () => this.leadAvailable(),
       read: () => this.store.state(),
       mutate: (fn, opts) => this.mutate(fn, opts),
@@ -490,15 +514,30 @@ export class LeadService implements LeadServiceHost {
         const r = fn(d);
         clearWakesOffUnfinished(d, this.nowMs);
         // A held-task reason means nothing once the task is no longer paused.
-        for (const t of d.tasks) if (t.state !== "paused") delete t.waitingOn;
+        for (const t of d.tasks) {
+          if (t.state === "paused") continue;
+          delete t.waitingOn;
+          delete t.waitingOnTaskId;
+        }
         return r;
       }, opts.durable ? { durable: true } : {});
     });
     this.armTimers();
+    this.requeueEndedWaits();
     const failing = this.store.writeFailing;
     if (!opts.silent || failing !== this.lastWriteFailing) this.notify();
     this.lastWriteFailing = failing;
     return out;
+  }
+
+  /** A declared wait whose task finished while the waiter was busy is skipped by assignSlots, and
+   *  clearing busy does not always run it again; every write checks, so one pass always follows. */
+  private requeueEndedWaits(): void {
+    if (this.disposed || this.store.unreadable) return;
+    const s = this.store.state();
+    if (s.lead?.status !== "running") return;
+    if (!s.tasks.some((t) => !t.busy && declaredWaitEnded(s, t))) return;
+    void assignSlots(this.ctx).catch((err) => this.deps.reportError(err, "lead:requeueEndedWaits"));
   }
 
   private canDeliver(id: string): boolean {
@@ -506,7 +545,7 @@ export class LeadService implements LeadServiceHost {
     if (!this.deps.delivery.busDeliverable(id)) return false;
     const state = this.store.state();
     if (state.lead && id === state.lead.sessionId) {
-      if (state.lead.status === "closed" || this.ctx.leadHeld || (state.lead.unavailable && state.lead.unavailable.wokenAt === undefined)) return false;
+      if (state.lead.status === "closed" || this.ctx.leadHeld || this.compactionTimer !== undefined || (state.lead.unavailable && state.lead.unavailable.wokenAt === undefined)) return false;
       return !this.settling(id);
     }
     const worker = state.workers.find((w) => w.sessionId === id);
@@ -566,6 +605,7 @@ export class LeadService implements LeadServiceHost {
       storeWriteFailing: this.store.writeFailing,
       quiet,
       running: (id) => this.deps.sessions.isRunning(id),
+      compacting: this.compactionTimer !== undefined,
     });
   }
 
@@ -690,8 +730,15 @@ export class LeadService implements LeadServiceHost {
       case "stop_all": return stopAll(c, u);
       case "restart_lead": return restartLead(c, u);
       case "switch_tool": return switchLeadTool(c, u, a);
+      case "start_fresh": return startLeadFresh(c, u);
+      case "compact_lead": return compactLead(c, u);
       case "set_concurrency": return setConcurrency(c, u, a);
       case "set_worker_mode": return setWorkerMode(c, u, a);
+      case "set_cleanup_after": {
+        const r = await setCleanupAfter(c, u, a);
+        void this.runAutoClose();
+        return r;
+      }
       case "set_quiet_pushes": return setQuietPushes(c, u, a);
       case "cancel_wake": return cancelWake(c, u, a);
       case "say": return say(c, u, a);
@@ -768,10 +815,16 @@ export class LeadService implements LeadServiceHost {
   onLeadTurnEnding(sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
     if (this.shutdown || this.disposed || this.store.unreadable) return;
     if (!this.isCurrentLeadRow(sessionId)) return;
+    const compacting = this.compactionTimer !== undefined;
+    this.endLeadCompaction();
     const outcome = turnOutcome({ ...info, reportTail: "" });
     const turn = this.ctx.leadTurn;
     this.ctx.leadTurn = undefined;
-    log.info({ category: outcome.kind, failures: this.ctx.leadFailures, changes: turn?.changes ?? 0 }, "lead_turn_end");
+    log.info({ category: outcome.kind, failures: this.ctx.leadFailures, changes: turn?.changes ?? 0, compaction: compacting && !turn }, "lead_turn_end");
+    // A Codex compaction runs as a turn of its own. The Lead read nothing in it,
+    // so it neither answers held questions nor counts against the Lead's health;
+    // only an account-level stop (usage limit, sign-in) is news about the Lead.
+    if (compacting && !turn && outcome.kind !== "usage_limit" && outcome.kind !== "sign_in") return;
     try {
       this.settleLeadTurn(sessionId, outcome, turn, info.at);
     } catch (err) {
@@ -816,6 +869,41 @@ export class LeadService implements LeadServiceHost {
     else if (retry) this.unseeQuestions(retry);
     // Nothing to read again, and a turn that failed did not pass on the question: it could not finish.
     else this.passHeldQuestions(at, false, "lead_unavailable");
+  }
+
+  private beginLeadCompaction(): void {
+    this.endLeadCompaction();
+    this.compactionTimer = setTimeout(() => {
+      this.compactionTimer = undefined;
+      this.notify();
+      this.ctx.outbox.drainAll();
+    }, this.deps.compactionMaxMs ?? LEAD_COMPACTION_MAX_MS);
+    this.compactionTimer.unref?.();
+    this.notify();
+  }
+
+  private endLeadCompaction(): void {
+    if (this.compactionTimer === undefined) return;
+    clearTimeout(this.compactionTimer);
+    this.compactionTimer = undefined;
+    if (!this.disposed) this.notify();
+  }
+
+  private endLeadCompactionWhen(finished: Promise<void>): void {
+    const timer = this.compactionTimer;
+    if (timer === undefined) return;
+    const release = (): void => {
+      // A later compaction has its own hold.
+      if (this.compactionTimer !== timer || this.disposed) return;
+      this.endLeadCompaction();
+      this.ctx.outbox.drainAll();
+    };
+    // A failed compaction is the vendor's ordinary answer (too little to
+    // compact, a session that ended), and the Lead's chat already shows it.
+    finished.then(release, (err) => {
+      log.info({ err: err instanceof Error ? err.message : String(err) }, "lead_compaction_failed");
+      release();
+    });
   }
 
   /** The Lead's turn ended with a question still held that its report reached: the user answers it. */
@@ -971,6 +1059,7 @@ export class LeadService implements LeadServiceHost {
   onLeadExited(info: { exitCode: number | null }): void {
     // A turn the exit cut short is over: a later turn end must not requeue its line or count its changes.
     this.ctx.leadTurn = undefined;
+    this.endLeadCompaction();
     if (this.store.unreadable) return;
     withdrawLeadPrompts(this.ctx);
     onLeadExited(this.ctx, info);
@@ -1135,6 +1224,7 @@ export class LeadService implements LeadServiceHost {
       if (this.shutdown || this.store.unreadable) return;
       void this.checkWakes();
       void this.comeBackAfterLimit();
+      void this.runAutoClose();
     }, every);
     this.timer.unref?.();
     // After recovery, so a wake that came due while the bridge was down fires now.
@@ -1144,6 +1234,8 @@ export class LeadService implements LeadServiceHost {
     this.armTimers();
     void this.checkWakes();
     this.drainOutbox();
+    // Off the `ready` chain like the sweep below: it spawns git and deletes folders.
+    void this.runAutoClose();
     // Off the `ready` chain: the sweep removes a machine-wide trash tree and spawns git per ref,
     // and no tool call or request should wait on that.
     this.sweeping = this.sweepHandlerLeftovers().catch((err) => this.deps.reportError(err, "lead:sweepHandlerData"));
@@ -1245,6 +1337,18 @@ export class LeadService implements LeadServiceHost {
     await this.mutate((d) => {
       delete d.todos.replanPending;
     });
+  }
+
+  /** One pass at a time; each task is claimed on its own, so this only saves a second scan when the tick and a start-up run meet. */
+  private runAutoClose(): Promise<void> {
+    if (this.autoClosing) return this.autoClosing;
+    if (this.shutdown || this.disposed || this.store.unreadable) return Promise.resolve();
+    this.autoClosing = autoCloseFinished(this.ctx, () => this.shutdown || this.disposed || this.store.unreadable !== null)
+      .catch((err) => this.deps.reportError(err, "lead:autoClose"))
+      .finally(() => {
+        this.autoClosing = null;
+      });
+    return this.autoClosing;
   }
 
   /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */
@@ -1486,6 +1590,7 @@ export class LeadService implements LeadServiceHost {
 
   dispose(): void {
     this.disposed = true;
+    this.endLeadCompaction();
     this.clearSettleTimer();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;

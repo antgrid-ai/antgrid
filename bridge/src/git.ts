@@ -53,6 +53,8 @@ const CONFLICT_CODES = new Map<string, ConflictKind>([
   ["UU", "bothModified"],
 ]);
 
+export const isConflictCode = (xy: string): boolean => CONFLICT_CODES.has(xy);
+
 /**
  * Parses `git status --porcelain=v1 -z` output into the buckets every git
  * op in this file needs: conflicts, staged renames, and the index (X) vs

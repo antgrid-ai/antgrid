@@ -63,17 +63,47 @@ void main() {
     expect(find.text('Fix Login · Needs you'), findsOneWidget);
   });
 
-  testWidgets('chip remove button has the aria Remove task', (tester) async {
+  testWidgets('target is a dismissible tag with an arrow, one line', (
+    tester,
+  ) async {
     var removed = 0;
+    const long = 'Rework the whole settings screen so every section scrolls';
     await tester.pumpWidget(
-      _wrap(LeadTargetChip(title: 'Fix Login', onRemove: () => removed++)),
+      _wrap(LeadTargetChip(title: long, onRemove: () => removed++)),
     );
-    expect(find.text('→ Fix Login'), findsOneWidget);
-    final button = find.byWidgetPredicate(
-      (w) => w is CarbonButton && w.semanticLabel == 'Remove task',
+    final tag = tester.widget<CarbonTag>(find.byType(CarbonTag));
+    expect(tag.label, long);
+    expect((tag.icon! as CarbonIcon).icon, CarbonIcons.arrowRight);
+    expect(tag.dismissLabel, 'Remove task');
+    final text = tester.widget<Text>(find.text(long));
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(
+      tester.getSize(find.byType(CarbonTag)).width,
+      lessThanOrEqualTo(208),
     );
-    expect(button, findsOneWidget);
-    await tester.tap(button);
+    expect(tester.getSize(find.byType(CarbonTag)).height, lessThan(60));
+    expect(find.byType(CarbonTooltip), findsWidgets);
+
+    final remove = find.bySemanticsLabel('Remove task');
+    expect(remove, findsOneWidget);
+    await tester.tap(remove);
     expect(removed, 1);
+  });
+
+  testWidgets('phone: the remove target is 44pt', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AbCarbonScope(
+          density: CarbonDensity.touch,
+          child: Scaffold(
+            body: LeadTargetChip(title: 'Fix Login', onRemove: () {}),
+          ),
+        ),
+      ),
+    );
+    final size = tester.getSize(find.bySemanticsLabel('Remove task'));
+    expect(size.width, greaterThanOrEqualTo(44));
+    expect(size.height, greaterThanOrEqualTo(44));
   });
 }

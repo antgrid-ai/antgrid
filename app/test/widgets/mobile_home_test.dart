@@ -218,11 +218,11 @@ void main() {
   ) async {
     await pumpHome(tester, overrides(rows: [_ask, _run], needs: [_askItem()]));
 
-    expect(find.text('NEEDS YOU · 1'), findsOneWidget);
-    expect(find.text('SESSIONS'), findsOneWidget);
+    expect(find.text('Needs you · 1'), findsOneWidget);
+    expect(find.text('Sessions'), findsOneWidget);
     expect(
-      top(tester, find.text('NEEDS YOU · 1')),
-      lessThan(top(tester, find.text('SESSIONS'))),
+      top(tester, find.text('Needs you · 1')),
+      lessThan(top(tester, find.text('Sessions'))),
     );
     expect(find.byType(NeedsYouCard), findsNothing);
     expect(find.text('Open and respond'), findsNothing);
@@ -231,7 +231,7 @@ void main() {
     expect(names, findsNWidgets(2));
     expect(
       top(tester, names.first),
-      lessThan(top(tester, find.text('SESSIONS'))),
+      lessThan(top(tester, find.text('Sessions'))),
     );
     expect(find.byType(SessionRow), findsNWidgets(2));
   });
@@ -258,8 +258,8 @@ void main() {
       ),
     );
 
-    expect(find.text('NEEDS YOU · 3'), findsOneWidget);
-    expect(top(tester, find.text('SESSIONS')), lessThan(844 / 2));
+    expect(find.text('Needs you · 3'), findsOneWidget);
+    expect(top(tester, find.text('Sessions')), lessThan(844 / 2));
     final rows = find.byType(CarbonSideNavLink);
     expect(rows, findsAtLeastNWidgets(3));
     for (final id in ['w1', 'w2', 'w3']) {
@@ -290,9 +290,9 @@ void main() {
   _testPhone('no needs-you section while nothing waits', (tester) async {
     await pumpHome(tester, overrides(rows: [_run]));
 
-    expect(find.textContaining('NEEDS YOU'), findsNothing);
+    expect(find.textContaining('Needs you'), findsNothing);
     expect(find.byType(NeedsYouCard), findsNothing);
-    expect(find.text('SESSIONS'), findsOneWidget);
+    expect(find.text('Sessions'), findsOneWidget);
   });
 
   _testPhone('Date mode buckets sessions under Today and Yesterday', (
@@ -396,7 +396,7 @@ void main() {
     ]);
 
     expect(find.text('No projects yet'), findsOneWidget);
-    expect(find.text('SESSIONS'), findsNothing);
+    expect(find.text('Sessions'), findsNothing);
     expect(find.text('Restart bridge'), findsNothing);
     expect(find.text('Explore a sample project'), findsOneWidget);
   });
@@ -547,14 +547,14 @@ void main() {
         ),
       ]),
     ]);
-    expect(find.text('ORCHESTRATORS'), findsOneWidget);
+    expect(find.text('Orchestrators'), findsOneWidget);
     expect(
-      top(tester, find.text('NEEDS YOU · 1')),
-      lessThan(top(tester, find.text('ORCHESTRATORS'))),
+      top(tester, find.text('Needs you · 1')),
+      lessThan(top(tester, find.text('Orchestrators'))),
     );
     expect(
-      top(tester, find.text('ORCHESTRATORS')),
-      lessThan(top(tester, find.text('SESSIONS'))),
+      top(tester, find.text('Orchestrators')),
+      lessThan(top(tester, find.text('Sessions'))),
     );
   });
 }

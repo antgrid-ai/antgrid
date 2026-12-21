@@ -1,5 +1,7 @@
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, positionOf, readyItems } from "./todo-order";
 import { draftDigest } from "./draft-digest";
+import { slotUsage } from "./slots";
+import { autoCloseDueAt } from "./cleanup-rules";
 import {
   DECISION_WIRE_ENDED_MAX,
   LEAD_ANSWERS_WIRE_WINDOW_MS,
@@ -91,6 +93,7 @@ function startedTaskWire(
 ): LeadTaskWire {
   const live = task.goals.filter((g) => g.state !== "dropped");
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
+  const closesAt = autoCloseDueAt(state, task);
   return {
     id: task.id,
     title: task.title,
@@ -102,6 +105,7 @@ function startedTaskWire(
     firstMessageId: task.firstMessageId,
     firstWords: firstWords(first?.text ?? ""),
     ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
+    ...(closesAt !== undefined ? { closesAt } : {}),
     n: live.filter((g) => g.state === "done").length,
     m: live.length,
     goals: task.goals.map((g) => ({
@@ -126,6 +130,7 @@ function startedTaskWire(
     afterTaskIds: task.afterTaskIds,
     ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
     ...(task.waitingOn !== undefined ? { waitingOn: task.waitingOn } : {}),
+    ...(task.state === "paused" && task.waitingOnTaskId !== undefined ? { waitingOnTaskId: task.waitingOnTaskId } : {}),
     questionWithLead: held
       ? { id: held.id, since: held.since, ...(held.workerId ? { workerId: held.workerId } : {}), ...(held.goalId ? { goalId: held.goalId } : {}) }
       : null,
@@ -524,6 +529,7 @@ export function buildLeadStateWire(input: {
   storeWriteFailing: boolean;
   quiet: boolean;
   running: (sessionId: string) => boolean;
+  compacting?: boolean;
 }): LeadStateWire {
   const { state, projectId, now, quiet } = input;
   if (input.storeUnreadable) {
@@ -590,9 +596,13 @@ export function buildLeadStateWire(input: {
     lead: lead
       ? {
           sessionId: lead.sessionId, tool: lead.tool, status: lead.status, concurrency: lead.concurrency,
+          slotsUsed: slotUsage(state).used,
           workerMode: lead.workerMode,
+          cleanupAfterDays: lead.cleanupAfterDays,
           quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
+          ...(lead.freshFrom ? { freshFrom: lead.freshFrom } : {}),
+          ...(input.compacting ? { compacting: true } : {}),
         }
       : null,
     tasks,

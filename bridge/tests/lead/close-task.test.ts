@@ -16,7 +16,7 @@ test("closing a task that is still running is refused", async () => {
   await expect(rig.svc.request({ kind: "close_task", taskId } as never, LOCAL)).rejects.toMatchObject({ code: "TASK_NOT_FINISHED" });
 });
 
-test("a cancelled task's clean merged copy is removed and an unmerged one is kept", async () => {
+test("a cancelled task's clean unmerged copy is removed and its branch is kept", async () => {
   rig = makeRig();
   const id = await openLeadRow(rig);
   const said = await rig.svc.request({ kind: "say", text: "fix the login bug" } as never, LOCAL);
@@ -40,9 +40,9 @@ test("a cancelled task's clean merged copy is removed and an unmerged one is kep
   expect(cancel).toBeDefined();
   expect(rig.svc.state().tasks[0]!.state).toBe("cancelled");
   const preview = await rig.svc.closePreview(taskId);
-  expect(preview.kept[0]!.reason).toBe("unmerged");
+  expect(preview).toEqual({ removable: 1, branchesKept: [w.branch!], kept: [] });
   await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
-  expect(rig.removed).toHaveLength(0);
+  expect(rig.removed).toHaveLength(1);
   expect(rig.svc.state().tasks.find((t) => t.id === taskId)?.closedAt).toBeDefined();
   expect(git(rig.repo, "branch", "--list", w.branch!)).toContain(w.branch!);
 });
@@ -104,8 +104,9 @@ test("close_preview counts clean merged copies and keeps unmerged work", async (
   rig.cleanup();
   const dirty = await cancelledWithWorker({ commit: true });
   const preview = await rig.svc.closePreview(dirty.taskId);
-  expect(preview.removable).toBe(0);
-  expect(preview.kept[0]!.reason).toBe("unmerged");
+  expect(preview.removable).toBe(1);
+  expect(preview.branchesKept).toHaveLength(1);
+  expect(preview.kept).toEqual([]);
 });
 
 test("close_task removes merged copies and their rows", async () => {
@@ -141,27 +142,6 @@ test("a failed retry raises a new cleanup_held", async () => {
   expect(open).toHaveLength(1);
   expect(open[0]!.id).not.toBe(first.id);
   expect(rig.svc.state().tasks.find((t) => t.id === taskId)!.busy).toBeUndefined();
-});
-
-test("a finished task is never closed by time, however long it has been done", async () => {
-  const { taskId } = await cancelledWithWorker();
-  rig.svc.dispose();
-  const again = new (rig.svc.constructor as typeof import("../../src/lead/service").LeadService)({
-    projectId: "p", projectPath: rig.repo, abDir: rig.abDir,
-    sessions: { get: (i) => rig.rows.get(i), list: () => [...rig.rows.values()], create: () => { throw new Error("no"); }, forkLead: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
-    worktrees: { recordFor: async (_p, c) => rig.records.get(c), remove: async ({ checkoutId }) => { rig.removed.push(checkoutId); } },
-    delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
-    leadToolStatus: () => "ok", now: () => clock.t, tickIntervalMs: 10,
-  });
-  try {
-    await again.start();
-    clock.t += 90 * 86_400_000;
-    await new Promise((r) => setTimeout(r, 80));
-    expect(again.state().tasks.find((t) => t.id === taskId)!.closedAt).toBeUndefined();
-    expect(rig.removed).toHaveLength(0);
-  } finally {
-    again.dispose();
-  }
 });
 
 test("dispose clears the timer", async () => {

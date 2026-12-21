@@ -7,6 +7,7 @@ import { z } from "zod";
 import { logger } from "../logger";
 import { todoItemView, todosSummary, firstUnfinishedDep } from "./todo-order";
 import { LEAD_LINE_TASK_IDS_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
+import { lastReportAt, slotUsage, type SlotUsage } from "./slots";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions } from "./decisions";
 import { openUserWaits } from "./lead-advert";
 import type { LeadQueuedLine } from "./outbox";
@@ -19,6 +20,9 @@ import {
 import { clockLabel } from "./turn-outcome";
 
 const log = logger.child({ component: "lead" });
+
+/** The limit is at most 5 but a resume can briefly exceed it; the slots line never lists more. */
+const SLOT_HOLDERS_SHOWN = 8;
 
 /** The project part keeps this many decisions; the rest are counted. */
 const PROJECT_DECISIONS_SHOWN = 8;
@@ -42,9 +46,10 @@ function goalViews(task: LeadTask): { goals: LeadStateGoalView[]; dropped: numbe
   };
 }
 
-function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadStateTaskView {
+function taskView(state: LeadStoreState, task: LeadTask, now: number, slots: SlotUsage): LeadStateTaskView {
   const { goals, dropped } = goalViews(task);
   const dep = firstUnfinishedDep(state, task);
+  const declared = task.state === "paused" && task.waitingOnTaskId !== undefined ? state.tasks.find((t) => t.id === task.waitingOnTaskId) : undefined;
   const base = taskBaseBranch(task);
   const todos = todoItemView(state, task.id);
   const openCards = openUserWaits(state).filter((w) => w.taskId === task.id).map((w) => w.label);
@@ -60,6 +65,8 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
     ...(base !== undefined && !task.noBranch ? { base } : {}),
     ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
     ...(dep ? { waitsFor: dep.title } : {}),
+    ...(declared ? { declaredWaitFor: declared.title } : {}),
+    ...(task.state === "queued" && !dep && state.lead?.status === "running" && slots.used >= slots.limit ? { noFreeSlot: true } : {}),
     ...(openCards.length > 0 ? { openCards } : {}),
     ...(task.state === "paused" && task.waitingOn !== undefined ? { pausedWaitingOn: task.waitingOn } : {}),
     waitsForUser: state.needsYou.some(
@@ -106,6 +113,7 @@ export function leadStateView(
   const project = projectDecisions(state);
   const reporting = leadReportingDecisions(state);
   const summary = todosSummary(state);
+  const usage = slotUsage(state);
   const showTodos = summary.upNext + summary.suggestions > 0 || summary.keepGoing;
   return {
     asOf: clockLabel(now, now),
@@ -116,7 +124,19 @@ export function leadStateView(
     projectDecisionsMore: Math.max(0, project.length - PROJECT_DECISIONS_SHOWN),
     ...(reporting.length > 0 ? { reportingDecisions: reporting.slice(0, PROJECT_DECISIONS_SHOWN).map((d) => ({ text: d.text, when: clockLabel(d.at, now) })) } : {}),
     ...(showTodos ? { projectTodos: summary } : {}),
-    tasks: tasks.slice(0, STATE_TASKS_MAX).map((t) => taskView(state, t, now)),
+    ...(state.lead
+      ? {
+          slots: {
+            used: usage.used,
+            limit: usage.limit,
+            holders: usage.holders.slice(0, SLOT_HOLDERS_SHOWN).map((h) => {
+              const at = lastReportAt(state, h.id);
+              return { title: h.title, ...(at !== undefined ? { lastReport: clockLabel(at, now) } : {}) };
+            }),
+          },
+        }
+      : {}),
+    tasks: tasks.slice(0, STATE_TASKS_MAX).map((t) => taskView(state, t, now, usage)),
     omitted: Math.max(0, tasks.length - STATE_TASKS_MAX),
   };
 }

@@ -134,6 +134,19 @@ void main() {
     expect(find.text('Toast overlap · now #2'), findsOneWidget);
     expect(find.text('It no longer waits'), findsOneWidget);
     expect(find.text('Needs your OK'), findsOneWidget);
+    expect(
+      find.widgetWithText(Row, 'Needs your OK').evaluate().isNotEmpty,
+      isTrue,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CarbonStatusIcon && w.kind == CarbonStatusKind.warning,
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(CarbonTag).evaluate().where((e) =>
+        (e.widget as CarbonTag).label == 'Needs your OK'), isEmpty);
     expect(find.text('adds a command'), findsOneWidget);
     expect(find.text('Orchestrator suggests'), findsOneWidget);
     expect(find.text('Nothing covers it'), findsOneWidget);
@@ -185,7 +198,7 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.text('Start Settings search'));
+    await tester.tap(find.text('Start task'));
     await tester.pump();
     expect(rig.sent.last, {'kind': LeadActionKind.startTask, 'taskId': 'b1'});
 
@@ -197,7 +210,11 @@ void main() {
     });
 
     expect(find.text("Don't ask each time?"), findsOneWidget);
-    await tester.tap(find.text('Turn on keep going ▸'));
+    final keepGoing = tester.widget<CarbonLink>(
+      find.byWidgetPredicate((w) => w is CarbonLink && w.label == 'Turn on keep going'),
+    );
+    expect(keepGoing.icon, isNull);
+    await tester.tap(find.text('Turn on keep going'));
     await tester.pump();
     expect(rig.sent.last, {'kind': LeadActionKind.setKeepGoing, 'on': true});
   });
@@ -208,7 +225,7 @@ void main() {
     await _pump(tester, keepGoing: true);
 
     expect(find.text('Next up'), findsOneWidget);
-    expect(find.text('Turn on keep going ▸'), findsNothing);
+    expect(find.text('Turn on keep going'), findsNothing);
   });
 
   testWidgets('a started next item shows no buttons', (tester) async {
@@ -217,7 +234,7 @@ void main() {
     expect(find.text('Started Settings search'), findsOneWidget);
     expect(find.text('Next up'), findsNothing);
     expect(find.text('Not now'), findsNothing);
-    expect(find.widgetWithText(CarbonButton, 'Start Settings search'), findsNothing);
+    expect(find.widgetWithText(CarbonButton, 'Start task'), findsNothing);
   });
 
   testWidgets('no sub line without a finished task', (tester) async {
@@ -232,7 +249,7 @@ void main() {
   ) async {
     await _pump(tester, phone: true);
 
-    for (final label in ['Start Settings search', 'Not now']) {
+    for (final label in ['Start task', 'Not now']) {
       final size = tester.getSize(find.widgetWithText(CarbonButton, label));
       expect(size.height, greaterThanOrEqualTo(44), reason: label);
       expect(size.width, greaterThan(300), reason: label);

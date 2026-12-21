@@ -104,31 +104,14 @@ class LeadTargetChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: t.colors.layer02,
-        borderRadius: const BorderRadius.all(CarbonShape.pill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(width: CarbonSpacing.spacing04),
-          Flexible(
-            child: Text(
-              '→ $title',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.typography.body.copyWith(color: t.colors.textPrimary),
-            ),
-          ),
-          CarbonButton.iconOnly(
-            icon: const CarbonIcon(CarbonIcons.close),
-            semanticLabel: kLeadRemoveTaskAria,
-            onPressed: onRemove,
-          ),
-        ],
-      ),
+    // The tag keeps one line, ellipsizes past its 208 wide cap (about 20
+    // characters of title) and shows the full title in its tooltip; the
+    // dismiss target takes the theme's touch floor.
+    return CarbonTag(
+      label: title,
+      icon: const CarbonIcon(CarbonIcons.arrowRight),
+      onDismissed: onRemove,
+      dismissLabel: kLeadRemoveTaskAria,
     );
   }
 }

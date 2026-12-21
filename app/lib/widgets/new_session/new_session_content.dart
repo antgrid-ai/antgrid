@@ -381,7 +381,7 @@ class NewSessionContent extends ConsumerWidget {
   }
 }
 
-/// The "NEEDS YOU" label and every card, [needsYouCardColumns] to a row.
+/// The "Needs you" label and every card, [needsYouCardColumns] to a row.
 class _NeedsYouCards extends StatelessWidget {
   const _NeedsYouCards({required this.items});
 
@@ -401,7 +401,7 @@ class _NeedsYouCards extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'NEEDS YOU · ${items.length}',
+            'Needs you · ${items.length}',
             style: t.typography.label.copyWith(color: t.colors.supportWarning),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

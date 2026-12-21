@@ -1256,7 +1256,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
             ),
             const SizedBox(width: CarbonSpacing.spacing03),
             CarbonLink(
-              label: 'change',
+              label: 'Change',
               onPressed: busy ? null : _changeEmail,
               size: CarbonLinkSize.small,
             ),

@@ -31,7 +31,7 @@ class CarbonSendToAgentButton extends StatelessWidget {
         child: ColoredBox(
           color: colors.background,
           child: CarbonButton(
-            label: 'Send to Agent',
+            label: 'Send to agent',
             kind: CarbonButtonKind.tertiary,
             size: CarbonButtonSize.small,
             icon: const CarbonIcon(CarbonIcons.send),

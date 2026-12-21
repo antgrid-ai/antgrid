@@ -1,9 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/lead_tasks_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/lead_tasks_view.dart';
 
 void main() {
+  test('goal progress says what it counts', () {
+    expect(leadPanelStatus('Needs you', 1, 3), 'Needs you · 1 of 3 goals done');
+    expect(leadPanelStatus('Working', 0, 1), 'Working · 0 of 1 goal done');
+    expect(leadPanelDoneStatus(2, 2, null), 'Done · 2 of 2 goals done');
+    expect(leadPanelDoneStatus(1, 1, '10:05'), 'Done · 1 of 1 goal done · 10:05');
+  });
+
+  test('a group header is its title and count, with no glyph', () {
+    expect(leadGroupHeader(LeadTaskGroup.needsYou, 2), 'Needs you · 2');
+    expect(leadGroupHeader(LeadTaskGroup.closed, 1), 'Done and cancelled · 1');
+  });
+
   test('leadErrorText maps the codes the app shows', () {
     expect(leadErrorText('LEAD_ROW_LOCKED'), kLeadStepInOnComputer);
     expect(leadErrorText('LEAD_REMOTE_PROMPT'), kLeadStepInOnComputer);
@@ -94,21 +108,9 @@ void main() {
     );
   });
 
-  test('leadStripCollapsed says task once and counts what is up next', () {
-    expect(leadStripCollapsed(1, 0, phone: false), '1 task ▸');
-    expect(leadStripCollapsed(3, 0, phone: false), '3 tasks ▸');
-    expect(leadStripCollapsed(1, 0, phone: true, upNext: 2), '1 task · 2 up next ▾');
-    expect(
-      leadStripCollapsed(3, 1, phone: false, open: true, upNext: 4),
-      '3 tasks · 1 needs you · 4 up next ▾',
-    );
-    expect(leadStripCollapsed(3, 2, phone: true), '3 tasks · 2 need you ▾');
-  });
 
   test('toggles, counts and summaries read as the canvas does', () {
-    expect(leadUpNextToggle(3, open: true), '3 up next ▾');
-    expect(leadUpNextToggle(3, open: false), '3 up next ▸');
-    expect(leadDroppedToggle(2, open: true), 'Dropped · 2 ▾');
+    expect(leadDroppedToggle(2), 'Dropped · 2');
     expect(leadDecisionsCount(1), '1 decision');
     expect(leadDecisionsCount(2), '2 decisions');
     expect(leadPlanConfirmed('10:30', 1), 'You confirmed it at 10:30 · 1 question answered');
@@ -131,10 +133,25 @@ void main() {
     expect(leadSuggestsHeading(1), 'Orchestrator suggests · 1');
   });
 
-  test('the decisions entry counts live decisions and shows its state', () {
-    expect(leadDecisionsRow(0), 'Decisions ▸');
-    expect(leadDecisionsRow(3), 'Decisions · 3 ▸');
-    expect(leadDecisionsRow(3, open: true), 'Decisions · 3 ▾');
+  test('control labels carry no typed disclosure glyphs', () {
+    final labels = [
+      leadDecisionsToggle(2),
+      kLeadDetails,
+      kLeadStepIn,
+      kLeadMoreProofSafeguards,
+      kLeadMoreExpanded,
+      leadDoneToggle(1),
+      kLeadHowItsDoneHidden,
+      leadRoutineToggle(1),
+      leadDecisionsLink(here: 1, project: 2),
+      kLeadOpen,
+      leadDroppedToggle(2),
+      kLeadOpenTodos,
+      kLeadTurnOnKeepGoing,
+    ];
+    for (final l in labels) {
+      expect(l, isNot(matches(RegExp('[▸▾▴]'))), reason: l);
+    }
   });
 
   test('plan, dropped and next-up lines handle their optional parts', () {
@@ -222,7 +239,6 @@ void main() {
   });
 
   test('the done card names the branch and the pull request link', () {
-    expect(leadDoneHeader('Rate limit'), 'Rate limit is done.');
     expect(leadDoneOnBranch('feat/x'), 'The work is on feat/x');
     expect(kLeadOpenPr, 'Open pull request');
   });
@@ -230,6 +246,43 @@ void main() {
   test('a panel approval line has no goal label when the request has no goal', () {
     expect(leadPanelApprovalLine(null, 'Run it?'), 'Run it?');
     expect(leadPanelApprovalLine('Merge', 'Run it?'), 'Merge · Run it?');
+  });
+
+  test('the close preview says what goes and what stays', () {
+    String? line(int r, int b, int u, int n) => leadClosePreviewLine(
+      removable: r,
+      branchesKept: b,
+      uncommitted: u,
+      notOnBranch: n,
+    );
+    expect(line(0, 0, 0, 0), isNull);
+    expect(line(1, 0, 0, 0), 'Removes 1 copy.');
+    expect(line(2, 0, 0, 0), 'Removes 2 copies.');
+    expect(line(1, 1, 0, 0), 'Removes 1 copy. Its branch is kept.');
+    expect(line(2, 2, 0, 0), 'Removes 2 copies. Their branches are kept.');
+    expect(line(2, 1, 0, 0), 'Removes 2 copies. 1 branch is kept.');
+    expect(line(3, 2, 0, 0), 'Removes 3 copies. 2 branches are kept.');
+    expect(line(0, 0, 1, 0), '1 copy has uncommitted changes and is kept.');
+    expect(line(0, 0, 2, 0), '2 copies have uncommitted changes and are kept.');
+    expect(line(0, 0, 0, 1), '1 copy is not on a branch and is kept.');
+    expect(
+      line(2, 2, 1, 1),
+      'Removes 2 copies. Their branches are kept. '
+      '1 copy has uncommitted changes and is kept. '
+      '1 copy is not on a branch and is kept.',
+    );
+  });
+
+  test('cleanup labels read in days, and never', () {
+    expect(leadCleanupTrigger(LeadCleanupAfter.oneDay), 'Clean up after 1 day');
+    expect(leadCleanupTrigger(LeadCleanupAfter.threeDays), 'Clean up after 3 days');
+    expect(leadCleanupTrigger(LeadCleanupAfter.sevenDays), 'Clean up after 7 days');
+    expect(leadCleanupTrigger(LeadCleanupAfter.never), 'Never clean up');
+    expect(
+      [for (final a in LeadCleanupAfter.values) leadCleanupOption(a)],
+      ['1 day', '3 days', '7 days', 'Never'],
+    );
+    expect(leadClosesOn('Dec 28'), 'Closes by itself on Dec 28');
   });
 
   test('the new-branch note says the branch is made when the agent starts', () {

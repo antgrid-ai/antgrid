@@ -132,6 +132,13 @@ void main() {
     expect(strategy.checks, 1);
     expect(find.byType(CarbonToast), findsOneWidget);
     expect(find.text('Update available'), findsOneWidget);
+    // The body adds to the title rather than repeating it.
+    expect(find.text('You can install it now.'), findsOneWidget);
+    expect(find.text('A new version is available to install.'), findsNothing);
+
+    // Its action has no timer: it outlasts the old ten seconds.
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.text('Update available'), findsOneWidget);
 
     // The toast's action runs the same install sequence as the drawer row.
     await tester.tap(find.text('Update'));
@@ -139,7 +146,6 @@ void main() {
     expect(h.install.starts, 1);
     expect(strategy.installs, 0);
 
-    await tester.pump(const Duration(seconds: 11)); // expire the toast timer
   });
 
   testWidgets('a quiet outcome installs itself, unasked but not undrained', (
@@ -180,13 +186,14 @@ void main() {
     // affordance; its tap runs the same install sequence.
     expect(h.container.read(updateAvailableProvider), isTrue);
     expect(find.text('Update ready'), findsOneWidget);
+    expect(find.text('Restart to finish installing.'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.text('Update ready'), findsOneWidget);
 
     await tester.tap(find.text('Restart'));
     await tester.pump();
     expect(h.install.starts, 1);
     expect(strategy.installs, 0);
-
-    await tester.pump(const Duration(seconds: 31)); // expire the toast timer
   });
 
   testWidgets('an already-lit row is not re-prompted to restart', (

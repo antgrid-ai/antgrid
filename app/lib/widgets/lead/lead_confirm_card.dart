@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../carbon_disclosure_button.dart';
 import 'lead_decision_list.dart';
 import 'lead_task_card_row.dart' show leadByline;
 import 'lead_worker_settings.dart';
@@ -296,7 +297,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   }
 
   /// Until the Lead's first task starts, the draft is where the workers'
-  /// settings are decided; afterwards they sit beside the task strip.
+  /// settings are decided; afterwards they sit at the top of the Tasks tab.
   Widget? _workerSettings() {
     final started = ref.watch(
       focusedLeadStateProvider.select((s) => s == null || leadHasStartedTask(s)),
@@ -385,8 +386,9 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         const SizedBox(height: CarbonSpacing.spacing03),
         Row(
           children: [
-            CarbonLink(
+            CarbonDisclosureButton(
               label: kLeadDetails,
+              open: false,
               onPressed: () => setState(() => _expanded = true),
             ),
             const SizedBox(width: CarbonSpacing.spacing03),
@@ -481,11 +483,9 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           const SizedBox(height: CarbonSpacing.spacing04),
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonLink(
-              label: leadDecisionsToggle(
-                decisions.length,
-                open: _decisionsOpen,
-              ),
+            child: CarbonDisclosureButton(
+              label: leadDecisionsToggle(decisions.length),
+              open: _decisionsOpen,
               onPressed: () =>
                   setState(() => _decisionsOpen = !_decisionsOpen),
             ),

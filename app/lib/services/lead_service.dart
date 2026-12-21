@@ -81,10 +81,13 @@ abstract final class LeadActionKind {
   static const setKeepGoing = 'set_keep_going';
   static const nextUpNotNow = 'next_up_not_now';
   static const setWorkerMode = 'set_worker_mode';
+  static const setCleanupAfter = 'set_cleanup_after';
   static const cancelWake = 'cancel_wake';
   static const setQuietPushes = 'set_quiet_pushes';
   static const getEvidence = 'get_evidence';
   static const switchTool = 'switch_tool';
+  static const compactLead = 'compact_lead';
+  static const startFresh = 'start_fresh';
 
   static const all = <String>{
     open,
@@ -134,10 +137,13 @@ abstract final class LeadActionKind {
     setKeepGoing,
     nextUpNotNow,
     setWorkerMode,
+    setCleanupAfter,
     cancelWake,
     setQuietPushes,
     getEvidence,
     switchTool,
+    compactLead,
+    startFresh,
   };
 }
 

@@ -290,6 +290,12 @@ export class SubmitGate {
     return this.startup.has(terminalId);
   }
 
+  /** Whether a startup prompt only the user may answer is on screen now, so a
+   *  key the user sends answers it rather than reaching the composer. */
+  startupPromptShowing(terminalId: string): boolean {
+    return this.startup.get(terminalId) === "prompt";
+  }
+
   /**
    * What a settled screen showed. A prompt on screen holds every submit, past
    * the readiness bound, because the bound's guess that nobody will announce

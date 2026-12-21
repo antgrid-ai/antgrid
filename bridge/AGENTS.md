@@ -56,10 +56,10 @@ what is here is identity plus the contracts that span more than one of them.
 - `protocol.ts` — message types as Zod discriminated union. `createMessage()`, `parseMessage()`/`parseMessageFast()`.
 - `terminal-manager.ts` → `terminal-session.ts` — PTY lifecycle; manager coordinates multiple sessions. On Windows each PTY also joins a kill-on-close job (`win32-process.ts`); the invariants are under **Isolated sessions**, because what they protect is a checkout delete. `terminal-frames/source.ts` owns the authoritative VT, `delivery.ts` owns subscriptions and acknowledgments, and `history.ts` persists indexed scrollback. The app's frame application and paged-history models mirror their protocol; raw output remains bridge-internal. Both components must upgrade together: an unsupported terminal version requires an upgrade, never raw-stream fallback. Cross-engine compatibility is gated by `app/test/terminal_frame_prototype_test.dart`, also executed by desktop packaging; the bridge suite alone cannot qualify Ghostty behavior. Terminal qualification commands live in `bridge/package.json` and `evals/package.json`.
 - `work-status.ts` — pure fold from outbound bus frames (+ the inbound turn-start/answer hooks) to PER-SESSION work status; `ProjectCore.workStatus` is only its rollup. One clock, injected: every transition that stamps `lastActivityAt` takes `now` as an argument rather than reading the wall clock itself, so the fold stays reproducible from its inputs alone. **This is the ONLY per-session reduction** — `SessionManager` folds nothing, it stamps this one's answer onto each `session:updated` entry via the injected `sessionWorkStatusFor`, and `ProjectCore.commitWork` calls `refreshSessionWork()` when the per-session map moves. That re-emit folds straight back in, so it terminates *only* because `foldSessions` returns the SAME state for an unchanged session set — keep that discipline. **Presence of `sessionStatuses` is the app's capability signal**: `{}` means "warm, nothing running", absent means an older bridge, so never omit it for a warm core. Read state is tracked PER CLIENT (keyed by `InboundSource`) and fed by three inbound signals — `sessionFocus`, `clientFocusState`, and `clientGone` (`onPeerOffline` for the phone, `LocalListener.onOwnerDisconnected` for the desktop). Nothing persists it on either side, and `app_shell.dart` must keep skipping `unread` when writing the status cache. The reasoning behind each rule is on the declarations in the file.
-  - `/turn-start` hook (Claude, codex via its `UserPromptSubmit` hook, and opencode's in-runtime plugin when a root session goes busy) → `turnStart`: clears the block AND opens a turn.
+  - `/turn-start` hook (Claude, codex via its `UserPromptSubmit` hook, Copilot via its `userPromptSubmitted` hook, and opencode's in-runtime plugin when a root session goes busy) → `turnStart`: clears the block AND opens a turn.
   - chat resolve (`agent:permission-resolve`/`-question-resolve`) → `answerRequest`: same, but ONLY if something was actually pending — a resolve racing a retraction would otherwise open a turn no turn-end closes.
   - bare PTY keystroke → `userReply`: clears the block only. Typing in an idle session is not work.
-  - PTY keystroke that SUBMITTED (`isSubmitKeystroke` in `keystrokes.ts`: a trailing CR, but not `\x1b\r` — alt+enter inserts a newline and may never be sent) → `userReply({submitted:true})`: also opens a turn, but only for a session in `keystrokeTurnSessions` — an agent with turn-END hooks and no turn-start (cursor/copilot; see `needsKeystrokeTurnStart` in `packages/antgrid-agents/src/agents/registry.ts`, which reads it off each agent's own `hooks.turnBoundaryEvents`). Never for Claude (its real `/turn-start` lands in time) nor for opencode (its plugin posts its own start), nor for agents without turn-end hooks — nothing would close the inferred turn. codex is the middle case: its start hook is real but lands seconds after Enter, so its submit opens a PROVISIONAL turn (`provisionalTurnStart` on the hook profile → `provisionalStartSessions`/`provisionalTurns`) that `/turn-start`, `/turn-activity` or a turn end confirms, and `ProjectCore` retracts after `PROVISIONAL_TURN_GRACE_MS` if nothing did — an Enter a CLI overlay swallowed starts no turn. Unlike `keystrokeTurnSessions`, a provisional turn stays subject to `expireTurns`.
+  - PTY keystroke that SUBMITTED (`isSubmitKeystroke` in `keystrokes.ts`: a trailing CR, but not `\x1b\r` — alt+enter inserts a newline and may never be sent) → `userReply({submitted:true})`: also opens a turn, but only for a session in `keystrokeTurnSessions` — an agent with turn-END hooks and no turn-start (see `needsKeystrokeTurnStart` in `packages/antgrid-agents/src/agents/registry.ts`, which reads it off each agent's own `hooks.turnBoundaryEvents`). Never for Claude (its real `/turn-start` lands in time) nor for opencode (its plugin posts its own start), nor for agents without turn-end hooks — nothing would close the inferred turn. codex and Copilot are the middle case: codex's start hook is real but lands seconds after Enter, and Copilot's runs through the same shell-plus-bridge spawn, so a submit opens a PROVISIONAL turn (`provisionalTurnStart` on the hook profile → `provisionalStartSessions`/`provisionalTurns`) that `/turn-start`, `/turn-activity` or a turn end confirms, and `ProjectCore` retracts after `PROVISIONAL_TURN_GRACE_MS` if nothing did — an Enter a CLI overlay swallowed starts no turn. Unlike `keystrokeTurnSessions`, a provisional turn stays subject to `expireTurns`.
   - a lone Esc/Ctrl+C on a session whose turn is open only STARTS a check; the agent's own transcript record is what closes the turn, never the key by itself (`shouldArmInterruptConfirm` + `interrupt-confirm.ts` in `agent-core.ts`, consulted through `transcriptInterruptFor` in `packages/antgrid-agents/src/agents/registry.ts`). Codex, and Claude before 2.1.337, report a manual interrupt through no hook at all (a newer Claude's `Interrupt` hook posts `turn_interrupted`, which closes the turn directly; this check stays as the fallback), and the key alone is ambiguous — it closes a picker, a dialog or a task view as readily as it aborts a turn — so the bridge records the transcript's byte offset before the key reaches the PTY, watches only the bytes appended after it for a few seconds, and calls `closeTurn` iff a new line matches the agent's own predicate (claude and codex declare one; every other agent declares none, so a key on them does nothing). A second key while a check is already running extends it rather than starting a second reader.
   - `/handler-event` with `event:"turn_end"` → `hookTurnEnd`: the SECOND closer, and the only one not carried by a notification — codex's `notify` argv and its Stop hook fire independently. It must never clear the notifications map, and never fires for `turn_failed`.
   - `/turn-activity` (a per-tool-call catch-all, not a turn boundary) → `turnActivity`: opens the turn if it is otherwise idle, but leaves it alone when the session's own notification, or the unattributed one, already reports a turn end (`task_complete`/`idle`/`error`) — this signal is `async` and can race behind the real last Stop of a turn, with nothing else coming to close what it would reopen. Never touches notifications or `pendingRequests`.
@@ -334,7 +334,8 @@ finishes itself** (`reclaimOwnedPath`, guarded on the path being under
 `<abDir>/wt/`, never on store metadata); **naming a holder is why that failure
 has its own code** — `WORKTREE_DELETE_HELD` must never gain a
 `friendlyErrorCopy` arm in the app or the clause goes silent; **eviction is
-wired only into the explicit delete**, never the reconcile sweep; **reconcile
+wired only into a delete the user just asked for**, never the reconcile sweep,
+and a caller acting on a timer passes `evictHolders: false`; **reconcile
 may only DELETE on a complete store read**, and **an unowned row whose worktree is gone
 must be pruned** (`isStranded` needs both signals). Gated by
 `worktree-shared-root`, `worktree-reclaim`, `worktree-reconcile` and
@@ -499,7 +500,7 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   mutable one: that card stays in the app, only its push is the user's to drop. `push.ts` always
   sends approvals, questions, every other needs-you kind and Lead stopped or unavailable.
 - **An unanswered question waits.** `ask_user` has no timeout and no assumed answer: the card stays
-  open, a second question on the same message is refused while it is open, and only the work that
+  open, the open cards are capped (three in the chat and three per task), and only the work that
   depends on it waits.
 - **No imposed ending.** How a task ends comes from the user's words as goals the Lead writes (stay
   on the worker's branch, merge into a named branch, push, open a pull request). When a task is
@@ -515,14 +516,23 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   words, cited proof, the destructive floor, user-only actions, caps) or a real conflict such as two
   live writers on one branch. A rule that would only suit one or two flows belongs in
   `lead-instructions.ts` as guidance, and event and tool text states facts and what a tool refuses,
-  not the next call. No close or freeze runs on a clock; the Lead's own wakes and the return after a
-  usage limit with a known reset are the only timers.
+  not the next call. No freeze runs on a clock. The one close that does is the cleanup timer: it closes a
+  done or cancelled task with nothing open on it (approval, needs-you card, Lead question, worker
+  question) once the user's `lead.cleanupAfterDays` (`LeadCleanupAfterDaysSchema`) have passed
+  since it finished or since the user last answered a card on it or cited it (an answer must reach
+  the Lead before the task can close), on the hourly tick and once at start-up, whether or not the
+  Lead is open.
+  Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
 - **A worker stall is a notice, not a hold.** After several turn ends without progress the Lead is
   told (`no_progress`, again after every further run of turns without progress) and decides; nothing blocks it from messaging the worker. The only hold
   left is the user's `lead_stopped`.
 - **Copy cleanup never deletes a named branch.** A task's `newBranch` is the user's own branch
   name, so removing its copy keeps the branch even when it reads as merged (an empty new branch is
-  an ancestor of its base).
+  an ancestor of its base). A clean copy loses its folder; its branch goes only when its work is in
+  the base or a done merge goal's target, otherwise the branch is kept. A change that is only line
+  endings counts as clean (`copyDirty`). A dirty copy, one the task does not own and one whose
+  commits are on no branch are kept whole. A removal Windows holds is retried on each tick; the timer's card waits a
+  day, a manual Close raises it at once.
 - **Store mutations are claim, work, commit.** The store lock is never held across git, a session
   start or a delete; the commit step re-reads the task, because one held across an await is stale.
 - **Restart is not a crash.** `beginShutdown()` runs before sessions close, and `start()` resumes

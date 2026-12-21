@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/icon_beside.dart';
 import '../../lead/lead_fixtures.dart';
 
 Future<void> _pump(
@@ -47,7 +48,7 @@ Future<void> _pump(
     ),
   );
   await tester.pump();
-  await tester.tap(find.text('More ▸ Proof · Safeguards'));
+  await tester.tap(find.text('More · Proof · Safeguards'));
   await tester.pump();
 }
 
@@ -58,6 +59,25 @@ void main() {
       find.byType(CarbonTabs<LeadLedgerSection>),
     );
     expect([for (final o in tabs.tabs) o.label], ['Proof', 'Safeguards']);
+  });
+
+  testWidgets('More is a ghost button with a chevron for its state', (
+    tester,
+  ) async {
+    await _pump(tester);
+    CarbonButton button(String label) => tester.widget<CarbonButton>(
+      find.byWidgetPredicate((w) => w is CarbonButton && w.label == label),
+    );
+    final open = button('More');
+    expect(open.kind, CarbonButtonKind.ghost);
+    expect(open.neutral, isTrue);
+    expect(open.expanded, isTrue);
+    expect((open.icon! as CarbonIcon).icon, CarbonIcons.chevronUp);
+    await tester.tap(find.text('More'));
+    await tester.pump();
+    final closed = button('More · Proof · Safeguards');
+    expect(closed.expanded, isFalse);
+    expect((closed.icon! as CarbonIcon).icon, CarbonIcons.chevronDown);
   });
 
   testWidgets('proof shows the needs line per kind', (tester) async {
@@ -86,7 +106,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('routine'), findsOneWidget);
     expect(find.textContaining('git status'), findsNothing);
-    expect(find.text('1 routine ▸'), findsOneWidget);
+    expect(
+      iconBeside(tester, find.text('1 routine')),
+      CarbonIcons.chevronDown,
+    );
+    await tester.tap(find.text('1 routine'));
+    await tester.pump();
+    expect(find.textContaining('routine'), findsNWidgets(2));
+    expect(
+      iconBeside(tester, find.text('1 routine')),
+      CarbonIcons.chevronUp,
+    );
   });
 
   testWidgets('safeguard Undo sends undo_safeguard', (tester) async {
@@ -146,7 +176,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('More ▸ Proof · Safeguards'));
+    await tester.tap(find.text('More · Proof · Safeguards'));
     await tester.pump();
     expect(
       find.text('Merge into development · ${leadNeedsMerge('release')}'),

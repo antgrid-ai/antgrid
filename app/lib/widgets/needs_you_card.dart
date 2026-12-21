@@ -23,7 +23,7 @@ int needsYouCardColumns(double width) => width >= _kMinCardWidth * 2 ? 2 : 1;
 
 /// The state label a card leads with.
 String needsYouStateLabel(AgentWorkStatus status) =>
-    status == AgentWorkStatus.error ? 'FAILED' : 'WAITING FOR YOU';
+    status == AgentWorkStatus.error ? 'Failed' : 'Waiting for you';
 
 /// The launch pad's one-line summary of how many sessions need the user.
 String needsYouStateLine(int n) => switch (n) {

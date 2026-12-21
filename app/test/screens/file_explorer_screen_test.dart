@@ -278,7 +278,7 @@ void main() {
       expect(
         find.descendant(
           of: _button('Back to file tree'),
-          matching: find.text('File Explorer'),
+          matching: find.text('File explorer'),
         ),
         findsOneWidget,
       );
@@ -481,10 +481,10 @@ void main() {
       // A killed listing answers with zero entries too — rendering it as
       // "No matching files" had the user retrying a search that broke.
       expect(find.text('No matching files'), findsNothing);
-      expect(
-        find.textContaining('file listing timed out'),
-        findsOneWidget,
-      );
+      expect(find.text('Search failed'), findsOneWidget);
+      expect(find.text("Couldn't search this folder. Try again."), findsOneWidget);
+      // Plain words, never the bridge's own text.
+      expect(find.textContaining('file listing timed out'), findsNothing);
     });
 
     testWidgets('a failed listing offers Retry, which asks again', (

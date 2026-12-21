@@ -108,7 +108,7 @@ Future<ProviderContainer> _pump(
 void main() {
   testWidgets('waiting copy and action label', (tester) async {
     await _pump(tester, [NeedsYouCard(item: _item())]);
-    expect(find.text('WAITING FOR YOU'), findsOneWidget);
+    expect(find.text('Waiting for you'), findsOneWidget);
     expect(find.text('Open and respond'), findsOneWidget);
   });
 
@@ -116,7 +116,7 @@ void main() {
     await _pump(tester, [
       NeedsYouCard(item: _item(status: AgentWorkStatus.error)),
     ]);
-    expect(find.text('FAILED'), findsOneWidget);
+    expect(find.text('Failed'), findsOneWidget);
     expect(find.text('Open'), findsOneWidget);
     expect(find.text('Stopped with an error.'), findsOneWidget);
   });

@@ -1437,6 +1437,27 @@ describe("ClaudeDriver compaction", () => {
     expect(sessionIds.every((id) => id === "sess-1")).toBe(true);
   });
 
+  it("beginCompaction finishes on the command's result chunk, not at the boundary marker", async () => {
+    const { driver, fake } = await started();
+    const { finished } = driver.beginCompaction();
+    let done = false;
+    void finished.then(() => { done = true; });
+    fake.emit({ type: "system", subtype: "compact_boundary", session_id: "sess-1", uuid: "cb1", compact_metadata: { trigger: "manual", post_tokens: 100 } });
+    await flush();
+    expect(done).toBe(false);
+    fake.emit({ type: "result", subtype: "success", session_id: "sess-1" });
+    await finished;
+    expect(done).toBe(true);
+  });
+
+  it("beginCompaction rejects when the CLI reports the compaction failed", async () => {
+    const { driver, fake } = await started();
+    const { finished } = driver.beginCompaction();
+    fake.emit({ type: "system", subtype: "status", status: null, compact_result: "failed", compact_error: "Not enough messages", session_id: "sess-1" });
+    fake.emit({ type: "result", subtype: "success", session_id: "sess-1" });
+    await expect(finished).rejects.toThrow("Not enough messages");
+  });
+
   it("does not log a resume mismatch again on the mid-stream re-init after compaction", async () => {
     const h = makeDriver();
     const p = h.driver.start("old-sess");

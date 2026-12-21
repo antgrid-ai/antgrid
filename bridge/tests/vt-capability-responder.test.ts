@@ -126,3 +126,31 @@ describe("VtCapabilityResponder", () => {
     }
   });
 });
+
+describe("OSC 7501 program-status probe", () => {
+  const REPLY = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
+
+  test("answers the probe with either terminator", () => {
+    expect(make().feed("\x1b]7501;?\x07")).toBe(REPLY);
+    expect(make().feed("\x1b]7501;?\x1b\\")).toBe(REPLY);
+  });
+
+  test("answers it split across writes", () => {
+    const r = make();
+    expect(r.feed("\x1b]75")).toBe("");
+    expect(r.feed("01;?\x07")).toBe(REPLY);
+  });
+
+  test("still answers when the frame source owns every other query", () => {
+    const r = new VtCapabilityResponder({ ...COLORS, scope: "osc-colors" });
+    expect(r.feed("\x1b]7501;?\x07\x1b[c")).toBe(REPLY);
+  });
+
+  test("the reply is not itself a query, so an echo cannot loop", () => {
+    expect(make().feed(REPLY)).toBe("");
+  });
+
+  test("leaves the colour queries alone", () => {
+    expect(make().feed("\x1b]11;?\x07")).toBe(`\x1b]11;${COLORS.background}\x07`);
+  });
+});

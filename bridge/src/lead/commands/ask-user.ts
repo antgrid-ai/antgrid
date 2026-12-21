@@ -29,8 +29,9 @@ type AskInput = {
 export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator asks the user.");
   i.questions.forEach((q, n) => {
-    if (q.options.filter((o) => o.recommended).length !== 1) {
-      throw new LeadRefusal("INVALID_ARGUMENT", `Question ${n + 1} needs exactly one recommended option.`);
+    // The card highlights one option; two would leave the user two highlights to reconcile.
+    if (q.options.filter((o) => o.recommended).length > 1) {
+      throw new LeadRefusal("INVALID_ARGUMENT", `Question ${n + 1} has more than one recommended option; at most one can be.`);
     }
     const labels = q.options.map((o) => o.label.trim().toLowerCase());
     if (new Set(labels).size !== labels.length) {
@@ -55,19 +56,15 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
       if (task.state === "cancelled" || task.closedAt !== undefined) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
     }
 
-    // Only an open card blocks a repeat: once the user has answered, a further
-    // question about the same message may be exactly what the answer left unclear.
-    for (const n of d.needsYou) {
-      if (!isLeadCard(n) || n.resolvedAt !== undefined) continue;
-      if (!about.some((m) => n.ask!.aboutMessageIds.includes(m.id))) continue;
+    // Cards are matched to answers by their own id, so several open cards about one
+    // message cannot make an answer ambiguous; the cap alone bounds the pile-up,
+    // per task and for the chat, so a repeated ask cannot flood the user.
+    const open = d.needsYou.filter((n) => n.resolvedAt === undefined && isLeadCard(n));
+    if (open.filter((n) => n.taskId === taskId).length >= MAX_OPEN_CHAT_CARDS) {
       throw new LeadRefusal(
         "ALREADY_ASKED",
-        "Your question about this message is still open. Wait for the answer; work that does not depend on it can go on.",
+        `${MAX_OPEN_CHAT_CARDS} questions ${taskId === null ? "in the chat" : "on this task"} are already waiting on the user; no more can be added until one is answered.`,
       );
-    }
-    const open = d.needsYou.filter((n) => n.resolvedAt === undefined && isLeadCard(n));
-    if (taskId === null && open.filter((n) => n.taskId === null).length >= MAX_OPEN_CHAT_CARDS) {
-      throw new LeadRefusal("ALREADY_ASKED", "Three questions are already waiting on the user. Wait for an answer.");
     }
 
     const ask: LeadLeadQuestion = {

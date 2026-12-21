@@ -75,6 +75,71 @@ Finder _send(String label) =>
     find.byWidgetPredicate((w) => w is CarbonButton && w.label == label);
 
 void main() {
+  testWidgets('a remount under the same bucket restores the pick, the typed '
+      'text and the step', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final bucket = PageStorageBucket();
+    Widget choices() => PageStorage(
+      bucket: bucket,
+      child: LeadQuestionChoices(
+        draftKey: 'card-1',
+        questions: _three,
+        sendLabel: 'Send',
+        onSend: (_) {},
+      ),
+    );
+    await _mount(tester, choices());
+    await tester.tap(find.text('Blue'));
+    await tester.pump();
+    await tester.tap(_send('Next'));
+    await tester.pump();
+    await tester.tap(find.text('Something else'));
+    await tester.pump();
+    await tester.enterText(find.byType(EditableText), 'Huge');
+    await tester.pump();
+    expect(find.text('Second?'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await _mount(tester, choices());
+    expect(find.text('Second?'), findsOneWidget);
+    expect(find.text('Huge'), findsOneWidget);
+    await tester.tap(_send('Back'));
+    await tester.pump();
+    expect(find.text('First?'), findsOneWidget);
+    final blue = tester
+        .getSemantics(
+          find
+              .ancestor(
+                of: find.text('Blue'),
+                matching: find.byType(CarbonInteraction),
+              )
+              .first,
+        )
+        .getSemanticsData();
+    expect(blue.flagsCollection.isSelected, Tristate.isTrue);
+    semantics.dispose();
+  });
+
+  testWidgets('without a draft key nothing is kept across a remount', (
+    tester,
+  ) async {
+    final bucket = PageStorageBucket();
+    Widget choices() => PageStorage(
+      bucket: bucket,
+      child: LeadQuestionChoices(
+        questions: _three,
+        sendLabel: 'Send',
+        onSend: (_) {},
+      ),
+    );
+    await _mount(tester, choices());
+    await tester.tap(_send('Next'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    await _mount(tester, choices());
+    expect(find.text('First?'), findsOneWidget);
+  });
+
   testWidgets('the recommended option is preselected and labelled', (
     tester,
   ) async {
@@ -110,6 +175,9 @@ void main() {
         onSend: (a) => sent = a,
       ),
     );
+    expect(find.byType(EditableText), findsNothing);
+    await tester.tap(find.text('Something else'));
+    await tester.pump();
     await tester.enterText(find.byType(EditableText), 'Neither');
     await tester.pump();
     await tester.tap(_send('Send'));
@@ -118,12 +186,10 @@ void main() {
 
     await tester.tap(find.text('Postgres'));
     await tester.pump();
-    expect(
-      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
-      isEmpty,
-    );
+    expect(find.byType(EditableText), findsNothing);
     await tester.tap(_send('Send'));
     expect(sent!.single.optionId, 'a');
+    expect(sent!.single.text, isNull);
   });
 
   testWidgets('blank text without a pick keeps Send disabled', (tester) async {
@@ -149,6 +215,9 @@ void main() {
     );
     expect(tester.widget<CarbonButton>(_send('Send')).onPressed, isNull);
     expect(changes.last, isNull);
+    await tester.tap(find.text('Something else'));
+    await tester.pump();
+    expect(tester.widget<CarbonButton>(_send('Send')).onPressed, isNull);
     await tester.enterText(find.byType(EditableText), '   ');
     await tester.pump();
     expect(tester.widget<CarbonButton>(_send('Send')).onPressed, isNull);
@@ -158,10 +227,15 @@ void main() {
     expect(changes.last!.single.optionId, 'b');
   });
 
-  testWidgets('several questions are numbered and need every answer', (
+  Finder step(String label) => find.byWidgetPredicate(
+    (w) => w is CarbonButton && w.label == label,
+  );
+
+  testWidgets('several questions are a wizard: one a step, then a review', (
     tester,
   ) async {
     List<LeadChoiceAnswer>? sent;
+    final handle = tester.ensureSemantics();
     await _mount(
       tester,
       LeadQuestionChoices(
@@ -172,27 +246,119 @@ void main() {
       ),
     );
     expect(find.text('Question 1 of 3'), findsOneWidget);
+    expect(find.text('First?'), findsOneWidget);
+    expect(find.text('Second?'), findsNothing);
+    expect(find.text('A note'), findsNothing);
+    expect(_send('Send answers'), findsNothing);
+    expect(step('Back'), findsNothing);
+    for (final label in ['Step 1 of 3', 'Step 2 of 3', 'Step 3 of 3', 'Review, after 3 questions']) {
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+    }
+    expect(tester.widget<CarbonButton>(step('Next')).onPressed, isNotNull);
+
+    await tester.tap(step('Next'));
+    await tester.pump();
     expect(find.text('Question 2 of 3'), findsOneWidget);
-    expect(find.text('Question 3 of 3'), findsOneWidget);
-    expect(find.text('A note'), findsOneWidget);
-    expect(
-      tester.widget<CarbonButton>(_send('Send answers')).onPressed,
-      isNull,
-    );
+    expect(find.text('First?'), findsNothing);
+    expect(tester.widget<CarbonButton>(step('Next')).onPressed, isNull);
     await tester.tap(find.text('Large'));
     await tester.pump();
-    expect(
-      tester.widget<CarbonButton>(_send('Send answers')).onPressed,
-      isNull,
-    );
+    await tester.tap(step('Next'));
+    await tester.pump();
+    expect(step('Next'), findsNothing);
     await tester.tap(find.text('Now'));
     await tester.pump();
+    await tester.tap(step('Review answers'));
+    await tester.pump();
+
+    expect(find.text('Check your answers'), findsOneWidget);
+    expect(find.text('A note'), findsOneWidget);
+    expect(find.text('Red'), findsOneWidget);
+    expect(find.text('Large'), findsOneWidget);
+    expect(find.text('Now'), findsOneWidget);
     await tester.tap(_send('Send answers'));
     expect([for (final a in sent!) '${a.questionId}:${a.optionId}'], [
       'q1:a',
       'q2:b',
       'q3:a',
     ]);
+    handle.dispose();
+  });
+
+  testWidgets('Back keeps the picks and Change on the review jumps to a step', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      LeadQuestionChoices(
+        questions: _three,
+        sendLabel: 'Send answers',
+        onSend: (_) {},
+      ),
+    );
+    await tester.tap(step('Next'));
+    await tester.pump();
+    await tester.tap(find.text('Large'));
+    await tester.pump();
+    await tester.tap(step('Back'));
+    await tester.pump();
+    expect(find.text('First?'), findsOneWidget);
+    expect(find.text('Red (recommended)'), findsOneWidget);
+    await tester.tap(step('Next'));
+    await tester.pump();
+    await tester.tap(step('Next'));
+    await tester.pump();
+    await tester.tap(find.text('Later'));
+    await tester.pump();
+    await tester.tap(step('Review answers'));
+    await tester.pump();
+    await tester.tap(find.text('Change').at(1));
+    await tester.pump();
+    expect(find.text('Question 2 of 3'), findsOneWidget);
+    expect(find.text('Large'), findsOneWidget);
+  });
+
+  testWidgets('Something else in a wizard step is the typed answer', (
+    tester,
+  ) async {
+    List<LeadChoiceAnswer>? sent;
+    await _mount(
+      tester,
+      LeadQuestionChoices(
+        questions: _three,
+        sendLabel: 'Send answers',
+        onSend: (a) => sent = a,
+      ),
+    );
+    await tester.tap(step('Next'));
+    await tester.pump();
+    await tester.tap(find.text('Something else'));
+    await tester.pump();
+    expect(tester.widget<CarbonButton>(step('Next')).onPressed, isNull);
+    await tester.enterText(find.byType(EditableText), 'Medium');
+    await tester.pump();
+    await tester.tap(step('Next'));
+    await tester.pump();
+    await tester.tap(find.text('Later'));
+    await tester.pump();
+    await tester.tap(step('Review answers'));
+    await tester.pump();
+    expect(find.text('Medium'), findsOneWidget);
+    await tester.tap(_send('Send answers'));
+    expect(sent![1].text, 'Medium');
+    expect(sent![1].optionId, isNull);
+  });
+
+  testWidgets('without onSend every question shows at once, for a parent that '
+      'confirms elsewhere', (tester) async {
+    await _mount(
+      tester,
+      const LeadQuestionChoices(questions: _three, sendLabel: 'Send answers'),
+    );
+    expect(find.text('Question 1 of 3'), findsOneWidget);
+    expect(find.text('Question 2 of 3'), findsOneWidget);
+    expect(find.text('Question 3 of 3'), findsOneWidget);
+    expect(find.byType(CarbonButton), findsNothing);
   });
 
   testWidgets('the picked option is announced as selected', (tester) async {
@@ -207,12 +373,13 @@ void main() {
     );
     SemanticsData tile(String text) => tester
         .getSemantics(
-          find.ancestor(of: find.text(text), matching: find.byType(MergeSemantics)),
+          find.ancestor(of: find.text(text), matching: find.byType(CarbonInteraction)).first,
         )
         .getSemanticsData();
     expect(tile('SQLite (recommended)').flagsCollection.isSelected, Tristate.isTrue);
     expect(tile('Postgres').flagsCollection.isSelected, Tristate.isFalse);
     expect(tile('Postgres').label, contains('Hosted'));
+    expect(tile('Postgres').flagsCollection.isInMutuallyExclusiveGroup, isTrue);
     await tester.tap(find.text('Postgres'));
     await tester.pump();
     expect(tile('Postgres').flagsCollection.isSelected, Tristate.isTrue);

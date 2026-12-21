@@ -9,7 +9,8 @@ import 'format.dart';
 /// Small circular gauge showing context-window usage. Renders once capacity is
 /// known; occupancy fills in with the first usage frame. The token breakdown
 /// is a tooltip: the meter has no choices to offer, so a menu would be an
-/// empty promise.
+/// empty promise. A session that does offer commands beside the reading
+/// (`ComposerOverride.contextActions`) shows `ContextMeterMenu` instead.
 class ContextMeter extends StatelessWidget {
   const ContextMeter({super.key, required this.usage, this.bare = false});
 
@@ -57,6 +58,17 @@ class ContextMeter extends StatelessWidget {
     final used = activeOf(usage).totalTokens;
     if (used == null || used <= 0) return '${formatTokens(window)} tokens';
     return '${formatTokens(used)} of ${formatTokens(window)} tokens';
+  }
+
+  /// The head of the meter's menu: "92.0k / 200.0k tokens · 108.0k free", or
+  /// the window alone while occupancy is unknown.
+  static String readingLine(AgentUsage usage) {
+    final window = _window(usage);
+    final used = activeOf(usage).totalTokens;
+    if (window == null) return '';
+    if (used == null || used <= 0) return '${formatTokens(window)} tokens';
+    return '${formatTokens(used)} / ${formatTokens(window)} tokens · '
+        '${formatTokens(math.max(0, window - used))} free';
   }
 
   /// One line for a summary: "46% · 92.0k of 200.0k tokens". Null when the meter

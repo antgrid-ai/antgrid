@@ -13,13 +13,15 @@ import { AGENTS } from "./agent-runtime";
 export function wellKnownBinDirs(): string[] {
   if (process.platform === "win32") return [];
   const home = homedir();
-  return [
+  // Agents' discovery paths overlap each other and the fixed entries (Vibe's pip
+  // --user dir is ~/.local/bin), so the list is deduplicated, first one kept.
+  return [...new Set([
     join(home, ".local/bin"),        // native installer default (claude 2.1+)
     ...Object.values(AGENTS).flatMap((agent) => agent.discoveryPaths?.() ?? []),
     join(home, ".bun/bin"),
     "/opt/homebrew/bin",             // Apple-silicon Homebrew
     "/usr/local/bin",                // Intel Homebrew / manual installs
-  ];
+  ])];
 }
 
 // Append the well-known bin dirs (that aren't already present) to a PATH string.
