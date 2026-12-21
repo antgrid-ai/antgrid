@@ -13,6 +13,8 @@ export interface OpencodeServerOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   spawn?: typeof Bun.spawn;
+  /** Throws when the server's reported version is not one this caller can drive. Defaults to OpenCode 2. */
+  acceptVersion?: (version: string | undefined) => void;
 }
 
 // Acquisition failures use this only after every allocated child has exited.
@@ -109,7 +111,7 @@ export async function startOpencodeServer(opts: OpencodeServerOptions): Promise<
       response.ok ? await response.json().catch(() => null) : null,
     );
     const version = info.success ? info.data.version : undefined;
-    requireOpencodeV2(version);
+    (opts.acceptVersion ?? requireOpencodeV2)(version);
     startup.signal.throwIfAborted();
     return { url, headers, close, exited: proc.exited };
   } catch (error) {

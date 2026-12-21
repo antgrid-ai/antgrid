@@ -589,8 +589,8 @@ export interface HookProfile {
    * Scoped to the integration, not to `toPosts`, because the two questions
    * nothing else can answer from outside are integration-level: does the
    * bridge ever hear from this agent's TERMINAL sessions (`/handler-event`),
-   * and does the agent probe the hook channel at startup (`/hook-alive`, whose
-   * absence the terminal treats as a dead integration).
+   * and do the agent's hooks answer the hook-channel probe (`/hook-alive`,
+   * whose absence after a submit the terminal treats as a dead integration).
    *
    * Over-declaring a path only claims a capability nothing exercises; omitting
    * one silently gates a feature off. Keep it in step with `toPosts` and with
@@ -608,9 +608,9 @@ export interface HookProfile {
    * list it names, so an agent whose events change cannot silently disagree
    * with the gate.
    *
-   * "Boundary", not "notification": copilot's `agent-stop` posts only a title,
-   * and claude's `stop-failure` posts a turn-end notify on the fatal classes
-   * only. What matters is whether an inferred turn would be closed.
+   * "Boundary", not "notification": copilot's `agent-stop` files no
+   * notification, and claude's `stop-failure` posts a turn-end notify on the
+   * fatal classes only. What matters is whether a turn would be closed.
    */
   turnBoundaryEvents: { start: readonly string[]; end: readonly string[] };
   /**
@@ -705,6 +705,11 @@ export interface AgentSpec {
   discover?: (context: { path?: string; signal?: AbortSignal }) => Promise<import("../runtime").AgentDiscovery>;
   observation?: Readonly<TerminalObservationAvailability>;
   inferTurnStart?: boolean;
+  /** The CLI reports its turn and attention states as OSC 7501 program status
+   *  once the terminal answers its probe. The bridge turns those reports into
+   *  turn and notification signals for this agent. Set only where no hook
+   *  already reports the same facts, or each would fire twice. */
+  programStatus?: boolean;
   prepareTerminal?: (request: TerminalLaunchRequest) => PreparedTerminalLaunch | Promise<PreparedTerminalLaunch>;
   discoveryPaths?: () => string[];
   normalizeTerminalNotification?: (notice: { title?: string; body?: string }) => { type: "permission_request"; message: string };
@@ -830,7 +835,7 @@ export interface AgentSpec {
    * 0.156.1: neither fires ANY hook on Esc/Ctrl+C, mid-tool or mid-generation,
    * so a keystroke alone cannot tell a real interrupt from an Esc that merely
    * closed a picker, a dialog or a task view — the transcript is the only
-   * place either CLI records which one happened. Claude 2.1.337 added an
+   * place either CLI records which one happened. Claude 2.1.337 and Codex (measured on 0.167.1 and later) added an
    * Interrupt hook; this stays the fallback for older CLIs.
    *
    * Takes and returns nothing but the one already-parsed record: the bridge

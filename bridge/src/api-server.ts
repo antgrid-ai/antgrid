@@ -11,6 +11,7 @@ const log = logger.child({ component: "api-server" });
 import { agentNotification, createMessage, type AbMessage } from "./protocol";
 import { AGENTS, BY_HOOK_NAME } from "./agent-runtime";
 import type { TerminalManager } from "./terminal-manager";
+import type { FollowUpChannel } from "./agents/open-prompts";
 import type { AbConfig } from "./config";
 import type { ProjectInfo } from "./file-watcher";
 import {
@@ -123,6 +124,14 @@ export interface AgentContext {
    *  {@link isStaleIdleNudge}, and safe for the same reason: this predicate can
    *  only ever silence, so an unwired owner must forward everything. */
   hasOpenAgentPrompt?: (terminalId: string, promptTool: string | undefined) => boolean;
+  /** The bounded answer {@link hasOpenAgentPrompt} refuses to give: should a
+   *  permission notification that names NO tool be read as the follow-up of a
+   *  prompt already on screen on this slot? A terminal Claude never names the
+   *  tool (issue #258), so without this every AskUserQuestion pushes twice.
+   *  A yes is spent: each prompt absorbs at most one such notification per
+   *  route, shortly after it opened. See `OpenAgentPrompts.claimUnnamedFollowUp`.
+   *  Absent means no, for the reason given on {@link hasOpenAgentPrompt}. */
+  claimUnnamedPromptFollowUp?: (terminalId: string, channel: FollowUpChannel) => boolean;
   /** Called when an injected hook pings /hook-alive, the drift probe for any
    *  agent whose `hooks.posts` declares that path. */
   onHookAlive?: (terminalId: string) => void;
@@ -622,6 +631,13 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           log.debug("Dropped a re-announcing %s for %s", parsed.data.type, parsed.data.terminalId);
           return json({ ok: true, suppressed: true });
         }
+        if (parsed.data.type === "permission_request"
+          && parsed.data.promptTool === undefined
+          && parsed.data.terminalId
+          && ctx.claimUnnamedPromptFollowUp?.(parsed.data.terminalId, "notify")) {
+          log.info("Dropped an unnamed permission_request for %s as the open prompt's follow-up", parsed.data.terminalId);
+          return json({ ok: true, suppressed: true });
+        }
         // A prompt on screen is a block whether or not its own notification has
         // folded yet, and must keep its turn open.
         if (parsed.data.type === "awaiting_input"
@@ -768,6 +784,15 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         if (parsed.data.event === "awaiting_input"
           && ctx.hasOpenAgentPrompt?.(parsed.data.terminalId, parsed.data.promptTool)) {
           log.debug("Dropped a re-announced block for %s", parsed.data.terminalId);
+          return json({ ok: true, stale: true });
+        }
+        // The same invocation's /notify asks the same question on its own
+        // channel. `idleNudge === false` is the hook's word that this is a live
+        // block, which is what /notify reads as `permission_request`.
+        if (parsed.data.event === "awaiting_input" && parsed.data.idleNudge === false
+          && parsed.data.promptTool === undefined
+          && ctx.claimUnnamedPromptFollowUp?.(parsed.data.terminalId, "handler-event")) {
+          log.debug("Dropped an unnamed re-announced block for %s", parsed.data.terminalId);
           return json({ ok: true, stale: true });
         }
         ctx.onHandlerEvent?.(parsed.data);

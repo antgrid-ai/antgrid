@@ -79,6 +79,11 @@ const CursorStopPayloadSchema = z.object({ status: z.string().nullish() });
 
 export const events = ["session-start", "stop"] as const;
 
+// `start` stays empty on purpose: cursor-agent does have `beforeSubmitPrompt`, but it runs
+// synchronously in the submit path and the TUI blocks the prompt when the hook answers
+// `continue: false`, so a machine-global entry there would put an unverified hook in front
+// of every prompt. Like `stop`, it fires only when the user or project tier defines one.
+// The submitted keystroke (needsKeystrokeTurnStart) covers the start instead.
 export const turnBoundaryEvents = {
   start: [],
   end: ["stop"],

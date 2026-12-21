@@ -192,6 +192,18 @@ test("a startup prompt on screen holds a submit past the readiness bound until i
   expect(sent).toEqual(["handoff"]);
 });
 
+test("startupPromptShowing is true only while a startup prompt is on screen", () => {
+  const gate = new SubmitGate(60_000);
+  gate.holdForStartup("t1");
+  expect(gate.startupPromptShowing("t1")).toBe(false);
+  gate.markReady("t1");
+  gate.startupScreen("t1", true);
+  expect(gate.startupPromptShowing("t1")).toBe(true);
+  gate.startupScreen("t1", false);
+  expect(gate.startupPromptShowing("t1")).toBe(false);
+  expect(gate.startupPromptShowing("never-held")).toBe(false);
+});
+
 // Cursor's dialog never enables the mode, so the guest is not reading when the
 // prompt goes away; the bound is what lets the submit go, and it starts over.
 test("the readiness bound resumes once the prompt is gone", async () => {

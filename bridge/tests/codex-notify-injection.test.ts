@@ -23,6 +23,19 @@ test("injects hook defs and a matching pre-seeded trusted_hash", () => {
   expect(joined).toContain(hookStateKey(EVENT_LABELS.Stop, 0, 0));
 });
 
+test("the Interrupt hook is trusted with codex's 1 s default timeout, not 600", () => {
+  // With 600 codex lists the hook as modified and never runs it (measured on
+  // 0.177.4); an explicit timeout= in the def does not help either.
+  const args = buildCodexNotifyInjection(HOOK_COMMAND);
+  const def = args.find((a) => a.startsWith("hooks.Interrupt="));
+  expect(def).toBeDefined();
+  expect(def).not.toContain("timeout");
+  const cmd = def!.match(/command="((?:\\.|[^"\\])*)"/)![1].replace(/\\(["\\])/g, "$1");
+  const state = args.find((a) => a.startsWith("hooks.state="))!;
+  const hash = computeCommandHookHash({ eventLabel: EVENT_LABELS.Interrupt, command: cmd, timeoutSec: 1 });
+  expect(state).toContain(`'${hookStateKey(EVENT_LABELS.Interrupt, 0, 0)}'={trusted_hash="${hash}"}`);
+});
+
 test("codex hook command defs contain no raw backslash", () => {
   const defs = buildCodexNotifyInjection(HOOK_COMMAND).filter((a) =>
     /^hooks\.(PermissionRequest|Stop|SessionStart)=/.test(a),

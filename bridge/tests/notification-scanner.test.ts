@@ -110,3 +110,52 @@ describe("OSC 0/2 title parsing", () => {
     ]);
   });
 });
+
+describe("OSC 7501 program status", () => {
+  const b64 = (s: string) => Buffer.from(s).toString("base64");
+  const scan = (chunk: string) => new TerminalNotificationScanner().feed(chunk, 0);
+
+  test("decodes a vibe working report", () => {
+    expect(scan(`\x1b]7501;state=working:app=vibe:msg=${b64("Fix the bug")}\x1b\\`)).toEqual([
+      { kind: "status", status: { state: "working", app: "vibe", msg: "Fix the bug" } },
+    ]);
+  });
+
+  test("decodes agy blocked states with their kind", () => {
+    expect(scan("\x1b]7501;state=blocked:kind=permission:app=antigravity\x07")[0]?.status)
+      .toEqual({ state: "blocked", kind: "permission", app: "antigravity" });
+    expect(scan(`\x1b]7501;state=blocked:kind=auth:app=antigravity:msg=${b64("Sign in required")}\x07`)[0]?.status)
+      .toEqual({ state: "blocked", kind: "auth", app: "antigravity", msg: "Sign in required" });
+  });
+
+  test("reads agy 1.4's waiting and failed as blocked and error", () => {
+    expect(scan("\x1b]7501;state=waiting\x07")[0]?.status?.state).toBe("blocked");
+    expect(scan("\x1b]7501;state=failed\x07")[0]?.status?.state).toBe("error");
+  });
+
+  test("carries a codex trust id and its clear", () => {
+    expect(scan("\x1b]7501;state=blocked:app=codex:kind=permission:id=startup/trust\x1b\\")[0]?.status)
+      .toEqual({ state: "blocked", kind: "permission", app: "codex", id: "startup/trust" });
+    expect(scan("\x1b]7501;state=clear:id=startup/trust\x1b\\")[0]?.status?.state).toBe("clear");
+  });
+
+  test("a kind only counts on a blocked report", () => {
+    expect(scan("\x1b]7501;state=working:kind=permission\x07")[0]?.status).toEqual({ state: "working" });
+  });
+
+  test("ignores the probe, an unknown state and a missing state", () => {
+    expect(scan("\x1b]7501;?\x07")).toEqual([]);
+    expect(scan("\x1b]7501;state=sleeping\x07")).toEqual([]);
+    expect(scan("\x1b]7501;app=vibe\x07")).toEqual([]);
+  });
+
+  test("a report split across chunks is decoded once", () => {
+    const s = new TerminalNotificationScanner();
+    expect(s.feed("\x1b]7501;state=do", 0)).toEqual([]);
+    expect(s.feed("ne:app=vibe\x1b\\", 0)).toEqual([{ kind: "status", status: { state: "done", app: "vibe" } }]);
+  });
+
+  test("a bad msg costs the text, not the state", () => {
+    expect(scan("\x1b]7501;state=done:msg=\x07")[0]?.status).toEqual({ state: "done" });
+  });
+});

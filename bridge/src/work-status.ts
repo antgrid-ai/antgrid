@@ -1312,9 +1312,11 @@ export const PROVISIONAL_TURN_GRACE_MS = 30_000;
  *
  *  Three classes of turn are excluded from consideration entirely, rather than
  *  closed and papered over:
- *  - {@link WorkStatusState.keystrokeTurnSessions} — an agent with no per-tool
- *    hook to re-assert liveness (cursor/copilot) has no way to repair a false
- *    close before its real one, unlike Claude/Codex's {@link turnActivity}.
+ *  - {@link WorkStatusState.keystrokeTurnSessions} — the agents whose turn start
+ *    is inferred from a keystroke also post no `/turn-activity` (pinned in
+ *    agent-hook-declarations.test.ts), so they have no way to repair a false
+ *    close before the real one, unlike an agent whose tool hook feeds
+ *    {@link turnActivity}.
  *  - A pending request, or a call-to-action notification (own or the
  *    UNATTRIBUTED fallback): the session's idle time belongs to the human, not
  *    the agent. {@link statusFor}'s precedence already shows the block ahead of
@@ -1337,8 +1339,9 @@ export function expireTurns(prev: WorkStatusState, now: number, maxIdleMs: numbe
   for (const id of prev.activeTurns) {
     // A session with no repair path for a false decay (see {@link
     // WorkStatusState.keystrokeTurnSessions}) never gets a re-assert from
-    // {@link turnActivity} — cursor/copilot have no per-tool hook at all — so a
-    // false close here is not temporary the way it is for an agent with one:
+    // {@link turnActivity} — an agent with no turn-start hook declares no
+    // per-tool hook either — so a false close here is not temporary the way it
+    // is for an agent with one:
     // nothing ever reopens it before the turn really ends. Leaving the clock
     // unenforced for them is the smaller cost.
     if (prev.keystrokeTurnSessions.has(id)) continue;

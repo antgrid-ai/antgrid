@@ -55,6 +55,9 @@ import { transcriptInterruptFor } from "antgrid-agents/builtins";
 import { authoredText } from "antgrid-agents/handoff";
 import { memoryRegistered } from "antgrid-agents/memory-guidance";
 import { createInterruptConfirmer, type InterruptConfirmDeps } from "./interrupt-confirm";
+import { HOOK_ALIVE_PROBE_MS, HookAliveProbe } from "./hook-alive-probe";
+import type { ProgramStatus } from "./notification-scanner";
+import { programStatusSignal } from "./program-status";
 import { AGENT_GRACE_MS, killChildTree, processGroupSpawn } from "./terminal-session";
 import { createConnState, type ConnState } from "./conn-state";
 import type { PeerSessionView, SendTarget, TerminalStreamHooks } from "./project-streams";
@@ -243,10 +246,6 @@ interface CheckoutRuntime {
   disposed: boolean;
 }
 
-// Where each terminal stands with the /hook-alive probe. Only a respawn clears
-// an entry, which is what keeps the verdict — and the warning — one per spawn.
-const hookAliveState = new Map<string, "armed" | "pinged">();
-
 /**
  * Whether a lone Esc/Ctrl+C keystroke on [sessionId] (agent [tool]) should arm
  * the transcript-interrupt confirmation (`interrupt-confirm.ts`), given
@@ -272,10 +271,6 @@ export function shouldArmInterruptConfirm(
   if (!isLoneEsc(data) && !isCtrlC(data)) return undefined;
   return transcriptInterruptFor(tool);
 }
-
-// How long an agent has to ping /hook-alive after a prompt is submitted into it.
-// Measured at 3s on a cold codex TUI; firing early is a false "hooks are dead".
-const HOOK_ALIVE_PROBE_MS = 20_000;
 
 /** The push for a settled setup run. Setup can finish while an agent started
  *  beside it is mid-turn, so it must carry the bridge's origin: an unmarked
@@ -2290,9 +2285,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // nothing an agent submits arrives as terminal input.
         if (isSubmitKeystroke(msg.data)) {
           sessionBus.clearHalt(msg.terminalId);
-          // ...and starts the /hook-alive deadline, which cannot begin at spawn:
-          // codex runs SessionStart on its first THREAD. Internal id on purpose.
-          armHookAliveProbe(id);
+          // ...and starts the /hook-alive deadline. Internal id on purpose.
+          hookAliveProbe.arm(id);
         }
         break;
       }
@@ -3276,6 +3270,32 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     ? new StatusShadowTracker({ oldStatusFor: opts.sessionWorkStatusFor })
     : null;
 
+  /** An OSC 7501 report from an agent whose CLI declares it ({@link AgentSpec.programStatus}),
+   *  folded into the same turn and attention signals a hook would send. Other
+   *  agents are ignored: codex and copilot also emit 7501, but their hooks
+   *  already report these facts and a second source would fire each twice. */
+  function handleProgramStatus(terminalId: string, status: ProgramStatus): void {
+    const session = sessions?.get(terminalId);
+    const tool = session?.tool ?? (session?.command ? undefined : terminalOwner(terminalId).runtime.config.agent?.tool);
+    if (!session || session.mode !== "terminal" || !tool || agentSpec(tool)?.programStatus !== true) return;
+    const signal = programStatusSignal(status);
+    switch (signal.kind) {
+      case "turn-start":
+        openAgentPrompts.clear(terminalId);
+        sessions?.observeScheduledSession(terminalId, sessions.hookRunId(terminalId), "running");
+        opts.onTurnStart?.(terminalId);
+        break;
+      case "notify":
+        sendNotifying(agentNotification({
+          notificationType: signal.notificationType, message: signal.message,
+          sessionId: session.id, sessionTitle: session.name, projectId: project.id,
+        }));
+        break;
+      case "turn-end": opts.onHookTurnEnd?.(terminalId); break;
+      case "answered": opts.onAnswer?.(terminalId); break;
+    }
+  }
+
   // Kept as the single funnel for notification:push producers even though it now
   // only forwards: the work reduction folds these off the bus
   // (ProjectCore.observeWorkStatus), so a producer that bypassed sendAb entirely
@@ -3327,18 +3347,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       getTranscriptPath: (terminalId) => sessions?.getAgentTranscriptPath(terminalId),
     }),
     chat: createStructuredAdapter({
-      // Through handleAgentMessage, not driver.prompt directly: a dead or
-      // missing driver then surfaces as agent:error instead of a silent
-      // throw. This path never re-enters handleAbMessage, so an injected
-      // prompt is never mistaken for a user's own.
-      prompt: (id, text, commandId) => {
-        // requestId is required by AgentPromptMessage; drivers use it only
-        // for send-correlation, so a fresh UUID is sufficient.
-        void structured?.handleAgentMessage(createMessage("agent:prompt", {
-          sessionId: id, requestId: crypto.randomUUID(), text,
-          ...(commandId ? { commandId } : {}),
-        }), { injected: true });
-      },
+      // Never re-enters handleAbMessage, so an injected prompt is never
+      // mistaken for a user's own.
+      prompt: (id, text, commandId) => { void structured?.injectPrompt(id, text, commandId); },
       getTranscriptPath: (id) => sessions?.getAgentTranscriptPath(id),
       getSnapshot: (id) => structured?.getTranscriptSnapshot(id) ?? Promise.resolve([]),
       commandCatalog: (id) => structured?.commandCatalog(id),
@@ -3387,9 +3398,32 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
 
   /** Watches a session's transcript for its agent's own interrupt marker after
    *  a lone Esc/Ctrl+C — see {@link shouldArmInterruptConfirm} and
-   *  `interrupt-confirm.ts`. Per-core rather than module-scoped: unlike
-   *  `hookAliveState` above, its deps are test-injected. */
+   *  `interrupt-confirm.ts`. Its deps are test-injected. */
   const interruptConfirmer = createInterruptConfirmer(opts.interruptConfirmDeps);
+
+  const hookAliveProbe = new HookAliveProbe({
+    probeAgent: (terminalId) => manager?.hookAliveProbeAgent(terminalId),
+    startupPromptShowing: (terminalId) => manager?.startupPromptShowing(terminalId) ?? false,
+    // Silence means the injected hooks are not running, so fall back to the
+    // OSC scanner.
+    onSilent: (terminalId, agent) => {
+      manager?.enableHookFallback(terminalId);
+      // Only for a session still live enough to be misread; a dead row's inferred
+      // turn is closed by the prune in `foldSessions` anyway.
+      if (manager?.isRunning(terminalId)) {
+        sessions?.invalidateHookObservation(terminalId, "Agent monitoring did not respond");
+        opts.onHookChannelLost?.(terminalId);
+      }
+      log.warn(
+        "%s hooks did not ping /hook-alive for %s within %ds of the first submitted " +
+        "prompt — its injected hooks are not running; re-enabled OSC scanner " +
+        "(notifications + title) as fallback",
+        agent,
+        terminalId,
+        HOOK_ALIVE_PROBE_MS / 1000,
+      );
+    },
+  });
 
   /** The agent's own word that [terminalId]'s turn was interrupted: Claude's
    *  Interrupt hook (2.1.337+), or the transcript marker the confirmer above
@@ -4510,34 +4544,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     await checkoutRuntimes.remove(checkoutId);
   }
 
-  /** Start [terminalId]'s `/hook-alive` deadline, once per spawn; silence means
-   *  the injected hooks are not running, so fall back to the OSC scanner. Armed
-   *  by the first SUBMIT, never the spawn — codex runs SessionStart on its first
-   *  thread, so a spawn-time deadline tripped on every codex session. */
-  function armHookAliveProbe(terminalId: string): void {
-    const agent = manager?.hookAliveProbeAgent(terminalId);
-    if (!agent || hookAliveState.has(terminalId)) return;
-    hookAliveState.set(terminalId, "armed");
-    setTimeout(() => {
-      if (hookAliveState.get(terminalId) === "pinged") return;
-      manager?.enableHookFallback(terminalId);
-      // Only for a session still live enough to be misread; a dead row's inferred
-      // turn is closed by the prune in `foldSessions` anyway.
-      if (manager?.isRunning(terminalId)) {
-        sessions?.invalidateHookObservation(terminalId, "Agent monitoring did not respond");
-        opts.onHookChannelLost?.(terminalId);
-      }
-      log.warn(
-        "%s hooks did not ping /hook-alive for %s within %ds of the first submitted " +
-        "prompt — its injected hooks are not running; re-enabled OSC scanner " +
-        "(notifications + title) as fallback",
-        agent,
-        terminalId,
-        HOOK_ALIVE_PROBE_MS / 1000,
-      );
-    }, HOOK_ALIVE_PROBE_MS).unref?.();
-  }
-
   async function setupServices() {
     // If services are already running (app reconnected), just re-sync state
     if (manager) {
@@ -4681,6 +4687,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // A notification (osc9/osc777) means the session did something worth
       // surfacing — float it up the drawer. No-ops for non-session terminals.
       onTerminalNotification: (id) => sessions?.touch(id),
+      onTerminalProgramStatus: (id, status) => handleProgramStatus(id, status),
       // OSC 0/2 terminal title → auto-name policy. Translate an agent's raw OSC
       // title to a usable session name: most agents publish a good name (claude →
       // "Claude Code", cursor → "Cursor Agent"), but antigravity's agy publishes
@@ -5158,9 +5165,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       });
     });
 
-    // Clears the previous spawn's verdict; `armHookAliveProbe` starts the new
+    // Clears the previous spawn's verdict; the first submit arms the new
     // deadline. Unconditional, or a no-probe respawn leaves the id stale.
-    manager.onSessionCreated((session) => hookAliveState.delete(session.terminalId));
+    manager.onSessionCreated((session) => hookAliveProbe.reset(session.terminalId));
 
     // Same spec resolution the spawn used: checkoutRuntimes.prepare has cached
     // the checkout's spec by now, and main reads the project config.
@@ -5691,7 +5698,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       if (!resolved || resolved.kind === "first-message") nameFromHook(resolved?.title);
     },
     onHookAlive: (terminalId) => {
-      hookAliveState.set(terminalId, "pinged");
+      hookAliveProbe.pinged(terminalId);
       manager?.confirmHookAlive(terminalId);
       // A ping is proof, so it undoes the guess — nothing else reconsiders one.
       sessions?.restoreHookObservation(terminalId);
@@ -5718,6 +5725,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       return absorbed;
     },
     hasOpenAgentPrompt: (terminalId, promptTool) => openAgentPrompts.has(terminalId, promptTool),
+    claimUnnamedPromptFollowUp: (terminalId, channel) => openAgentPrompts.claimUnnamedFollowUp(terminalId, channel),
   });
 
   const TranscriptSnapshotParams = z.object({

@@ -51,7 +51,7 @@ export async function prepareKimiTerminal(
   };
 }
 
-async function runKimiCli(args: string[], request: TerminalLaunchRequest): Promise<string> {
+export async function runKimiCli(args: string[], request: TerminalLaunchRequest): Promise<string> {
   request.signal.throwIfAborted();
   const host = agentHost();
   const command = request.tool ? "kimi" : request.configured.command;
@@ -59,7 +59,10 @@ async function runKimiCli(args: string[], request: TerminalLaunchRequest): Promi
   // identity hook posts whenever this is set: a bridge running inside an
   // Antgrid terminal would bind the fork's id and title to that terminal.
   const { ANTGRID_TERMINAL_ID: _terminal, ...env } = process.env;
-  const launch = toolSpawnArgs(command, args, env);
+  // The same home the identity hook was installed into, so a fork lands in the
+  // store the launched session reads.
+  const kimiHome = request.adapterOptions?.kimiHome;
+  const launch = toolSpawnArgs(command, args, typeof kimiHome === "string" ? { ...env, KIMI_CODE_HOME: kimiHome } : env);
   const proc = Bun.spawn(launch.cmd, {
     cwd: request.cwd,
     env: launch.env,

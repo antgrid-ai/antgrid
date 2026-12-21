@@ -8,6 +8,7 @@ import { resolveClaudeTranscriptTitle } from "../../packages/antgrid-agents/src/
 import {
   parseAntigravityRenames,
   resolveAntigravityRename,
+  resolveAntigravityTitle,
   resolveAntigravityTranscriptTitle,
 } from "../../packages/antgrid-agents/src/agents/antigravity/title";
 import { resolveStructuredTitle } from "../../packages/antgrid-agents/src/agents/title-dispatch";
@@ -268,6 +269,48 @@ describe("resolveAntigravityRename", () => {
   });
   test("null when history.jsonl is missing", async () => {
     expect(await resolveAntigravityRename("c1", tmp())).toBeNull();
+  });
+});
+
+/** A scratch conversation_summaries.db shaped like agy's (title/preview columns). */
+function writeAgySummaries(home: string, rows: Array<{ id: string; title: string; preview: string }>) {
+  const db = new Database(join(home, "conversation_summaries.db"));
+  db.run("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT)");
+  const stmt = db.query("INSERT INTO conversation_summaries (conversation_id, title, preview) VALUES (?, ?, ?)");
+  for (const r of rows) stmt.run(r.id, r.title, r.preview);
+  db.close();
+}
+
+// An F2 rename from agy's /resume picker rewrites only the DB title, so the
+// resolver must not let an older /rename win the next turn's re-derive.
+describe("resolveAntigravityTitle with conversation_summaries.db", () => {
+  const renamed = (home: string, name: string) => writeFileSync(join(home, "history.jsonl"),
+    `{"display":"/rename ${name}","conversationId":"c1","type":"slash_command"}\n`);
+
+  test("an F2 rename made after a /rename wins", async () => {
+    const home = tmp();
+    renamed(home, "old name");
+    writeAgySummaries(home, [{ id: "c1", title: "picked in F2", preview: "Generated Name" }]);
+    expect(await resolveAntigravityTitle("c1", home)).toEqual({ title: "picked in F2", kind: "manual" });
+  });
+  test("the /rename stands when the DB title is agy's own name", async () => {
+    const home = tmp();
+    renamed(home, "old name");
+    writeAgySummaries(home, [{ id: "c1", title: "Generated Name", preview: "Generated Name" }]);
+    expect(await resolveAntigravityTitle("c1", home)).toEqual({ title: "old name", kind: "manual" });
+  });
+  test("the /rename stands when the DB records the same name", async () => {
+    const home = tmp();
+    renamed(home, "old name");
+    writeAgySummaries(home, [{ id: "c1", title: "old name", preview: "Generated Name" }]);
+    expect(await resolveAntigravityTitle("c1", home)).toEqual({ title: "old name", kind: "manual" });
+  });
+  test("with no /rename, a DB title is never reported as the user's", async () => {
+    const home = tmp();
+    const p = join(home, "transcript_full.jsonl");
+    writeFileSync(p, `{"type":"USER_INPUT","content":"say hi"}\n`);
+    writeAgySummaries(home, [{ id: "c1", title: "Greeting And Introduction", preview: "say hi" }]);
+    expect(await resolveAntigravityTitle("c1", home, p)).toEqual({ title: "say hi", kind: "first-message" });
   });
 });
 
