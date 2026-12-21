@@ -10,7 +10,7 @@ import { prepareKiloTerminal } from "../src/agents/kilo/terminal";
 import {
   installedKiloLine, kiloLineOf, parseKiloVersion, requireKiloV2, setKiloVersionProbe,
 } from "../src/agents/kilo/version";
-import type { NamingModelProbe } from "../src/agents/types";
+import type { HeadlessCommand, NamingModelProbe } from "../src/agents/types";
 import { createAgentRunScope } from "../src/run-scope";
 import { withAgentHost, type AgentHostServices, type AgentLogger } from "../src/host";
 import { BUILTIN_PLUGIN, commandLine, fakeServeProcess, locatedIn } from "./fixtures/opencode-serve";
@@ -57,7 +57,7 @@ test("Kilo 2 resolves its store through OPENCODE_DB under kilo2/", () => {
 });
 
 describe("headless naming spawn", () => {
-  const transcript = () => agentSpec("kilo")!.headless!.transcript!;
+  const transcript = () => agentSpec("kilo")!.headless!.transcript! as HeadlessCommand;
 
   test("Kilo 2 runs --standalone and keeps both store variables in memory", () => {
     setKiloVersionProbe(() => V2_OUTPUT);
