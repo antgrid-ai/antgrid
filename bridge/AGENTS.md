@@ -518,7 +518,9 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   not the next call. No freeze runs on a clock. The one close that does is the cleanup timer: it closes a
   done or cancelled task with nothing open on it (approval, needs-you card, Lead question, worker
   question) once the user's `lead.cleanupAfterDays` (1, 3 or 7; null never; default 7) have passed
-  since it finished, on the hourly tick and once at start-up, whether or not the Lead is open.
+  since it finished or since the user last answered a card on it or cited it (an answer must reach
+  the Lead before the task can close), on the hourly tick and once at start-up, whether or not the
+  Lead is open.
   Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
 - **A worker stall is a notice, not a hold.** After several turn ends without progress the Lead is
   told (`no_progress`, again after every further run of turns without progress) and decides; nothing blocks it from messaging the worker. The only hold
