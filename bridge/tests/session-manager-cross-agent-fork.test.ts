@@ -189,6 +189,7 @@ test("forkLead makes a chat Lead row of the target tool that opens on the Lead h
   expect(prompt.startsWith(`You are taking over as this project's orchestrator from ${agentRuntime.get("claude-code")!.label}.`)).toBe(true);
   expect(prompt).toContain(join(placed, "excerpt.md"));
   expect(prompt).toContain("The project's state is authoritative");
+  expect(prompt).toContain("rather than redoing it");
   expect(prompt).not.toContain("git status");
 });
 
