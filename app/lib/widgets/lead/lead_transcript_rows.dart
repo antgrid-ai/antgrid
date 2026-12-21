@@ -15,6 +15,7 @@ import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
 import '../../providers/lead.dart' show leadStateProvider;
+import '../../providers/providers.dart' show agentSessionStateProvider;
 import '../../providers/lead_sidebar.dart'
     show leadProjectNameForEntry, leadSupportedForEntryProvider;
 import '../../providers/project_index.dart' show projectGroupsProvider;
@@ -56,6 +57,9 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowStoreUnreadable, _storeUnreadableRow);
   registerTranscriptRowBuilder(kLeadRowReady, _readyRow);
   registerTranscriptRowBuilder(kLeadRowSwitched, _switchedRow);
+  registerTranscriptRowBuilder(kLeadRowStartedFresh, _startedFreshRow);
+  registerTranscriptRowBuilder(kLeadRowStopped, _stoppedRow);
+  registerTranscriptRowBuilder(kLeadRowCompacting, _compactingRow);
   registerTranscriptExtras(_extras);
   registerComposerOverride((ref, sessionId) {
     final mode = ref.watch(leadChatModeProvider(sessionId));
@@ -103,6 +107,7 @@ void debugResetLeadTranscript() {
   _registered = false;
   _mergers.clear();
   _readyLed.clear();
+  _marked.clear();
 }
 
 // ---- Rows ------------------------------------------------------------------
@@ -193,6 +198,32 @@ Widget _switchedRow(BuildContext context, String sessionId, Object payload) {
   return _band(LeadSwitchedCaption(from: p.from, at: p.at));
 }
 
+Widget _startedFreshRow(
+  BuildContext context,
+  String sessionId,
+  Object payload,
+) => _band(const LeadStartedFreshCaption());
+
+Widget _stoppedRow(BuildContext context, String sessionId, Object payload) {
+  final t = CarbonTheme.of(context);
+  return _band(
+    Text(
+      kLeadStoppedTurn,
+      style: t.typography.body.copyWith(color: t.colors.textSecondary),
+    ),
+  );
+}
+
+Widget _compactingRow(BuildContext context, String sessionId, Object payload) {
+  final t = CarbonTheme.of(context);
+  return _band(
+    Text(
+      kLeadCompacting,
+      style: t.typography.body.copyWith(color: t.colors.textSecondary),
+    ),
+  );
+}
+
 /// Per session: the last merged rows and the same rows led by the ready card,
 /// so an unchanged chat hands the view the same list.
 final _readyLed = <String, (List<TranscriptRow>, List<TranscriptRow>)>{};
@@ -225,6 +256,94 @@ List<TranscriptRow> _withReady(
   return led;
 }
 
+/// What the chat's own rows cannot tell: that the chat began as a fresh start,
+/// and which turns the user stopped.
+typedef _Marks = ({
+  bool startedFresh,
+  bool compacting,
+  String cancelledTurns,
+});
+
+final _marked = <String, (List<TranscriptRow>, _Marks, List<TranscriptRow>)>{};
+
+/// Adds the fresh-start divider at the top, after the last row of each stopped
+/// turn a quiet line, and a line at the end while the context compacts.
+List<TranscriptRow> _withMarks(
+  String sessionId,
+  List<TranscriptRow> rows,
+  _Marks marks,
+) {
+  final cached = _marked[sessionId];
+  if (cached != null && identical(cached.$1, rows) && cached.$2 == marks) {
+    return cached.$3;
+  }
+  final cancelled = marks.cancelledTurns.isEmpty
+      ? const <String>{}
+      : marks.cancelledTurns.split(',').toSet();
+  final lastOfTurn = <String, int>{};
+  for (var i = 0; i < rows.length; i++) {
+    final r = rows[i];
+    final turn = switch (r) {
+      MessageRowData() => r.turnId,
+      ErrorRowData() => r.turnId,
+      _ => null,
+    };
+    if (turn != null && cancelled.contains(turn)) lastOfTurn[turn] = i;
+  }
+  final fresh = marks.startedFresh;
+  List<TranscriptRow> out;
+  if (!fresh && !marks.compacting && lastOfTurn.isEmpty) {
+    out = rows;
+  } else {
+    final stopAfter = {
+      for (final e in lastOfTurn.entries) e.value: e.key,
+    };
+    out = List<TranscriptRow>.unmodifiable([
+      if (fresh)
+        TranscriptRow.extension(
+          kLeadRowStartedFresh,
+          sessionId,
+          key: 'started-fresh',
+        ),
+      for (var i = 0; i < rows.length; i++) ...[
+        rows[i],
+        if (stopAfter[i] case final turn?)
+          TranscriptRow.extension(kLeadRowStopped, turn, key: turn),
+      ],
+      if (marks.compacting)
+        TranscriptRow.extension(
+          kLeadRowCompacting,
+          sessionId,
+          key: 'compacting',
+        ),
+    ]);
+  }
+  _marked[sessionId] = (rows, marks, out);
+  return out;
+}
+
+/// The marks for [sessionId]'s chat. Selected so a streamed delta that changes
+/// neither leaves the transcript alone.
+_Marks _marksFor(WidgetRef ref, String sessionId) {
+  final startedFresh = ref.watch(leadFreshFromProvider(sessionId)) != null;
+  final compacting = ref.watch(leadCompactingProvider(sessionId));
+  final cancelledTurns = ref.watch(
+    agentSessionStateProvider(sessionId).select((a) {
+      final turns = a.value?.turns;
+      if (turns == null) return '';
+      return [
+        for (final t in turns)
+          if (t.stopReason == 'cancelled') t.turnId,
+      ].join(',');
+    }),
+  );
+  return (
+    startedFresh: startedFresh,
+    compacting: compacting,
+    cancelledTurns: cancelledTurns,
+  );
+}
+
 // ---- Extras ----------------------------------------------------------------
 
 TranscriptSessionExtras? _extras(
@@ -235,6 +354,7 @@ TranscriptSessionExtras? _extras(
   final mode = ref.watch(leadChatModeProvider(sessionId));
   if (mode == LeadChatMode.none) {
     _mergers.remove(sessionId);
+    _marked.remove(sessionId);
     final w = _leadWorker(ref, sessionId);
     if (w == null) return null;
     return TranscriptSessionExtras(
@@ -248,9 +368,18 @@ TranscriptSessionExtras? _extras(
     appSettingsServiceProvider.select((s) => s.showLeadRawTranscript),
   );
   final merger = _mergers.putIfAbsent(sessionId, LeadRowMerger.new);
+  final marks = _marksFor(ref, sessionId);
   if (mode == LeadChatMode.past) {
     return TranscriptSessionExtras(
-      rows: (base) => merger.filterOnly(base, raw: raw),
+      rows: (base) => _withMarks(
+        sessionId,
+        merger.filterOnly(base, raw: raw),
+        (
+          startedFresh: false,
+          compacting: false,
+          cancelledTurns: marks.cancelledTurns,
+        ),
+      ),
       composer: const _ClosedChatLine(),
       allowRevert: false,
       showPermissionPrompts: false,
@@ -343,8 +472,11 @@ TranscriptSessionExtras? _extras(
     );
   }
   return TranscriptSessionExtras(
-    rows: (base) =>
-        _withReady(sessionId, merger.merge(base, state, raw: raw), state),
+    rows: (base) => _withMarks(
+      sessionId,
+      _withReady(sessionId, merger.merge(base, state, raw: raw), state),
+      marks,
+    ),
     // The composer's own inset, so the cards and the bar share its edges.
     beforeComposer: Padding(
       padding: const EdgeInsets.symmetric(horizontal: CarbonSpacing.spacing03),

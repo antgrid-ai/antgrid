@@ -67,6 +67,34 @@ void main() {
     expect(sent.single.keys.toSet(), {'kind', 'text'});
   });
 
+  testWidgets('compactLead and startFresh send their kind alone', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.compactLead();
+      await a.startFresh();
+    });
+    expect(sent, [
+      {'kind': LeadActionKind.compactLead},
+      {'kind': LeadActionKind.startFresh},
+    ]);
+    expect(LeadActionKind.compactLead, 'compact_lead');
+    expect(LeadActionKind.startFresh, 'start_fresh');
+  });
+
+  testWidgets('a busy or incapable orchestrator says why compacting failed', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      leadTestOverrides(reply: (_) => const LeadRefused('LEAD_TURN_OPEN')),
+      (a) async => a.compactLead(),
+    );
+    expect(find.text(kLeadCompactDisabled), findsOneWidget);
+    expect(leadErrorText('LEAD_CANNOT_COMPACT'), kLeadCannotCompact);
+  });
+
   testWidgets('refusal toasts mapped text', (tester) async {
     await _pump(
       tester,

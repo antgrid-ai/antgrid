@@ -434,6 +434,8 @@ class LeadRunModel {
     this.since,
     this.workerMode,
     this.quietPushes = const {},
+    this.freshFrom,
+    this.compacting = false,
   });
 
   final String sessionId;
@@ -452,6 +454,12 @@ class LeadRunModel {
   /// Notices the user muted for this project; empty when none or when an older
   /// bridge sent none.
   final Set<LeadQuietPushKind> quietPushes;
+
+  /// The Lead chat a fresh start replaced; null for one opened or switched.
+  final String? freshFrom;
+
+  /// The user's compaction is running; lines wait until it ends.
+  final bool compacting;
 
   /// Whether the user still wants [kind] as a notification.
   bool notifies(LeadQuietPushKind kind) => !quietPushes.contains(kind);
@@ -477,6 +485,8 @@ class LeadRunModel {
       since: _int(json['since']),
       workerMode: LeadWorkerMode.fromWire(json['workerMode']),
       quietPushes: _quietPushes(json['quietPushes']),
+      freshFrom: json['freshFrom'] is String ? json['freshFrom'] as String : null,
+      compacting: json['compacting'] == true,
     );
   }
 }

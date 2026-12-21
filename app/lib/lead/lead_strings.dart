@@ -75,6 +75,8 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
   'LEAD_SAME_TOOL' => 'The orchestrator already runs on that tool.',
+  'LEAD_TURN_OPEN' => kLeadCompactDisabled,
+  'LEAD_CANNOT_COMPACT' => kLeadCannotCompact,
   'LEAD_NOT_CAPABLE' ||
   'LEAD_VENDOR_UNKNOWN' => "That tool can't be the orchestrator on this computer.",
   _ => kLeadRequestRefused,
@@ -443,6 +445,24 @@ String leadSwitchConfirm(String tool) => 'Switch to $tool';
 const String kLeadSwitchCancel = 'Cancel';
 String leadSwitchedFrom(String tool) => 'Took over from $tool';
 const String kLeadEarlierConversation = 'Earlier conversation';
+
+// ---- Context: compact or start fresh ---------------------------------------
+
+const String kLeadCompactContext = 'Compact context';
+const String kLeadStartFreshItem = 'Start fresh…';
+const String kLeadCompactDisabled = 'Available once its turn ends';
+const String kLeadCannotCompact = "Couldn't compact the context.";
+const String kLeadCompacting = 'Compacting context…';
+const String kLeadStartFreshTitle = 'Start this orchestrator fresh?';
+String leadStartFreshBody(String tool) =>
+    '$tool continues in a new chat; this one moves to past chats. Tasks, '
+    'to-dos, decisions and cards stay. Anything only discussed here is '
+    'forgotten.';
+const String kLeadStartFreshStopsTurn = 'Its current turn stops.';
+const String kLeadStartFreshConfirm = 'Start fresh';
+const String kLeadStartedFresh = 'Started fresh';
+const String kLeadPreviousChat = 'Previous chat';
+const String kLeadStoppedTurn = 'You stopped this turn.';
 
 // ---- Sidebar ---------------------------------------------------------------
 

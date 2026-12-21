@@ -190,6 +190,7 @@ export class ClaudeDriver extends ChatSession {
   // awaits this (with a timeout) instead of returning before the SDK's
   // subprocess has actually been asked to exit.
   private consumeDone: Promise<void> = Promise.resolve();
+  private compaction: { resolve(): void; reject(e: Error): void; failure?: Error } | undefined;
 
   // The CLI announces a usage limit on its own `rate_limit_event` channel,
   // BEFORE the turn dies, and the failing result chunk names no cause. Holding
@@ -497,6 +498,9 @@ export class ClaudeDriver extends ChatSession {
   // stays pinned to whatever system:init reported and drifts from the real
   // session state until the next reconnect. Only re-emit on an actual change.
   private onStatus(c: any): void {
+    if (c.compact_result === "failed" && this.compaction) {
+      this.compaction.failure = new Error(typeof c.compact_error === "string" && c.compact_error ? c.compact_error : "Compaction failed");
+    }
     if (this.lead) return;
     if (typeof c.permissionMode === "string" && c.permissionMode !== this.selMode) {
       this.selMode = c.permissionMode;
@@ -1006,7 +1010,10 @@ export class ClaudeDriver extends ChatSession {
 
   private onResult(c: any): void {
     const turnId = this.activeTurnId ?? "";
-    if (!turnId) return;
+    if (!turnId) {
+      this.settleCompaction();
+      return;
+    }
     const stopReason = this.cancelRequested ? "cancelled" : c?.is_error ? "error" : "end_turn";
     const limited = stopReason === "error" ? this.limitSnapshot() : undefined;
     // A turn that ran to completion proves the window is over, whether or not
@@ -1052,6 +1059,30 @@ export class ClaudeDriver extends ChatSession {
 
   protected async interrupt(_turnId: string): Promise<void> {
     await this.q?.interrupt();
+  }
+
+  /** Starts `/compact` and reports when the command is over. Measured on SDK
+   *  0.3.201 with the real binary: `/compact` always ends with a `result` chunk,
+   *  after `compact_boundary` when it worked, and after a `compact_result:
+   *  "failed"` status and a one-line reply when it did not. */
+  beginCompaction(): { finished: Promise<void> } {
+    if (!this.controller) throw new Error("chat session not started");
+    if (this.compaction) throw new Error("A compaction is already running");
+    const finished = new Promise<void>((resolve, reject) => {
+      this.compaction = { resolve, reject };
+    });
+    // Handled here so a failure nobody awaits is never an unhandled rejection.
+    finished.catch(() => {});
+    void this.compact();
+    return { finished };
+  }
+
+  private settleCompaction(failure?: Error): void {
+    const c = this.compaction;
+    if (!c) return;
+    this.compaction = undefined;
+    const err = failure ?? c.failure;
+    if (err) c.reject(err); else c.resolve();
   }
 
   async compact(): Promise<void> {
@@ -1210,6 +1241,7 @@ export class ClaudeDriver extends ChatSession {
   // after the grace period, escalate to aborting the spawn's AbortController
   // as a hard kill and wait once more before giving up.
   protected async disposeBackend(): Promise<void> {
+    this.settleCompaction(new Error("The session ended during compaction"));
     // Best-effort reap before teardown: on the SIGKILL escalation path the SDK
     // kills only the CLI pid (no process group), orphaning background shells.
     if (this.backgroundTasks.size > 0) {

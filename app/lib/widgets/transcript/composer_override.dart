@@ -17,6 +17,45 @@ class ComposerOverrideInput {
   final void Function(int start, int length) deleteText;
 }
 
+/// One command a session offers beside its context reading. The context meter
+/// becomes a menu of these, and the phone's settings sheet lists them as
+/// buttons.
+@immutable
+class ComposerContextAction {
+  const ComposerContextAction({
+    required this.label,
+    required this.onPressed,
+    this.disabledReason,
+    this.ghost = false,
+  });
+
+  final String label;
+
+  /// Runs with a context that outlives the menu or sheet that fired it; true
+  /// when the command went ahead, which closes the phone's sheet.
+  final Future<bool> Function(BuildContext context) onPressed;
+
+  /// Non-null disables the command and says why.
+  final String? disabledReason;
+
+  /// The quieter button treatment on the phone sheet.
+  final bool ghost;
+
+  bool get enabled => disabledReason == null;
+
+  // The callback is left out: it is rebuilt with every composer build and
+  // reads its state when it runs, so only what the user sees decides change.
+  @override
+  bool operator ==(Object other) =>
+      other is ComposerContextAction &&
+      other.label == label &&
+      other.disabledReason == disabledReason &&
+      other.ghost == ghost;
+
+  @override
+  int get hashCode => Object.hash(label, disabledReason, ghost);
+}
+
 /// A session whose composer talks to something other than the agent.
 abstract class ComposerOverride {
   const ComposerOverride();
@@ -25,6 +64,14 @@ abstract class ComposerOverride {
   bool get slashAndMentions => false;
   bool get attachments => false;
   bool get stopKey => false;
+
+  /// Whether the stop key shows while a turn runs; only asked when [stopKey].
+  /// [draftEmpty] is true with no text and no attachments in the box.
+  bool showStopKey({required bool draftEmpty}) => stopKey;
+
+  /// Commands for the context meter; empty keeps the meter a tooltip.
+  List<ComposerContextAction> contextActions({required bool turnRunning}) =>
+      const [];
   AgentCapabilities? capabilities(AgentCapabilities? c) => c;
 
   /// Takes the slash-suggestion slot above the field.

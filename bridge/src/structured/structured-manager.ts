@@ -392,10 +392,7 @@ export class StructuredAgentManager {
         case "agent:session-action": {
           const driver = this.drivers.get(msg.sessionId);
           if (!driver) throw new Error("chat session not started");
-          if (msg.action === "compact") {
-            if (!driver.compact) throw new Error("This agent does not support compact");
-            await driver.compact();
-          }
+          if (msg.action === "compact") await this.compact(msg.sessionId);
           if (msg.action === "revert") {
             if (!driver.revert) throw new Error("This agent does not support revert");
             await driver.revert({
@@ -440,6 +437,23 @@ export class StructuredAgentManager {
         },
       }));
     }
+  }
+
+  /** Starts compaction of `sessionId`'s context; resolves once the driver has begun it. */
+  async compact(sessionId: string): Promise<void> {
+    const driver = this.drivers.get(sessionId);
+    if (!driver) throw new Error("chat session not started");
+    if (!driver.compact) throw new Error("This agent does not support compact");
+    await driver.compact();
+  }
+
+  /** As {@link compact}, plus `finished` when the driver can say the compaction is over; without it the compaction's own turn end says so. */
+  async beginCompaction(sessionId: string): Promise<{ finished?: Promise<void> }> {
+    const driver = this.drivers.get(sessionId);
+    if (!driver) throw new Error("chat session not started");
+    if (driver.beginCompaction) return driver.beginCompaction();
+    await this.compact(sessionId);
+    return {};
   }
 
   /** Re-derive `sessionId`'s completed-turn transcript from its live driver, for

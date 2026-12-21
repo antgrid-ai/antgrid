@@ -25,6 +25,8 @@ export const LEAD_ERRORS = {
   LEAD_NOT_CAPABLE: 422,
   LEAD_VENDOR_UNKNOWN: 422,
   LEAD_SAME_TOOL: 409,
+  LEAD_TURN_OPEN: 409,
+  LEAD_CANNOT_COMPACT: 409,
   LEAD_CONFIG_UNREADABLE: 503,
   LEAD_CONFIG_CONFLICT: 409,
   LEAD_SANDBOX_NOT_READ_ONLY: 503,
@@ -985,6 +987,8 @@ export const LeadStoreStateSchema = z.object({
       pausedAt: Ms.optional(),
       stoppedAt: Ms.optional(),
       openedAt: Ms,
+      /** The Lead row a fresh start replaced; this row was given none of its conversation. */
+      freshFrom: Id.optional(),
       closedAt: Ms.optional(),
       unavailable: z
         .object({
@@ -1774,6 +1778,9 @@ export const LeadStateWireSchema = z.object({
       workerMode: LeadWorkerModeSchema,
       quietPushes: z.array(LeadQuietPushKindSchema).max(2),
       since: z.number().optional(),
+      freshFrom: z.string().optional(),
+      /** The user's compaction is running, so lines wait for it to end. */
+      compacting: z.boolean().optional(),
     })
     .nullable(),
   tasks: z.array(z.union([LeadTaskWire, LeadDraftWire])).max(MAX_TASKS_STORED),
@@ -1859,6 +1866,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stop_all") }),
   z.object({ kind: z.literal("restart_lead") }),
   S({ kind: z.literal("switch_tool"), tool: Str(1, 64) }),
+  z.object({ kind: z.literal("compact_lead") }),
+  z.object({ kind: z.literal("start_fresh") }),
   z.object({ kind: z.literal("set_concurrency"), concurrency: z.number().int().min(1).max(5) }),
   S({ kind: z.literal("set_worker_mode"), mode: LeadWorkerModeSchema }),
   z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional() }),

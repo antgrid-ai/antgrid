@@ -14,6 +14,9 @@ const kLeadRowCancelConfirm = 'lead.cancel_confirm';
 const kLeadRowStoreUnreadable = 'lead.store_unreadable';
 const kLeadRowReady = 'lead.ready';
 const kLeadRowSwitched = 'lead.switched';
+const kLeadRowStartedFresh = 'lead.started_fresh';
+const kLeadRowStopped = 'lead.stopped';
+const kLeadRowCompacting = 'lead.compacting';
 
 /// How the bridge's report, event and question deliveries begin; the gate test
 /// reads the bridge templates and fails when one drifts.

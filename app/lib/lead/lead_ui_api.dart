@@ -194,6 +194,23 @@ final focusedLeadTaskDetailProvider = Provider.autoDispose
 
 enum LeadChatMode { none, current, past }
 
+/// The chat a fresh start replaced, while [sessionId] is the project's
+/// current Lead chat and began that way.
+final leadFreshFromProvider = Provider.family<String?, String>((
+  ref,
+  sessionId,
+) {
+  final lead = ref.watch(focusedLeadStateProvider.select((s) => s?.lead));
+  return lead?.sessionId == sessionId ? lead?.freshFrom : null;
+});
+
+/// True while the user's compaction of [sessionId], the current Lead chat,
+/// runs.
+final leadCompactingProvider = Provider.family<bool, String>((ref, sessionId) {
+  final lead = ref.watch(focusedLeadStateProvider.select((s) => s?.lead));
+  return lead?.sessionId == sessionId && lead!.compacting;
+});
+
 /// How the transcript of [sessionId] should present: as the project's current
 /// Lead chat, as a closed one, or as an ordinary session.
 final leadChatModeProvider = Provider.family<LeadChatMode, String>((
@@ -552,6 +569,12 @@ class LeadActions {
 
   Future<LeadOutcome> switchTool(String tool) =>
       send({'kind': LeadActionKind.switchTool, 'tool': tool});
+
+  Future<LeadOutcome> compactLead() =>
+      send({'kind': LeadActionKind.compactLead});
+
+  Future<LeadOutcome> startFresh() =>
+      send({'kind': LeadActionKind.startFresh});
 
   Future<LeadOutcome> setConcurrency(int n) =>
       send({'kind': LeadActionKind.setConcurrency, 'concurrency': n});

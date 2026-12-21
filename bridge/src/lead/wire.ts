@@ -526,6 +526,7 @@ export function buildLeadStateWire(input: {
   storeWriteFailing: boolean;
   quiet: boolean;
   running: (sessionId: string) => boolean;
+  compacting?: boolean;
 }): LeadStateWire {
   const { state, projectId, now, quiet } = input;
   if (input.storeUnreadable) {
@@ -596,6 +597,8 @@ export function buildLeadStateWire(input: {
           workerMode: lead.workerMode,
           quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
+          ...(lead.freshFrom ? { freshFrom: lead.freshFrom } : {}),
+          ...(input.compacting ? { compacting: true } : {}),
         }
       : null,
     tasks,

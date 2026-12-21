@@ -526,7 +526,8 @@ export type LeadEventName =
   | "nothing_running"
   | "lead_woken"
   | "lead_back"
-  | "lead_switched";
+  | "lead_switched"
+  | "lead_started_fresh";
 
 /** Events that are not about one task. Every other event names at least one
  *  task, so its state block can never be silently empty. */
@@ -542,7 +543,8 @@ export type ProjectEventName =
   | "keep_going"
   | "lead_woken"
   | "lead_back"
-  | "lead_switched";
+  | "lead_switched"
+  | "lead_started_fresh";
 
 export type EventTaskIds<N extends LeadEventName> = N extends ProjectEventName
   ? readonly string[]
@@ -717,6 +719,8 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   lead_back: () => "You are available again: the usage limit has reset.",
   lead_switched: (a) =>
     `The user moved this project's orchestrator from ${oneLine(a.from, 64)} to ${oneLine(a.to, 64)}. Workers, tasks, wakes and reports waiting for the orchestrator carried over unchanged.`,
+  lead_started_fresh: () =>
+    "The user started this project's orchestrator fresh: this chat has no memory of the earlier one, which is in past chats. Workers, tasks, wakes and reports waiting for the orchestrator carried over unchanged.",
 };
 
 // ---------------------------------------------------------------------------

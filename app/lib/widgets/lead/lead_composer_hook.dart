@@ -7,8 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
+import '../../lead/open_lead.dart' show openLeadChat;
 import '../../models/agent_event.dart';
 import '../../models/lead_state.dart';
+import '../../providers/agent_catalog.dart' show agentCatalogProvider;
+import '../../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
+import '../../providers/providers.dart' show agentSessionStateProvider;
+import '../carbon_confirm.dart';
 import '../transcript/composer_override.dart';
 import 'lead_composer_target.dart';
 
@@ -54,8 +60,73 @@ class LeadComposerOverride extends ComposerOverride {
     return canPick ? kLeadComposerPlaceholderTasks : kLeadComposerPlaceholder;
   }
 
-  // The Lead queues what it is sent, so the send key stays on while it works;
-  // slash commands, mentions, attachments and the stop key do not apply.
+  // The Lead queues what it is sent, so once the user types the send key takes
+  // the stop key's place; slash commands, mentions and attachments do not
+  // apply.
+  @override
+  bool get stopKey => true;
+
+  @override
+  bool showStopKey({required bool draftEmpty}) => draftEmpty;
+
+  @override
+  List<ComposerContextAction> contextActions({required bool turnRunning}) => [
+    ComposerContextAction(
+      label: kLeadCompactContext,
+      disabledReason: _ref.watch(leadCompactingProvider(sessionId))
+          ? kLeadCompacting
+          : turnRunning
+          ? kLeadCompactDisabled
+          : null,
+      onPressed: _compact,
+    ),
+    ComposerContextAction(
+      label: kLeadStartFreshItem,
+      ghost: true,
+      onPressed: _startFresh,
+    ),
+  ];
+
+  Future<bool> _compact(BuildContext context) async =>
+      await LeadActions.of(context, _ref).compactLead() is LeadOk;
+
+  Future<bool> _startFresh(BuildContext context) async {
+    final container = _ref.container;
+    final actions = LeadActions.of(context, _ref);
+    final entryId = _ref.read(selectedRegistrationIdProvider);
+    final tool = _ref.read(focusedLeadStateProvider)?.lead?.tool;
+    final label = tool == null
+        ? ''
+        : _ref.read(agentCatalogProvider)[tool]?.label ?? tool;
+    final working =
+        _ref.read(agentSessionStateProvider(sessionId)).value?.isRunning ??
+        false;
+    final go = await showCarbonConfirm(
+      context,
+      title: kLeadStartFreshTitle,
+      body: [
+        leadStartFreshBody(label),
+        if (working) kLeadStartFreshStopsTurn,
+      ].join('\n\n'),
+      confirmLabel: kLeadStartFreshConfirm,
+      cancelLabel: kLeadCancel,
+    );
+    if (!go) return false;
+    final outcome = await actions.startFresh();
+    final next = outcome is LeadOk ? outcome.result['sessionId'] : null;
+    if (next is! String) return false;
+    // This chat just became a past one; the new Lead's chat takes its place.
+    if (entryId != null) {
+      await openLeadChat(
+        context.mounted ? context : null,
+        container,
+        entryId: entryId,
+        sessionId: next,
+      );
+    }
+    return true;
+  }
+
   @override
   AgentCapabilities? capabilities(AgentCapabilities? c) => c == null
       ? null

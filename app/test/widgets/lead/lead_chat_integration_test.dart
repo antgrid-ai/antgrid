@@ -2,8 +2,9 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_stepper_strings.dart';
 import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/lead_transcript_overlay.dart' show kLeadTakeoverPrefix;
 import 'package:antgrid/lead/lead_ui_api.dart';
-import 'package:antgrid/services/agent_session_service.dart' show AgentSessionState, AgentSessionService;
+import 'package:antgrid/services/agent_session_service.dart' show AgentSessionState, AgentSessionService, AgentTurn;
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
@@ -503,5 +504,106 @@ void main() {
     await tester.pump();
     expect(rig.container.read(leadPanelTaskProvider), isNull);
     await unmountLeadChat(tester);
+  });
+
+  group('marks the chat cannot show itself', () {
+    AgentSessionState stopped() => AgentSessionState(
+      turns: [
+        AgentTurn(
+          turnId: 't1',
+          items: [
+            harnessItem(
+              'u1',
+              'user',
+              '[Antgrid · message ${harnessMessageId(1)}]\nask 1',
+            ),
+            harnessItem('m1', 'assistant', 'half a reply'),
+          ],
+          stopReason: 'cancelled',
+          startedAt: DateTime(2026, 12, 12, 10),
+          endedAt: DateTime(2026, 12, 12, 10, 1),
+        ),
+      ],
+    );
+
+    testWidgets('a stopped turn is followed by a quiet line', (tester) async {
+      await pumpLeadChat(tester, transcript: stopped());
+      expect(find.text(kLeadStoppedTurn), findsOneWidget);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a finished turn has no such line', (tester) async {
+      await pumpLeadChat(tester, transcript: harnessTranscript(1));
+      expect(find.text(kLeadStoppedTurn), findsNothing);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('the Lead a fresh start made opens with Started fresh', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: leadStateFixture(
+          lead: {
+            'sessionId': kHarnessLeadSession,
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            'freshFrom': 's-earlier',
+          },
+        ),
+      );
+      expect(find.text(kLeadStartedFresh), findsOneWidget);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a forked chat is not a fresh one even without a takeover row', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        forkedFrom: 's-old',
+      );
+      expect(find.text(kLeadStartedFresh), findsNothing);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('the first Lead chat has no such line', (tester) async {
+      await pumpLeadChat(tester, transcript: harnessTranscript(1));
+      expect(find.text(kLeadStartedFresh), findsNothing);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a chat that took over shows the takeover line, not this', (
+      tester,
+    ) async {
+      final takeover = AgentSessionState(
+        turns: [
+          AgentTurn(
+            turnId: 't1',
+            items: [
+              harnessItem(
+                'u1',
+                'user',
+                '$kLeadTakeoverPrefix''Codex. Antgrid saved the chat.',
+              ),
+            ],
+            stopReason: 'end_turn',
+            startedAt: DateTime(2026, 12, 12, 10),
+            endedAt: DateTime(2026, 12, 12, 10, 1),
+          ),
+        ],
+      );
+      await pumpLeadChat(
+        tester,
+        transcript: takeover,
+        forkedFrom: 's-old',
+      );
+      expect(find.text(kLeadStartedFresh), findsNothing);
+      expect(find.textContaining(leadSwitchedFrom('Codex')), findsOneWidget);
+      await unmountLeadChat(tester);
+    });
   });
 }
