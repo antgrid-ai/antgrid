@@ -15,6 +15,7 @@ import '../../models/lead_state.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
+import '../carbon_disclosure_button.dart';
 import 'lead_issue_link.dart';
 import 'lead_panel_focus.dart';
 
@@ -336,7 +337,8 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
           ),
           const SizedBox(width: CarbonSpacing.spacing03),
           CarbonLink(
-            label: kLeadOpenArrow,
+            label: kLeadOpen,
+            icon: const CarbonIcon(CarbonIcons.arrowRight),
             button: true,
             onPressed: () => _openTask(task.id),
           ),
@@ -400,12 +402,9 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
               constraints: BoxConstraints(minHeight: t.touchTarget),
               child: Center(
                 widthFactor: 1,
-                child: CarbonLink(
-                  label: collapsed
-                      ? leadSuggestsCollapsed(suggestions.length)
-                      : leadSuggestsHeading(suggestions.length),
-                  button: true,
-                  expanded: !collapsed,
+                child: CarbonDisclosureButton(
+                  label: leadSuggestsHeading(suggestions.length),
+                  open: !collapsed,
                   onPressed: () =>
                       setState(() => _suggestionsOpen = !_suggestionsOpen),
                 ),
@@ -435,10 +434,9 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
       children: [
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: CarbonLink(
-            label: leadDroppedToggle(count, open: _droppedOpen),
-            button: true,
-            expanded: _droppedOpen,
+          child: CarbonDisclosureButton(
+            label: leadDroppedToggle(count),
+            open: _droppedOpen,
             onPressed: () => setState(() => _droppedOpen = !_droppedOpen),
           ),
         ),
@@ -518,29 +516,26 @@ String _phoneMetaLine(LeadTodoItemModel i) {
 bool _needsReview(LeadTodoItemModel i) =>
     i.needsOkReason != null || i.confirmedAt == null;
 
-/// A tag in the warning hue; Carbon's tag colours have no yellow.
-class LeadNeedsOkTag extends StatelessWidget {
-  const LeadNeedsOkTag({super.key});
+/// A status, not a tag: Carbon's tag colours have no yellow, and a warning is
+/// drawn as the status icon followed by plain words.
+class LeadNeedsOkStatus extends StatelessWidget {
+  const LeadNeedsOkStatus({super.key});
 
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: t.colors.notificationBackgroundWarning,
-        border: Border.all(color: t.colors.supportWarning),
-        borderRadius: BorderRadius.circular(CarbonSpacing.spacing05),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: CarbonSpacing.spacing03,
-          vertical: CarbonSpacing.spacing01,
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const CarbonStatusIcon(CarbonStatusKind.warning),
+        const SizedBox(width: CarbonSpacing.spacing02),
+        Flexible(
+          child: Text(
+            kLeadSourceNeedsOk,
+            style: t.typography.body.copyWith(color: t.colors.textPrimary),
+          ),
         ),
-        child: Text(
-          kLeadSourceNeedsOk,
-          style: t.typography.label.copyWith(color: t.colors.textPrimary),
-        ),
-      ),
+      ],
     );
   }
 }
@@ -618,10 +613,12 @@ class _UpNextRow extends ConsumerWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: CarbonSpacing.spacing02,
         children: [
+          // Ghost: these repeat down the list, and Carbon keeps row actions
+          // quiet so the task titles carry it.
           if (canStart)
             CarbonButton(
               label: kLeadStart,
-              kind: CarbonButtonKind.tertiary,
+              kind: CarbonButtonKind.ghost,
               size: CarbonButtonSize.small,
               onPressed: () => unawaited(
                 LeadActions.of(context, ref).startTask(
@@ -633,7 +630,7 @@ class _UpNextRow extends ConsumerWidget {
           if (review)
             CarbonButton(
               label: kLeadReview,
-              kind: CarbonButtonKind.tertiary,
+              kind: CarbonButtonKind.ghost,
               size: CarbonButtonSize.small,
               expanded: reviewing,
               onPressed: onReview,
@@ -651,7 +648,7 @@ class _UpNextRow extends ConsumerWidget {
 
     final desktopMeta = <Widget>[
       if (needsOk)
-        const LeadNeedsOkTag()
+        const LeadNeedsOkStatus()
       else if (tag != null)
         CarbonTag(
           label: tag.label,
@@ -805,7 +802,7 @@ class _SuggestionTile extends ConsumerWidget {
       children: [
         CarbonButton(
           label: kLeadAdd,
-          kind: CarbonButtonKind.tertiary,
+          kind: CarbonButtonKind.ghost,
           size: CarbonButtonSize.small,
           onPressed: () =>
               unawaited(LeadActions.of(context, ref).suggestionAdd(item.id)),

@@ -305,6 +305,5 @@ void _offerModeRetry(
         ),
       ),
     ),
-    duration: const Duration(seconds: 8),
   );
 }

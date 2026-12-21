@@ -94,7 +94,10 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
-    expect(find.text('→ Dark mode tokens'), findsOneWidget);
+    expect(
+      find.widgetWithText(CarbonTag, 'Dark mode tokens'),
+      findsOneWidget,
+    );
     expect(
       _editor(tester).controller.fleather.document.toPlainText(),
       isNot(contains('#dar')),
@@ -114,7 +117,7 @@ void main() {
     await _type(tester, 'use the dark palette');
     await _press(tester);
     expect(_says(rig).single['targetTaskId'], 't2');
-    expect(find.text('→ Dark mode tokens'), findsNothing);
+    expect(find.byType(CarbonTag), findsNothing);
     await unmountLeadChat(tester);
   });
 

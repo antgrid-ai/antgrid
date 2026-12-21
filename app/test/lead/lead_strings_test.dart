@@ -110,7 +110,7 @@ void main() {
 
 
   test('toggles, counts and summaries read as the canvas does', () {
-    expect(leadDroppedToggle(2, open: true), 'Dropped · 2 ▾');
+    expect(leadDroppedToggle(2), 'Dropped · 2');
     expect(leadDecisionsCount(1), '1 decision');
     expect(leadDecisionsCount(2), '2 decisions');
     expect(leadPlanConfirmed('10:30', 1), 'You confirmed it at 10:30 · 1 question answered');
@@ -131,6 +131,27 @@ void main() {
     expect(leadTodosSub(), isNull);
     expect(leadUpNextHeading(2), 'Up next · 2');
     expect(leadSuggestsHeading(1), 'Orchestrator suggests · 1');
+  });
+
+  test('control labels carry no typed disclosure glyphs', () {
+    final labels = [
+      leadDecisionsToggle(2),
+      kLeadDetails,
+      kLeadStepIn,
+      kLeadMoreProofSafeguards,
+      kLeadMoreExpanded,
+      leadDoneToggle(1),
+      kLeadHowItsDoneHidden,
+      leadRoutineToggle(1),
+      leadDecisionsLink(here: 1, project: 2),
+      kLeadOpen,
+      leadDroppedToggle(2),
+      kLeadOpenTodos,
+      kLeadTurnOnKeepGoing,
+    ];
+    for (final l in labels) {
+      expect(l, isNot(matches(RegExp('[▸▾▴]'))), reason: l);
+    }
   });
 
   test('plan, dropped and next-up lines handle their optional parts', () {

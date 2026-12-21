@@ -760,9 +760,9 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text("couldn't reach the agent"), findsOneWidget);
+      expect(find.text("Couldn't reach the agent"), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
-      _expectCarbonBackdrop(tester, find.text("couldn't reach the agent"));
+      _expectCarbonBackdrop(tester, find.text("Couldn't reach the agent"));
       _expectNoAbWidgets(tester);
       expect(find.byType(CarbonStatusIcon), findsOneWidget);
 

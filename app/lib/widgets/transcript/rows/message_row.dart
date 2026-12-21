@@ -8,6 +8,7 @@ import '../../../models/agent_event.dart';
 import '../../../providers/now_ticker.dart';
 import '../../../util/detached.dart';
 import '../../../util/relative_time.dart';
+import '../../carbon_disclosure_button.dart';
 import '../markdown_body.dart';
 import '../selection/block_source.dart';
 import '../selection/transcript_selection_scope.dart';
@@ -209,11 +210,12 @@ class _MessageRowState extends State<MessageRow> {
                                   padding: const EdgeInsets.only(
                                     top: CarbonSpacing.spacing02,
                                   ),
-                                  child: CarbonLink(
+                                  child: CarbonDisclosureButton(
                                     label: _expanded
                                         ? 'Show less'
                                         : 'Show more',
-                                    size: CarbonLinkSize.small,
+                                    size: CarbonButtonSize.small,
+                                    open: _expanded,
                                     onPressed: () =>
                                         setState(() => _expanded = !_expanded),
                                   ),

@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../design/widgets/ab_agent_mark.dart';
 import '../../models/scheduler.dart';
+import '../carbon_disclosure_button.dart';
 import 'scheduler_format.dart';
 import 'scheduler_status_glyph.dart';
 
@@ -435,10 +436,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
             key: ValueKey('scheduler-run-open-${r.id}'),
             label: 'Open session',
             onTap: widget.onOpenSession,
-            // Needs-input is the one state a person must act on.
-            kind: r.status == 'needs-input'
-                ? CarbonButtonKind.primary
-                : CarbonButtonKind.ghost,
+            kind: CarbonButtonKind.ghost,
             icon: const CarbonIcon(CarbonIcons.launch),
           ),
         if (details) _detailsToggle(r),
@@ -448,11 +446,9 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
 
   /// The phone card's actions. A ghost button's label sits a button's padding
   /// in from its edge, out of line with the card's other lines, so the
-  /// everyday Open session is a link flush with them. Needs input keeps the
-  /// primary button: it is the one state a person must act on.
+  /// Open session is a link flush with them.
   Widget _tileActions(ScheduleRun r) {
     if (r.sessionId == null) return _actions(r, flushStart: true);
-    if (r.status == 'needs-input') return _actions(r);
     return Wrap(
       spacing: CarbonSpacing.spacing05,
       runSpacing: CarbonSpacing.spacing03,
@@ -477,31 +473,16 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
     );
   }
 
-  /// [link] for the phone card, where it sits under the card's lines; the
-  /// table keeps a button among its other actions.
-  Widget _detailsToggle(ScheduleRun r, {bool link = false}) {
-    final open = _expanded.contains(r.id);
-    final icon = CarbonIcon(
-      open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-    );
-    if (link) {
-      return CarbonLink(
+  /// [flush] for the phone card, where it sits under the card's lines; the
+  /// table keeps it inset among its other actions.
+  Widget _detailsToggle(ScheduleRun r, {bool flush = false}) =>
+      CarbonDisclosureButton(
         label: 'Details',
-        button: true,
-        expanded: open,
-        icon: icon,
+        flushStart: flush,
+        size: CarbonButtonSize.small,
+        open: _expanded.contains(r.id),
         onPressed: () => _toggle(r),
       );
-    }
-    return CarbonButton(
-      label: 'Details',
-      kind: CarbonButtonKind.ghost,
-      size: CarbonButtonSize.small,
-      expanded: open,
-      icon: icon,
-      onPressed: () => _toggle(r),
-    );
-  }
 
   String _trigger(ScheduleRun r) =>
       // The status cell already carries the wait, and a missed record's status
@@ -607,7 +588,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
                 ),
               ),
             if (hasActions) _tileActions(r),
-            if (_isCatchUp(r)) _detailsToggle(r, link: true),
+            if (_isCatchUp(r)) _detailsToggle(r, flush: true),
             if (_isCatchUp(r) && open) _details(t, r),
           ],
         ),

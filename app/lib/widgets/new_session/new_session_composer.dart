@@ -749,7 +749,6 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
           );
         },
       ),
-      duration: const Duration(seconds: 8),
     );
   }
 

@@ -12,6 +12,7 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/terminal_list_view.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -107,7 +108,7 @@ void main() {
       );
 
       expect(find.text("Couldn't load terminals"), findsOneWidget);
-      expect(find.text('the agent has not answered yet'), findsOneWidget);
+      expect(find.text('No answer from the agent yet.'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       // Opening a shell works whether or not the re-ask lands, so the failure
       // state keeps it beside Retry.
@@ -131,6 +132,13 @@ void main() {
 
       expect(find.text('No terminals running'), findsOneWidget);
       expect(find.text('New terminal'), findsOneWidget);
+      // The way forward from an empty pane is its one primary action.
+      expect(
+        tester
+            .widget<CarbonButton>(find.widgetWithText(CarbonButton, 'New terminal'))
+            .kind,
+        CarbonButtonKind.primary,
+      );
       expect(find.text('Attaching terminals…'), findsNothing);
       expect(find.text("Couldn't load terminals"), findsNothing);
     });

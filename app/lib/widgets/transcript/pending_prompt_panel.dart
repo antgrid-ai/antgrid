@@ -115,7 +115,9 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
         border: Border(top: BorderSide(color: theme.borderSubtle(1))),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+        // Vertical only: a single-select list spans the panel edge to edge, so
+        // everything else takes its side inset from [_inset].
+        padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing05),
         // The panel is layer 01, so the field and checkboxes inside it
         // belong on layer 02.
         child: CarbonLayer(
@@ -123,32 +125,39 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final stacked =
-                  theme.isTouch || constraints.maxWidth < _stackBelowWidth;
+                  theme.isTouch ||
+                  constraints.maxWidth - _inset.horizontal < _stackBelowWidth;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          first is AgentPermissionRequest
-                              ? 'Permission'
-                              : 'Question',
-                          style: theme.typography.label.copyWith(
-                            color: colors.textSecondary,
+                  Padding(
+                    padding: _inset,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            first is AgentPermissionRequest
+                                ? 'Permission'
+                                : 'Question',
+                            style: theme.typography.label.copyWith(
+                              color: colors.textSecondary,
+                            ),
                           ),
                         ),
-                      ),
-                      if (prompts.length > 1)
-                        Text(
-                          '1 of ${prompts.length}',
-                          style: transcriptHelperStyle(context),
-                        ),
-                    ],
+                        if (prompts.length > 1)
+                          Text(
+                            '1 of ${prompts.length}',
+                            style: transcriptHelperStyle(context),
+                          ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: CarbonSpacing.spacing03),
                   if (first is AgentPermissionRequest)
-                    _buildPermission(context, first, stacked),
+                    Padding(
+                      padding: _inset,
+                      child: _buildPermission(context, first, stacked),
+                    ),
                   if (first is AgentQuestion)
                     _buildQuestion(context, first, stacked),
                 ],
@@ -159,6 +168,10 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
       ),
     );
   }
+
+  static const _inset = EdgeInsets.symmetric(
+    horizontal: CarbonSpacing.spacing05,
+  );
 
   /// Buttons in a row with [CarbonSpacing.spacing03] gaps, or one full-width
   /// button per line when [stacked].
@@ -287,11 +300,16 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     AgentQuestion question,
     bool stacked,
   ) {
-    return switch (question.kind) {
-      'single_select' => _buildSingleSelect(context, question, stacked),
-      'multi_select' => _buildMultiSelect(context, question, stacked),
-      _ => _buildTextQuestion(context, question, stacked),
-    };
+    if (question.kind == 'single_select') {
+      return _buildSingleSelect(context, question);
+    }
+    return Padding(
+      padding: _inset,
+      child: switch (question.kind) {
+        'multi_select' => _buildMultiSelect(context, question, stacked),
+        _ => _buildTextQuestion(context, question, stacked),
+      },
+    );
   }
 
   Widget _buildTextQuestion(
@@ -346,26 +364,28 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     );
   }
 
-  Widget _buildSingleSelect(
-    BuildContext context,
-    AgentQuestion question,
-    bool stacked,
-  ) {
+  Widget _buildSingleSelect(BuildContext context, AgentQuestion question) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _questionPrompt(context, question),
+        Padding(padding: _inset, child: _questionPrompt(context, question)),
         const SizedBox(height: CarbonSpacing.spacing05),
-        _buttons([
-          for (var i = 0; i < question.options.length; i++)
-            CarbonButton(
-              label: question.options[i].label,
-              kind: CarbonButtonKind.tertiary,
-              expand: stacked,
-              onPressed: () =>
-                  widget.onQuestion(question, question.options[i].id),
-            ),
-        ], stacked),
+        // A list of clickable rows, not a button per option: the options are
+        // equals with no primary among them, there can be more than a Carbon
+        // button set holds, and one tap still answers. It spans the panel's
+        // full width, so a row's text (inset by the row itself) lines up with
+        // the question above; no trailing arrow, which would suggest
+        // navigation.
+        CarbonContainedList(
+          label: null,
+          children: [
+            for (final option in question.options)
+              CarbonContainedListRow(
+                title: option.label,
+                onPressed: () => widget.onQuestion(question, option.id),
+              ),
+          ],
+        ),
       ],
     );
   }

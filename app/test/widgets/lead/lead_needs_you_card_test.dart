@@ -95,6 +95,16 @@ Map<String, Object?> _tallAsk([int extra = 0]) => leadAskJson(
 );
 
 /// Labels of the card's buttons, left to right.
+List<CarbonButtonKind> _kinds(WidgetTester tester) {
+  final found = <MapEntry<double, CarbonButtonKind>>[];
+  for (final e in tester.widgetList<CarbonButton>(find.byType(CarbonButton))) {
+    if (e.label == null) continue;
+    found.add(MapEntry(tester.getTopLeft(find.byWidget(e)).dx, e.kind));
+  }
+  found.sort((a, b) => a.key.compareTo(b.key));
+  return [for (final f in found) f.value];
+}
+
 List<String> _buttons(WidgetTester tester) {
   final found = <MapEntry<double, String>>[];
   for (final e in tester.widgetList<CarbonButton>(find.byType(CarbonButton))) {
@@ -115,7 +125,7 @@ void main() {
     await _card(tester, _ny('worker_exited', detail: {'exitCode': 1, 'during': 'bun test'}));
     expect(find.text('Toggle in app settings stopped unexpectedly'), findsOneWidget);
     expect(find.textContaining('It stopped with exit 1 during', findRichText: true), findsOneWidget);
-    expect(_buttons(tester), ['Open its terminal', 'Hand to a fresh agent', 'Restart']);
+    expect(_buttons(tester), ['Restart', 'Hand to a fresh agent', 'Open its terminal']);
   });
 
   testWidgets('worker exited with null code uses the plain sentence', (tester) async {
@@ -131,7 +141,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('The toggle stays open.'), findsOneWidget);
-    expect(_buttons(tester), ['Open its terminal', 'Mark done anyway', 'Ask for proof']);
+    expect(_buttons(tester), ['Ask for proof', 'Mark done anyway', 'Open its terminal']);
   });
 
   testWidgets('lead_stopped card', (tester) async {
@@ -146,7 +156,7 @@ void main() {
       find.text("Your tasks finish their current step, then wait until it's back."),
       findsOneWidget,
     );
-    expect(_buttons(tester), ['Close orchestrator', 'Restart orchestrator']);
+    expect(_buttons(tester), ['Restart orchestrator', 'Close orchestrator']);
   });
 
   testWidgets('orchestrator stopped Restart orchestrator answers restart_lead', (tester) async {
@@ -861,6 +871,16 @@ void main() {
       expect(sent.single['optionIds'], ['a']);
       expect(find.text('Step in on your computer.'), findsNothing);
       expect(find.text('Open its terminal'), findsOneWidget);
+      final lone = tester.widget<CarbonButton>(
+        find.widgetWithText(CarbonButton, 'Open its terminal'),
+      );
+      expect(lone.kind, CarbonButtonKind.ghost);
+      expect(lone.flushStart, isTrue);
+      expect(
+        tester.getTopLeft(find.text('Open its terminal')).dx,
+        closeTo(tester.getTopLeft(find.text('Which database?')).dx, 0.5),
+        reason: 'the label lines up with the text above it',
+      );
     });
   }
 
@@ -984,7 +1004,18 @@ void main() {
         expect(mono.style?.fontFamily, ty.code.fontFamily);
         expect(find.text('The orchestrator sends it nothing until you press Retry.'), findsOneWidget);
         expect(find.textContaining('Your other tasks keep working.'), findsNothing);
-        expect(_buttons(tester), ['Open its terminal', 'Stop task', 'Retry']);
+        expect(_buttons(tester), ['Retry', 'Open its terminal', 'Stop task']);
+        expect(_kinds(tester), [
+          CarbonButtonKind.primary,
+          CarbonButtonKind.tertiary,
+          CarbonButtonKind.dangerTertiary,
+        ]);
+        expect(find.byType(CarbonOverflowMenu), findsNothing);
+        expect(
+          tester.getTopLeft(find.byType(CarbonButton).first).dx,
+          tester.getTopLeft(find.text("Claude Code can't sign in")).dx,
+          reason: 'the group is left-aligned under the text',
+        );
         await tester.tap(find.text('Retry'));
         await tester.pump();
         expect(sent.single['choice'], 'retry');

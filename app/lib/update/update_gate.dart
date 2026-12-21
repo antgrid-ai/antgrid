@@ -131,13 +131,20 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
     }
   }
 
+  String? _pendingVersion() {
+    final version = ref.read(updateCheckControllerProvider).result?.version;
+    return version == null || version.isEmpty ? null : version;
+  }
+
   void _showUpdateAvailablePrompt() {
+    final version = _pendingVersion();
     showAppToastOverlay(
       context,
-      duration: const Duration(seconds: 10),
       toast: AppToast(
         title: 'Update available',
-        subtitle: 'A new version is available to install.',
+        subtitle: version == null
+            ? 'You can install it now.'
+            : 'Version $version is ready to install.',
         actionLabel: 'Update',
         onAction: () => _startInstall(),
       ),
@@ -145,12 +152,14 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
   }
 
   void _showRestartPrompt() {
+    final version = _pendingVersion();
     showAppToastOverlay(
       context,
-      duration: const Duration(seconds: 30),
       toast: AppToast(
         title: 'Update ready',
-        subtitle: 'A new version has been downloaded.',
+        subtitle: version == null
+            ? 'Restart to finish installing.'
+            : 'Restart to finish installing version $version.',
         actionLabel: 'Restart',
         onAction: () => _startInstall(),
       ),

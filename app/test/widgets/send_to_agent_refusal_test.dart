@@ -9,6 +9,7 @@
 // `sendToAgentTerminal` also answers false for.
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -166,6 +167,11 @@ void main() {
 
       const sendKey = ValueKey<String>('command-output-send');
       expect(find.byKey(sendKey), findsOneWidget);
+      // The overlay's main action once a command has failed.
+      expect(
+        tester.widget<CarbonButton>(find.byKey(sendKey)).kind,
+        CarbonButtonKind.primary,
+      );
       await tester.tap(find.byKey(sendKey));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));

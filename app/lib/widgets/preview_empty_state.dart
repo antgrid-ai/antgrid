@@ -14,7 +14,7 @@ class PreviewEmptyState extends StatelessWidget {
     return const CarbonEmptyState(
       icon: CarbonIcons.applicationWeb,
       heading: 'Open a preview',
-      body: 'Enter a dev server port above\nto preview it here',
+      body: 'Enter a dev server port above to preview it here.',
     );
   }
 }

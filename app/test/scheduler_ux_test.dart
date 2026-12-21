@@ -2088,7 +2088,7 @@ void main() {
   );
 
   schedulerTestWidgets(
-    'a needs-input row shows a warning glyph, its wait and a primary Open session without a tint',
+    'a needs-input row shows a warning glyph with its word, its wait and a ghost Open session without a tint',
     (tester) async {
       sizeView(tester);
       await pumpScreen(tester, containerFor(richHost()));
@@ -2121,10 +2121,24 @@ void main() {
             (w) =>
                 w is CarbonButton &&
                 w.label == 'Open session' &&
-                w.kind == CarbonButtonKind.primary,
+                w.kind == CarbonButtonKind.ghost,
           ),
         ),
         findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.byWidgetPredicate(
+            (w) => w is CarbonButton && w.kind == CarbonButtonKind.primary,
+          ),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('Needs input')),
+        findsOneWidget,
+        reason: 'the Status column names the state in words',
       );
       final fill = tester.widget<DecoratedBox>(
         find.descendant(of: row, matching: find.byType(DecoratedBox)).first,
@@ -2149,7 +2163,7 @@ void main() {
     },
   );
 
-  schedulerTestWidgets('the phone attention card offers a primary Open session', (
+  schedulerTestWidgets('the phone attention card offers a link-styled Open session', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -2159,10 +2173,17 @@ void main() {
     expect(
       find.byWidgetPredicate(
         (w) =>
-            w is CarbonButton &&
+            w is CarbonLink &&
             w.label == 'Open session' &&
-            w.kind == CarbonButtonKind.primary &&
+            w.button &&
             w.onPressed != null,
+      ),
+      findsOneWidget,
+    );
+    // New schedule is the page's one primary.
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.kind == CarbonButtonKind.primary,
       ),
       findsOneWidget,
     );

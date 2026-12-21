@@ -417,11 +417,11 @@ void main() {
         ],
       ),
     );
-    expect(find.text('NEEDS YOU · 1'), findsOneWidget);
+    expect(find.text('Needs you · 1'), findsOneWidget);
 
     container.read(_needs.notifier).set(const []);
     await tester.pumpAndSettle();
-    expect(find.text('NEEDS YOU · 1'), findsNothing);
+    expect(find.text('Needs you · 1'), findsNothing);
   });
 
   testWidgets('a section label sits as far from what is above as from what '
@@ -442,7 +442,7 @@ void main() {
       ),
     );
     final header = tester.getRect(find.byType(SidebarSectionHeader));
-    final label = tester.getRect(find.text('NEEDS YOU · 1'));
+    final label = tester.getRect(find.text('Needs you · 1'));
     expect(label.top - header.top, header.bottom - label.bottom);
 
     // The section leaves the gap before the next one itself.
@@ -654,7 +654,7 @@ void main() {
         ),
       ]),
     ]);
-    expect(find.text('NEEDS YOU · 2'), findsOneWidget);
+    expect(find.text('Needs you · 2'), findsOneWidget);
     expect(
       find.text('Rate limit on relay hello · Run a database migration?'),
       findsOneWidget,

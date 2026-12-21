@@ -275,8 +275,7 @@ class _AgentNotificationSurfacerState
         toast: AppToast(
           title: title,
           subtitle: body,
-          actionLabel: 'Open',
-          onAction: () => detached(
+          onTap: () => detached(
             'AgentNotificationSurfacer',
             'notification route failed',
             () => applyNotificationRoute(toastContext, container, route!),

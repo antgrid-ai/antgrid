@@ -14,6 +14,7 @@ import '../providers/session_setup.dart';
 import '../providers/sessions.dart';
 import '../services/terminal_service.dart';
 import '../util/detached.dart';
+import 'carbon_disclosure_button.dart';
 import 'carbon_empty_state.dart';
 import 'session_setup_progress.dart';
 import 'terminal_view_wrapper.dart';
@@ -322,13 +323,10 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
       child: Align(
         alignment: AlignmentDirectional.centerStart,
         // On the notification's icon column above it.
-        child: CarbonLink(
+        child: CarbonDisclosureButton(
           label: expanded ? 'Hide setup log' : 'View setup log',
-          button: true,
-          icon: CarbonIcon(
-            expanded ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
-          ),
-          expanded: expanded,
+          size: CarbonButtonSize.small,
+          open: expanded,
           onPressed: onToggle,
         ),
       ),

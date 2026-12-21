@@ -287,7 +287,7 @@ class _MatchLine extends StatelessWidget {
           text: line.substring(index, index + query.length),
           style: TextStyle(
             backgroundColor: colors.highlight,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w600,
           ),
         ),
       );

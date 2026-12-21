@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { createDriver } from "../src/agents/claude-code/driver";
+import { spawnClaude, type SpawnClaudeOpts } from "../src/agents/claude-code/spawn";
+import { withAgentHost, type AgentHostServices } from "../src/host";
 import type { DriverCtx } from "../src/agents/types";
 
 async function run(extra: Partial<DriverCtx>, args: string[]) {
@@ -52,4 +54,32 @@ test("a worker spawn carries its mode, and a profile without one is default", as
   expect((await run({ worker }, aug)).worker).toEqual({ mode: "default" });
   expect((await run({ worker: { ...worker, mode: "full" } }, aug)).worker).toEqual({ mode: "full" });
   expect((await run({}, aug)).worker).toBeUndefined();
+});
+
+// The argv Agent SDK 0.3.201 hands to spawnClaudeCodeProcess, both for an unset mode and for an
+// explicit permissionMode "default" with allowDangerouslySkipPermissions.
+const SDK_ARGV = [
+  "--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
+  "--setting-sources=user,project,local", "--permission-mode", "default", "--allow-dangerously-skip-permissions",
+];
+
+function launchedArgv(opts: Partial<SpawnClaudeOpts>): string[] {
+  const host = { stripInheritedCertOverrides: (env: Record<string, string>) => env } as unknown as AgentHostServices;
+  let options: any;
+  withAgentHost(host, () => spawnClaude({
+    cwd: ".", canUseTool: (async () => ({ behavior: "deny", message: "" })) as any, onStderr: () => {},
+    abortController: new AbortController(), ...opts,
+  }, ((arg: any) => { options = arg.options; return {} as any; }) as any));
+  const child = options.spawnClaudeCodeProcess({
+    command: process.execPath, args: ["-e", "0", ...SDK_ARGV], cwd: ".", env: process.env, signal: new AbortController().signal,
+  });
+  child.kill();
+  return child.spawnargs.slice(3);
+}
+
+// Measured on 2.1.353: with the flag stripped, a native permissions.defaultMode of acceptEdits, auto
+// or bypassPermissions became the worker's mode, so tools ran without reaching the bridge.
+test("a default-mode worker keeps --permission-mode default on the CLI argv", () => {
+  expect(launchedArgv({ worker: { mode: "default" } })).toEqual(SDK_ARGV);
+  expect(launchedArgv({})).not.toContain("--permission-mode");
 });

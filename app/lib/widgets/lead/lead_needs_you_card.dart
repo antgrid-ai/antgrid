@@ -34,11 +34,45 @@ const String _kWakeLead = 'wake_lead';
 const int _kReasonMax = 200;
 
 class _Btn {
-  const _Btn(this.label, this.onPressed, {this.danger = false});
+  const _Btn(this.label, this.onPressed);
 
   final String label;
   final VoidCallback? onPressed;
-  final bool danger;
+}
+
+typedef _Placed = ({_Btn btn, CarbonButtonKind kind, bool flush});
+
+/// Orders a card's actions the way Carbon groups buttons: the primary first
+/// (the group is left-aligned), then the others, a danger action last. One
+/// other action beside a lone primary is a ghost; otherwise they are
+/// tertiary, Carbon's "primary, tertiary and danger tertiary" set. A single
+/// action with nothing beside it is a primary, unless [loneGhost] says it
+/// only points elsewhere: then it is a ghost whose label lines up with the
+/// text above.
+List<_Placed> _arrange({
+  _Btn? primary,
+  List<_Btn> others = const [],
+  _Btn? danger,
+  bool loneGhost = false,
+}) {
+  _Placed as(_Btn b, CarbonButtonKind kind, {bool flush = false}) =>
+      (btn: b, kind: kind, flush: flush);
+  if (primary == null && danger == null && others.length == 1) {
+    final only = others.single;
+    return [
+      loneGhost
+          ? as(only, CarbonButtonKind.ghost, flush: true)
+          : as(only, CarbonButtonKind.primary),
+    ];
+  }
+  final secondary = primary != null && danger == null && others.length == 1
+      ? CarbonButtonKind.ghost
+      : CarbonButtonKind.tertiary;
+  return [
+    if (primary != null) as(primary, CarbonButtonKind.primary),
+    for (final o in others) as(o, secondary),
+    if (danger != null) as(danger, CarbonButtonKind.dangerTertiary),
+  ];
 }
 
 class LeadNeedsYouCard extends ConsumerStatefulWidget {
@@ -160,8 +194,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
 
     String title;
     final body = <Widget>[];
-    var buttons = <_Btn>[];
-    var primaryLast = true;
+    var buttons = <_Placed>[];
     // Questions bring their own scroll so their Next or Send stays fixed with
     // the card's buttons; they take the card's top and buttons to place.
     Widget Function(List<Widget> top, List<Widget> buttons)? choices;
@@ -192,44 +225,49 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             ),
           ),
         );
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          _Btn(kLeadHandToFresh, _act(_kHandToFresh)),
-          _Btn(kLeadRestart, _act(_kRestart)),
-        ];
+        buttons = _arrange(
+          primary: _Btn(kLeadRestart, _act(_kRestart)),
+          others: [
+            _Btn(kLeadHandToFresh, _act(_kHandToFresh)),
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+        );
       case LeadNeedsYouKind.noProof:
         title = kLeadNoProofTitle;
         final ref = goal?.ref ?? 'the goal';
         body.add(line(leadNoProofBody(ref, goal?.expects)));
         body.add(line(kLeadNoProofNote));
         body.add(line(leadNoProofStaysOpen(ref)));
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          _Btn(kLeadMarkDoneAnyway, _act(_kMarkDoneAnyway)),
-          _Btn(kLeadAskForProof, _act(_kAskForProof)),
-        ];
+        buttons = _arrange(
+          primary: _Btn(kLeadAskForProof, _act(_kAskForProof)),
+          others: [
+            _Btn(kLeadMarkDoneAnyway, _act(_kMarkDoneAnyway)),
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+        );
       case LeadNeedsYouKind.leadStopped:
         title = kLeadStoppedTitle;
         final reasonBody = leadStoppedReasonBody(_detailString('reason'), tool);
         if (reasonBody != null) body.add(line(reasonBody));
         body.add(line(kLeadStoppedNote));
         final close = widget.onCloseLead;
-        buttons = [
-          if (close != null) _Btn(kLeadCloseLead, close),
-          if (reasonBody == null) _Btn(kLeadRestartLead, _act(_kRestartLead)),
-        ];
+        buttons = _arrange(
+          primary: reasonBody == null
+              ? _Btn(kLeadRestartLead, _act(_kRestartLead))
+              : null,
+          others: [if (close != null) _Btn(kLeadCloseLead, close)],
+        );
       case LeadNeedsYouKind.cleanupHeld:
         title = leadCleanupHeldTitle(taskTitle);
         body.add(line(leadCut(_detailString('reason') ?? '', _kReasonMax)));
-        buttons = [_Btn(kLeadRetry, _act(_kRetry))];
+        buttons = _arrange(others: [_Btn(kLeadRetry, _act(_kRetry))]);
       case LeadNeedsYouKind.workerQuestion:
         final question = _item.question;
         if (question == null) return const SizedBox.shrink();
         final plain = _item.plain;
         title = plain != null ? kLeadPlainQuestionTitle : kLeadQuestionTitle;
-        primaryLast = false;
         if (_item.handedReason == LeadHandedReason.leadPassed) {
           body.add(line(kLeadQuestionWentToYou));
         }
@@ -272,10 +310,13 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             ),
           );
         }
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-        ];
+        buttons = _arrange(
+          others: [
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+          loneGhost: true,
+        );
       case LeadNeedsYouKind.workerFailed:
         final agent = _detailString('agent') ?? kLeadAnAgent;
         final reason = _detailString('reason');
@@ -291,17 +332,18 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           );
         }
         body.add(line(leadWorkerFailedNote(reason)));
-        buttons = [
-          if (_item.workerId != null)
-            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          _Btn(kLeadStopTask, _act(_kStopTask), danger: true),
-          _Btn(kLeadRetry, _act(_kRetry)),
-        ];
+        buttons = _arrange(
+          primary: _Btn(kLeadRetry, _act(_kRetry)),
+          others: [
+            if (_item.workerId != null)
+              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          ],
+          danger: _Btn(kLeadStopTask, _act(_kStopTask)),
+        );
       case LeadNeedsYouKind.leadQuestion:
         final ask = _item.ask;
         if (ask == null) return const SizedBox.shrink();
         title = kLeadAskTitle;
-        primaryLast = false;
         if (ask.withdrawnBy != null) {
           body.add(line(kLeadAskWithdrawn));
           break;
@@ -360,12 +402,14 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           );
         }
         final waking = _item.detail['wokenAt'] != null;
-        buttons = [
-          _Btn(
-            waking ? kLeadWaking : kLeadWakeLead,
-            waking ? null : _act(_kWakeLead),
-          ),
-        ];
+        buttons = _arrange(
+          others: [
+            _Btn(
+              waking ? kLeadWaking : kLeadWakeLead,
+              waking ? null : _act(_kWakeLead),
+            ),
+          ],
+        );
       case LeadNeedsYouKind.approval ||
           LeadNeedsYouKind.cancelConfirm ||
           LeadNeedsYouKind.unknown:
@@ -380,16 +424,15 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     final since = leadSince(clockTime(leadTime(_item.since)));
 
     final buttonWidgets = <Widget>[
-      for (var i = 0; i < buttons.length; i++)
+      for (final b in buttons)
         CarbonButton(
-          label: buttons[i].label,
-          onPressed: buttons[i].onPressed,
+          label: b.btn.label,
+          onPressed: b.btn.onPressed,
           expand: phone,
-          kind: primaryLast && i == buttons.length - 1
-              ? CarbonButtonKind.primary
-              : buttons[i].danger
-              ? CarbonButtonKind.dangerTertiary
-              : CarbonButtonKind.secondary,
+          kind: b.kind,
+          // A question's footer is right-aligned, so there is no text edge
+          // for a flush ghost to line up with.
+          flushStart: b.flush && choices == null,
         ),
     ];
 
@@ -443,9 +486,8 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
                     )
                   else
                     Align(
-                      alignment: Alignment.centerRight,
+                      alignment: AlignmentDirectional.centerStart,
                       child: Wrap(
-                        alignment: WrapAlignment.end,
                         spacing: CarbonSpacing.spacing03,
                         runSpacing: CarbonSpacing.spacing03,
                         children: buttonWidgets,

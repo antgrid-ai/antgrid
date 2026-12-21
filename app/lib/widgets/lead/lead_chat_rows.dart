@@ -13,6 +13,7 @@ import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
 import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/relative_time.dart' show clockTime;
+import '../carbon_disclosure_button.dart';
 
 /// What sits under an owner message: how the Lead read it, and the ways to
 /// correct that reading.
@@ -298,10 +299,10 @@ class _LeadAnsweredLineState extends State<LeadAnsweredLine> {
       children: [
         Text(_line(), style: quiet),
         if (question.isNotEmpty)
-          CarbonLink(
-            size: CarbonLinkSize.small,
+          CarbonDisclosureButton(
+            size: CarbonButtonSize.small,
             label: _open ? kLeadHideAgentsQuestion : kLeadSeeQuestion,
-            button: true,
+            open: _open,
             onPressed: () => setState(() => _open = !_open),
           ),
         if (_open) ...[
