@@ -188,7 +188,7 @@ test("forkLead makes a chat Lead row of the target tool that opens on the Lead h
   const prompt = f.chats.find((c) => c.sessionId === lead.id)?.initialPrompt ?? "";
   expect(prompt.startsWith(`You are taking over as this project's orchestrator from ${agentRuntime.get("claude-code")!.label}.`)).toBe(true);
   expect(prompt).toContain(join(placed, "excerpt.md"));
-  expect(prompt).toContain("get_state");
+  expect(prompt).toContain("The project's state is authoritative");
   expect(prompt).not.toContain("git status");
 });
 

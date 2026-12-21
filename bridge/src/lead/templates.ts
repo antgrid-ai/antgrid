@@ -953,7 +953,7 @@ export function renderLeadStateBlock(v: LeadStateView): string {
 
 /** The opening prompt of a Lead that takes over from another tool's Lead. The
  *  project's state, not the old conversation, is what the new Lead acts on, so
- *  it reads get_state before the excerpt. */
+ *  the prompt says the state wins where the two disagree. */
 export function renderLeadHandoffPrompt(args: HandoffPromptArgs): string {
   return handoffPromptWith(
     ({ label, excerptPath, rawPath }) =>
