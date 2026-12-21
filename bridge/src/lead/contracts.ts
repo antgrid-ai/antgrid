@@ -820,6 +820,10 @@ export const LeadWorkerSchema = z.object({
   stoppedAt: Ms.optional(),
   wantRunning: z.boolean(),
   gone: z.boolean().optional(),
+  /** First time a copy removal for this row was held; the timer retries and asks the user after a day. */
+  cleanupHeldSince: Ms.optional(),
+  /** What the first inspection decided, so a retry never re-inspects a folder Git has already half-deleted. */
+  cleanupDeleteBranch: z.boolean().optional(),
   inControl: z.object({ since: Ms, via: z.enum(["step_in", "typed"]), baseSha: z.string().optional() }).optional(),
   failedTurns: z
     .object({
@@ -967,6 +971,14 @@ export const LEAD_WORKER_MODES = ["auto", "default", "full"] as const;
 export const LeadWorkerModeSchema = z.enum(LEAD_WORKER_MODES);
 export type LeadWorkerMode = z.infer<typeof LeadWorkerModeSchema>;
 
+/** Days after a task finished that the cleanup timer closes it; null never. */
+export const LeadCleanupAfterDaysSchema = z.union([z.literal(1), z.literal(3), z.literal(7)]).nullable();
+export type LeadCleanupAfterDays = z.infer<typeof LeadCleanupAfterDaysSchema>;
+export const DEFAULT_CLEANUP_AFTER_DAYS = 7;
+export const DAY_MS = 86_400_000;
+/** How long the timer retries a copy Windows holds before it asks the user. */
+export const CLEANUP_HELD_CARD_MS = DAY_MS;
+
 /** The only push kinds the user may mute: everything else is a request for their answer or a Lead outage. */
 export const LEAD_QUIET_PUSH_KINDS = ["done", "worker_exited"] as const;
 export const LeadQuietPushKindSchema = z.enum(LEAD_QUIET_PUSH_KINDS);
@@ -981,6 +993,7 @@ export const LeadStoreStateSchema = z.object({
       tool: z.string().min(1).max(64),
       concurrency: z.number().int().min(1).max(5),
       workerMode: LeadWorkerModeSchema.default("auto"),
+      cleanupAfterDays: LeadCleanupAfterDaysSchema.default(DEFAULT_CLEANUP_AFTER_DAYS),
       /** Push kinds the user turned off; approvals, questions, needs-you rows and Lead outages are never listed. */
       quietPushes: z.array(LeadQuietPushKindSchema).max(2).optional(),
       status: z.enum(["running", "paused", "stopped", "closed"]),
@@ -1548,6 +1561,7 @@ export const LeadTaskWire = z.object({
   firstMessageId: Id,
   firstWords: z.string().max(200),
   finishedAt: Ms.optional(),
+  closesAt: Ms.optional(),
   n: z.number().int().nonnegative(),
   m: z.number().int().nonnegative(),
   goals: z
@@ -1776,6 +1790,7 @@ export const LeadStateWireSchema = z.object({
       /** Slots taken now, counted by the bridge so the app never recomputes `holdsSlot`. */
       slotsUsed: z.number().int().min(0).max(5),
       workerMode: LeadWorkerModeSchema,
+      cleanupAfterDays: LeadCleanupAfterDaysSchema,
       quietPushes: z.array(LeadQuietPushKindSchema).max(2),
       since: z.number().optional(),
       freshFrom: z.string().optional(),
@@ -1870,6 +1885,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("start_fresh") }),
   z.object({ kind: z.literal("set_concurrency"), concurrency: z.number().int().min(1).max(5) }),
   S({ kind: z.literal("set_worker_mode"), mode: LeadWorkerModeSchema }),
+  S({ kind: z.literal("set_cleanup_after"), days: LeadCleanupAfterDaysSchema }),
   z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional() }),
   z.object({ kind: z.literal("rebind_message"), userMessageId: Id, taskId: Id.nullable() }),
   z.object({ kind: z.literal("start_task"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
@@ -1949,9 +1965,14 @@ export type LeadNotice = z.infer<typeof LeadNoticeSchema>;
 // Service-facing types
 // ---------------------------------------------------------------------------
 
+export type CopyKeptReason = "uncommitted" | "unowned" | "no_branch";
 export interface ClosePreview {
+  /** Copies whose folders go. */
   removable: number;
-  kept: { branch: string; reason: "unmerged" | "uncommitted" }[];
+  /** Branches left behind by copies whose folders go: not merged, or a branch the user named. */
+  branchesKept: string[];
+  /** Copies left whole. */
+  kept: { branch: string; reason: CopyKeptReason }[];
 }
 export interface LeadClientInfo {
   clientId: string;

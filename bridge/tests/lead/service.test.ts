@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { agentRuntime } from "../../src/agent-runtime";
 import { LeadStoreStateSchema, type LeadNotice } from "../../src/lead/contracts";
 import { closeLead, closeTask as closeTaskCommand, pauseLead, restartLead, resumeLead, stopAll } from "../../src/lead/commands/workers";
-import { raiseNeedsYou, resetStore, startTask } from "../../src/lead/commands/tasks";
+import { raiseNeedsYou, resetStore, setCleanupAfter, startTask } from "../../src/lead/commands/tasks";
 import { LEAD_USER_PREFIX_RE } from "../../src/lead/templates";
 import { emptyLeadState, leadStorePath } from "../../src/lead/store";
 import { LeadService } from "../../src/lead/service";
@@ -84,6 +84,7 @@ describe("lead service", () => {
       ["restart_lead", () => restartLead(ctx, "lead")],
       ["start_task", () => startTask(ctx, "lead", { taskId })],
       ["close_task", () => closeTaskCommand(ctx, "lead", { taskId })],
+      ["set_cleanup_after", () => setCleanupAfter(ctx as never, "lead", { days: 1 })],
       ["reset_store", () => resetStore(ctx, "lead")],
     ];
     for (const [name, run] of attempts) {

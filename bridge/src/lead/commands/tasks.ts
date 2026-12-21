@@ -7,6 +7,7 @@ import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import { reportForCitation } from "../report-clip";
 import {
+  CLEANUP_HELD_CARD_MS,
   EVIDENCE_TASK_MAX_BYTES,
   LeadRefusal,
   MAX_GOALS_PER_TASK,
@@ -19,6 +20,8 @@ import {
   shortTitle,
   uncite,
   type ClosePreview,
+  type CopyKeptReason,
+  type LeadCleanupAfterDays,
   type HistoryEvent,
   type LeadApproval,
   type LeadEvidence,
@@ -51,6 +54,7 @@ import { openUserWaits } from "../lead-advert";
 import { leadBranchStem, taskSlug } from "../branch-names";
 import { ring } from "../store";
 import { workerModeFor } from "../worker-mode";
+import { autoCloseDueAt, cleanupPeriodDays, copyDirty } from "../cleanup-rules";
 import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser } from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
@@ -963,6 +967,16 @@ export async function setQuietPushes(ctx: LeadCtx, actor: Actor, input: { kinds:
   return {};
 }
 
+/** The user's cleanup period for finished tasks. It wakes nobody. */
+export async function setCleanupAfter(ctx: LeadCtx, actor: Actor, input: { days: LeadCleanupAfterDays }): Promise<Result> {
+  requireUser(actor, "change when finished tasks are cleaned up");
+  await ctx.mutate((d) => {
+    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
+    d.lead.cleanupAfterDays = input.days;
+  });
+  return {};
+}
+
 /** Records the user's choice of how much workers may do without asking and moves the running agents to it at once. It wakes nobody. */
 export async function setWorkerMode(ctx: LeadCtx, actor: Actor, input: { mode: LeadWorkerMode }): Promise<Result> {
   requireUser(actor, "change what agents may do");
@@ -1562,6 +1576,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
     const facts = await Promise.all(
       state.workers.filter((w) => w.taskId === task.id && !w.gone).map((w) => workerFacts(ctx, state, task, w)),
     );
+    const closesAt = autoCloseDueAt(state, task);
     tasks.push({
       id: task.id,
       title: task.title,
@@ -1570,6 +1585,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       ...(task.busy ? { busy: task.busy.op } : {}),
       ...(task.reopenedAfterDone ? { reopenedAfterDone: true } : {}),
       ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
+      ...(closesAt !== undefined ? { closesAt } : {}),
       goals: task.goals.map((g) => ({
         id: g.id,
         title: g.title,
@@ -2122,38 +2138,64 @@ export async function resetStore(ctx: LeadCtx, actor: Actor): Promise<Result> {
 // Close task, auto-close and cleanup
 // ---------------------------------------------------------------------------
 
+type CopyOutcome = { kind: "remove" } | { kind: "removeKeepBranch" } | { kind: "keep"; reason: CopyKeptReason };
+
+/** One folder; a fresh hand-off leaves the predecessor's row on the same checkout as its successor's. */
 interface Copy {
-  worker: LeadWorker;
-  removable: boolean;
-  reason?: "unmerged" | "uncommitted";
+  workers: LeadWorker[];
+  checkoutId: string | undefined;
+  branch: string;
+  outcome: CopyOutcome;
 }
 
 async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<Copy[]> {
   const ref = task.base?.branch ?? "HEAD";
   // A merge goal can name a branch other than the base; work that landed there counts as merged too.
   const goalTargets = task.goals.flatMap((g) => (g.proof.kind === "merge" && g.state === "done" ? [g.proof.into] : []));
+  const groups = new Map<string, { checkoutId: string | undefined; workers: LeadWorker[] }>();
+  for (const w of workers.filter((x) => !inProjectFolder(x))) {
+    const checkoutId = ctx.deps.sessions.get(w.sessionId)?.checkoutId;
+    const key = checkoutId ?? `session:${w.sessionId}`;
+    const g = groups.get(key);
+    if (g) g.workers.push(w);
+    else groups.set(key, { checkoutId, workers: [w] });
+  }
   const out: Copy[] = [];
-  for (const worker of workers.filter((w) => !inProjectFolder(w))) {
-    // Work that is only on its own branch, or on another agent's, has not landed anywhere.
-    const targets = [ref, ...goalTargets.filter((t) => t !== worker.branch && !isAgentBranchName(ctx.read(), t))];
+  for (const { checkoutId, workers: rows } of groups.values()) {
+    const worker = rows.reduce((a, b) => (b.startedAt > a.startedAt ? b : a));
+    const branch = worker.branch ?? "";
+    const done = (outcome: CopyOutcome): void => void out.push({ workers: rows, checkoutId, branch, outcome });
+    const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
+    if (record?.leadOwnerTaskId !== task.id) {
+      done({ kind: "keep", reason: "unowned" });
+      continue;
+    }
+    // A removal that already started was decided on the first inspection; Git may have deleted the folder's `.git` since, which would read as unreadable and so as work.
+    if (rows.some((r) => r.cleanupHeldSince !== undefined)) {
+      done({ kind: rows.some((r) => r.cleanupDeleteBranch) ? "remove" : "removeKeepBranch" });
+      continue;
+    }
     const cwd = worker.profile.checkoutPath;
-    const status = await ctx.git(cwd, ["status", "--porcelain=v1", "-uall"]);
-    if (status.exitCode !== 0 || status.stdout.trim().length > 0) {
-      out.push({ worker, removable: false, reason: "uncommitted" });
+    if (await copyDirty(ctx.git, cwd)) {
+      done({ kind: "keep", reason: "uncommitted" });
       continue;
     }
     const tip = worker.branch ? await gitOut(ctx, ctx.projectPath, ["rev-parse", worker.branch]) : null;
+    // Commits on a detached HEAD would go with the folder.
+    if (tip === null || (await ctx.git(cwd, ["merge-base", "--is-ancestor", "HEAD", tip])).exitCode !== 0) {
+      done({ kind: "keep", reason: "no_branch" });
+      continue;
+    }
+    // Work that is only on its own branch, or on another agent's, has not landed anywhere.
+    const targets = [ref, ...goalTargets.filter((t) => t !== worker.branch && !isAgentBranchName(ctx.read(), t))];
     let merged = false;
-    for (const target of tip ? targets : []) {
-      if ((await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip!, target])).exitCode === 0) {
+    for (const target of targets) {
+      if ((await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip, target])).exitCode === 0) {
         merged = true;
         break;
       }
     }
-    const checkoutId = ctx.deps.sessions.get(worker.sessionId)?.checkoutId;
-    const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
-    const owned = record?.leadOwnerTaskId === task.id;
-    out.push(merged && owned ? { worker, removable: true } : { worker, removable: false, reason: "unmerged" });
+    done({ kind: merged ? "remove" : "removeKeepBranch" });
   }
   return out;
 }
@@ -2162,22 +2204,36 @@ export async function closePreview(ctx: LeadCtx, taskId: string): Promise<CloseP
   const task = findTask(ctx.read(), taskId);
   if (!isFinished(task)) throw new LeadRefusal("TASK_NOT_FINISHED", "Only a finished task can be closed.");
   const copies = await inspectCopies(ctx, task, ctx.read().workers.filter((w) => w.taskId === taskId && !w.gone));
-  return {
-    removable: copies.filter((c) => c.removable).length,
-    kept: copies.filter((c) => !c.removable).map((c) => ({ branch: c.worker.branch ?? "", reason: c.reason ?? "unmerged" })),
-  };
+  const branchesKept = new Set<string>();
+  const kept: ClosePreview["kept"] = [];
+  let removable = 0;
+  for (const c of copies) {
+    if (c.outcome.kind === "keep") {
+      kept.push({ branch: c.branch, reason: c.outcome.reason });
+      continue;
+    }
+    removable += 1;
+    if (c.outcome.kind === "removeKeepBranch" || task.newBranch !== undefined) branchesKept.add(c.branch);
+  }
+  return { removable, branchesKept: [...branchesKept], kept };
 }
 
-export async function cleanupCopies(
-  ctx: LeadCtx,
-  task: LeadTask,
-  workers: readonly LeadWorker[],
-): Promise<{ removed: number; kept: { branch: string; reason: "unmerged" | "uncommitted" | "held" }[]; held: { branch: string; reason: string }[] }> {
+export interface CleanupResult {
+  removed: number;
+  branchesKept: string[];
+  kept: { branch: string; reason: CopyKeptReason | "held" }[];
+  held: { branch: string; reason: string }[];
+}
+
+export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<CleanupResult> {
   const copies = await inspectCopies(ctx, task, workers);
   let removed = 0;
-  const kept: { branch: string; reason: "unmerged" | "uncommitted" | "held" }[] = [];
-  const held: { branch: string; reason: string }[] = [];
+  const branchesKept = new Set<string>();
+  const kept: CleanupResult["kept"] = [];
+  const held: CleanupResult["held"] = [];
   const goneIds: string[] = [];
+  const heldIds = new Map<string, boolean>();
+  const keptIds: string[] = [];
   // Deleting the session row never touches the folder, which is the user's.
   for (const w of workers.filter(inProjectFolder)) {
     ctx.ledger.retire(w.sessionId);
@@ -2190,35 +2246,64 @@ export async function cleanupCopies(
     goneIds.push(w.sessionId);
   }
   for (const c of copies) {
-    const id = c.worker.sessionId;
-    const branch = c.worker.branch ?? "";
-    ctx.ledger.retire(id);
-    const checkoutId = ctx.deps.sessions.get(id)?.checkoutId;
-    if (c.removable && checkoutId) {
-      try {
-        // A branch the user named is theirs, so only its copy goes.
-        await ctx.deps.worktrees.remove({ checkoutId, force: true, deleteBranch: task.newBranch === undefined });
-        await ctx.deps.sessions.delete(id);
-        removed += 1;
-        goneIds.push(id);
-        continue;
-      } catch (err) {
-        const code = (err as { code?: string }).code ?? "ERROR";
-        log.warn({ taskId: task.id, workerId: id, code }, "lead_cleanup_failed");
-        held.push({ branch, reason: code === CLOSE_HELD_CODE ? "held" : code });
-        kept.push({ branch, reason: "held" });
+    const ids = c.workers.map((w) => w.sessionId);
+    for (const id of ids) ctx.ledger.retire(id);
+    const archiveAll = (): void => {
+      for (const id of ids) {
+        try { ctx.deps.sessions.archive(id); } catch { /* the row may already be gone */ }
       }
-    } else {
-      kept.push({ branch, reason: c.reason ?? "unmerged" });
+    };
+    if (c.outcome.kind === "keep" || !c.checkoutId) {
+      kept.push({ branch: c.branch, reason: c.outcome.kind === "keep" ? c.outcome.reason : "unowned" });
+      keptIds.push(...ids);
+      archiveAll();
+      continue;
     }
-    try { ctx.deps.sessions.archive(id); } catch { /* the row may already be gone */ }
+    // A branch the user named is theirs, so only its copy goes.
+    const deleteBranch = c.outcome.kind === "remove" && task.newBranch === undefined;
+    try {
+      await ctx.deps.worktrees.remove({ checkoutId: c.checkoutId, force: true, deleteBranch });
+    } catch (err) {
+      const code = (err as { code?: string }).code ?? "ERROR";
+      log.warn({ taskId: task.id, workerId: ids[0], code }, "lead_cleanup_failed");
+      held.push({ branch: c.branch, reason: code === CLOSE_HELD_CODE ? "held" : code });
+      kept.push({ branch: c.branch, reason: "held" });
+      for (const id of ids) heldIds.set(id, deleteBranch);
+      archiveAll();
+      continue;
+    }
+    removed += 1;
+    if (!deleteBranch) branchesKept.add(c.branch);
+    // The folder is already gone, so every row is gone whatever its delete did.
+    for (const id of ids) {
+      try {
+        await ctx.deps.sessions.delete(id);
+      } catch (err) {
+        ctx.deps.reportError(err, "lead:cleanupCopy");
+        try { ctx.deps.sessions.archive(id); } catch { /* the row may already be gone */ }
+      }
+      goneIds.push(id);
+    }
   }
-  if (goneIds.length > 0) {
+  if (goneIds.length + heldIds.size + keptIds.length > 0) {
+    const at = ctx.now();
     await ctx.mutate((d) => {
-      for (const w of d.workers) if (goneIds.includes(w.sessionId)) w.gone = true;
+      for (const w of d.workers) {
+        if (goneIds.includes(w.sessionId)) {
+          w.gone = true;
+          delete w.cleanupHeldSince;
+          delete w.cleanupDeleteBranch;
+        } else if (heldIds.has(w.sessionId)) {
+          w.cleanupHeldSince ??= at;
+          w.cleanupDeleteBranch ??= heldIds.get(w.sessionId);
+        } else if (keptIds.includes(w.sessionId)) {
+          delete w.cleanupHeldSince;
+          delete w.cleanupDeleteBranch;
+        }
+      }
     });
   }
-  return { removed, kept, held };
+  return { removed, branchesKept: [...branchesKept], kept, held };
 }
 
 /** Off the store lock: the committed state names what is still referenced. */
@@ -2226,50 +2311,149 @@ async function sweepEvidenceNow(ctx: LeadCtx): Promise<void> {
   await sweepEvidence(ctx.deps.abDir, ctx.projectId, liveEvidenceIds(ctx.read().tasks));
 }
 
-export async function closeTask(
-  ctx: LeadCtx,
-  actor: Actor,
-  input: { taskId: string },
-): Promise<Result> {
-  requireUser(actor, "close a task");
+export type CloseBy = "user" | "timer";
+
+/** Every non-gone worker of the task that is the user's right now or is mid-turn. An idle agent is stopped by the close. */
+function workerLive(ctx: LeadCtx, d: LeadStoreState, taskId: string): boolean {
+  return d.workers.some(
+    (w) =>
+      w.taskId === taskId &&
+      !w.gone &&
+      (w.inControl !== undefined || (ctx.deps.sessions.isRunning(w.sessionId) && !ctx.deps.delivery.busDeliverable(w.sessionId))),
+  );
+}
+
+/** Closes a finished task: stops its agents, cleans up its copies, records the close. The timer's claim re-checks every gate under the lock, so a user action between the scan and the claim wins; it returns null then. */
+export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseBy): Promise<CleanupResult | null> {
   const attemptId = randomUUID();
   const claim = await ctx.mutate(
     (d) => {
-      const t = findTask(d, input.taskId);
-      if (!isFinished(t)) throw new LeadRefusal("TASK_NOT_FINISHED", "Only a finished task can be closed.");
-      notBusy(t);
+      let t: LeadTask;
+      if (by === "user") {
+        t = findTask(d, taskId);
+        if (!isFinished(t)) throw new LeadRefusal("TASK_NOT_FINISHED", "Only a finished task can be closed.");
+        notBusy(t);
+      } else {
+        const found = d.tasks.find((x) => x.id === taskId);
+        if (!found) return null;
+        const due = autoCloseDueAt(d, found);
+        if (due === undefined || due > ctx.now() || found.busy || workerLive(ctx, d, found.id)) return null;
+        t = found;
+      }
       t.busy = { op: "close_task", attemptId, since: ctx.now() };
       const live = d.workers.filter((w) => w.taskId === t.id && !w.gone);
       for (const w of live) w.wantRunning = false;
-      return { workers: live, task: t as LeadTask };
+      return { workers: live, task: t, days: cleanupPeriodDays(d) };
     },
     { durable: true },
   );
+  if (!claim) return null;
   try {
     await stopWorkerSessions(ctx, claim.workers.map((w) => w.sessionId));
     const result = await cleanupCopies(ctx, claim.task, claim.workers);
     await ctx.mutate((d) => {
-      const t = d.tasks.find((x) => x.id === input.taskId);
+      const t = d.tasks.find((x) => x.id === taskId);
       if (!t || t.busy?.attemptId !== attemptId) return;
       const at = ctx.now();
       delete t.busy;
       t.closedAt = at;
-      hist(t, at, "task_closed", "Task closed.");
+      hist(
+        t,
+        at,
+        "task_closed",
+        by === "user" ? "Task closed." : `Closed by itself ${claim.days} ${claim.days === 1 ? "day" : "days"} after it finished.`,
+      );
       withdrawApprovals(d, at, (a) => a.taskId === t.id);
       resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind !== "cleanup_held");
       resolveLeadQuestionsFor(d, at, t.id);
       ctx.idleTold.delete(t.id);
-      for (const h of result.held) raiseNeedsYou(d, at, { taskId: t.id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
+      // The timer retries a held copy and asks only after a day; a manual Close asks at once.
+      if (by === "user") for (const h of result.held) raiseNeedsYou(d, at, { taskId: t.id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
     });
     // The inbox only holds what a worker saved for a citation that either was copied already or never will be.
-    await removeEvidenceInbox(ctx.projectId, input.taskId);
+    await removeEvidenceInbox(ctx.projectId, taskId);
     await sweepEvidenceNow(ctx);
-    return { removed: result.removed, kept: result.kept };
+    if (by === "timer") {
+      log.info({ taskId, days: claim.days, removed: result.removed, kept: result.kept.length, held: result.held.length }, "lead_task_auto_closed");
+    }
+    return result;
   } catch (err) {
     await ctx.mutate((d) => {
-      const t = d.tasks.find((x) => x.id === input.taskId);
+      const t = d.tasks.find((x) => x.id === taskId);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
     }).catch(() => undefined);
     throw err;
+  }
+}
+
+export async function closeTask(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<Result> {
+  requireUser(actor, "close a task");
+  const r = (await closeFinishedTask(ctx, input.taskId, "user"))!;
+  return { removed: r.removed, kept: r.kept, branchesKept: r.branchesKept };
+}
+
+const stillHeld = (d: LeadStoreState, taskId: string): LeadWorker[] =>
+  d.workers.filter((w) => w.taskId === taskId && !w.gone && w.cleanupHeldSince !== undefined);
+
+async function retryHeldCleanups(ctx: LeadCtx, stopped: () => boolean): Promise<void> {
+  const ids = ctx.read().tasks.filter((t) => t.closedAt !== undefined && !t.busy && stillHeld(ctx.read(), t.id).length > 0).map((t) => t.id);
+  for (const id of ids) {
+    if (stopped()) return;
+    const attemptId = randomUUID();
+    try {
+      const claim = await ctx.mutate(
+        (d) => {
+          const t = d.tasks.find((x) => x.id === id);
+          if (!t || t.closedAt === undefined || t.busy) return null;
+          const workers = stillHeld(d, id);
+          if (workers.length === 0) return null;
+          t.busy = { op: "close_task", attemptId, since: ctx.now() };
+          return { task: t as LeadTask, workers };
+        },
+        { durable: true },
+      );
+      if (!claim) continue;
+      try {
+        const result = await cleanupCopies(ctx, claim.task, claim.workers);
+        await ctx.mutate((d) => {
+          const t = d.tasks.find((x) => x.id === id);
+          if (t?.busy?.attemptId === attemptId) delete t.busy;
+          const at = ctx.now();
+          const still = stillHeld(d, id);
+          if (still.length === 0) {
+            resolveNeedsYou(d, at, (n) => n.taskId === id && n.kind === "cleanup_held");
+            return;
+          }
+          const carded = d.needsYou.some((n) => n.taskId === id && n.kind === "cleanup_held" && n.resolvedAt === undefined);
+          const since = Math.min(...still.map((w) => w.cleanupHeldSince!));
+          if (carded || since + CLEANUP_HELD_CARD_MS > at) return;
+          for (const h of result.held) raiseNeedsYou(d, at, { taskId: id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
+        });
+      } catch (err) {
+        await ctx.mutate((d) => {
+          const t = d.tasks.find((x) => x.id === id);
+          if (t?.busy?.attemptId === attemptId) delete t.busy;
+        }).catch(() => undefined);
+        throw err;
+      }
+    } catch (err) {
+      ctx.deps.reportError(err, "lead:retryHeldCleanup");
+    }
+  }
+}
+
+/** One cleanup pass: retries held copies of closed tasks, then closes each finished task whose period has run out. */
+export async function autoCloseFinished(ctx: LeadCtx, stopped: () => boolean): Promise<void> {
+  await retryHeldCleanups(ctx, stopped);
+  const now = ctx.now();
+  const state = ctx.read();
+  const due = state.tasks.filter((t) => !t.busy && (autoCloseDueAt(state, t) ?? Infinity) <= now).map((t) => t.id);
+  for (const id of due) {
+    if (stopped()) return;
+    try {
+      await closeFinishedTask(ctx, id, "timer");
+    } catch (err) {
+      ctx.deps.reportError(err, "lead:autoClose");
+    }
   }
 }

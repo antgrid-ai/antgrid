@@ -1,6 +1,7 @@
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, positionOf, readyItems } from "./todo-order";
 import { draftDigest } from "./draft-digest";
 import { slotUsage } from "./slots";
+import { autoCloseDueAt } from "./cleanup-rules";
 import {
   DECISION_WIRE_ENDED_MAX,
   LEAD_ANSWERS_WIRE_WINDOW_MS,
@@ -92,6 +93,7 @@ function startedTaskWire(
 ): LeadTaskWire {
   const live = task.goals.filter((g) => g.state !== "dropped");
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
+  const closesAt = autoCloseDueAt(state, task);
   return {
     id: task.id,
     title: task.title,
@@ -103,6 +105,7 @@ function startedTaskWire(
     firstMessageId: task.firstMessageId,
     firstWords: firstWords(first?.text ?? ""),
     ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
+    ...(closesAt !== undefined ? { closesAt } : {}),
     n: live.filter((g) => g.state === "done").length,
     m: live.length,
     goals: task.goals.map((g) => ({
@@ -595,6 +598,7 @@ export function buildLeadStateWire(input: {
           sessionId: lead.sessionId, tool: lead.tool, status: lead.status, concurrency: lead.concurrency,
           slotsUsed: slotUsage(state).used,
           workerMode: lead.workerMode,
+          cleanupAfterDays: lead.cleanupAfterDays,
           quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
           ...(lead.freshFrom ? { freshFrom: lead.freshFrom } : {}),

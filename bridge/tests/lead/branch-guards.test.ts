@@ -229,8 +229,7 @@ describe("where a merge or pull request lands", () => {
       g.state = "done";
     });
     const preview = await rig.svc.closePreview(t.taskId);
-    expect(preview.removable).toBe(0);
-    expect(preview.kept[0]!.reason).toBe("unmerged");
+    expect(preview).toEqual({ removable: 1, branchesKept: [t.branch], kept: [] });
   });
 });
 

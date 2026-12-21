@@ -10,6 +10,7 @@ import { stripAnsi } from "../../ansi";
 import { logger } from "../../logger";
 import { AGENTS } from "antgrid-agents/builtins";
 import {
+  DEFAULT_CLEANUP_AFTER_DAYS,
   LEAD_WORKER_TOOLS,
   LeadRefusal,
   MAX_WORKERS_PER_LEAD,
@@ -1013,6 +1014,7 @@ export async function openLead(ctx: LeadCtx, actor: Actor, input: { tool: string
       tool: input.tool,
       concurrency: input.concurrency,
       workerMode: d.lead?.workerMode ?? "auto",
+      cleanupAfterDays: d.lead ? d.lead.cleanupAfterDays : DEFAULT_CLEANUP_AFTER_DAYS,
       status: "running",
       openedAt: ctx.now(),
     };
@@ -1332,7 +1334,7 @@ export async function retryCleanup(ctx: LeadCtx, needsYouId: string): Promise<Re
       resolveNeedsYou(d, at, (n) => n.id === needsYouId);
       for (const h of result.held) raiseNeedsYou(d, at, { taskId: task.id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
     });
-    return { removed: result.removed, kept: result.kept };
+    return { removed: result.removed, kept: result.kept, branchesKept: result.branchesKept };
   } catch (err) {
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
