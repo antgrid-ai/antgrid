@@ -391,6 +391,8 @@
 
   // Below 16px iOS zooms the page when a field takes focus.
   @media (pointer: coarse) {
+    .ab-field .cds--select-input,
+    .ab-field .cds--number input[type='number'],
     .ab-field .cds--text-input {
       font-size: 1rem;
     }
@@ -398,6 +400,57 @@
 
   .ab-field .cds--text-input:disabled {
     border-block-end-color: transparent;
+  }
+
+  // A field takes the shade that is not its surface's, which Carbon calls the
+  // next layer.
+  .ab-plan,
+  .ab-modal {
+    --cds-field: var(--cds-field-02);
+    --cds-field-hover: var(--cds-field-hover-02);
+    --cds-border-strong: var(--cds-border-strong-02);
+    --cds-border-subtle: var(--cds-border-subtle-02);
+  }
+
+  .ab-field .cds--number {
+    inline-size: 100%;
+  }
+
+  .ab-field__problem {
+    @include type-style('helper-text-01');
+
+    display: none;
+    color: $text-error;
+    margin-block-start: $spacing-02;
+  }
+
+  .ab-field .cds--select__invalid-icon {
+    display: none;
+    fill: $support-error;
+  }
+
+  .ab-field:has(select[aria-invalid='true']) {
+    .cds--select__invalid-icon {
+      display: block;
+    }
+
+    .cds--select-input {
+      outline: 2px solid $support-error;
+      outline-offset: -2px;
+      padding-inline-end: $spacing-10;
+    }
+
+    .cds--select-input:focus {
+      outline-color: $focus;
+    }
+
+    .cds--form__helper-text {
+      display: none;
+    }
+
+    .ab-field__problem {
+      display: block;
+    }
   }
 
   // Carbon lays the close button over the end of the text.
@@ -1289,6 +1342,119 @@
     gap: $spacing-05 $spacing-08;
   }
 
+  // ---- Plans ----------------------------------------------------------------------
+
+  .ab-plans {
+    display: grid;
+    gap: $spacing-05;
+
+    @include breakpoint('md') {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .ab-plan {
+    @include type-style('body-01');
+
+    display: flex;
+    flex-direction: column;
+    background-color: $layer;
+    color: $text-primary;
+    gap: $spacing-06;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    padding: $spacing-05;
+
+    @include breakpoint('lg') {
+      padding: $spacing-06;
+    }
+  }
+
+  .ab-plan--full {
+    grid-column: 1 / -1;
+  }
+
+  .ab-plan__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: $spacing-03;
+  }
+
+  .ab-plan__title {
+    @include type-style('heading-03');
+  }
+
+  .ab-plan__lead {
+    color: $text-secondary;
+    max-inline-size: 40rem;
+  }
+
+  .ab-plan__price {
+    color: $text-secondary;
+  }
+
+  .ab-plan__price strong {
+    @include type-style('heading-06');
+
+    color: $text-primary;
+  }
+
+  .ab-plan__note {
+    @include type-style('label-01');
+
+    color: $text-secondary;
+  }
+
+  // Cards side by side put what to do next on the same line.
+  .ab-plan__action {
+    margin-block-start: auto;
+  }
+
+  [data-waitlist-status] {
+    margin-block-start: $spacing-05;
+    min-block-size: 2lh;
+  }
+
+  [data-waitlist-status][data-tone='ok'] {
+    color: $text-primary;
+  }
+
+  [data-waitlist-status][data-tone='error'] {
+    color: $text-error;
+  }
+
+  .ab-checks {
+    display: flex;
+    flex-direction: column;
+    color: $text-secondary;
+    gap: $spacing-03;
+  }
+
+  .ab-checks > li {
+    position: relative;
+    padding-inline-start: $spacing-06;
+  }
+
+  .ab-checks > li::before {
+    position: absolute;
+    background-color: $icon-interactive;
+    block-size: 1rem;
+    content: '';
+    inline-size: 1rem;
+    inset-block-start: calc((1lh - 1rem) / 2);
+    inset-inline-start: 0;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M13 24 4 15l1.414-1.414L13 21.171 26.586 7.586 28 9z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  @media (forced-colors: active) {
+    .ab-checks > li::before {
+      background-color: CanvasText;
+      forced-color-adjust: none;
+    }
+  }
+
   // ---- Dialogs ------------------------------------------------------------------
 
   .ab-modal {
@@ -1403,6 +1569,81 @@
     inline-size: 100%;
     max-inline-size: none;
     padding-block-start: $spacing-05;
+  }
+
+  .ab-modal__footer .ab-btn--arrow.cds--btn::after {
+    inset-block-start: calc(#{$spacing-05} + 0.0625rem);
+  }
+
+  // A dialog that is the page. It arrives open, so until a script makes it modal
+  // it has to hold the screen, and dim it, on its own.
+  .ab-modal--page {
+    position: fixed;
+    z-index: 9000;
+    block-size: 100%;
+    inset: 0;
+
+    @include breakpoint('md') {
+      block-size: fit-content;
+      inline-size: min(60rem, calc(100% - 4rem));
+      max-block-size: calc(100% - 4rem);
+    }
+  }
+
+  .ab-modal--page:not(:modal) {
+    box-shadow: 0 0 0 100vmax $overlay;
+  }
+
+  .ab-modal--page .ab-modal__body {
+    flex: 1;
+    gap: $spacing-06;
+    padding-block-end: $spacing-07;
+  }
+
+  .ab-modal__columns {
+    display: grid;
+    gap: $spacing-07;
+
+    @include breakpoint('md') {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .ab-modal__group {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+    min-inline-size: 0;
+  }
+
+  .ab-modal__group .ab-facts > div {
+    padding-inline: 0;
+  }
+
+  .ab-modal__notes > * + * {
+    margin-block-start: $spacing-03;
+  }
+
+  .ab-modal__heading {
+    @include type-style('heading-02');
+  }
+
+  // A figure standing where the other half of the footer's buttons would.
+  .ab-modal__total {
+    @include type-style('label-01');
+
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    border-block-start: 1px solid $border-subtle-01;
+    color: $text-secondary;
+    padding-inline: $spacing-05;
+  }
+
+  .ab-modal__total strong {
+    @include type-style('heading-03');
+
+    color: $text-primary;
   }
 
   // ---- Busy mark ------------------------------------------------------------------

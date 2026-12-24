@@ -18,14 +18,7 @@ const DONE_LABEL = "Joined";
  *  guessing whether the thing they joined is the thing that answered. */
 const SUCCESS_NOTE = "You're on the waitlist. Founding pricing at launch.";
 
-const STATUS_BASE = "text-xs text-center mt-3 min-h-10";
-const STATUS_TONE = {
-  idle: "text-faint",
-  ok: "text-ink2",
-  error: "text-error",
-} as const;
-
-type Tone = keyof typeof STATUS_TONE;
+type Tone = "ok" | "error";
 
 /**
  * The endpoint answers a bare code, and a code is not an instruction — each
@@ -61,7 +54,7 @@ function bind(form: HTMLFormElement): void {
 
   const setStatus = (message: string, tone: Tone) => {
     status.textContent = message;
-    status.className = `${STATUS_BASE} ${STATUS_TONE[tone]}`;
+    status.dataset.tone = tone;
   };
 
   const toIdle = () => {

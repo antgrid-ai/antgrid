@@ -34,8 +34,7 @@ export type LayoutProps = {
   section?: NavSection;
   analytics?: boolean;
   /** `page` and `wide` frame everything built from carbon.tsx, `wide` where
-   *  tables have many columns; `standard` serves pages not yet rebuilt and the
-   *  single-column ones. */
+   *  tables have many columns; `standard` holds the single-column ones. */
   contentWidth?: keyof typeof MAIN_CLASS;
   children: Child;
 };

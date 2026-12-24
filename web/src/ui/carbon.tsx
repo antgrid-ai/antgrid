@@ -77,6 +77,21 @@ export function ActionButton({ children, ...rest }: Attrs<"button">) {
   );
 }
 
+function InvalidIcon({ class: className }: { class: string }) {
+  return (
+    <svg
+      class={className}
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M8,1C4.2,1,1,4.2,1,8s3.2,7,7,7s7-3.1,7-7S11.9,1,8,1z M7.5,4h1v5h-1C7.5,9,7.5,4,7.5,4z M8,12.2c-0.4,0-0.8-0.4-0.8-0.8s0.3-0.8,0.8-0.8c0.4,0,0.8,0.4,0.8,0.8S8.4,12.2,8,12.2z" />
+    </svg>
+  );
+}
+
 export function TextField({
   id,
   label,
@@ -93,7 +108,7 @@ export function TextField({
   /** What is wrong with this one field. Takes the helper's place. */
   error?: string | null;
 } & Omit<Attrs<"input">, "id">) {
-  const describedBy = error ? `${id}-error` : helper ? `${id}-helper` : undefined;
+  const describedBy = error ? `${id}-error` : helper ? `${id}-helper` : rest["aria-describedby"];
   return (
     <div class="cds--form-item ab-field">
       <div class="ab-field__label-row">
@@ -111,16 +126,7 @@ export function TextField({
           class={`cds--text-input cds--text-input--lg cds--layout--size-lg${error ? " cds--text-input--invalid" : ""}`}
         />
         {error && (
-          <svg
-            class="cds--text-input__invalid-icon"
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M8,1C4.2,1,1,4.2,1,8s3.2,7,7,7s7-3.1,7-7S11.9,1,8,1z M7.5,4h1v5h-1C7.5,9,7.5,4,7.5,4z M8,12.2c-0.4,0-0.8-0.4-0.8-0.8s0.3-0.8,0.8-0.8c0.4,0,0.8,0.4,0.8,0.8S8.4,12.2,8,12.2z" />
-          </svg>
+          <InvalidIcon class="cds--text-input__invalid-icon" />
         )}
       </div>
       {error && (
@@ -141,11 +147,18 @@ export function Select({
   id,
   label,
   options,
+  helper,
+  problem,
   ...rest
 }: {
   id: string;
   label: string;
   options: { value: string; label: string; selected?: boolean }[];
+  helper?: Child;
+  /** What a script says when it refuses the choice. Shown in the helper's place
+   *  while the control is `aria-invalid`; the script also points
+   *  `aria-describedby` at `<id>-problem`. */
+  problem?: string;
 } & Omit<Attrs<"select">, "id">) {
   return (
     <div class="cds--form-item ab-field">
@@ -156,13 +169,19 @@ export function Select({
           </label>
         </div>
         <div class="cds--select-input__wrapper">
-          <select {...rest} id={id} class="cds--select-input cds--select-input--lg cds--layout--size-lg">
+          <select
+            {...rest}
+            id={id}
+            aria-describedby={helper ? `${id}-helper` : undefined}
+            class="cds--select-input cds--select-input--lg cds--layout--size-lg"
+          >
             {options.map((option) => (
               <option value={option.value} selected={option.selected}>
                 {option.label}
               </option>
             ))}
           </select>
+          {problem && <InvalidIcon class="cds--select__invalid-icon" />}
           <svg
             class="cds--select__arrow"
             width="16"
@@ -174,6 +193,69 @@ export function Select({
             <path d="M8 11 3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z" />
           </svg>
         </div>
+      </div>
+      {helper && (
+        <div id={`${id}-helper`} class="cds--form__helper-text">
+          {helper}
+        </div>
+      )}
+      {problem && (
+        <div id={`${id}-problem`} class="ab-field__problem">
+          {problem}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A small count. The steppers are a script's to wire, by id; the arrow keys
+ *  and typing work without one. */
+export function NumberField({
+  id,
+  label,
+  helper,
+  decrement,
+  increment,
+  ...rest
+}: {
+  id: string;
+  label: string;
+  helper: Child;
+  decrement: { id: string; label: string };
+  increment: { id: string; label: string };
+} & Omit<Attrs<"input">, "id" | "type">) {
+  return (
+    <div class="cds--form-item ab-field">
+      <div class="cds--number cds--number--lg cds--layout--size-lg">
+        <label class="cds--label" for={id}>
+          {label}
+        </label>
+        <div class="cds--number__input-wrapper">
+          <input {...rest} type="number" id={id} aria-describedby={`${id}-helper`} />
+          <div class="cds--number__controls">
+            <button
+              type="button"
+              id={decrement.id}
+              class="cds--number__control-btn down-icon"
+              aria-label={decrement.label}
+            >
+              <Icon name="subtract" />
+            </button>
+            <div class="cds--number__rule-divider" />
+            <button
+              type="button"
+              id={increment.id}
+              class="cds--number__control-btn up-icon"
+              aria-label={increment.label}
+            >
+              <Icon name="add" />
+            </button>
+            <div class="cds--number__rule-divider" />
+          </div>
+        </div>
+      </div>
+      <div id={`${id}-helper`} class="cds--form__helper-text">
+        {helper}
       </div>
     </div>
   );
@@ -554,18 +636,27 @@ export function Modal({
   title,
   children,
   actions,
+  closeHref,
+  describedBy,
 }: {
   id: string;
   title: string;
   children: Child;
   actions: Child;
+  /** For a dialog that IS the page: it arrives open and works with no script,
+   *  has room for two columns, and closing it goes here. */
+  closeHref?: string;
+  /** With `closeHref`: the id of what must be heard on arrival. A live region
+   *  already in the page as it loads is not announced. */
+  describedBy?: string;
 }) {
   return (
     <dialog
       id={id}
-      class="ab-modal"
+      open={closeHref !== undefined}
+      class={closeHref ? "ab-modal ab-modal--page" : "ab-modal"}
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-body`}
+      aria-describedby={closeHref ? describedBy : `${id}-body`}
     >
       <h2 id={`${id}-title`} class="ab-modal__title">
         {title}
@@ -574,14 +665,22 @@ export function Modal({
         {children}
       </div>
       <div class="ab-modal__footer">{actions}</div>
-      <button type="button" class="ab-modal__close" data-dialog-close aria-label="Close">
-        <Icon name="close" />
-      </button>
+      {closeHref ? (
+        <a href={closeHref} class="ab-modal__close" data-dialog-close aria-label="Close">
+          <Icon name="close" />
+        </a>
+      ) : (
+        <button type="button" class="ab-modal__close" data-dialog-close aria-label="Close">
+          <Icon name="close" />
+        </button>
+      )}
     </dialog>
   );
 }
 
 const ICONS = {
+  add: "M17 15V8h-2v7H8v2h7v7h2v-7h7v-2z",
+  subtract: "M8 15h16v2H8z",
   menu: "M4 6h24v2H4zM4 24h24v2H4zM4 12h24v2H4zM4 18h24v2H4z",
   user: "M16 8a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3zM16 2a14 14 0 1 0 14 14A14.016 14.016 0 0 0 16 2zm-6 24.377V25a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v1.377a11.9 11.9 0 0 1-12 0zm13.993-1.451A5 5 0 0 0 19 20h-6a5 5 0 0 0-4.992 4.926 12 12 0 1 1 15.985 0z",
   chat: "M17.74 30 16 29l4-7h6a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h9v2H6a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-4.84zM8 10h16v2H8zM8 16h10v2H8z",
