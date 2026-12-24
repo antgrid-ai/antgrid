@@ -5,6 +5,7 @@ import 'lead_strings.dart' show kLeadDecisionsTitle;
 String leadStatusNeedYou(int n) => n == 1 ? '1 needs you' : '$n need you';
 String leadStatusWorking(int n) => '$n working';
 String leadStatusWaiting(int n) => '$n waiting';
+String leadStatusToReview(int n) => '$n to review';
 
 String leadStatusShowNeedYouAria(int n) =>
     n == 1 ? 'Show the card that needs you' : 'Show the $n cards that need you';
@@ -15,5 +16,6 @@ const String kLeadStatusPaused = 'Orchestrator paused';
 
 const String kLeadStatusSeparator = ' · ';
 
-String leadStatusTodos(int upNext) => '$upNext up next';
+String leadStatusUpNext(int n) => '$n up next';
+String leadStatusSuggested(int n) => '$n suggested';
 String leadStatusDecisions(int n) => '$kLeadDecisionsTitle · $n';

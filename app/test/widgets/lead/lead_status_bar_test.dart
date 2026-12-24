@@ -1,12 +1,13 @@
 // The status bar: what it shows is read off the laid-out tree (text found,
 // rects measured), not off constructor arguments.
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/lead/lead_open_task.dart';
-import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/lead/lead_tasks_tab.dart';
 import 'package:antgrid/models/lead_tasks_view.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/workspace_view.dart';
+import 'package:antgrid/providers/sessions.dart' show activeSessionIdProvider;
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/widgets/lead/lead_status_bar.dart';
-import 'package:antgrid/widgets/lead/lead_tasks_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,14 +28,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          ...leadTestOverrides(state: state),
-          // The shown-target providers also need the chat on screen, which is
-          // not what these tests are about.
-          leadTasksPanelShownProvider.overrideWith(
-            (ref) => ref.watch(leadTasksPanelProvider),
-          ),
-        ],
+        overrides: leadTestOverrides(state: state),
         child: MaterialApp(
           home: AbCarbonScope(
             density: phone ? CarbonDensity.touch : CarbonDensity.compact,
@@ -58,6 +52,13 @@ void main() {
     return ProviderScope.containerOf(tester.element(find.byType(LeadStatusBar)));
   }
 
+  /// The Tasks tab the bar asked for, once the tab is on screen: no shell is
+  /// mounted here, so the reveal is handed over as a pending view.
+  LeadTasksTabState? opened(ProviderContainer c) =>
+      c.read(pendingWorkspaceViewProvider)?.value == WorkspaceView.tasks
+      ? c.read(leadTasksTabProvider('s-lead'))
+      : null;
+
   testWidgets('is hidden with no open work', (tester) async {
     await pump(tester, leadStateFixture(tasks: const []));
     expect(find.byType(CarbonInteraction), findsNothing);
@@ -68,7 +69,7 @@ void main() {
       'need-you', (tester) async {
     await pump(tester, leadTasksViewFixture());
     // Two cards, one running task, four waiting (two queued, two paused).
-    expect(find.text('2 need you · 1 working · 4 waiting'), findsOneWidget);
+    expect(find.text('2 need you · 1 working · 4 waiting · 1 to review'), findsOneWidget);
   });
 
   testWidgets('one card reads as one, and a paused orchestrator leads the line', (
@@ -102,18 +103,19 @@ void main() {
     expect(find.textContaining('need you'), findsNothing);
   });
 
-  testWidgets('a tap opens the Tasks slot on desktop', (tester) async {
+  testWidgets('a tap opens the Tasks tab on desktop', (tester) async {
     final container = await pump(tester, leadTasksViewFixture());
     await tester.tap(find.textContaining('need you'));
     await tester.pump();
 
-    final slot = container.read(leadPanelSlotProvider);
-    expect(slot, isA<LeadSlotTasks>());
-    expect((slot as LeadSlotTasks).tab, LeadTasksTab.tasks);
+    expect(opened(container)?.side, LeadTasksSide.tasks);
+    expect(opened(container)?.jumpTo, isNull);
   });
 
-  testWidgets('a tap opens the sheet on the phone, 44pt tall', (tester) async {
-    await pump(tester, leadTasksViewFixture(), phone: true);
+  testWidgets('a tap opens the Tasks tab on the phone, 44pt tall', (
+    tester,
+  ) async {
+    final container = await pump(tester, leadTasksViewFixture(), phone: true);
     final bar = find.ancestor(
       of: find.textContaining('need you'),
       matching: find.byType(CarbonInteraction),
@@ -122,7 +124,7 @@ void main() {
 
     await tester.tap(find.textContaining('need you'));
     await tester.pumpAndSettle();
-    expect(find.byType(LeadTasksPanel), findsOneWidget);
+    expect(opened(container)?.side, LeadTasksSide.tasks);
   });
 
   testWidgets('on a phone the chips take a line under the counts', (tester) async {
@@ -141,15 +143,52 @@ void main() {
     expect(chip.top, greaterThanOrEqualTo(counts.bottom));
   });
 
-  testWidgets('the to-dos chip opens the to-do panel', (tester) async {
+  testWidgets('the up next chip jumps to Up next', (tester) async {
     final container = await pump(
       tester,
       leadStateFixture(
-        todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
+        todos: leadTodosJson(
+          items: [
+            leadTodoItemJson('b1', position: 1),
+            leadTodoItemJson('s1', suggested: true),
+          ],
+        ),
       ),
     );
+    // Up next wins over suggestions: one to-do chip, never two.
+    expect(find.textContaining('suggested'), findsNothing);
     await tester.tap(find.text('1 up next'));
-    expect(container.read(leadTodosPanelProvider), 's-lead');
+    expect(opened(container)?.jumpTo, LeadTaskGroup.upNext);
+  });
+
+  testWidgets('with only suggestions the chip jumps to Suggested', (
+    tester,
+  ) async {
+    final container = await pump(
+      tester,
+      leadStateFixture(
+        todos: leadTodosJson(
+          items: [leadTodoItemJson('s1', suggested: true)],
+        ),
+      ),
+    );
+    await tester.tap(find.text('1 suggested'));
+    expect(opened(container)?.jumpTo, LeadTaskGroup.suggested);
+  });
+
+  testWidgets('a waiting plan alone gets no chip: its card is in the chat', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      leadStateFixture(
+        tasks: const [],
+        approvals: const [],
+        needsYou: const [],
+        todos: leadTodosJson(plans: [leadPlanHeaderJson('p1')]),
+      ),
+    );
+    expect(find.byType(CarbonInteraction), findsNothing);
   });
 
   testWidgets('with no open task, to-dos and decisions keep the bar up', (
@@ -171,7 +210,7 @@ void main() {
     expect(find.textContaining('waiting'), findsNothing);
     expect(find.byType(CarbonInteraction), findsNWidgets(2));
     await tester.tap(find.text('Decisions · 1'));
-    expect(container.read(leadTasksPanelProvider)?.tab, LeadTasksTab.decisions);
+    expect(opened(container)?.side, LeadTasksSide.decisions);
   });
 
   group('need-you aside', () {
@@ -189,8 +228,8 @@ void main() {
         onShowNeedsYou: () => shown++,
       );
       expect(find.text('2 need you'), findsOneWidget);
-      expect(find.text('1 working · 4 waiting'), findsOneWidget);
-      expect(find.text('2 need you · 1 working · 4 waiting'), findsNothing);
+      expect(find.text('1 working · 4 waiting · 1 to review'), findsOneWidget);
+      expect(find.text('2 need you · 1 working · 4 waiting · 1 to review'), findsNothing);
       expect(
         find.descendant(
           of: interactionOf('2 need you'),
@@ -199,11 +238,11 @@ void main() {
         findsOneWidget,
       );
       final link = tester.widget<Text>(find.text('2 need you'));
-      final plain = tester.widget<Text>(find.text('1 working · 4 waiting'));
+      final plain = tester.widget<Text>(find.text('1 working · 4 waiting · 1 to review'));
       expect(link.style!.color, isNot(plain.style!.color));
       expect(
         tester.getRect(find.text('2 need you')).right,
-        lessThan(tester.getRect(find.text('1 working · 4 waiting')).left),
+        lessThan(tester.getRect(find.text('1 working · 4 waiting · 1 to review')).left),
       );
       expect(shown, 0);
     });
@@ -219,7 +258,7 @@ void main() {
       await tester.tap(find.text('2 need you'));
       await tester.pump();
       expect(shown, 1);
-      expect(container.read(leadPanelSlotProvider), isNot(isA<LeadSlotTasks>()));
+      expect(opened(container), isNull);
     });
 
     testWidgets('the rest still opens Tasks', (tester) async {
@@ -230,10 +269,10 @@ void main() {
         aside: true,
         onShowNeedsYou: () => shown++,
       );
-      await tester.tap(find.text('1 working · 4 waiting'));
+      await tester.tap(find.text('1 working · 4 waiting · 1 to review'));
       await tester.pump();
       expect(shown, 0);
-      expect(container.read(leadPanelSlotProvider), isA<LeadSlotTasks>());
+      expect(opened(container), isNotNull);
     });
 
     testWidgets('a paused orchestrator stays in the rest', (tester) async {
@@ -272,7 +311,7 @@ void main() {
       final bar = tester.getRect(find.byType(LeadStatusBar));
       await tester.tapAt(Offset(bar.right - 10, link.center.dy));
       await tester.pump();
-      expect(container.read(leadPanelSlotProvider), isA<LeadSlotTasks>());
+      expect(opened(container), isNotNull);
     });
 
     testWidgets('not aside keeps the single counts button', (tester) async {
@@ -282,7 +321,7 @@ void main() {
         aside: false,
         onShowNeedsYou: () {},
       );
-      expect(find.text('2 need you · 1 working · 4 waiting'), findsOneWidget);
+      expect(find.text('2 need you · 1 working · 4 waiting · 1 to review'), findsOneWidget);
       expect(find.byType(CarbonIcon), findsNothing);
     });
 
@@ -295,7 +334,7 @@ void main() {
         onShowNeedsYou: () {},
       );
       expect(tester.getSize(interactionOf('2 need you')).height, 44);
-      expect(tester.getSize(interactionOf('1 working · 4 waiting')).height, 44);
+      expect(tester.getSize(interactionOf('1 working · 4 waiting · 1 to review')).height, 44);
     });
   });
 
@@ -349,7 +388,7 @@ void main() {
     });
   });
 
-  testWidgets('the decisions chip opens the Decisions tab', (tester) async {
+  testWidgets('the decisions chip opens the Decisions side', (tester) async {
     final container = await pump(
       tester,
       leadStateFixture(
@@ -360,7 +399,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('Decisions · 1'));
-    expect(container.read(leadTasksPanelProvider)?.tab, LeadTasksTab.decisions);
+    expect(opened(container)?.side, LeadTasksSide.decisions);
   });
 
   group('pinned count', () {
@@ -382,7 +421,7 @@ void main() {
       expect(find.text('1 needs you'), findsOneWidget);
       await tester.tap(find.text('1 needs you'));
       await tester.pump();
-      expect(container.read(leadPanelSlotProvider), isA<LeadSlotTasks>());
+      expect(opened(container), isNotNull);
     });
 
     testWidgets('a card held for the Lead shows the link while aside', (
@@ -400,6 +439,74 @@ void main() {
       await pump(tester, state, aside: true, onShowNeedsYou: () {});
       expect(find.text('1 needs you'), findsOneWidget);
       expect(find.byType(CarbonIcon), findsOneWidget);
+    });
+  });
+
+  group('ready for review', () {
+    LeadStateModel finished() => leadStateFixture(
+      tasks: [leadTaskJson('a', state: 'done', order: 1)],
+      approvals: const [],
+      needsYou: const [],
+    );
+
+    testWidgets('keeps the bar up with a neutral edge', (tester) async {
+      await pump(tester, finished());
+      expect(find.text('1 to review'), findsOneWidget);
+      final edge = tester.widget<ColoredBox>(
+        find.byKey(kLeadStatusAccentKey),
+      );
+      final theme = CarbonTheme.of(tester.element(find.byType(LeadStatusBar)));
+      expect(edge.color, theme.colors.borderStrong01);
+    });
+
+    testWidgets('is counted last', (tester) async {
+      await pump(tester, leadTasksViewFixture());
+      final text = tester
+          .widgetList<Text>(find.textContaining('to review'))
+          .single
+          .data!;
+      expect(text, endsWith(' · 1 to review'));
+    });
+
+    testWidgets('a request for this chat opens its Tasks tab once', (
+      tester,
+    ) async {
+      final container = await pump(tester, finished());
+      container.read(leadTasksRequestProvider.notifier).set('s-lead');
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(leadTasksRequestProvider), isNull);
+      expect(opened(container)?.side, LeadTasksSide.tasks);
+      expect(opened(container)?.taskId, isNull);
+    });
+
+    testWidgets('a request for another chat is left alone', (tester) async {
+      final container = await pump(tester, finished());
+      container.read(leadTasksRequestProvider.notifier).set('other');
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(leadTasksRequestProvider), 'other');
+      expect(opened(container), isNull);
+    });
+
+    test('a request is forgotten once the user leaves for another session', () {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      final active = c.read(activeSessionIdProvider.notifier);
+      active.set('s-lead');
+      c.read(leadTasksRequestProvider.notifier).set('s-lead');
+      expect(c.read(leadTasksRequestProvider), 's-lead');
+      // No bar is mounted to watch the request while the chat still loads.
+      active.set('other');
+      active.set('s-lead');
+      expect(c.read(leadTasksRequestProvider), isNull);
+    });
+
+    testWidgets('on a phone a request opens the tab too', (tester) async {
+      final container = await pump(tester, finished(), phone: true);
+      container.read(leadTasksRequestProvider.notifier).set('s-lead');
+      await tester.pumpAndSettle();
+      expect(opened(container)?.side, LeadTasksSide.tasks);
     });
   });
 

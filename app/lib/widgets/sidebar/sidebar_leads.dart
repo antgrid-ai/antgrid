@@ -4,19 +4,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/app_toast.dart';
 import '../../lead/lead_request_ui.dart';
+import '../../lead/lead_status_bar_strings.dart' show leadStatusToReview;
 import '../../lead/lead_strings.dart';
 import '../../lead/open_lead.dart';
 import '../../models/agent_work_status.dart';
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart';
 import '../../providers/lead.dart';
 import '../../providers/lead_sidebar.dart';
+import '../../providers/open_target_session.dart'
+    show openTargetAndFocusSession;
 import '../../providers/providers.dart' show warmServiceFor;
+import '../../providers/visible_surface.dart' show requestAgentPage;
 import '../../services/app_settings_service.dart' show sidebarGroupByProvider, SidebarGroupBy;
 import '../../services/lead_service.dart';
 import '../../util/detached.dart';
 import '../carbon_status_dot.dart';
 import '../lead/lead_close_dialog.dart';
 import '../lead/lead_glyph.dart';
+import '../lead/lead_status_bar.dart' show leadTasksRequestProvider;
 import 'sidebar_section_header.dart';
 
 /// A status dot is 8px on a pointer and 10px on touch, where the row grows.
@@ -30,6 +36,11 @@ final _leadRowExpansionProvider =
     );
 
 typedef _Notify = ({bool done, bool exited});
+
+/// How the review link reaches the Lead chat; a seam for tests.
+final leadReviewOpenerProvider = Provider<OpenLeadSession>(
+  (ref) => openTargetAndFocusSession,
+);
 
 /// The muted kinds, as wire names, once [kind] is set to notify or not and
 /// the other kind keeps its current state.
@@ -146,6 +157,36 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
     });
   }
 
+  /// Opens the Lead chat on its Tasks tab, where what waits for review is.
+  Future<void> _openReview(
+    BuildContext context,
+    ProviderContainer container,
+  ) async {
+    final entryId = widget.row.entryId;
+    final advertised = widget.row.summary.sessionId;
+    final opened = await openLeadChat(
+      context,
+      container,
+      entryId: entryId,
+      sessionId: advertised,
+      openSession: container.read(leadReviewOpenerProvider),
+    );
+    if (!opened) return;
+    final lead = container.read(leadStateProvider(entryId)).value?.lead;
+    final sessionId = advertised ?? lead?.sessionId;
+    // The advert can be older than the state: a chat that closed or was
+    // replaced since has no Tasks tab to answer the request.
+    if (sessionId == null ||
+        (lead != null &&
+            (lead.sessionId != sessionId ||
+                lead.status == LeadRunStatus.closed))) {
+      return;
+    }
+    // Only the mounted chat answers the request.
+    requestAgentPage(container);
+    container.read(leadTasksRequestProvider.notifier).set(sessionId);
+  }
+
   void _menuOpenChanged(bool open) {
     _setLatched(open);
     // The notify ticks need this Lead's state, which a project the app has
@@ -172,13 +213,18 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
     final expanded =
         ref.watch(_leadRowExpansionProvider.select((s) => s[row.entryId])) ??
         false;
-    final finished = summary.finished;
     final muted = c.textSecondary;
     final name = widget.inProject ? kLeadRowLeadLabel : row.projectName;
+    // Only when nothing is open: beside open work the count of finished tasks
+    // is not worth the width.
+    // A closed orchestrator's chat has no Tasks tab, so there the count is
+    // plain text.
+    final reviewOnly =
+        summary.open && summary.unfinished == 0 && summary.toReview > 0;
     final tasksText = leadRowCount(
-      tasks: summary.tasks,
+      open: summary.unfinished,
+      toReview: summary.toReview,
       drafts: summary.drafts,
-      finished: finished,
     );
     final needsYou = summary.needsYou > 0;
     final paused = summary.status == LeadRunStatus.paused;
@@ -237,9 +283,21 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
                     name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: finished ? TextStyle(color: muted) : null,
                   ),
                 ),
+                // Beside the name rather than the link: the end slot does not
+                // shrink, and the two together overflow a narrow sidebar.
+                if (reviewOnly && summary.drafts > 0) ...[
+                  const SizedBox(width: CarbonSpacing.spacing02),
+                  Flexible(
+                    child: Text(
+                      leadRowDrafts(summary.drafts),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.helper.copyWith(color: muted),
+                    ),
+                  ),
+                ],
                 if (row.machineLabel != null) ...[
                   const SizedBox(width: CarbonSpacing.spacing02),
                   Flexible(
@@ -256,6 +314,9 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
           ),
         ),
       ),
+      // Beside the name: at the end it would sit against a slot as wide as the
+      // count, and be stranded mid-row once hover swaps that for the menu.
+      chevron: CarbonSideNavChevron.afterLabel,
       expanded: expanded,
       onExpandedChanged: (open) {
         ref.read(_leadRowExpansionProvider.notifier).set(row.entryId, open);
@@ -274,15 +335,32 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
           );
         }
       },
+      // The side nav hides its marks under the hover actions unless they get a
+      // slot of their own, and a link has to stay clickable.
+      actionsMode: reviewOnly
+          ? CarbonSideNavActions.reserved
+          : CarbonSideNavActions.swap,
       trailing: [
-        ExcludeSemantics(
-          child: Text(
-            tasksText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: t.typography.helper.copyWith(color: muted),
+        if (reviewOnly)
+          _ReviewLink(
+            label: leadStatusToReview(summary.toReview),
+            semanticLabel:
+                '$name, ${leadStatusToReview(summary.toReview)}',
+            onPressed: () => detached(
+              'SidebarLeads',
+              'open lead tasks failed',
+              () => _openReview(context, container),
+            ),
+          )
+        else
+          ExcludeSemantics(
+            child: Text(
+              tasksText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.helper.copyWith(color: muted),
+            ),
           ),
-        ),
       ],
       actions: [
         CarbonOverflowMenu(
@@ -380,7 +458,49 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
   }
 }
 
-/// The tasks of one Lead, as the rows under it.
+/// The "N to review" link in a Lead row's end slot. On touch the target around
+/// it is the row's full height, not the line of text.
+class _ReviewLink extends StatelessWidget {
+  const _ReviewLink({
+    required this.label,
+    required this.semanticLabel,
+    required this.onPressed,
+  });
+
+  final String label;
+  final String semanticLabel;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: onPressed,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: t.isTouch ? t.minTarget : 0,
+          minWidth: t.isTouch ? t.minTarget : 0,
+        ),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: CarbonLink(
+            label: label,
+            semanticLabel: semanticLabel,
+            size: CarbonLinkSize.small,
+            button: true,
+            onPressed: onPressed,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The open tasks of one Lead, as the rows under it. Finished ones stay in the
+/// Tasks tab until they are closed.
 class _LeadTaskChildren extends ConsumerWidget {
   const _LeadTaskChildren({required this.entryId});
 
@@ -399,8 +519,28 @@ class _LeadTaskChildren extends ConsumerWidget {
       );
     }
     final tasks =
-        state.tasks.where((t) => t.state != LeadTaskState.draft).toList()
+        state.tasks
+            .where(
+              (t) =>
+                  t.state != LeadTaskState.draft &&
+                  leadTaskGroupOf(t) != LeadTaskGroup.ready &&
+                  leadTaskGroupOf(t) != LeadTaskGroup.closed,
+            )
+            .toList()
           ..sort((a, b) => a.order.compareTo(b.order));
+    if (tasks.isEmpty) {
+      final t = CarbonTheme.of(context);
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: CarbonSpacing.spacing05,
+          vertical: CarbonSpacing.spacing02,
+        ),
+        child: Text(
+          kLeadRowNoOpenTasks,
+          style: t.typography.helper.copyWith(color: t.colors.textSecondary),
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,

@@ -29,6 +29,7 @@ import {
   leadStorePath,
   loadLeadStore,
   ring,
+  makeTaskRoom,
   type LeadStoreIo,
 } from "../../src/lead/store";
 
@@ -142,13 +143,14 @@ test("version 2 loads unreadable/shape", () => {
   if (load.kind === "unreadable") expect(load.reason).toBe("shape");
 });
 
-test("1,000 appends of each kind, then a reload, gives ok", () => {
-  // Disk writes are captured rather than performed: 1,000 real writes of a full store would measure the filesystem.
+test("appends past every cap, then a reload, gives ok", () => {
+  // Disk writes are captured rather than performed: hundreds of real writes of a full store would measure the filesystem.
+  const appends = MAX_USER_MESSAGES + 50;
   let last = "";
   const store = new LeadStore(dir, PID, { writeFile: (_p, d) => { last = d; } });
   const t = task();
   store.mutate((s) => { s.tasks.push(t); });
-  for (let i = 0; i < 1000; i++) {
+  for (let i = 0; i < appends; i++) {
     store.mutate((s) => {
       const row = s.tasks[0]!;
       ring.history(row, { id: uid(), at: i, kind: "stall", text: `e${i}` });
@@ -160,7 +162,7 @@ test("1,000 appends of each kind, then a reload, gives ok", () => {
   }
   const s = store.state();
   expect(s.tasks[0]!.history.length).toBe(MAX_HISTORY_PER_TASK);
-  expect(s.tasks[0]!.historyDropped).toBe(1000 - MAX_HISTORY_PER_TASK);
+  expect(s.tasks[0]!.historyDropped).toBe(appends - MAX_HISTORY_PER_TASK);
   expect(s.pastLeadSessionIds.length).toBe(MAX_PAST_LEAD_SESSIONS);
   expect(s.approvals.length).toBeLessThanOrEqual(MAX_APPROVALS_KEPT);
   expect(s.needsYou.length).toBeLessThanOrEqual(MAX_NEEDS_YOU_KEPT);
@@ -388,20 +390,57 @@ test("ring.worker keeps the array at its cap, dropping closed-task rows before r
   expect(state.workers.filter((w) => w.gone).length).toBe(98);
 });
 
-test("ring.worker still makes room when every row is running", () => {
+test("ring.worker never drops a row whose copy may still be on disk: a full store refuses the new agent", () => {
   const state = emptyLeadState(PID);
-  for (let i = 0; i < 200; i++) state.workers.push(worker({ wantRunning: true }));
-  const first = state.workers[0]!;
-  ring.worker(state, worker({ wantRunning: true }));
+  for (let i = 0; i < 200; i++) state.workers.push(worker({ wantRunning: i % 2 === 0 }));
+  const before = [...state.workers];
+  expect(ring.workerFits(state)).toBe(false);
+  expect(() => ring.worker(state, worker())).toThrow(expect.objectContaining({ code: "WORKER_LIMIT" }));
+  expect(state.workers).toEqual(before);
+  // A stopped row in the user's own folder has no copy to lose.
+  state.workers[7]!.checkoutKind = "project";
+  state.workers[7]!.wantRunning = false;
+  expect(ring.workerFits(state)).toBe(true);
+  ring.worker(state, worker());
   expect(state.workers).toHaveLength(200);
-  expect(state.workers).not.toContain(first);
+  expect(state.workers).not.toContain(before[7]!);
+});
+
+test("makeTaskRoom drops the oldest closed tasks, but none an open task waits on, one with a copy, or one named to keep", () => {
+  const state = emptyLeadState(PID);
+  for (let i = 0; i < 5; i++) state.tasks.push(task({ id: `c${i}`, state: "done", closedAt: i + 1, afterTaskIds: [] }));
+  for (let i = 0; i < 295; i++) state.tasks.push(task({ id: `o${i}`, afterTaskIds: i === 0 ? ["c0"] : [] }));
+  state.workers.push(worker({ taskId: "c1" }));
+  makeTaskRoom(state, 1, ["c2"]);
+  expect(state.tasks.filter((t) => t.closedAt !== undefined).map((t) => t.id)).toEqual(["c0", "c1", "c2", "c4"]);
+});
+
+test("makeTaskRoom refuses and changes nothing when too few tasks can go", () => {
+  const state = emptyLeadState(PID);
+  state.tasks.push(task({ id: "c", state: "done", closedAt: 1, afterTaskIds: [] }));
+  for (let i = 0; i < 299; i++) state.tasks.push(task({ id: `o${i}`, state: "done", afterTaskIds: [] }));
+  expect(() => makeTaskRoom(state, 2)).toThrow(expect.objectContaining({ code: "TODOS_FULL" }));
+  expect(state.tasks).toHaveLength(300);
+  makeTaskRoom(state, 1);
+  expect(state.tasks).toHaveLength(299);
+});
+
+test("a closed task keeps its place in the store while its copy is still on disk", () => {
+  const store = new LeadStore(dir, PID, { writeFile: () => {}, writeFileDurable: () => {} });
+  store.mutate((d) => {
+    for (let i = 0; i < 101; i++) d.tasks.push(task({ id: `done-${i}`, state: "done", closedAt: i + 1 }));
+    d.workers.push(worker({ taskId: "done-0" }));
+  });
+  expect(store.state().tasks.some((t) => t.id === "done-0")).toBe(true);
+  expect(store.state().tasks.some((t) => t.id === "done-1")).toBe(false);
+  store.dispose();
 });
 
 test("workers of a task the store has pruned go with it", () => {
   const store = new LeadStore(dir, PID, { writeFile: () => {}, writeFileDurable: () => {} });
   store.mutate((d) => {
     for (let i = 0; i < 120; i++) d.tasks.push(task({ id: `done-${i}`, state: "done", closedAt: i + 1 }));
-    d.workers.push(worker({ taskId: "done-0" }), worker({ taskId: "done-119" }));
+    d.workers.push(worker({ taskId: "done-0", gone: true }), worker({ taskId: "done-119" }));
   });
   expect(store.state().workers.map((w) => w.taskId)).toEqual(["done-119"]);
   store.dispose();

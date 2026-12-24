@@ -4,13 +4,14 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_drafts.dart';
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_transcript_overlay.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
-import '../../lead/open_lead.dart' show leadEntryIsLocal;
+import '../../lead/open_lead.dart' show leadEntryIsLocal, openLeadChat;
 import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
@@ -34,6 +35,7 @@ import 'lead_decision_row.dart';
 import 'lead_needs_you_card.dart';
 import 'lead_plan_card.dart';
 import 'lead_ready_card.dart';
+import 'lead_start_button.dart';
 import 'lead_step_in_bar.dart';
 import 'lead_status_bar.dart';
 
@@ -426,20 +428,10 @@ TranscriptSessionExtras? _extras(
   if (phone) {
     // The cards live in a sheet the user opens from the bar, never in the
     // chat, so the composer keeps the screen.
-    cardsAndBar = Builder(
-      builder: (context) => LeadStatusBar(
-        state: state,
-        sessionId: sessionId,
-        phone: true,
-        needsYouAside: true,
-        onShowNeedsYou: () => unawaited(
-          showLeadNeedsYouSheet(
-            context,
-            onCloseLead: closeLeadFor(context),
-            drafts: _LeadDrafts.of(context),
-          ),
-        ),
-      ),
+    cardsAndBar = _PhoneNeedsYouBar(
+      state: state,
+      sessionId: sessionId,
+      closeLeadFor: closeLeadFor,
     );
   } else {
     final folded = leadNeedsYouFolded(
@@ -499,6 +491,74 @@ TranscriptSessionExtras? _extras(
   );
 }
 
+/// The phone's status bar, which also owns the way into the needs-you sheet.
+class _PhoneNeedsYouBar extends ConsumerStatefulWidget {
+  const _PhoneNeedsYouBar({
+    required this.state,
+    required this.sessionId,
+    required this.closeLeadFor,
+  });
+
+  final LeadStateModel state;
+  final String sessionId;
+  final VoidCallback? Function(BuildContext context) closeLeadFor;
+
+  @override
+  ConsumerState<_PhoneNeedsYouBar> createState() => _PhoneNeedsYouBarState();
+}
+
+class _PhoneNeedsYouBarState extends ConsumerState<_PhoneNeedsYouBar> {
+  bool _sheetOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // "Answer it" is tapped on the workspace page, where this chat is not
+    // mounted to hear the request being made.
+    _answer(ref.read(leadRevealApprovalProvider));
+  }
+
+  /// The user tapped "Answer it", so the sheet may open. Its stack reads the
+  /// request and clears it.
+  void _answer(String? approvalId) {
+    if (approvalId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (leadPinnedIds(
+        widget.state,
+      ).contains(leadApprovalCardId(approvalId))) {
+        unawaited(_show());
+      } else {
+        ref.read(leadRevealApprovalProvider.notifier).set(null);
+      }
+    });
+  }
+
+  Future<void> _show() async {
+    // An open sheet answers a reveal itself.
+    if (_sheetOpen) return;
+    _sheetOpen = true;
+    await showLeadNeedsYouSheet(
+      context,
+      onCloseLead: widget.closeLeadFor(context),
+      drafts: _LeadDrafts.of(context),
+    );
+    _sheetOpen = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(leadRevealApprovalProvider, (_, next) => _answer(next));
+    return LeadStatusBar(
+      state: widget.state,
+      sessionId: widget.sessionId,
+      phone: true,
+      needsYouAside: true,
+      onShowNeedsYou: () => unawaited(_show()),
+    );
+  }
+}
+
 class _OnYourComputerLine extends StatelessWidget {
   const _OnYourComputerLine();
 
@@ -515,25 +575,57 @@ class _OnYourComputerLine extends StatelessWidget {
   }
 }
 
-class _ClosedChatLine extends StatelessWidget {
+/// Stands in for a past Lead chat's composer. The sidebar keeps a closed
+/// Lead's row while it has tasks, and that row opens this chat, so the way
+/// back to a running Lead has to be here.
+class _ClosedChatLine extends ConsumerWidget {
   const _ClosedChatLine();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
-    return Padding(
+    final entryId = ref.watch(selectedRegistrationIdProvider);
+    // Null until the first state frame: which action applies is unknown.
+    final open = ref.watch(focusedLeadStateProvider.select((s) => s?.isOpen));
+    return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-      child: Text(
-        kLeadClosedChat,
-        style: t.typography.body.copyWith(color: t.colors.textSecondary),
+      // Wraps, so a long tool name or large text puts the action on its own
+      // line instead of overflowing a phone.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: CarbonSpacing.spacing03,
+        runSpacing: CarbonSpacing.spacing03,
+        children: [
+          Text(
+            kLeadClosedChat,
+            style: t.typography.body.copyWith(color: t.colors.textSecondary),
+          ),
+          if (entryId != null && open == true)
+            CarbonButton(
+              kind: CarbonButtonKind.tertiary,
+              size: CarbonButtonSize.small,
+              label: kLeadOpenCurrent,
+              maxLines: 1,
+              onPressed: () => unawaited(
+                openLeadChat(context, ref.container, entryId: entryId),
+              ),
+            )
+          else if (entryId != null && open == false)
+            LeadStartButton(
+              entryId: entryId,
+              agents: ref.watch(focusedMachineAgentsProvider),
+              kind: CarbonButtonKind.tertiary,
+            ),
+        ],
       ),
     );
   }
 }
 
 /// Half-made answers to the pinned cards, shared by the inline stack and the
-/// phone's sheet. It lives as long as the chat, so a closed sheet does not
-/// lose them.
+/// phone's sheet, so a closed sheet does not lose them.
 class _LeadDrafts extends InheritedWidget {
   const _LeadDrafts({required this.drafts, required super.child});
 
@@ -546,8 +638,8 @@ class _LeadDrafts extends InheritedWidget {
   bool updateShouldNotify(_LeadDrafts old) => !identical(drafts, old.drafts);
 }
 
-/// The Lead chat's frame: tells the bridge the view is on screen, retires a
-/// reveal request and opens a task a notification named.
+/// The Lead chat's frame: tells the bridge the view is on screen and opens a
+/// task a notification named.
 class LeadChatFrame extends ConsumerStatefulWidget {
   const LeadChatFrame({
     super.key,
@@ -563,8 +655,6 @@ class LeadChatFrame extends ConsumerStatefulWidget {
 }
 
 class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
-  final PageStorageBucket _drafts = PageStorageBucket();
-
   @override
   void initState() {
     super.initState();
@@ -580,24 +670,16 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     openLeadTask(context, ref, sessionId: p.sessionId, taskId: p.taskId);
   }
 
-  /// The pinned stack answers a reveal; this clears it even when no stack is
-  /// mounted (the phone's sheet is closed), so the next request for the same
-  /// card still notifies. After the frame, so the stack sees it first.
-  void _retireReveal(String? id) {
-    if (id == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(leadRevealApprovalProvider.notifier).set(null);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    ref.listen(leadRevealApprovalProvider, (_, next) => _retireReveal(next));
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });
     return LeadViewLease(
-      child: _LeadDrafts(drafts: _drafts, child: widget.child),
+      child: _LeadDrafts(
+        drafts: ref.watch(leadDraftsProvider).answersFor(widget.sessionId),
+        child: widget.child,
+      ),
     );
   }
 }

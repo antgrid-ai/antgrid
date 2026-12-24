@@ -13,9 +13,11 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/carbon_fonts.dart';
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
 
@@ -135,13 +137,57 @@ void main() {
 
   testWidgets('no_proof card', (tester) async {
     await _card(tester, _ny('no_proof'));
-    expect(find.text('Marked done without proof'), findsOneWidget);
+    expect(find.text('No proof for this goal'), findsOneWidget);
     expect(
-      find.text("The orchestrator says the toggle is done, but the agent's report doesn't back it up."),
+      find.text("“Toggle in app settings” is not backed up by the agent's report."),
       findsOneWidget,
     );
-    expect(find.text('The toggle stays open.'), findsOneWidget);
-    expect(_buttons(tester), ['Ask for proof', 'Mark done anyway', 'Open its terminal']);
+    expect(
+      find.text(
+        "Accept without proof counts the goal as done. The task's summary will say so.",
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('What is in the way'), findsNothing);
+    expect(_buttons(tester), ['Keep waiting for proof', 'Accept without proof', 'Open its terminal']);
+    expect(
+      tester.widgetList<CarbonButton>(find.byType(CarbonButton)).map((b) => b.kind),
+      [CarbonButtonKind.primary, CarbonButtonKind.secondary, CarbonButtonKind.ghost],
+    );
+  });
+
+  testWidgets('no_proof shows what is in the way between the goal and the note', (tester) async {
+    await _card(tester, _ny('no_proof', detail: {'blocker': 'The agent has no staging login.'}));
+    final body = find.textContaining('is not backed up by');
+    final blocker = find.text('What is in the way: The agent has no staging login.');
+    final note = find.text(kLeadNoProofNote);
+    expect(blocker, findsOneWidget);
+    expect(tester.getTopLeft(blocker).dy, greaterThanOrEqualTo(tester.getBottomLeft(body).dy));
+    expect(tester.getTopLeft(note).dy, greaterThanOrEqualTo(tester.getBottomLeft(blocker).dy));
+    expect(_buttons(tester), ['Keep waiting for proof', 'Accept without proof', 'Open its terminal']);
+  });
+
+  for (final blocker in <Object>['', '  ', 7]) {
+    testWidgets('no_proof with the unusable blocker "$blocker" shows no blocker line', (tester) async {
+      await _card(tester, _ny('no_proof', detail: {'blocker': blocker}));
+      expect(find.text('No proof for this goal'), findsOneWidget);
+      expect(find.textContaining('What is in the way'), findsNothing);
+    });
+  }
+
+  testWidgets('no_proof shows the longest blocker the bridge sends in full, and cuts a longer one', (tester) async {
+    await _card(tester, _ny('no_proof', detail: {'blocker': 'x' * 300}));
+    expect(find.text('What is in the way: ${'x' * 300}'), findsOneWidget);
+    await _card(tester, _ny('no_proof', detail: {'blocker': 'x' * 301}));
+    expect(find.text('What is in the way: ${'x' * 300}…'), findsOneWidget);
+  });
+
+  testWidgets('no_proof Keep waiting for proof answers ask_for_proof', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _card(tester, _ny('no_proof'), sent: sent);
+    await tester.tap(find.text('Keep waiting for proof'));
+    await tester.pump();
+    expect(sent.single['choice'], 'ask_for_proof');
   });
 
   testWidgets('lead_stopped card', (tester) async {
@@ -518,6 +564,29 @@ void main() {
       expect(container(tester).read(leadRevealApprovalProvider), isNull);
     });
 
+    // An expanded context panel unmounts the chat, so the request is already
+    // set by the time the stack is back.
+    testWidgets('a reveal made before the stack mounted selects that approval', (tester) async {
+      final shown = ValueNotifier(false);
+      addTearDown(shown.dispose);
+      await _mount(
+        tester,
+        three(),
+        (s) => ValueListenableBuilder<bool>(
+          valueListenable: shown,
+          builder: (context, on, _) => on ? stack(s) : const SizedBox.shrink(),
+        ),
+      );
+      final c = ProviderScope.containerOf(
+        tester.element(find.byType(AbCarbonScope)),
+      );
+      c.read(leadRevealApprovalProvider.notifier).set('a1');
+      shown.value = true;
+      await tester.pumpAndSettle();
+      expect(find.text('2 of 3'), findsOneWidget);
+      expect(c.read(leadRevealApprovalProvider), isNull);
+    });
+
     testWidgets('a reveal for a card that is not pinned changes nothing and is cleared', (tester) async {
       await _mount(tester, three(), stack);
       container(tester).read(leadRevealApprovalProvider.notifier).set('gone');
@@ -590,6 +659,7 @@ void main() {
         List<Map<String, Object?>>? sent,
         VoidCallback? onCloseLead,
         PageStorageBucket? drafts,
+        String? reveal,
       }) async {
         useInMemoryPrefs();
         final prefs = await openAppSettingsPrefs();
@@ -624,6 +694,7 @@ void main() {
           ),
         );
         final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold)));
+        container.read(leadRevealApprovalProvider.notifier).set(reveal);
         unawaited(
           showLeadNeedsYouSheet(
             tester.element(find.byType(Scaffold)),
@@ -682,6 +753,13 @@ void main() {
           expect(size.height, greaterThanOrEqualTo(44));
           expect(size.width, greaterThanOrEqualTo(44));
         }
+      });
+
+      testWidgets('opens on the card it is asked for', (tester) async {
+        final container = await openSheet(tester, three(), reveal: 'a1');
+        expect(container.read(leadRevealApprovalProvider), isNull);
+        expect(find.text('2 of 3'), findsOneWidget);
+        expect(find.text(kLeadApprovalDefaultQuestion), findsOneWidget);
       });
 
       testWidgets('a single card says how many in its header, with no arrows', (tester) async {
@@ -1322,5 +1400,43 @@ void main() {
         expect(size.width, greaterThan(300));
       }
     });
+  });
+
+  // Last in the file: a loaded font stays loaded for every test after it.
+  group('with the real font', () {
+    setUpAll(loadCarbonFonts);
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('no_proof fits a narrow phone at text scale $scale', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await _card(
+          tester,
+          _ny('no_proof', detail: {'blocker': 'No staging login. ' * 20}),
+          size: const Size(320, 844),
+        );
+        expect(tester.takeException(), isNull);
+        final card = tester.getRect(find.byType(LeadNeedsYouCard));
+        var above = 0.0;
+        for (final label in ['Keep waiting for proof', 'Accept without proof', 'Open its terminal']) {
+          final text = find.text(label);
+          final button = tester.getRect(find.ancestor(of: text, matching: find.byType(CarbonButton)));
+          final ink = tester.getRect(text);
+          expect(button.height, greaterThanOrEqualTo(44));
+          expect(button.left, greaterThanOrEqualTo(card.left));
+          expect(button.right, lessThanOrEqualTo(card.right));
+          expect(button.top, greaterThanOrEqualTo(above));
+          above = button.bottom;
+          expect(ink.left, greaterThanOrEqualTo(button.left));
+          expect(ink.right, lessThanOrEqualTo(button.right));
+          expect(ink.top, greaterThanOrEqualTo(button.top));
+          expect(ink.bottom, lessThanOrEqualTo(button.bottom));
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: text, matching: find.byType(RichText)),
+          );
+          expect(paragraph.didExceedMaxLines, isFalse, reason: '$label is cut');
+        }
+      });
+    }
   });
 }

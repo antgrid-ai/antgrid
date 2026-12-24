@@ -2,6 +2,12 @@
 // SESSIONS, with its tasks under it and a row menu.
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/open_lead.dart' show OpenLeadSession;
+import 'package:antgrid/providers/open_target_session.dart'
+    show OpenSessionOutcome;
+import 'package:antgrid/providers/visible_surface.dart';
+import 'package:antgrid/widgets/lead/lead_status_bar.dart'
+    show leadTasksRequestProvider;
 import 'package:antgrid/models/lead_advert.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
@@ -15,6 +21,7 @@ import 'package:antgrid/widgets/sidebar/sidebar_leads.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_needs_you.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_section_header.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -89,6 +96,9 @@ void main() {
     CarbonDensity? density,
     List<String> quietPushes = const [],
     bool stateLoaded = true,
+    List<Map<String, Object?>>? tasks,
+    OpenLeadSession? opener,
+    String leadStatus = 'running',
   }) async {
     final s = summary ?? _summary();
     final List<Override> o = [
@@ -99,6 +109,7 @@ void main() {
         throw StateError('not reachable in this test');
       }),
       leadRowsProvider.overrideWithValue([_row(s)]),
+      if (opener != null) leadReviewOpenerProvider.overrideWithValue(opener),
       leadNeedsYouProvider.overrideWithValue([
         if (needsYou)
           const LeadNeedsYouRow(
@@ -114,14 +125,14 @@ void main() {
         (ref) => Stream.value(
           stateLoaded
               ? leadStateFixture(
-                  tasks: [
+                  tasks: tasks ?? [
                     leadTaskJson('t2', title: 'Second task', order: 2),
                     leadTaskJson('t1', title: 'First task', order: 1),
                   ],
                   lead: {
-                    'sessionId': 's-lead',
+                    'sessionId': 'lead-row',
                     'tool': 'claude',
-                    'status': 'running',
+                    'status': leadStatus,
                     'concurrency': 3,
                     'workerMode': 'auto',
                     'quietPushes': quietPushes,
@@ -183,7 +194,7 @@ void main() {
   ) async {
     await pump(tester, summary: _summary(needsYou: 1));
     expect(find.text('antgrid'), findsOneWidget);
-    expect(find.text('5 tasks'), findsOneWidget);
+    expect(find.text('4 open'), findsOneWidget);
     final dot = find.byType(CarbonWorkStatusDot);
     expect(dot, findsOneWidget);
     expect(
@@ -192,21 +203,158 @@ void main() {
     );
   });
 
-  testWidgets('a finished orchestrator reads Done · 1 task, muted', (tester) async {
-    await pump(tester, summary: _summary(tasks: 1, unfinished: 0));
-    final text = tester.widget<Text>(find.text('Done · 1 task'));
-    final t = CarbonTheme.of(tester.element(find.text('Done · 1 task')));
-    expect(text.style?.color, t.colors.textSecondary);
+  testWidgets('with only work to review the row links to it, name not muted', (
+    tester,
+  ) async {
+    await pump(tester, summary: _summary(tasks: 4, unfinished: 0));
+    final link = tester.widget<CarbonLink>(find.byType(CarbonLink));
+    expect(link.label, '4 to review');
+    expect(tester.widget<Text>(find.text('antgrid')).style?.color, isNull);
+    expect(find.text(kLeadRowNoOpenTasks), findsNothing);
+  });
+
+  testWidgets('a closed orchestrator shows the count as text, not a link', (
+    tester,
+  ) async {
+    await pump(tester, summary: _summary(tasks: 3, unfinished: 0, open: false));
+    expect(find.text('3 to review'), findsOneWidget);
+    expect(find.byType(CarbonLink), findsNothing);
+  });
+
+  testWidgets('an orchestrator that closed since its advert gets no request', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      summary: _summary(tasks: 4, unfinished: 0),
+      leadStatus: 'closed',
+      opener: (container, {required registrationId, required sessionId}) async =>
+          OpenSessionOutcome.opened,
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SidebarLeads)),
+    );
+    await tester.tap(find.text('4 to review'));
+    await tester.pumpAndSettle();
+    expect(container.read(leadTasksRequestProvider), isNull);
+  });
+
+  testWidgets('beside open tasks no review count shows', (tester) async {
+    await pump(tester, summary: _summary(tasks: 5, unfinished: 2));
+    expect(find.text('2 open'), findsOneWidget);
+    expect(find.textContaining('to review'), findsNothing);
+    expect(find.byType(CarbonLink), findsNothing);
+  });
+
+  testWidgets('with no task at all the row says none are open', (tester) async {
+    await pump(tester, summary: _summary(tasks: 0, unfinished: 0));
+    expect(find.text(kLeadRowNoOpenTasks), findsOneWidget);
+    expect(find.byType(CarbonLink), findsNothing);
+  });
+
+  testWidgets('the review link opens the chat and asks for its Tasks tab', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    await pump(
+      tester,
+      summary: _summary(tasks: 4, unfinished: 0),
+      opener: (container, {required registrationId, required sessionId}) async {
+        opened.add('$registrationId/$sessionId');
+        return OpenSessionOutcome.opened;
+      },
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SidebarLeads)),
+    );
+    await tester.tap(find.text('4 to review'));
+    await tester.pumpAndSettle();
+    expect(opened, ['p1/lead-row']);
+    expect(container.read(leadTasksRequestProvider), 'lead-row');
+    expect(container.read(pendingAgentPageProvider)?.value, isTrue);
+    // The link is not the row's own target: it does not expand.
+    expect(find.text('First task'), findsNothing);
+  });
+
+  testWidgets('a pointer over the row leaves the review link clickable', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      summary: _summary(tasks: 4, unfinished: 0),
+      density: CarbonDensity.compact,
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(find.text('antgrid')));
+    await tester.pumpAndSettle();
+    expect(find.text('4 to review').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('on touch the review link has a 44pt target', (tester) async {
+    await pump(
+      tester,
+      summary: _summary(tasks: 4, unfinished: 0),
+      density: CarbonDensity.touch,
+    );
+    final target = find.ancestor(
+      of: find.byType(CarbonLink),
+      matching: find.byType(GestureDetector),
+    );
+    final size = tester.getSize(target.first);
+    expect(size.height, greaterThanOrEqualTo(AbCarbonScope.touchTarget));
+    expect(size.width, greaterThanOrEqualTo(AbCarbonScope.touchTarget));
   });
 
   testWidgets('the orchestrator row expands to its tasks in order', (tester) async {
     await pump(tester);
     expect(find.text('First task'), findsNothing);
-    await tester.tap(find.text('5 tasks'));
+    await tester.tap(find.text('4 open'));
     await tester.pumpAndSettle();
     expect(find.text('First task'), findsOneWidget);
     expect(top(tester, 'First task'), greaterThan(top(tester, 'antgrid')));
     expect(top(tester, 'First task'), lessThan(top(tester, 'Second task')));
+  });
+
+  testWidgets('finished tasks are left out of the rows and the count', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      summary: _summary(tasks: 3, unfinished: 1),
+      tasks: [
+        leadTaskJson('t1', title: 'Done task', state: 'done', order: 1),
+        leadTaskJson('t2', title: 'Dropped task', state: 'cancelled', order: 2),
+        leadTaskJson('t3', title: 'Open task', order: 3),
+      ],
+    );
+    await tester.tap(find.text('1 open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open task'), findsOneWidget);
+    expect(find.text('Done task'), findsNothing);
+    expect(find.text('Dropped task'), findsNothing);
+    expect(find.text(kLeadRowNoOpenTasks), findsNothing);
+  });
+
+  testWidgets('finished tasks and drafts read as review then drafts', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      summary: _summary(tasks: 1, unfinished: 0, drafts: 3),
+      tasks: [leadTaskJson('t1', title: 'Done task', state: 'done')],
+    );
+    expect(find.text('1 to review'), findsOneWidget);
+    expect(find.text('3 drafts'), findsOneWidget);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronDown,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Done task'), findsNothing);
+    expect(find.text(kLeadRowNoOpenTasks), findsOneWidget);
   });
 
   testWidgets('tapping the orchestrator name opens the chat and does not expand', (
@@ -252,9 +400,30 @@ void main() {
     expect(find.text('First task'), findsOneWidget);
   });
 
+  testWidgets('the chevron stays beside the name while hovered', (
+    tester,
+  ) async {
+    await pump(tester, density: CarbonDensity.compact);
+    final chevron = find.byWidgetPredicate(
+      (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronDown,
+    );
+    double gap() =>
+        tester.getRect(chevron).left -
+        tester.getRect(find.text('antgrid')).right;
+    expect(gap(), inInclusiveRange(0, CarbonSpacing.spacing03));
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('antgrid')));
+    await tester.pumpAndSettle();
+    expect(find.text('4 open').hitTestable(), findsNothing);
+    expect(gap(), inInclusiveRange(0, CarbonSpacing.spacing03));
+  });
+
   testWidgets('drafts join the count', (tester) async {
-    await pump(tester, summary: _summary(tasks: 2, drafts: 1));
-    expect(find.text('2 tasks · 1 draft'), findsOneWidget);
+    await pump(tester, summary: _summary(tasks: 2, unfinished: 2, drafts: 1));
+    expect(find.text('2 open · 1 draft'), findsOneWidget);
   });
 
   testWidgets('an orchestrator with only a draft reads as a draft, not Done', (
@@ -271,7 +440,7 @@ void main() {
   testWidgets('expanding an orchestrator row warms its project', (tester) async {
     await pump(tester);
     expect(warmed, 0);
-    await tester.tap(find.text('5 tasks'));
+    await tester.tap(find.text('4 open'));
     await tester.pumpAndSettle();
     expect(warmed, 1);
   });
@@ -313,7 +482,7 @@ void main() {
   testWidgets("a task row's spoken name includes its state", (tester) async {
     final handle = tester.ensureSemantics();
     await pump(tester, summary: _summary());
-    await tester.tap(find.text('5 tasks'));
+    await tester.tap(find.text('4 open'));
     await tester.pumpAndSettle();
     expect(
       find.bySemanticsLabel(

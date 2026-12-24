@@ -130,7 +130,7 @@ export async function readAgentHistory(
     "HISTORY_UNAVAILABLE",
     running
       ? "That agent's chat cannot be read right now. Try again after its current turn ends."
-      : "That agent is not running and Antgrid has no copy of its chat to read. get_state shows its last report when Antgrid still has one.",
+      : "That agent is not running and Antgrid has no copy of its chat to read. get_state with taskIds shows its last report when Antgrid still has one.",
   );
 
   const limit = Math.max(1, i.turns ?? AGENT_HISTORY_TURNS_DEFAULT);
@@ -164,7 +164,7 @@ export async function readAgentHistory(
     if (saved === undefined) {
       log.info({ workerId: i.workerId, tool: worker.tool }, "lead_saved_history_none");
       return {
-        text: "There is no saved history for this agent: Antgrid found no chat of its own that it can read. get_state shows its last report when Antgrid still has one.",
+        text: "There is no saved history for this agent: Antgrid found no chat of its own that it can read. get_state with taskIds shows its last report when Antgrid still has one.",
         turnsShown: 0,
         hasEarlier: false,
         truncated: false,

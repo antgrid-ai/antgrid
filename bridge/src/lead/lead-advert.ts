@@ -54,7 +54,7 @@ export function needsYouQuestion(
       break;
     }
     case "no_proof":
-      text = "Marked done without proof";
+      text = "No proof for this goal";
       break;
     case "lead_stopped":
       text = "The orchestrator stopped";
@@ -106,7 +106,7 @@ export interface OpenUserWait {
 const WAIT_LABEL: Record<LeadNeedsYouKind, string> = {
   approval: "an approval for a command",
   worker_exited: "an agent that stopped unexpectedly",
-  no_proof: "a goal marked done without proof",
+  no_proof: "a goal with no proof",
   lead_stopped: "the orchestrator being stopped",
   cleanup_held: "a cleanup that was held",
   cancel_confirm: "a cancel waiting to be confirmed",
@@ -184,13 +184,16 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
   const items = openUserWaits(state);
   if (!lead && counted.length === 0 && items.length === 0) return undefined;
 
+  // A cancelled task has nothing to review, so it is left out and `tasks - unfinished` is what waits for review.
+  const listed = counted.filter((t) => t.state !== "cancelled");
+
   return {
     open: lead !== null && lead.status !== "closed",
     status: lead?.status ?? "closed",
     ...(lead ? { sessionId: lead.sessionId, tool: lead.tool } : {}),
-    tasks: counted.length,
+    tasks: listed.length,
     drafts: state.tasks.filter((t) => t.closedAt === undefined && t.state === "draft").length,
-    unfinished: counted.filter((t) => t.state !== "done" && t.state !== "cancelled").length,
+    unfinished: listed.filter((t) => t.state !== "done").length,
     needsYou: items.length,
     needsYouItems: items
       .slice(0, ITEMS_MAX)

@@ -56,6 +56,9 @@ abstract final class LeadActionKind {
   static const cancelTask = 'cancel_task';
   static const closeTask = 'close_task';
   static const closePreview = 'close_preview';
+  static const listDone = 'list_done';
+  static const listKeptCopies = 'list_kept_copies';
+  static const removeKeptCopy = 'remove_kept_copy';
   static const reopenGoal = 'reopen_goal';
   static const answerApproval = 'answer_approval';
   static const answerNeedsYou = 'answer_needs_you';
@@ -112,6 +115,9 @@ abstract final class LeadActionKind {
     cancelTask,
     closeTask,
     closePreview,
+    listKeptCopies,
+    removeKeptCopy,
+    listDone,
     reopenGoal,
     answerApproval,
     answerNeedsYou,
@@ -155,7 +161,7 @@ class LeadService {
     // A lease sent while the link was down never left, and the refresh timer
     // would not re-assert it for up to a minute.
     _upSub = session.upChanges.listen((up) {
-      if (up && _viewVisible && !_disposed) _sendView(true);
+      if (up && viewVisible && !_disposed) _sendView(true);
     });
   }
 
@@ -167,7 +173,7 @@ class LeadService {
   final _noticeCtrl = StreamController<LeadNotice>.broadcast();
   final Map<String, PendingReply<LeadResultMessage>> _pending = {};
   LeadStateModel? _state;
-  bool _viewVisible = false;
+  final Set<Object?> _viewHolders = {};
   Timer? _viewTimer;
   bool _disposed = false;
 
@@ -179,7 +185,7 @@ class LeadService {
   /// Never replayed: a notice is a moment, not state.
   Stream<LeadNotice> get noticeStream => _noticeCtrl.stream;
 
-  bool get viewVisible => _viewVisible;
+  bool get viewVisible => _viewHolders.isNotEmpty;
 
   void _onStatus(InboundFrame f) {
     if (_disposed) return;
@@ -262,13 +268,20 @@ class LeadService {
     return LeadTaskDetailModel.fromJson(body);
   }
 
-  void setViewVisible(bool visible) {
-    if (_disposed || visible == _viewVisible) return;
-    _viewVisible = visible;
-    _sendView(visible);
+  /// Counted per [holder]: the chat and the Tasks tab each hold it, and a phone
+  /// swiping between them disposes one after the other took it.
+  void setViewVisible(bool visible, {Object? holder}) {
+    final before = viewVisible;
+    if (visible) {
+      _viewHolders.add(holder);
+    } else {
+      _viewHolders.remove(holder);
+    }
+    if (_disposed || viewVisible == before) return;
+    _sendView(viewVisible);
     _viewTimer?.cancel();
     _viewTimer = null;
-    if (visible) {
+    if (viewVisible) {
       _viewTimer = Timer.periodic(kLeadViewRefresh, (_) => _sendView(true));
     }
   }

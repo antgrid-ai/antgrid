@@ -240,6 +240,6 @@ describe("a held task's reason", () => {
     await rig.svc.request({ kind: "pause_task", taskId, waitingOn: "legal" } as never, LOCAL);
     const state = JSON.stringify(await rig.call(id, "get_state", {}));
     expect(state).toContain('"waitingOn":"legal"');
-    expect(buildLeadStateWire({ state: rig.svc.state(), projectId: "p", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true }).tasks).toHaveLength(1);
+    expect(buildLeadStateWire({ doneCount: 0, state: rig.svc.state(), projectId: "p", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true }).tasks).toHaveLength(1);
   });
 });

@@ -186,15 +186,15 @@ void main() {
     final count = find.byKey(const ValueKey('lead-concurrency'));
     final cleanup = find.byKey(const ValueKey('lead-cleanup-after'));
 
-    // The settings live in the Tasks tab, which the status bar opens as a sheet on the phone.
+    // The settings live in the workspace's Tasks tab.
     Future<LeadChatRig> pumpWithTasksOpen(WidgetTester tester, LeadStateModel state) async {
       final rig = await pumpLeadChat(
         tester,
         transcript: harnessTranscript(1),
         state: state,
         phone: true,
+        tasksTab: true,
       );
-      await tester.tap(find.textContaining("working"));
       await tester.pumpAndSettle();
       return rig;
     }
@@ -266,11 +266,11 @@ void main() {
         if (a['kind'] == LeadActionKind.setCleanupAfter) a,
     ];
 
-    testWidgets('clean up shows the period it is sent and sends a pick', (
+    testWidgets('the period menu shows the period it is sent and sends a pick', (
       tester,
     ) async {
       final rig = await pumpWithTasksOpen(tester, withMode('auto'));
-      expect(find.text('Clean up after 7 days'), findsOneWidget);
+      expect(find.text('Mark done after 7 days'), findsOneWidget);
       await tester.tap(cleanup);
       await tester.pumpAndSettle();
       await tester.tap(find.text('1 day'));
@@ -278,7 +278,7 @@ void main() {
       expect(cleanupSent(rig), [
         {'kind': 'set_cleanup_after', 'days': 1},
       ]);
-      expect(find.text('Clean up after 7 days'), findsOneWidget);
+      expect(find.text('Mark done after 7 days'), findsOneWidget);
       await unmountLeadChat(tester);
     });
 
@@ -287,7 +287,7 @@ void main() {
         tester,
         withMode('auto', lead: {'cleanupAfterDays': 3}),
       );
-      expect(find.text('Clean up after 3 days'), findsOneWidget);
+      expect(find.text('Mark done after 3 days'), findsOneWidget);
       await tester.tap(cleanup);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Never'));
@@ -298,18 +298,40 @@ void main() {
       await unmountLeadChat(tester);
     });
 
-    testWidgets('never reads Never clean up', (tester) async {
+    testWidgets('never reads Never mark done', (tester) async {
       final rig = await pumpWithTasksOpen(
         tester,
         withMode('auto', lead: {'cleanupAfterDays': null}),
       );
-      expect(find.text('Never clean up'), findsOneWidget);
+      expect(find.text('Never mark done'), findsOneWidget);
       await tester.tap(cleanup);
       await tester.pumpAndSettle();
       await tester.tap(find.text('7 days'));
       await tester.pumpAndSettle();
       expect(cleanupSent(rig), [
         {'kind': 'set_cleanup_after', 'days': 7},
+      ]);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a bridge with the newer period offers 1, 3, 5 and Never', (
+      tester,
+    ) async {
+      final rig = await pumpWithTasksOpen(
+        tester,
+        withMode('auto', lead: {'markDoneAfterDays': 5}),
+      );
+      expect(find.text('Mark done after 5 days'), findsOneWidget);
+      await tester.tap(cleanup);
+      await tester.pumpAndSettle();
+      for (final label in ['1 day', '3 days', '5 days', 'Never']) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      expect(find.text('7 days'), findsNothing);
+      await tester.tap(find.text('3 days'));
+      await tester.pumpAndSettle();
+      expect(cleanupSent(rig), [
+        {'kind': 'set_cleanup_after', 'days': 3},
       ]);
       await unmountLeadChat(tester);
     });

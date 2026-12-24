@@ -140,7 +140,7 @@ class _WorkspaceMenuButtonState extends ConsumerState<WorkspaceMenuButton> {
   }
 }
 
-/// The workspace rail: one row per [WorkspaceView], counted and marked to match
+/// The workspace rail: one row per view on offer, counted and marked to match
 /// the tab strip. Live (a Consumer) so a commit landing updates the counts
 /// while it is up.
 ///

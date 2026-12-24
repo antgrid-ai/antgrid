@@ -5,9 +5,10 @@
 
 import { z } from "zod";
 import { logger } from "../logger";
+import { MAX_DELIVERY_CHARS } from "../session-bus/delivery";
 import { todoItemView, todosSummary, firstUnfinishedDep } from "./todo-order";
-import { LEAD_LINE_TASK_IDS_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
-import { lastReportAt, slotUsage, type SlotUsage } from "./slots";
+import { LEAD_LINE_TASK_IDS_MAX, STATE_BLOCK_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
+import { deadDep, lastReportAt, slotUsage, type SlotUsage } from "./slots";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions } from "./decisions";
 import { openUserWaits } from "./lead-advert";
 import type { LeadQueuedLine } from "./outbox";
@@ -41,6 +42,7 @@ function goalViews(task: LeadTask): { goals: LeadStateGoalView[]; dropped: numbe
       stateWord:
         g.state === "done" ? (g.waived ? "done without proof" : "done") : g.state === "active" ? "in progress" : "to do",
       ...(g.assumed !== undefined ? { assumed: true } : {}),
+      ...(g.state !== "done" ? { id: g.id, expects: g.expects } : {}),
     })),
     dropped: task.goals.length - live.length,
   };
@@ -48,25 +50,34 @@ function goalViews(task: LeadTask): { goals: LeadStateGoalView[]; dropped: numbe
 
 function taskView(state: LeadStoreState, task: LeadTask, now: number, slots: SlotUsage): LeadStateTaskView {
   const { goals, dropped } = goalViews(task);
-  const dep = firstUnfinishedDep(state, task);
-  const declared = task.state === "paused" && task.waitingOnTaskId !== undefined ? state.tasks.find((t) => t.id === task.waitingOnTaskId) : undefined;
+  const dead = deadDep(state, task.afterTaskIds);
+  const dep = dead ? undefined : firstUnfinishedDep(state, task);
+  const waitId = task.state === "paused" ? task.waitingOnTaskId : undefined;
+  const declared = waitId !== undefined ? state.tasks.find((t) => t.id === waitId) : undefined;
+  const declaredDead = waitId !== undefined ? deadDep(state, [waitId]) : undefined;
   const base = taskBaseBranch(task);
+  const agent = state.workers.findLast((w) => w.taskId === task.id && !w.gone);
   const todos = todoItemView(state, task.id);
   const openCards = openUserWaits(state).filter((w) => w.taskId === task.id).map((w) => w.label);
   const answers = new Set(state.userMessages.filter((m) => m.via === "answer").map((m) => m.id));
   return {
     id: task.id,
     title: task.title,
-    stateWord: task.state,
+    // A finished task is not Done to the user until they, or the timer, close it.
+    stateWord: task.state === "done" && task.closedAt === undefined ? "Ready for review" : task.state,
     closed: task.closedAt !== undefined,
+    // Whether the process is alive is not in the store, so only a recorded stop is shown.
+    ...(agent ? { agent: { id: agent.sessionId, stopped: agent.stoppedAt !== undefined || agent.wantRunning === false } } : {}),
     ...(task.hold ? { hold: HOLD_WORD[task.hold.kind] } : {}),
     userInControl: state.workers.some((w) => w.taskId === task.id && !w.gone && w.inControl !== undefined),
     ...(task.noBranch ? { noBranch: true } : {}),
     ...(base !== undefined && !task.noBranch ? { base } : {}),
     ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
     ...(dep ? { waitsFor: dep.title } : {}),
-    ...(declared ? { declaredWaitFor: declared.title } : {}),
-    ...(task.state === "queued" && !dep && state.lead?.status === "running" && slots.used >= slots.limit ? { noFreeSlot: true } : {}),
+    ...(declared && !declaredDead ? { declaredWaitFor: declared.title } : {}),
+    ...(dead ? { waitsForGone: dead.title ?? "" } : {}),
+    ...(declaredDead ? { declaredWaitGone: declaredDead.title ?? "" } : {}),
+    ...(task.state === "queued" && !dep && !dead && state.lead?.status === "running" && slots.used >= slots.limit ? { noFreeSlot: true } : {}),
     ...(openCards.length > 0 ? { openCards } : {}),
     ...(task.state === "paused" && task.waitingOn !== undefined ? { pausedWaitingOn: task.waitingOn } : {}),
     waitsForUser: state.needsYou.some(
@@ -159,7 +170,8 @@ export function withStateBlock(line: LeadQueuedLine, state: LeadStoreState, now:
   if (ids.length === 0) return line;
   const view = leadStateView(state, ids, now);
   if (!view) return line;
-  const block = renderLeadStateBlock(view);
+  // The line was cut to the delivery limit before the block existed, so the block takes only what is left.
+  const block = renderLeadStateBlock(view, Math.min(STATE_BLOCK_MAX, MAX_DELIVERY_CHARS - line.text.length - 2));
   log.debug({ kind: line.kind, tasks: view.tasks.length, omitted: view.omitted, chars: block.length }, "lead_state_block");
   return { ...line, text: `${line.text}\n\n${block}` };
 }

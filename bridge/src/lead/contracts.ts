@@ -108,6 +108,12 @@ export const LEAD_ERRORS = {
   // agent chat reads
   WORKER_NOT_RUNNING: 409,
   HISTORY_UNAVAILABLE: 409,
+  // copies a closed task left on disk
+  COPY_NOT_FOUND: 404,
+  COPY_NOT_OWNED: 403,
+  COPY_IN_USE: 409,
+  COPY_CHANGED: 409,
+  COPY_HELD: 409,
   INTERNAL: 500,
 } as const;
 export type LeadErrorCode = keyof typeof LEAD_ERRORS;
@@ -236,14 +242,25 @@ export const AGENT_HISTORY_TOOL_TITLE_MAX = 200;
 
 export const USER_TOLD_CHARS = 1_000;
 
+/** Claude Code hands the model a 2 KB preview of any tool result over 50,000 characters, so one read must stay well inside that. */
+export const GET_STATE_RESULT_CHARS = 40_000;
+/** Room for about a hundred finished tasks without a pull request link; the ones that do not fit are given by id, so "merge everything that is finished" can still reach them. */
+export const GET_STATE_FINISHED_CHARS = 14_000;
+export const GET_STATE_TASK_IDS_MAX = 10;
+export const GET_STATE_SEARCH_MAX = 200;
+export const GET_STATE_MESSAGE_IDS_MAX = 10;
+/** What the overview shows of a message that was already dealt with; messageIds reads the rest. */
+export const GET_STATE_OLD_MESSAGE_CHARS = 300;
+
 export const STATE_TASKS_MAX = 3;
-export const STATE_TASK_CHARS = 1_500;
+export const STATE_TASK_CHARS = 4_000;
 export const STATE_PROJECT_CHARS = 600;
-export const STATE_BLOCK_MAX = 6_000;
+export const STATE_BLOCK_MAX = 13_500;
 export const LEAD_LINE_TASK_IDS_MAX = 16;
 export const STATE_SECTION_CHARS = {
   head: 260,
-  goals: 560,
+  openCards: 560,
+  doneGoals: 300,
   now: 120,
   decisions: 420,
   todos: 140,
@@ -717,6 +734,9 @@ export const LeadTaskBaseSchema = z.object({
 });
 export type LeadTaskBase = z.infer<typeof LeadTaskBaseSchema>;
 
+export const DONE_BRANCHES_MAX = 10;
+export const DONE_BRANCH_TEXT_MAX = 200;
+
 export const LeadTaskSchema = z.object({
   id: Id,
   title: z.string().min(1).max(TITLE_MAX),
@@ -729,6 +749,10 @@ export const LeadTaskSchema = z.object({
   startedAt: Ms.optional(),
   finishedAt: Ms.optional(),
   closedAt: Ms.optional(),
+  /** Who closed a finished task. Absent on a dismissed to-do, a discarded draft and a task closed before this was kept. */
+  closedBy: z.enum(["user", "timer"]).optional(),
+  /** The branches the close left the work on, for the done record. */
+  branchesLeft: z.array(z.string().min(1).max(DONE_BRANCH_TEXT_MAX)).max(DONE_BRANCHES_MAX).optional(),
   firstMessageId: Id,
   goals: z.array(LeadGoalSchema).max(MAX_GOALS_PER_TASK),
   now: LeadNowSchema.optional(),
@@ -754,6 +778,8 @@ export const LeadTaskSchema = z.object({
       attemptId: Id,
       /** The branch a starting agent was given, which exists before its worker row is written. */
       branch: BranchNameSchema.optional(),
+      /** Whose close this is, so a restart in the middle knows whether to finish it. */
+      by: z.enum(["user", "timer"]).optional(),
       since: Ms,
     })
     .optional(),
@@ -768,6 +794,9 @@ export const LeadTaskSchema = z.object({
   safeguards: z.array(LeadSafeguardSchema).max(MAX_SAFEGUARDS_PER_TASK),
 });
 export type LeadTask = z.infer<typeof LeadTaskSchema>;
+
+/** Nothing more will be done on it, whether or not it is closed yet. */
+export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
 
 /** The branch the task's work starts from. */
 export function taskBaseBranch(task: Pick<LeadTask, "base">): string | undefined {
@@ -822,6 +851,8 @@ export const LeadWorkerSchema = z.object({
   gone: z.boolean().optional(),
   /** First time a copy removal for this row was held; a retry skips the folder checks Git may have half-deleted, and the timer asks the user after a day. */
   cleanupHeldSince: Ms.optional(),
+  /** Since when a copy that outlived its task's close has been found removable at this commit; it goes only after a day of that, so nobody loses a folder they are still working in. */
+  copyFreeSince: z.object({ at: Ms, head: z.string().max(64) }).optional(),
   inControl: z.object({ since: Ms, via: z.enum(["step_in", "typed"]), baseSha: z.string().optional() }).optional(),
   failedTurns: z
     .object({
@@ -969,7 +1000,11 @@ export const LEAD_WORKER_MODES = ["auto", "default", "full"] as const;
 export const LeadWorkerModeSchema = z.enum(LEAD_WORKER_MODES);
 export type LeadWorkerMode = z.infer<typeof LeadWorkerModeSchema>;
 
-/** Days after a task finished that the cleanup timer closes it; null never. */
+/** Days after a task finished that the timer marks it done; null never. */
+export const LeadMarkDoneAfterDaysSchema = z.union([z.literal(1), z.literal(3), z.literal(5)]).nullable();
+export type LeadMarkDoneAfterDays = z.infer<typeof LeadMarkDoneAfterDaysSchema>;
+export const DEFAULT_MARK_DONE_AFTER_DAYS = 5;
+/** The period under its first name and values, which released apps and bridges still read: 5 is never written here, because both refuse a value they do not know. */
 export const LeadCleanupAfterDaysSchema = z.union([z.literal(1), z.literal(3), z.literal(7)]).nullable();
 export type LeadCleanupAfterDays = z.infer<typeof LeadCleanupAfterDaysSchema>;
 export const DEFAULT_CLEANUP_AFTER_DAYS = 7;
@@ -992,6 +1027,8 @@ export const LeadStoreStateSchema = z.object({
       concurrency: z.number().int().min(1).max(5),
       workerMode: LeadWorkerModeSchema.default("auto"),
       cleanupAfterDays: LeadCleanupAfterDaysSchema.default(DEFAULT_CLEANUP_AFTER_DAYS),
+      /** Absent until the user picks a period; `cleanupPeriodDays` then reads `cleanupAfterDays`. */
+      markDoneAfterDays: LeadMarkDoneAfterDaysSchema.optional(),
       /** Push kinds the user turned off; approvals, questions, needs-you rows and Lead outages are never listed. */
       quietPushes: z.array(LeadQuietPushKindSchema).max(2).optional(),
       status: z.enum(["running", "paused", "stopped", "closed"]),
@@ -1021,6 +1058,8 @@ export const LeadStoreStateSchema = z.object({
   decisions: z.array(LeadDecisionSchema).max(MAX_DECISIONS_STORED),
   todos: LeadTodosStateSchema.default(() => emptyLeadTodos()),
   sweptHandlerDataAt: Ms.optional(),
+  /** The timer's own record. Tasks that came due after `graceFrom` are left open until `graceUntil`, so a long absence or a shorter period never closes work the user has had no chance to see. */
+  cleanup: z.object({ lastPassAt: Ms, graceFrom: Ms.optional(), graceUntil: Ms.optional() }).optional(),
 });
 export type LeadStoreState = z.infer<typeof LeadStoreStateSchema>;
 
@@ -1074,7 +1113,7 @@ export const defaultLeadGit: LeadGit = (cwd, args) => runGit(args, cwd, { englis
 // Tool specs
 // ---------------------------------------------------------------------------
 
-const ToolProof = z.discriminatedUnion("kind", [
+export const ToolProof = z.discriminatedUnion("kind", [
   S({ kind: z.literal("report") }),
   S({ kind: z.literal("merge"), into: BranchNameSchema }),
   S({ kind: z.literal("pull_request"), into: BranchNameSchema.optional() }),
@@ -1085,6 +1124,14 @@ const TriageOutcomeInput = z.enum(["discussion", "follow_up", "new_goal", "new_a
 const AgentAnswerNumbers = S({
   options: z.array(z.number().int().min(1).max(QUESTION_OPTIONS_MAX)).min(1).max(QUESTION_OPTIONS_MAX),
 });
+
+// Field descriptions shared by the goal-shaped inputs. TodosGoalInput carries none: it repeats in every to-do
+// operation, so the to-do tools explain its fields once in their own description.
+const GoalRef = Str(1, GOAL_REF_MAX).optional().describe('Short noun for the goal, e.g. "the toggle".');
+const GoalQuote = Str(1, 500).describe("Verbatim words from that message.");
+const Expects = Str(1, 300).describe("What the agent's report must show.");
+const NeedsEvidence = z.literal(true).optional().describe("Proof is a file; only if the user asked for one.");
+const ShortTitle = Str(1, SHORT_TITLE_MAX).describe("Task strip label, one or two words.");
 
 const TodosGoalInput = S({
   title: Str(1, TITLE_MAX),
@@ -1101,7 +1148,7 @@ const TodoItemBody = S({
 });
 
 const ChangeTaskInput = z.discriminatedUnion("op", [
-  S({ taskId: Id, op: z.literal("move"), beforeTaskId: Id.nullable() }),
+  S({ taskId: Id, op: z.literal("move"), beforeTaskId: Id.nullable().describe("null moves it to the end.") }),
   S({ taskId: Id, op: z.literal("pause"), waitingOn: Str(1, WAITING_ON_MAX).optional(), waitingOnTaskId: Id.optional() }),
   S({ taskId: Id, op: z.literal("resume") }),
   S({ taskId: Id, op: z.literal("cancel") }),
@@ -1110,8 +1157,8 @@ const ChangeTaskInput = z.discriminatedUnion("op", [
 ]);
 
 const UpdateTodosOp = z.discriminatedUnion("op", [
-  S({ op: z.literal("move"), taskId: Id, toPosition: z.number().int().min(1), why: Str(1, 200) }),
-  S({ op: z.literal("add_dep"), taskId: Id, afterTaskId: Id, why: Str(1, 200) }),
+  S({ op: z.literal("move"), taskId: Id, toPosition: z.number().int().min(1).describe("1-based, not counting suggestions."), why: Str(1, 200) }),
+  S({ op: z.literal("add_dep"), taskId: Id, afterTaskId: Id.describe("The task it waits on."), why: Str(1, 200) }),
   S({ op: z.literal("remove_dep"), taskId: Id, afterTaskId: Id, why: Str(1, 200) }),
   S({ op: z.literal("reword"), taskId: Id, title: Str(1, TITLE_MAX).optional(), short: Str(1, SHORT_TITLE_MAX).optional(), why: Str(1, 200) }),
   S({
@@ -1130,7 +1177,7 @@ const UpdateTodosOp = z.discriminatedUnion("op", [
     title: Str(1, TITLE_MAX),
     short: Str(1, SHORT_TITLE_MAX),
     goals: z.array(TodosGoalInput).min(1).max(10),
-    after: z.array(Id).max(MAX_TASK_DEPS).optional(),
+    after: z.array(Id).max(MAX_TASK_DEPS).optional().describe("Tasks it waits on."),
     foundInTaskId: Id.optional(),
     fromFile: Str(1, 1000).optional(),
     link: LeadTodoLinkSchema.optional(),
@@ -1141,7 +1188,7 @@ const UpdateTodosOp = z.discriminatedUnion("op", [
     title: Str(1, TITLE_MAX),
     short: Str(1, SHORT_TITLE_MAX),
     why: Str(1, 200),
-    goals: z.array(S({ title: Str(1, TITLE_MAX), text: Str(1, 500) })).min(1).max(3),
+    goals: z.array(S({ title: Str(1, TITLE_MAX), text: Str(1, 500).describe("What it should achieve.") })).min(1).max(3),
     after: z.array(Id).max(MAX_TASK_DEPS).optional(),
     foundInTaskId: Id.optional(),
   }),
@@ -1172,15 +1219,19 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Returns the current record: every open task with its goals and what each expects, base branch, Now line, workers, git facts, open approvals and questions, decisions, untriaged messages, the to-do list and the user messages not yet on a task. A Now line from an agent is its own words.",
-    input: S({}),
+      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report and what proved each done goal. With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review until they or the timer mark it Done; closesAt is when the timer will.",
+    input: S({
+      taskIds: z.array(Id).min(1).max(GET_STATE_TASK_IDS_MAX).optional().describe("Tasks to read in full."),
+      messageIds: z.array(Id).min(1).max(GET_STATE_MESSAGE_IDS_MAX).optional().describe("The user's messages to read in full."),
+      search: Str(1, GET_STATE_SEARCH_MAX).optional().describe("Words to find; a task must contain all of them."),
+    }),
   },
   {
     name: "read_file",
     area: "read",
     readOnly: true,
     description:
-      "Reads a text file from the project, or from one worker's copy when workerId is given. Output is capped and files inside Git internals are refused.",
+      "Reads a text file from the project, or from one worker's copy when workerId is given. Output is capped; files inside Git internals are refused.",
     input: S({
       path: Str(1, 1000),
       offset: z.number().int().min(0).optional(),
@@ -1201,7 +1252,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Searches file contents with a regular expression in the project, or in one worker's copy. Returns at most a fixed number of matches.",
+      "Searches file contents with a regular expression in the project, or in one worker's copy. The number of matches is capped.",
     input: S({ pattern: Str(1, 500), glob: Str(1, 200).optional(), under: Str(1, 1000).optional(), workerId: Id.optional() }),
   },
   {
@@ -1220,31 +1271,31 @@ export const LEAD_TOOL_SPECS = [
     name: "create_task",
     area: "tasks",
     description:
-      "Proposes a draft task the user confirms with Start. Each goal carries the user's verbatim quote and what the agent's report must show (expects). base is an existing local branch and needs the user's words that name it, and a branch the user picked on the draft card always stays; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`; one task per new branch. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. An agent branch (orchestrator/ or antgrid-orchestrator/) is a legal base or from; when another task's agent is writing on it, the result says so, because the new copy starts from what is committed there, not from that agent's uncommitted work. As a merge target it is refused while another unfinished task has a live agent on it, because two writers on one branch collide. Set needsEvidence true only when the user's words ask for proof as a file; it marks a goal whose proof is a file the report names by full path. To-do items change only through update_todos.",
+      "Proposes a draft task, which starts when the user presses Start or you call start_task. Each goal carries the user's verbatim quote and expects, what the agent's report must show. base is an existing local branch and needs the user's words that name it; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. An agent branch (orchestrator/ or antgrid-orchestrator/) may be a base or from. Set needsEvidence only when the user's words ask for proof as a file. To-do items change only through update_todos.",
     input: S({
       title: Str(1, TITLE_MAX),
-      short: Str(1, SHORT_TITLE_MAX),
-      slug: Str(1, SLUG_MAX).optional(),
-      areas: z.array(Str(1, AREA_MAX)).max(MAX_AREAS),
+      short: ShortTitle,
+      slug: Str(1, SLUG_MAX).optional().describe("For the branch name: up to four lowercase-hyphenated words."),
+      areas: z.array(Str(1, AREA_MAX)).max(MAX_AREAS).describe("Tags for the parts of the project it touches."),
       userMessageIds: z.array(Id).min(1).max(10),
       goals: z
         .array(
           S({
             title: Str(1, TITLE_MAX),
-            ref: Str(1, GOAL_REF_MAX).optional(),
-            quote: Str(1, 500),
+            ref: GoalRef,
+            quote: GoalQuote,
             userMessageId: Id,
-            dependsOn: z.array(z.number().int().min(0)).max(10).optional(),
+            dependsOn: z.array(z.number().int().min(0)).max(10).optional().describe("0-based positions of earlier goals in this call."),
             proof: ToolProof,
-            expects: Str(1, 300),
-            needsEvidence: z.literal(true).optional(),
-            assumed: Str(1, 120).optional(),
+            expects: Expects,
+            needsEvidence: NeedsEvidence,
+            assumed: Str(1, 120).optional().describe("A reading you assumed; shown, never quoted."),
           }),
         )
         .min(1)
         .max(MAX_GOALS_PER_TASK),
-      decisionIds: z.array(Id).max(MAX_LIVE_DECISIONS_PER_SCOPE).optional(),
-      afterTaskIds: z.array(Id).max(MAX_TASK_DEPS).optional(),
+      decisionIds: z.array(Id).max(MAX_LIVE_DECISIONS_PER_SCOPE).optional().describe("Decisions this task takes on."),
+      afterTaskIds: z.array(Id).max(MAX_TASK_DEPS).optional().describe("Tasks this one waits on."),
       base: LandsOnBaseSchema.optional(),
       newBranch: LandsOnNewBranchSchema.optional(),
       noBranch: z.literal(true).optional(),
@@ -1268,47 +1319,47 @@ export const LEAD_TOOL_SPECS = [
     name: "add_goal",
     area: "tasks",
     description:
-      "Adds a goal to a task. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is the confirmation the agent's report must show. The goal goes to the task's agent and Antgrid tells it the user's words. A task that is done and not closed takes a goal too, such as a merge, a push or a pull request the user asked for: it works again and its agent is told. A task may have several merge goals. Set needsEvidence true only when the user's words ask for proof as a file.",
+      "Adds a goal to a task, and Antgrid tells the task's agent the user's words. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is what the agent's report must show. A task that is done and not closed takes a goal too, and works again. A task may have several merge goals. Set needsEvidence only when the user's words ask for proof as a file.",
     input: S({
       taskId: Id,
       title: Str(1, TITLE_MAX),
-      ref: Str(1, GOAL_REF_MAX).optional(),
-      quote: Str(1, 500),
+      ref: GoalRef,
+      quote: GoalQuote,
       userMessageId: Id,
-      dependsOn: z.array(Id).max(10).optional(),
+      dependsOn: z.array(Id).max(10).optional().describe("Goal ids this one depends on."),
       proof: ToolProof,
-      expects: Str(1, 300),
-      needsEvidence: z.literal(true).optional(),
+      expects: Expects,
+      needsEvidence: NeedsEvidence,
     }),
   },
   {
     name: "replace_goal",
     area: "tasks",
     description:
-      "Replaces a goal with a new one when the user changed what they want. The old goal is dropped and points to the new one, and the task's agent is told. The quote must be a verbatim part of a user message for this task. Set needsEvidence true only when the user's words ask for proof as a file.",
+      "Replaces a goal when the user changed what they want: the old one is dropped and the task's agent is told. The quote must be a verbatim part of a user message for this task. Set needsEvidence only when the user's words ask for proof as a file.",
     input: S({
       goalId: Id,
       title: Str(1, TITLE_MAX),
-      ref: Str(1, GOAL_REF_MAX).optional(),
-      quote: Str(1, 500),
+      ref: GoalRef,
+      quote: GoalQuote,
       userMessageId: Id,
       proof: ToolProof,
-      expects: Str(1, 300),
-      needsEvidence: z.literal(true).optional(),
+      expects: Expects,
+      needsEvidence: NeedsEvidence,
     }),
   },
   {
     name: "change_task",
     area: "tasks",
     description:
-      "Moves, pauses, resumes, renames or cancels a task, or drops one of its goals. Cancel always asks the user to confirm and drop_goal is only for a goal the user asked to drop. To-do items change only through update_todos. A pause with waitingOnTaskId declares that the task waits for that other started task: the pause frees the task's slot, and when the other task is done Antgrid queues this one again through the normal queue and the user's limit. The result states where the awaited task stands: already done (the wait is over), a to-do that has not started (the wait ends after it is started and done) or cancelled (the wait cannot end). If the other task is cancelled or dropped, this one stays paused and you are told. A task cannot wait on itself, on a task that does not exist, or in a wait cycle, because none of those can end. waitingOn is the reason in words and may accompany it.",
+      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop. The user confirms every cancel. To-do items change only through update_todos. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
     input: ChangeTaskInput,
   },
   {
     name: "record_decision",
     area: "tasks",
     description:
-      "Records a choice the user made in their own words, so every agent working under it is told once. The quote must be verbatim from the user's message and text must say what the quote says. scope project needs scopeQuote, the user's words in the same message that say it holds for every task. scope lead (taskId null) records what the user wants to hear from the orchestrator; it is never sent to an agent. supersedes may name a live decision in any scope, once the user's words are newer than the ones it rests on; the result's replacedScope says which scope it ended. Superseding a task's decision changes only that task's copy: otherCopies lists the same rule on other tasks.",
+      "Records a choice the user made in their own words, so every agent working under it is told once. The quote must be verbatim from the user's message and text must say what the quote says. scope project needs scopeQuote, the user's words in the same message that say it holds for every task. scope lead is what the user wants to hear from you and never reaches an agent. Both take taskId null. supersedes names the live decision, in any scope, that the user's newer words replace; replacedScope in the result says which scope ended. otherCopies lists the same rule on other tasks, which this call leaves as they are.",
     input: S({
       taskId: Id.nullable(),
       text: Str(1, DECISION_TEXT_MAX),
@@ -1324,14 +1375,14 @@ export const LEAD_TOOL_SPECS = [
     name: "drop_decision",
     area: "tasks",
     description:
-      "Drops a decision when the user said to forget it. The quote must be verbatim from that message. Nothing it replaced comes back. Dropping a task's decision ends only that task's copy: otherCopies lists the same rule on other tasks.",
+      "Drops a decision when the user said to forget it. The quote must be verbatim from that message. Nothing it replaced comes back. otherCopies lists the same rule on other tasks, which this call leaves as they are.",
     input: S({ decisionId: Id, quote: Str(1, 500), userMessageId: Id }),
   },
   {
     name: "ask_user",
     area: "tasks",
     description:
-      "Puts one card of one to three questions to the user. Each question has two to four options and at most one is recommended, because the card highlights one. The card stays open until the user answers; silence is never an answer. Only the work that depends on the answer waits. Several cards may be open about one message; three open cards in the chat, and three on each task, is the most the user is asked to answer at once. With a taskId and no message it asks about the task itself.",
+      "Puts one card of one to three questions to the user, each with two to four options, at most one of them recommended. The card stays open until the user answers; silence is never an answer. At most three cards are open in the chat and three on each task. With a taskId and no message it asks about the task itself.",
     input: S({
       taskId: Id.nullable().optional(),
       aboutMessageIds: z.array(Id).min(0).max(5),
@@ -1360,34 +1411,34 @@ export const LEAD_TOOL_SPECS = [
     name: "propose_todos",
     area: "tasks",
     description:
-      "Proposes an ordered to-do list from a file you read or from chat messages, as one plan card the user confirms with a single OK. Nothing runs or is authorized until then. The OK confirms the plan and starts the first item now; the others start by themselves only while Keep going is on, otherwise the user presses Start on each. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show. An item's decisionIds to carry decisions made in the discussion onto its task. To import issues from a tracker, use source kind tracker with the tracker's name, only when the user asked for that import: pass askedBy and askedQuote (their words that ask), give each item the issue's https link, and quote the issue's own words in the goals. The user's OK shows every link. A plan already waiting for the user is replaced by this one, so only one plan card is open; the result lists the replaced plans. When the user confirms with a question card still open, the plan is confirmed and the card stays open: the first item starts unless an open question is about it or the whole plan, and the result lists the open questions. When a question card in questionIds is about one item, name it in questionItems with that item's 0-based index; leave out a card about the whole plan.",
+      "Proposes an ordered to-do list, from a file you read or from chat messages, as one plan card. Nothing runs or is authorized until the user's OK, which starts the first item; the others start by themselves only while Keep going is on. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show; needsEvidence only when the user asked for a file as proof. An item's decisionIds carry decisions made in the discussion onto its task. For a tracker import the user asked for, use source kind tracker with the tracker's name, askedBy and askedQuote (their words that ask), each item's https issue link, and the issue's own words in the goals. A plan still waiting is replaced by this one; the result lists it. questionIds are your open question cards about the plan; when one is about a single item, name it in questionItems with that item's 0-based index. After the OK, the first item is held while an open question is about it or the whole plan.",
     input: S({
       source: z.discriminatedUnion("kind", [
         S({ kind: z.literal("file"), path: Str(1, 1000) }),
         S({ kind: z.literal("chat"), userMessageIds: z.array(Id).min(1).max(10) }),
         S({ kind: z.literal("tracker"), name: Str(1, 60) }),
       ]),
-      askedBy: Id.optional(),
+      askedBy: Id.optional().describe("Message asking for the import."),
       askedQuote: Str(3, 300).optional(),
       replacesPlanId: Id.optional(),
-      intro: z.string().max(200),
+      intro: z.string().max(200).describe("Line at the top of the plan card."),
       items: z
         .array(
           S({
             title: Str(1, TITLE_MAX),
-            short: Str(1, SHORT_TITLE_MAX),
+            short: ShortTitle,
             why: Str(1, 200).optional(),
-            orderNote: z.string().max(60).default(""),
-            after: z.array(z.number().int().min(1)).max(MAX_TASK_DEPS).default([]),
-            link: LeadTodoLinkSchema.optional(),
+            orderNote: z.string().max(60).default("").describe("Short note on its place in the order."),
+            after: z.array(z.number().int().min(1)).max(MAX_TASK_DEPS).default([]).describe("1-based positions of items in this plan it waits on."),
+            link: LeadTodoLinkSchema.optional().describe("Tracker issue it came from."),
             goals: z.array(TodosGoalInput).min(1).max(10),
-            landsOn: LandsOnSchema.optional(),
+            landsOn: LandsOnSchema.optional().describe("Where its work starts."),
             decisionIds: z.array(Id).max(MAX_LIVE_DECISIONS_PER_SCOPE).optional(),
           }),
         )
         .min(1)
         .max(MAX_PLAN_ITEMS),
-      leftOut: z.array(S({ text: Str(1, 120), why: Str(1, 80) })).max(20).default([]),
+      leftOut: z.array(S({ text: Str(1, 120), why: Str(1, 80) })).max(20).default([]).describe("What you did not include, and why."),
       questionIds: z.array(Id).max(3).optional(),
       questionItems: z.array(S({ questionId: Id, itemIndex: z.number().int().min(0).max(MAX_PLAN_ITEMS - 1) })).max(3).optional(),
     }),
@@ -1396,14 +1447,14 @@ export const LEAD_TOOL_SPECS = [
     name: "update_todos",
     area: "tasks",
     description:
-      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together as one change set. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. fromFile on add or change_scope marks an item that comes from a file the user asked you to read again; its goals quote that file. link, an https issue link, is for an item that comes from a tracker issue the user asked for. finishedTaskId names the finished task this call answers: it lets keep going start the next item, and it needs no changes when the list still fits.",
+      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. In goals, quote is the asking words verbatim, expects is what the agent's report must show, and needsEvidence is only for when the user asked for a file as proof. fromFile on add or change_scope marks an item from a file the user asked you to read again; its goals quote that file. link is the https issue link of a tracker issue the user asked for. finishedTaskId names the finished task this call answers, which lets keep going start the next item; it needs no changes when the list still fits.",
     // A finish that needs no to-do change must still be able to end the re-plan wait, so finishedTaskId or nextUpTaskId alone is a call.
     input: S({
-      finishedTaskId: Id.optional(),
+      finishedTaskId: Id.optional().describe("The finished task this call answers."),
       userMessageId: Id.optional(),
       quote: Str(3, 500).optional(),
       changes: z.array(UpdateTodosOp).max(20).default([]),
-      nextUpTaskId: Id.optional(),
+      nextUpTaskId: Id.optional().describe("Item to run next."),
     }).refine((i) => i.changes.length > 0 || i.finishedTaskId !== undefined || i.nextUpTaskId !== undefined, {
       message: "Give at least one change, or finishedTaskId or nextUpTaskId.",
       path: ["changes"],
@@ -1420,14 +1471,14 @@ export const LEAD_TOOL_SPECS = [
     name: "start_task",
     area: "tasks",
     description:
-      "Starts a draft you made from the user's message, because that message asks for the work. Cite the message and quote the words that ask. Refused for a task that works in the user's own folder (only the user starts it) and for a to-do item the user confirmed or an agent or you suggested (start_items). The draft card is where the user picks a branch and corrects the task before work begins; a start skips it.",
+      "Starts a draft because the user's message asks for the work. Cite the message and quote the words that ask. Refused for a task that works in the user's own folder (only the user starts it) and for a to-do item (start_items).",
     input: S({ taskId: Id, userMessageId: Id, quote: Str(3, 500) }),
   },
   {
     name: "wake_me",
     area: "tasks",
     description:
-      "Ask Antgrid to tell you about a task that has been started (running, queued or paused) after afterMinutes (at least 5). A to-do item that has not started is refused, because it has no agent or run to check back on and a wake on it would be cleared at once. One wake per task; a new one replaces the old, and clear removes it. A pause keeps it; it is cleared when it fires, or when the task finishes, is cancelled or closed. The note is for you and comes back with the wake; it allows nothing.",
+      "Asks Antgrid to tell you about a started task (running, queued or paused) after afterMinutes. A to-do item that has not started is refused. One wake per task: a new one replaces the old, clear removes it and a pause keeps it. It ends when it fires, or when the task finishes, is cancelled or closed. The note comes back to you with the wake.",
     input: z.discriminatedUnion("op", [
       S({
         op: z.literal("set"),
@@ -1442,7 +1493,7 @@ export const LEAD_TOOL_SPECS = [
     name: "start_worker",
     area: "workers",
     description:
-      `Starts the task's one agent in its own copy of the project and sends it the instruction with every goal of the task and what each expects. A task has one agent at a time and a second start is refused while one is not gone; send_to_worker reaches the running one, and stop_worker then restart_worker with fresh: true replaces it in the same copy and branch with an empty conversation. The task must be started and not on hold. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
+      `Starts the task's one agent in its own copy of the project and sends it the instruction with every goal of the task and what each expects. The task must be started and not on hold. A second start is refused while the task still has an agent: send_to_worker reaches the running one, and restart_worker continues a stopped one. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
     input: S({
       taskId: Id,
       tool: WorkerToolInput,
@@ -1467,17 +1518,17 @@ export const LEAD_TOOL_SPECS = [
     name: "restart_worker",
     area: "workers",
     description:
-      "Restarts a stopped worker in the same copy and conversation. With fresh: true it instead hands the task to a new agent in the same copy and branch with an empty conversation, which gets the open goals again; tool picks that agent's kind (one of the installed kinds start_worker takes) and defaults to the old agent's. A running worker is refused either way.",
+      "Restarts a stopped worker in the same copy and conversation. fresh: true instead hands the task to a new agent in the same copy and branch, with an empty conversation and the open goals; tool picks its kind and defaults to the old agent's. A running worker is refused either way.",
     input: S({ workerId: Id, fresh: z.boolean().optional(), tool: WorkerToolInput.optional() }),
   },
   {
     name: "answer_agent_question",
     area: "workers",
     description:
-      "Answers an agent's question. It is refused unless the user's words for this task, a goal of this task or a recorded decision settles it; yourCall is accepted when the agent asks how to do the work. Cite the basis: the user sees the answer and its basis in the chat.",
+      "Answers an agent's question. It is refused unless the user's words for this task, a goal of this task or a recorded decision settles it; cite it as the basis, which the user sees in the chat with the answer. yourCall is for when the agent asks how to do the work, and takes no basis.",
     input: S({
       needsYouId: Id,
-      answer: z.union([AgentAnswerNumbers, S({ text: Str(1, LEAD_ANSWER_TEXT_MAX) }), S({ yourCall: z.literal(true) })]),
+      answer: z.union([AgentAnswerNumbers, S({ text: Str(1, LEAD_ANSWER_TEXT_MAX) }), S({ yourCall: z.literal(true).describe("The agent decides how.") })]),
       reason: Str(1, LEAD_ANSWER_REASON_MAX),
       basis: z
         .discriminatedUnion("kind", [
@@ -1492,7 +1543,7 @@ export const LEAD_TOOL_SPECS = [
     name: "forward_agent_question",
     area: "workers",
     description:
-      "Sends an agent's question to the user now, with a plain rewrite: options in the user's terms, one recommended (0-based), each mapped to the agent's answer (option numbers from the report, or text). The user can still see and answer the agent's own question.",
+      "Sends an agent's question to the user now, with a plain rewrite: options in the user's terms, one recommended (0-based), each mapped to the agent's answer (its option numbers, or text). The user still sees the agent's own question.",
     input: S({
       needsYouId: Id,
       plain: S({
@@ -1515,13 +1566,14 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides.",
+      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. A confirmation the reports lack is asked from the agent first. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides; it is for when the agent has said it cannot give the proof, or no agent is left to ask or restart.",
     input: S({
       goalId: Id,
-      summary: Str(1, 60),
-      citation: Str(1, 2000).optional(),
-      evidence: z.array(Str(1, 1000)).max(EVIDENCE_PER_GOAL_MAX).optional(),
-      askUser: z.literal(true).optional(),
+      summary: Str(1, 60).describe("One line shown to the user on the goal."),
+      citation: Str(1, 2000).optional().describe("Verbatim text from a report."),
+      evidence: z.array(Str(1, 1000)).max(EVIDENCE_PER_GOAL_MAX).optional().describe("File paths as a report wrote them."),
+      askUser: z.literal(true).optional().describe("Ask the user to mark it done without proof."),
+      blocker: Str(1, 300).optional().describe("With askUser: one line shown on the card saying what stands in the way of the proof."),
     }),
   },
 ] as const;
@@ -1604,6 +1656,8 @@ export const LeadTaskWire = z.object({
   waitingOn: z.string().max(WAITING_ON_MAX).optional(),
   /** The task a paused task waits for, when the Lead named one. */
   waitingOnTaskId: Id.optional(),
+  /** The task this one waits for was cancelled or removed, so the wait cannot end. The frame leaves such tasks out. */
+  waitGone: z.object({ title: z.string().max(TITLE_MAX).optional() }).optional(),
   needsYouIds: z.array(Id).max(MAX_NEEDS_YOU_KEPT),
   safeguardCount: z.number().int().nonnegative(),
   routineCount: z.number().int().nonnegative(),
@@ -1616,6 +1670,7 @@ export const LeadDraftWire = LeadTaskSchema.omit({
   historyDropped: true,
   stall: true,
   todos: true,
+  branchesLeft: true,
 }).extend({
   todos: LeadTodosMetaSchema.omit({ changes: true, pending: true }).optional(),
   state: z.literal("draft"),
@@ -1789,6 +1844,7 @@ export const LeadStateWireSchema = z.object({
       slotsUsed: z.number().int().min(0).max(5),
       workerMode: LeadWorkerModeSchema,
       cleanupAfterDays: LeadCleanupAfterDaysSchema,
+      markDoneAfterDays: LeadMarkDoneAfterDaysSchema,
       quietPushes: z.array(LeadQuietPushKindSchema).max(2),
       since: z.number().optional(),
       freshFrom: z.string().optional(),
@@ -1806,6 +1862,8 @@ export const LeadStateWireSchema = z.object({
   leadAnswers: z.array(LeadAnswerWire).max(WIRE_LEAD_ANSWERS_MAX),
   decisions: z.array(LeadDecisionWireSchema).max(MAX_DECISIONS_STORED),
   todos: LeadTodosWire,
+  /** Rows in the done record, which `list_done` pages through; closed tasks are not in `tasks`. */
+  doneCount: z.number().int().nonnegative(),
 });
 export type LeadStateWire = z.infer<typeof LeadStateWireSchema>;
 
@@ -1821,8 +1879,39 @@ export const LeadEvidenceChunkSchema = z.object({
 export type LeadEvidenceChunk = z.infer<typeof LeadEvidenceChunkSchema>;
 
 /** `get_task`: the full task without its bridge-only ring. */
-export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true });
+export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true, branchesLeft: true });
 export type LeadTaskDetail = z.infer<typeof LeadTaskDetailSchema>;
+
+export const DONE_PAGE_MAX = 50;
+/** One closed task, kept for good after the store has pruned the task itself. */
+export const LeadDoneRecordSchema = z.object({
+  id: Id,
+  title: z.string().min(1).max(TITLE_MAX),
+  summary: z.string().max(120).optional(),
+  state: z.enum(["done", "cancelled"]),
+  finishedAt: Ms,
+  closedAt: Ms,
+  /** Absent for a task closed before this was kept. */
+  closedBy: z.enum(["user", "timer"]).optional(),
+  /** Goals done, of goals live. */
+  n: z.number().int().nonnegative(),
+  m: z.number().int().nonnegative(),
+  /** Branches that still held the work when the task closed. */
+  branches: z.array(z.string().max(200)).max(10),
+  /** Where merge goals landed the work. */
+  mergedInto: z.array(z.string().max(200)).max(5),
+  pr: z.string().max(500).optional(),
+  noBranch: z.literal(true).optional(),
+  /** Copies still on disk after the close. Only when above zero. */
+  copiesKept: z.number().int().positive().optional(),
+});
+export type LeadDoneRecord = z.infer<typeof LeadDoneRecordSchema>;
+/** `list_done`: newest first. */
+export const LeadDonePageSchema = z.object({
+  rows: z.array(LeadDoneRecordSchema).max(DONE_PAGE_MAX),
+  total: z.number().int().nonnegative(),
+});
+export type LeadDonePage = z.infer<typeof LeadDonePageSchema>;
 
 export const LeadAdvertSummarySchema = z.object({
   open: z.boolean(),
@@ -1883,7 +1972,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("start_fresh") }),
   z.object({ kind: z.literal("set_concurrency"), concurrency: z.number().int().min(1).max(5) }),
   S({ kind: z.literal("set_worker_mode"), mode: LeadWorkerModeSchema }),
-  S({ kind: z.literal("set_cleanup_after"), days: LeadCleanupAfterDaysSchema }),
+  S({ kind: z.literal("set_cleanup_after"), days: z.union([LeadMarkDoneAfterDaysSchema, z.literal(DEFAULT_CLEANUP_AFTER_DAYS)]) }),
   z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional() }),
   z.object({ kind: z.literal("rebind_message"), userMessageId: Id, taskId: Id.nullable() }),
   z.object({ kind: z.literal("start_task"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
@@ -1909,6 +1998,9 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cancel_task"), taskId: Id, confirmed: z.boolean() }),
   z.object({ kind: z.literal("close_task"), taskId: Id }),
   z.object({ kind: z.literal("close_preview"), taskId: Id }),
+  S({ kind: z.literal("list_kept_copies"), taskId: Id }),
+  S({ kind: z.literal("remove_kept_copy"), taskId: Id, copyId: Str(1, 100), seen: Str(1, 64) }),
+  S({ kind: z.literal("list_done"), offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(DONE_PAGE_MAX).default(20) }),
   z.object({ kind: z.literal("reopen_goal"), goalId: Id }),
   z.object({ kind: z.literal("answer_approval"), approvalId: Id, decision: z.enum(["deny", "approve_once"]),
     note: Str(1, PERMISSION_NOTE_MAX).optional() }),
@@ -1971,7 +2063,31 @@ export interface ClosePreview {
   branchesKept: string[];
   /** Copies left whole. */
   kept: { branch: string; reason: CopyKeptReason }[];
+  /** What closing would drop unanswered: open questions, open approvals and user messages the Lead has not dealt with. One line each. */
+  asks: { kind: "question" | "approval" | "message"; text: string }[];
 }
+/** `list_kept_copies`: the copies a closed task still has on disk. */
+export const LeadKeptCopySchema = z.object({
+  copyId: Str(1, 100),
+  path: Str(1, 1_000),
+  /** Null for a copy whose agent never had a branch. */
+  branch: z.string().max(200).nullable(),
+  /** `free`: nothing would be lost, so Antgrid removes it by itself. `missing`: the folder is no longer there. */
+  reason: z.enum(["uncommitted", "no_branch", "unowned", "unreadable", "missing", "held", "free"]),
+  /** Files with uncommitted changes, untracked ones included. Left out when a whole repository inside the copy is one of the changes. */
+  changedFiles: z.number().int().positive().optional(),
+  /** The commit no branch has, for `no_branch` and for an uncommitted copy that is also on no branch. */
+  looseCommit: z.string().max(64).optional(),
+  /** A session on it is open or running. */
+  inUse: z.boolean(),
+  /** False for a copy that is not this task's to remove. */
+  removable: z.boolean(),
+  /** What the user is shown stands for this state of the folder; `remove_kept_copy` is refused once it differs. */
+  seen: Str(1, 64),
+});
+export type LeadKeptCopy = z.infer<typeof LeadKeptCopySchema>;
+export const LeadKeptCopiesSchema = z.object({ copies: z.array(LeadKeptCopySchema) });
+export type LeadKeptCopies = z.infer<typeof LeadKeptCopiesSchema>;
 export interface LeadClientInfo {
   clientId: string;
   /** Loopback, never read from a frame. */

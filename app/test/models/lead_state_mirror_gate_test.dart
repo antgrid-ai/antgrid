@@ -409,24 +409,42 @@ void main() {
     expect(_tsKeys('LeadApprovalWire'), isNot(contains('permission')));
   });
 
-  test('LeadCleanupAfter carries exactly the bridge cleanup periods', () {
+  test('LeadDoneRecordSchema and LeadDonePageSchema keys are all read', () {
+    expect(_tsKeys('LeadDoneRecordSchema'), containsAll(['id', 'closedBy']));
+    _expectRead(_tsKeys('LeadDoneRecordSchema'), 'LeadDoneRecord');
+    _expectRead(_tsKeys('LeadDonePageSchema'), 'LeadDonePage');
+  });
+
+  test('the kept copy shapes and reasons are mirrored', () {
+    expect(_tsKeys('LeadKeptCopySchema'), containsAll(['copyId', 'seen']));
+    _expectRead(_tsKeys('LeadKeptCopySchema'), 'LeadKeptCopy');
+    _expectRead(_tsKeys('LeadKeptCopiesSchema'), 'LeadKeptCopies');
+    _expectEnum(
+      _enumAfter('const LeadKeptCopySchema'),
+      LeadKeptCopyReason.values.map((e) => e.wire),
+      'kept copy reason',
+    );
+  });
+
+  test('each period menu carries exactly the periods its bridge accepts', () {
     final source = _stripComments(
       File('../bridge/src/lead/contracts.ts').readAsStringSync(),
     );
-    final start = source.indexOf('export const LeadCleanupAfterDaysSchema');
-    expect(start, isNonNegative);
-    final text = source.substring(start, source.indexOf(';', start));
-    final wire = {
-      for (final m in RegExp(r'z\.literal\((\d+)\)').allMatches(text))
-        int.parse(m.group(1)!),
-    };
-    final dart = {
-      for (final v in LeadCleanupAfter.values)
-        if (v.days != null) v.days!,
-    };
-    expect(dart, wire);
-    expect(text, contains('.nullable()'));
-    expect(LeadCleanupAfter.values.any((v) => v.days == null), isTrue);
+    for (final (schema, options) in [
+      ('LeadMarkDoneAfterDaysSchema', LeadCleanupAfter.options),
+      ('LeadCleanupAfterDaysSchema', LeadCleanupAfter.legacyOptions),
+    ]) {
+      final start = source.indexOf('export const $schema');
+      expect(start, isNonNegative, reason: schema);
+      final text = source.substring(start, source.indexOf(';', start));
+      final wire = [
+        for (final m in RegExp(r'z\.literal\((\d+)\)').allMatches(text))
+          int.parse(m.group(1)!),
+      ];
+      expect(wire, isNotEmpty, reason: schema);
+      expect(text, contains('.nullable()'));
+      expect([for (final v in options) v.days], [...wire, null]);
+    }
   });
 
   test('the lead types stay off the checkout-variable sets', () {

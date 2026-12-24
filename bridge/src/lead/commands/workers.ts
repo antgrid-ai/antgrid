@@ -10,8 +10,10 @@ import { stripAnsi } from "../../ansi";
 import { logger } from "../../logger";
 import { AGENTS } from "antgrid-agents/builtins";
 import {
+  isFinished,
   LEAD_WORKER_TOOLS,
   LeadRefusal,
+  DEFAULT_CLEANUP_AFTER_DAYS,
   MAX_WORKERS_PER_LEAD,
   type LeadClientInfo,
   type LeadStoreState,
@@ -43,7 +45,6 @@ import {
 } from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
 import { clipReport } from "../report-clip";
-import { cleanupPeriodDays } from "../cleanup-rules";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { syncWorkerDecisions } from "./decisions";
 import { handHeldQuestionsToUser, withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
@@ -52,11 +53,11 @@ import {
   claimedNewBranches,
   raiseCleanupHeld,
   recleanCopies,
+  copyInUseRefusal,
   findTask,
   heldForSignIn,
   gitOut,
   hist,
-  isFinished,
   notBusy,
   openApproval,
   openNeedsYou,
@@ -285,15 +286,11 @@ export async function startWorker(
   const state = ctx.read();
   const task = findTask(state, input.taskId);
   assertCanSend(ctx, task, "start");
-  const live = state.workers.filter((w) => !w.gone && w.wantRunning);
   if (state.workers.some((w) => w.taskId === task.id && !w.gone)) {
     throw new LeadRefusal(
       "WORKER_LIMIT",
       "This task already has an agent; send it the work. To start over with an empty conversation, stop it with stop_worker and call restart_worker with fresh: true.",
     );
-  }
-  if (live.length >= MAX_WORKERS_PER_LEAD) {
-    throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
   // A task with no branch runs in the user's own folder: nothing to cut, nothing to check.
   const inFolder = task.noBranch === true;
@@ -311,6 +308,9 @@ export async function startWorker(
 
   const branch = inFolder ? null : task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
   const attemptId = randomUUID();
+  ring.assertWorkerFits(ctx.read());
+  // After every other refusal, so no agent is stopped for a start that is then refused.
+  await makeAgentRoom(ctx);
   const baseFact = await ctx.mutate(
     (d) => {
       const t = findTask(d, task.id);
@@ -445,6 +445,48 @@ async function putAway(ctx: LeadCtx, sessionId: string): Promise<void> {
   try { ctx.deps.sessions.archive(sessionId); } catch { /* row may be gone */ }
 }
 
+/** An agent with nothing left to do: its task is finished and no turn, card or queued line is waiting on it. */
+function idleOnFinishedTask(ctx: LeadCtx, state: LeadStoreState, w: LeadWorker): boolean {
+  const t = state.tasks.find((x) => x.id === w.taskId);
+  return (
+    t !== undefined &&
+    isFinished(t) &&
+    !t.busy &&
+    !w.inControl &&
+    !state.approvals.some((a) => a.state === "open" && a.taskId === t.id) &&
+    !state.needsYou.some((n) => n.resolvedAt === undefined && n.taskId === t.id && n.kind === "worker_question") &&
+    (!ctx.deps.sessions.isRunning(w.sessionId) || ctx.deps.delivery.busDeliverable(w.sessionId)) &&
+    !ctx.reportsPending.get(w.sessionId) &&
+    !ctx.outbox.lines.some((l) => l.sessionId === w.sessionId)
+  );
+}
+
+/** Frees a place for one more agent by stopping idle agents of finished tasks, oldest finished first. Their copies and rows stay, so they can be restarted. `replacing` is the row the new agent takes over, so it is not counted. */
+async function makeAgentRoom(ctx: LeadCtx, replacing?: string): Promise<void> {
+  const full = () => new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
+  const state = ctx.read();
+  const wanted = state.workers.filter((w) => !w.gone && w.wantRunning && w.sessionId !== replacing);
+  const excess = wanted.length - MAX_WORKERS_PER_LEAD + 1;
+  if (excess <= 0) return;
+  const finishedAt = (w: LeadWorker): number => state.tasks.find((t) => t.id === w.taskId)?.finishedAt ?? 0;
+  const idle = wanted.filter((w) => idleOnFinishedTask(ctx, state, w)).sort((a, b) => finishedAt(a) - finishedAt(b));
+  if (idle.length < excess) throw full();
+  const ids = await ctx.mutate((d) => {
+    // Checked again under the lock: the user may have taken one over since the read.
+    const rows = idle.slice(0, excess).map((w) => d.workers.find((x) => x.sessionId === w.sessionId));
+    if (!rows.every((r) => r !== undefined && idleOnFinishedTask(ctx, d, r))) throw full();
+    const at = ctx.now();
+    return rows.map((r) => {
+      r!.wantRunning = false;
+      r!.stoppedAt = at;
+      const t = d.tasks.find((x) => x.id === r!.taskId)!;
+      hist(t, at, "worker_stopped", `Agent stopped to make room: ${r!.name}`.slice(0, 200));
+      return r!.sessionId;
+    });
+  });
+  await stopWorkerSessions(ctx, ids, "the agent was stopped to make room for another");
+}
+
 function assertNotFailed(ctx: LeadCtx, workerId: string): void {
   if (heldForSignIn(ctx.read(), workerId)) throw new LeadRefusal("WORKER_FAILED", WORKER_FAILED_MESSAGE);
 }
@@ -503,9 +545,6 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
     return handToFresh(ctx, w.sessionId, actor, input.tool);
   }
   if (input.tool !== undefined) throw new LeadRefusal("INVALID_ARGUMENT", "A restarted agent keeps its conversation and its kind. tool goes with fresh: true.");
-  if (actor === "lead" && ctx.read().workers.filter((x) => !x.gone && x.wantRunning && x.sessionId !== w.sessionId).length >= MAX_WORKERS_PER_LEAD) {
-    throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
-  }
   if (actor === "lead" && w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly.");
   if (actor === "lead") assertNotFailed(ctx, w.sessionId);
   const task = findTask(ctx.read(), w.taskId);
@@ -513,6 +552,7 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
   if (actor === "lead" ? task.state !== "working" : isFinished(task)) {
     throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
   }
+  if (actor === "lead") await makeAgentRoom(ctx, w.sessionId);
   const attemptId = randomUUID();
   await ctx.mutate(
     (d) => {
@@ -558,13 +598,12 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
   const task = findTask(ctx.read(), old.taskId);
   unfinished(task);
   notBusy(task);
-  if (ctx.read().workers.filter((w) => !w.gone && w.wantRunning && w.sessionId !== old.sessionId).length >= MAX_WORKERS_PER_LEAD) {
-    throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
-  }
   const inFolder = old.checkoutKind === "project";
   const checkoutId = ctx.deps.sessions.get(old.sessionId)?.checkoutId;
   // A worker in the project folder has no copy that could be gone; the folder is the project.
   if (!inFolder && (!checkoutId || !old.branch)) throw new LeadRefusal("WORKER_GONE", "That agent's copy is gone.");
+  ring.assertWorkerFits(ctx.read());
+  await makeAgentRoom(ctx, old.sessionId);
   const attemptId = randomUUID();
   await ctx.mutate(
     (d) => {
@@ -581,6 +620,8 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
     },
     { durable: true },
   );
+  // Set until the new session has a row, so a failure before that puts it away here.
+  let unrecorded: string | undefined;
   try {
     const evidenceDir = await ensureEvidenceInbox(ctx.projectId, task.id);
     const entry = await ctx.deps.sessions.create(
@@ -595,6 +636,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
           leadWorker: { taskId: task.id, branch: old.branch!, checkoutId: checkoutId! },
         },
     );
+    unrecorded = entry.id;
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
@@ -605,6 +647,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
       });
       if (t) hist(t, at, "worker_replaced", `Handed to a fresh agent: ${old.name}`.slice(0, 200));
     });
+    unrecorded = undefined;
     await ctx.deps.sessions.start(entry.id);
     const preamble = renderWorkerPreamble({
       checkoutPath: old.profile.checkoutPath,
@@ -624,6 +667,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
       const t = d.tasks.find((x) => x.id === task.id);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
     }).catch(() => undefined);
+    if (unrecorded !== undefined) await putAway(ctx, unrecorded);
     throw err;
   }
 }
@@ -660,8 +704,10 @@ async function markInControl(ctx: LeadCtx, sessionId: string, via: "step_in" | "
     const row = d.workers.find((x) => x.sessionId === sessionId);
     if (!row || row.inControl) return false;
     const at = ctx.now();
-    row.inControl = { since: at, via, ...(baseSha ? { baseSha } : {}) };
     const t = d.tasks.find((x) => x.id === row.taskId);
+    // Nothing else drives the agent of a closed task, and its control could not be given back.
+    if (t?.closedAt !== undefined) return false;
+    row.inControl = { since: at, via, ...(baseSha ? { baseSha } : {}) };
     if (t) {
       hist(t, at, "user_stepped_in", via === "typed" ? "The user typed to an agent and took control of it." : "The user took control of an agent.");
     }
@@ -1015,7 +1061,10 @@ export async function openLead(ctx: LeadCtx, actor: Actor, input: { tool: string
       tool: input.tool,
       concurrency: input.concurrency,
       workerMode: d.lead?.workerMode ?? "auto",
-      cleanupAfterDays: cleanupPeriodDays(d),
+      // Copied as stored: the legacy key never holds 5, and null is the user's "never".
+      cleanupAfterDays: d.lead ? d.lead.cleanupAfterDays : DEFAULT_CLEANUP_AFTER_DAYS,
+      ...(d.lead?.markDoneAfterDays !== undefined ? { markDoneAfterDays: d.lead.markDoneAfterDays } : {}),
+      ...(d.lead?.quietPushes !== undefined ? { quietPushes: d.lead.quietPushes } : {}),
       status: "running",
       openedAt: ctx.now(),
     };
@@ -1316,6 +1365,7 @@ export async function retryCleanup(ctx: LeadCtx, needsYouId: string): Promise<Re
   const task = ny?.taskId ? ctx.read().tasks.find((t) => t.id === ny.taskId) : undefined;
   if (!ny || !task) throw new LeadRefusal("UNKNOWN_TASK", "That task is gone.");
   notBusy(task);
+  let heldInUse = false;
   const result = await recleanCopies(
     ctx,
     task.id,
@@ -1325,10 +1375,14 @@ export async function retryCleanup(ctx: LeadCtx, needsYouId: string): Promise<Re
       return d.workers.filter((w) => w.taskId === t.id && !w.gone);
     },
     (d, at, r) => {
+      heldInUse = d.workers.some((w) => !w.gone && w.cleanupHeldSince !== undefined && r.inUse.includes(w.sessionId));
+      // The card stays for the copy that is still to go.
+      if (heldInUse) return;
       resolveNeedsYou(d, at, (n) => n.id === needsYouId);
       raiseCleanupHeld(d, at, task.id, r.held);
     },
   );
   if (!result) throw new LeadRefusal("UNKNOWN_TASK", "That task is gone.");
+  if (heldInUse) throw copyInUseRefusal();
   return { removed: result.removed, kept: result.kept };
 }

@@ -180,7 +180,7 @@ export class LeadPushPlanner {
     // A task that works in the project folder has no branch to open: like a report-only task, its result is the report.
     const reportOnly = ("reportOnly" in t && t.reportOnly) || ("noBranch" in t && t.noBranch === true);
     const body = summary ? `${finish(summary)} ${reportOnly ? "Tap to read them." : "Tap to open."}` : "Tap to open.";
-    this.send(w, "done", t.id, `${t.title} is done`, body);
+    this.send(w, "done", t.id, `${t.title} is ready for review`, body);
   }
 
   private emit(

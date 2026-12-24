@@ -49,7 +49,7 @@ function script(sink: string): Record<string, unknown> {
       {
         on: `Task "${TITLE}" is done`,
         calls: [
-          { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
+          { tool: "get_state", args: {}, save: { taskId: "finishedTasks.0.id" } },
           {
             tool: "update_todos",
             args: {

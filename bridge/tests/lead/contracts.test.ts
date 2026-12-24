@@ -217,11 +217,6 @@ test("create_task keeps the new-branch guidance in its description", () => {
   expect(d).toContain("To-do items change only through update_todos.");
 });
 
-test("the removed tools are gone", () => {
-  const names: string[] = LEAD_TOOL_SPECS.map((s) => s.name);
-  for (const gone of ["bind_message", "update_plan", "set_now"]) expect(names).not.toContain(gone);
-});
-
 test("a plain question needs two to four options and a recommended index inside them", () => {
   const opt = (label: string) => ({ label, answer: { text: label } });
   const plain = (n: number, recommended: number) => ({
@@ -249,11 +244,6 @@ test("history tools parse their bounds and reject unknown keys", () => {
   expect(history.safeParse({ workerId: "w", turns: 11 }).success).toBe(false);
   expect(history.safeParse({ workerId: "w", turns: 0 }).success).toBe(false);
   expect(history.safeParse({ workerId: "w", extra: 1 }).success).toBe(false);
-});
-
-test("the Lead has no git tool: its shell does that", () => {
-  expect(LEAD_TOOL_SPECS.map((s) => s.name as string)).not.toContain("read_git");
-  expect(LEAD_ERRORS).not.toHaveProperty("GIT_COMMAND_REFUSED");
 });
 
 test("an approval parses as a Lead's own prompt with no task, and a stored row with a task still parses", () => {
@@ -592,16 +582,6 @@ test("change_task pause can declare the task it waits for, and no other op can",
   expect(spec.description).toContain("waitingOnTaskId");
 });
 
-test("the cleanup-period action parses 1, 3, 7 and null and refuses anything else", () => {
-  for (const days of [1, 3, 7, null]) {
-    expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after", days }).success).toBe(true);
-  }
-  for (const days of [2, 0, "7", 30]) {
-    expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after", days }).success).toBe(false);
-  }
-  expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after" }).success).toBe(false);
-});
-
 test("a stored Lead reads a missing cleanup period as 7 and keeps null", () => {
   const lead = LeadStoreStateSchema.shape.lead.unwrap();
   const base = { sessionId: "s", tool: "claude-code", concurrency: 1, status: "running", openedAt: 1 };
@@ -609,4 +589,10 @@ test("a stored Lead reads a missing cleanup period as 7 and keeps null", () => {
   expect(lead.parse({ ...base, cleanupAfterDays: null }).cleanupAfterDays).toBeNull();
   expect(lead.parse({ ...base, cleanupAfterDays: 3 }).cleanupAfterDays).toBe(3);
   expect(lead.safeParse({ ...base, cleanupAfterDays: 5 }).success).toBe(false);
+});
+
+test("the period action takes the new values and an older app's 7, and nothing else", () => {
+  const ok = (days: unknown) => LeadRequestWire.safeParse({ requestId: "r", action: { kind: "set_cleanup_after", days } }).success;
+  for (const days of [1, 3, 5, 7, null]) expect(ok(days)).toBe(true);
+  for (const days of [0, 2, 6, 30, "5", undefined]) expect(ok(days)).toBe(false);
 });

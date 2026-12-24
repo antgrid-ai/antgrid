@@ -15,7 +15,7 @@ void main() {
       expect(leadTaskGroupOf(task(s, 't-work')), LeadTaskGroup.working);
       expect(leadTaskGroupOf(task(s, 't-slot')), LeadTaskGroup.waiting);
       expect(leadTaskGroupOf(task(s, 't-pdecl')), LeadTaskGroup.waiting);
-      expect(leadTaskGroupOf(task(s, 't-done')), LeadTaskGroup.closed);
+      expect(leadTaskGroupOf(task(s, 't-done')), LeadTaskGroup.ready);
     });
 
     test('in_control is working, cancelled is closed', () {
@@ -27,6 +27,16 @@ void main() {
       );
       expect(leadTaskGroupOf(task(s, 'a')), LeadTaskGroup.working);
       expect(leadTaskGroupOf(task(s, 'b')), LeadTaskGroup.closed);
+    });
+
+    test('a finished task the user must answer on stays under Needs you', () {
+      final s = leadStateFixture(
+        tasks: [
+          leadTaskJson('a', state: 'done', needsYouIds: ['ny1']),
+        ],
+      );
+      expect(leadTaskGroupOf(task(s, 'a')), LeadTaskGroup.needsYou);
+      expect(leadTasksView(s).toReview, 0);
     });
 
     test('a draft and an unknown state have no group', () {
@@ -108,6 +118,70 @@ void main() {
       expect(leadWaitReason(s, task(s, 'p')), isA<LeadWaitDeclared>());
     });
 
+    test('a wait on a cancelled task says so, queued or paused', () {
+      final s = leadStateFixture(
+        lead: leadRunJson(slotsUsed: 1),
+        tasks: [
+          leadTaskJson('live'),
+          leadTaskJson('dead', title: 'Dead one', state: 'cancelled'),
+          leadTaskJson('q', state: 'queued', afterTaskIds: ['live', 'dead']),
+          leadTaskJson('p', state: 'paused', waitingOnTaskId: 'dead'),
+        ],
+      );
+      for (final id in ['q', 'p']) {
+        final r = leadWaitReason(s, task(s, id));
+        expect((r as LeadWaitTaskGone).title, 'Dead one', reason: id);
+      }
+    });
+
+    test('a dependency missing from the frame holds the task only while a '
+        'slot is free', () {
+      LeadWaitReason? reason(int used) {
+        final s = leadStateFixture(
+          lead: leadRunJson(slotsUsed: used),
+          tasks: [
+            leadTaskJson('q', state: 'queued', afterTaskIds: ['closed']),
+          ],
+        );
+        return leadWaitReason(s, task(s, 'q'));
+      }
+
+      expect((reason(1) as LeadWaitTaskGone).title, isNull);
+      expect(reason(3), isA<LeadWaitSlot>());
+    });
+
+    test('the bridge naming a dead wait beats what the frame can show', () {
+      final s = leadStateFixture(
+        lead: leadRunJson(slotsUsed: 3),
+        tasks: [
+          {
+            ...leadTaskJson(
+              'p',
+              state: 'paused',
+              waitingOn: 'the API task',
+              waitingOnTaskId: 'gone',
+            ),
+            'waitGone': {'title': 'API task'},
+          },
+          {
+            ...leadTaskJson('q', state: 'queued', afterTaskIds: ['gone']),
+            'waitGone': <String, dynamic>{},
+          },
+          // Left over from before it started; a running task waits on nothing.
+          {...leadTaskJson('w'), 'waitGone': <String, dynamic>{}},
+        ],
+      );
+      expect(
+        (leadWaitReason(s, task(s, 'p')) as LeadWaitTaskGone).title,
+        'API task',
+      );
+      expect(
+        (leadWaitReason(s, task(s, 'q')) as LeadWaitTaskGone).title,
+        isNull,
+      );
+      expect(leadWaitReason(s, task(s, 'w')), isNull);
+    });
+
     test('a task that is not waiting has no reason', () {
       final s = leadTasksViewFixture();
       for (final id in ['t-need1', 't-work', 't-done']) {
@@ -125,21 +199,65 @@ void main() {
       ]);
       expect(v.working, 1);
       expect(v.waiting, 4);
-      expect(v.count(LeadTaskGroup.closed), 1);
+      expect(v.toReview, 1);
+      expect(v.count(LeadTaskGroup.closed), 0);
       expect(v.hasOpenWork, isTrue);
     });
 
-    test('closed tasks list the newest finished first', () {
+    test('finished tasks list the newest first, cancelled ones apart', () {
       final s = leadStateFixture(
         tasks: [
-          leadTaskJson('old', state: 'done', order: 1, finishedAt: 100),
-          leadTaskJson('new', state: 'cancelled', order: 2, finishedAt: 200),
+          leadTaskJson('d1', state: 'done', order: 1, finishedAt: 100),
+          leadTaskJson('c1', state: 'cancelled', order: 2, finishedAt: 150),
+          leadTaskJson('d2', state: 'done', order: 3, finishedAt: 200),
+          leadTaskJson('c2', state: 'cancelled', order: 4, finishedAt: 250),
         ],
       );
-      expect(
-        [for (final t in leadTasksView(s).groups[LeadTaskGroup.closed]!) t.id],
-        ['new', 'old'],
+      final groups = leadTasksView(s).groups;
+      expect([for (final t in groups[LeadTaskGroup.ready]!) t.id], ['d2', 'd1']);
+      expect([for (final t in groups[LeadTaskGroup.closed]!) t.id], ['c2', 'c1']);
+    });
+
+    test('the closed count adds the record, and a row the frame still has '
+        'shows once', () {
+      LeadStateModel s(int? count) => leadStateFixture(
+        doneCount: count,
+        tasks: [leadTaskJson('c', state: 'cancelled')],
       );
+      expect(leadTasksView(s(null)).count(LeadTaskGroup.closed), 1);
+      expect(leadTasksView(s(12)).count(LeadTaskGroup.closed), 13);
+      final rows = [
+        for (final id in ['c', 'old'])
+          LeadDoneRecord.fromJson(leadDoneRecordJson(id))!,
+      ];
+      expect([for (final r in leadDoneRowsToShow(s(2), rows)) r.id], ['old']);
+    });
+
+    test('the to-do groups count from the to-do list', () {
+      final v = leadTasksView(
+        leadStateFixture(
+          tasks: const [],
+          todos: leadTodosJson(
+            items: [
+              leadTodoItemJson('a', position: 1),
+              leadTodoItemJson('b', position: 2),
+              leadTodoItemJson('s', suggested: true),
+            ],
+            dropped: [
+              {'id': 'x', 'title': 'Old', 'at': 1, 'by': 'user'},
+            ],
+            droppedCount: 7,
+            leftOut: [
+              {'id': 'l', 'text': 'logo', 'why': 'vague', 'at': 1},
+            ],
+          ),
+        ),
+      );
+      expect(v.count(LeadTaskGroup.upNext), 2);
+      expect(v.count(LeadTaskGroup.suggested), 1);
+      expect(v.count(LeadTaskGroup.dropped), 8);
+      expect(v.groups[LeadTaskGroup.upNext], isEmpty);
+      expect(v.hasOpenWork, isFalse, reason: 'a to-do is not open work');
     });
 
     test('needs-you counts cards, not tasks, and waiting is never added', () {

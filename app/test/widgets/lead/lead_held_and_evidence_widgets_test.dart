@@ -97,9 +97,9 @@ Future<void> _pumpPanel(
                 width: 500,
                 height: 880,
                 child: LeadTaskPanel(
+                  sessionId: 's-lead',
                   taskId: 't1',
-                  sheet: false,
-                  onClose: () {},
+                  onBack: () {},
                   onAnswer: (_) {},
                 ),
               ),

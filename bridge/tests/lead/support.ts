@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LeadService, type LeadServiceDeps, type LeadSessionRow, type LeadSessionsPort } from "../../src/lead/service";
@@ -13,15 +13,34 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-export function makeRepo(branch = "development"): string {
-  const dir = mkdtempSync(join(tmpdir(), "antgrid-lead-svc-"));
-  git(dir, "init", "-q", "-b", branch);
-  git(dir, "config", "user.email", "t@example.com");
-  git(dir, "config", "user.name", "t");
-  writeFileSync(join(dir, "a.txt"), "a\n");
-  git(dir, "add", ".");
-  git(dir, "commit", "-q", "-m", "init");
+/** Removed as a whole when the run ends, so a folder Windows would not release is not left behind. */
+const scratch = () => process.env.ANTGRID_TEST_SUITE_DIR ?? tmpdir();
+
+const templates = new Map<string, string>();
+
+/** A fresh repository copied from one built once per `key`: each git process costs
+ *  more than the whole copy, and nearly every test here needs a repository. */
+export function copyOfRepo(key: string, prefix: string, build: (dir: string) => void): string {
+  let template = templates.get(key);
+  if (template === undefined) {
+    template = mkdtempSync(join(scratch(), "repo-template-"));
+    build(template);
+    templates.set(key, template);
+  }
+  const dir = mkdtempSync(join(scratch(), prefix));
+  cpSync(template, dir, { recursive: true, preserveTimestamps: true });
   return dir;
+}
+
+export function makeRepo(branch = "development"): string {
+  return copyOfRepo(`svc:${branch}`, "antgrid-lead-svc-", (dir) => {
+    git(dir, "init", "-q", "--template=", "-b", branch);
+    git(dir, "config", "user.email", "t@example.com");
+    git(dir, "config", "user.name", "t");
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-q", "-m", "init");
+  });
 }
 
 export interface Rig {
@@ -46,7 +65,7 @@ export interface Rig {
 
 export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {}): Rig {
   const repo = over.repo ?? makeRepo();
-  const abDir = mkdtempSync(join(tmpdir(), "antgrid-lead-ab-"));
+  const abDir = mkdtempSync(join(scratch(), "antgrid-lead-ab-"));
   const rows: Rig["rows"] = new Map();
   const injected: QueuedLine[] = [];
   const started: string[] = [];
@@ -140,9 +159,10 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
       svc.tool({ terminalId: leadId, secret: svc.toolSecret(leadId)?.secret }, name, args),
     cleanup: () => {
       svc.dispose();
-      // Windows can hold the folder for a moment after the last write; rm retries EBUSY itself.
-      rmSync(abDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-      rmSync(repo, { recursive: true, force: true });
+      for (const dir of [abDir, repo]) {
+        // A git process still exiting can hold the folder on Windows, which is no fault of the test.
+        try { rmSync(dir, { recursive: true, force: true }); } catch { /* the end of the run removes it */ }
+      }
     },
   });
   return rig;

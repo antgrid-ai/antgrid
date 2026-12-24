@@ -18,9 +18,6 @@ import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
-import '../lead/lead_open_task.dart' show leadWorkspaceCoveredProvider;
-import '../lead/lead_ui_api.dart'
-    show leadTasksPanelProvider, leadTodosPanelProvider, leadPanelTaskProvider;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
 import '../project/checkout_readiness.dart' show CheckoutReadiness;
@@ -413,6 +410,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   void _syncSessionUi() {
     final key = ref.watch(activeSessionUiKeyProvider);
     if (key == null) {
+      _selectedView = _offeredOr(_selectedView);
       // Dropped too, not just left behind: [_updateSessionUi] falls back to
       // this field, so a stale one lets a panel toggle after the last session
       // is deleted re-create — and now re-PERSIST — the very layout
@@ -467,7 +465,11 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         // from; the live width belongs to the session (see
         // [_sessionSplitRatio]), and writing a drag back here is what made one
         // session's divider move every other session's.
-        workspaceViewIndex: _selectedView.index,
+        // Tasks is offered only in an Orchestrator chat, so it is never the
+        // view other sessions start on; null leaves the stored one alone.
+        workspaceViewIndex: _selectedView == WorkspaceView.tasks
+            ? null
+            : _selectedView.index,
         // Null while unchosen, which copyWith reads as "leave alone" — so a
         // split-drag or tab switch never pins the derived default as if the
         // user had picked it. `contextExpanded` is downgraded to `normal`
@@ -746,13 +748,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// Desktop un-hides the context panel first if the user had it closed: each
   /// of those callers is reachable while the panel is off screen, and a view
   /// selected where nobody can see it would answer them with nothing at all.
-  /// Mobile swipes to the workspace page instead.
+  /// Mobile closes the drawer, which would cover the page, and swipes to the
+  /// workspace page instead.
   void revealView(WorkspaceView view) {
-    // The lead's panels cover the tabs; a view asked for by name has to be
-    // the one on screen.
-    ref.read(leadPanelTaskProvider.notifier).set(null);
-    ref.read(leadTodosPanelProvider.notifier).set(null);
-    ref.read(leadTasksPanelProvider.notifier).set(null);
+    _closeMobileDrawer();
     _openContextPanel();
     _selectView(view);
     _goToPage(_MobilePage.workspace);
@@ -931,19 +930,6 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       }
     });
 
-    // The lead's panels live in the context pane, so opening a task, the
-    // to-do list or the decisions from the chat has to bring that pane up
-    // first.
-    ref.listen(leadPanelTaskProvider, (_, next) {
-      if (next != null) _openContextPanel();
-    });
-    ref.listen(leadTodosPanelProvider, (_, next) {
-      if (next != null) _openContextPanel();
-    });
-    ref.listen(leadTasksPanelProvider, (_, next) {
-      if (next != null) _openContextPanel();
-    });
-
     // Prefs application is unconditional and independent of readiness: it owns
     // the workspace view index, expanded paths and selected file, none of
     // which depend on how far the checkout has attached.
@@ -1087,9 +1073,6 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           (touch
               ? !(_tabletEndDrawerOpen && _tabletContextPanelExpanded)
               : _effectivePanelMode != _PanelMode.contextExpanded);
-      // The lead's task or to-do panel covers the tabs, so none of them is
-      // on screen.
-      final tabsCovered = ref.watch(leadWorkspaceCoveredProvider);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (ref.read(agentSurfaceVisibleProvider) != agentPanelVisible) {
@@ -1113,9 +1096,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         // A hidden context panel — or an overlay surface covering the whole
         // route — means no workspace tab is on screen at all, so nothing in it
         // may consume a back press.
-        ref.read(visibleWorkspaceViewProvider.notifier).set(
-          tabsCovered ? null : visibleView,
-        );
+        ref.read(visibleWorkspaceViewProvider.notifier).set(visibleView);
         // Driven off the same `visibleView` the tab strip and the back gate
         // read, so the rail can never disagree with them about whether the pane
         // is up. Skipped entirely behind a workbench surface: the pane has not

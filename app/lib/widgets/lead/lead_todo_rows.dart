@@ -2,25 +2,15 @@ import 'dart:async';
 import 'dart:ui' show PathMetric;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/services.dart'
-    show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_open_task.dart' show openLeadTask;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
-import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
-import '../carbon_bottom_sheet.dart';
-import '../carbon_disclosure_button.dart';
 import 'lead_issue_link.dart';
-import 'lead_panel_focus.dart';
-
-/// The widest the desktop column gets.
-const double kLeadTodosColumnWidth = 440;
 
 TextStyle _body(CarbonThemeData t, {Color? color}) =>
     t.typography.body.copyWith(color: color ?? t.colors.textPrimary);
@@ -31,82 +21,26 @@ TextStyle _helper(CarbonThemeData t) =>
 TextStyle _mono(CarbonThemeData t, {Color? color}) =>
     t.typography.code.copyWith(color: color ?? t.colors.textPrimary);
 
-/// Running work and the queue behind it: what is up next and in what order,
-/// what the lead suggests, and what was dropped. Desktop shows it over the workspace tabs; the phone presents
-/// it as a sheet.
-class LeadTodosPanel extends ConsumerStatefulWidget {
-  const LeadTodosPanel({
+/// The "Up next" rows of the Tasks tab: where the items were imported from, the
+/// Keep going switch and the queue, which can be reordered.
+///
+/// Which items are open for review is the caller's, so it outlives a fold of
+/// the group.
+class LeadUpNextSection extends ConsumerWidget {
+  const LeadUpNextSection({
     super.key,
-    required this.sessionId,
-    required this.sheet,
-    required this.onClose,
+    required this.todos,
+    required this.reviewing,
+    required this.onReview,
+    required this.onReviewDone,
   });
 
-  final String sessionId;
+  final LeadTodosModel todos;
+  final Set<String> reviewing;
+  final ValueChanged<String> onReview;
+  final ValueChanged<String> onReviewDone;
 
-  /// Presented as the phone's sheet rather than a desktop column.
-  final bool sheet;
-  final VoidCallback onClose;
-
-  @override
-  ConsumerState<LeadTodosPanel> createState() => _LeadTodosPanelState();
-}
-
-class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
-  final FocusNode _panelFocus = FocusNode(
-    debugLabel: 'lead to-do panel',
-    skipTraversal: true,
-  );
-  final Set<String> _reviewing = {};
-  bool _droppedOpen = false;
-  bool _suggestionsOpen = false;
-  late final LeadPanelFocusHandoff _handoff = LeadPanelFocusHandoff(
-    _panelFocus,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.sheet) return;
-    // A keyboard user opened this from the chat, so focus moves in and goes
-    // back to where it came from on close.
-    _handoff.enter(isMounted: () => mounted);
-  }
-
-  @override
-  void dispose() {
-    _handoff.leave();
-    _panelFocus.dispose();
-    super.dispose();
-  }
-
-  void _openTask(String taskId) {
-    if (widget.sheet) {
-      // The sheet's own context is gone once it pops, so the navigator's is
-      // the one the task sheet is shown from.
-      final navigator = Navigator.of(context);
-      widget.onClose();
-      openLeadTask(
-        navigator.context,
-        ref,
-        sessionId: widget.sessionId,
-        taskId: taskId,
-      );
-      return;
-    }
-    openLeadTask(context, ref, sessionId: widget.sessionId, taskId: taskId);
-  }
-
-  void _toggleReview(String id) => setState(() {
-    if (!_reviewing.remove(id)) _reviewing.add(id);
-  });
-
-  static bool _running(LeadTaskModel t) =>
-      t.state == LeadTaskState.working ||
-      t.state == LeadTaskState.needsYou ||
-      t.state == LeadTaskState.inControl;
-
-  LeadPlanHeaderModel? _importPlan(LeadTodosModel todos) {
+  LeadPlanHeaderModel? get _importPlan {
     LeadPlanHeaderModel? newest;
     for (final p in todos.plans) {
       if (p.status != LeadPlanStatus.confirmed) continue;
@@ -116,159 +50,61 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final state = ref.watch(focusedLeadStateProvider);
-    // A reconnect briefly yields no state; keeping the shell avoids closing
-    // the panel under someone reading it.
-    if (state == null) {
-      return const Center(
-        child: CarbonLoading(size: CarbonLoadingSize.small),
-      );
-    }
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    final phone = widget.sheet;
-    final todos = state.todos;
-    final upNext = todos.upNext;
-    final running = [
-      for (final task in state.tasks)
-        if (_running(task)) task,
-    ]..sort((a, b) => a.order.compareTo(b.order));
-    final plan = _importPlan(todos);
-    final planFile = plan == null ? null : leadPlanSourceName(plan);
-    final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
-
+    final phone = leadIsPhone(context);
+    final items = todos.upNext;
+    final plan = _importPlan;
     final sub = leadTodosSub(
-      file: planFile,
+      file: plan == null ? null : leadPlanSourceName(plan),
       time: plan == null ? null : clockTime(leadTime(plan.at)),
       phone: phone,
     );
-
-    final suggestions = todos.suggestions;
-    final droppedCount = todos.droppedCount + todos.leftOut.length;
-
-    final body = Padding(
-      padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _keepGoing(context, todos, phone),
-          if (running.isNotEmpty) ...[
-            const SizedBox(height: CarbonSpacing.spacing05),
-            _heading(t, leadTodosRunning(running.length)),
-            for (final task in running) _runningRow(context, task, now, phone),
-          ],
-          if (upNext.isNotEmpty) ...[
-            const SizedBox(height: CarbonSpacing.spacing05),
-            _heading(t, leadUpNextHeading(upNext.length)),
-            _upNextList(context, upNext, phone),
-          ],
-          if (suggestions.isNotEmpty) ...[
-            const SizedBox(height: CarbonSpacing.spacing05),
-            _suggestions(context, suggestions, phone),
-          ],
-          if (droppedCount > 0) ...[
-            const SizedBox(height: CarbonSpacing.spacing04),
-            _dropped(context, todos, droppedCount),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (sub != null) ...[
+          Text(sub, style: _body(t, color: c.textSecondary)),
+          const SizedBox(height: CarbonSpacing.spacing03),
         ],
-      ),
-    );
-
-    final panel = Semantics(
-      container: true,
-      label: kLeadTodosTitle,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: phone ? MainAxisSize.min : MainAxisSize.max,
-        children: [
-          _header(context, sub, phone),
-          Flexible(child: SingleChildScrollView(child: body)),
-        ],
-      ),
-    );
-    if (phone) return ColoredBox(color: c.layer01, child: panel);
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
-      },
-      child: Focus(
-        focusNode: _panelFocus,
-        child: Align(
-          alignment: AlignmentDirectional.topStart,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: kLeadTodosColumnWidth,
+        _keepGoing(context, ref, phone),
+        const SizedBox(height: CarbonSpacing.spacing03),
+        ReorderableList(
+          shrinkWrap: true,
+          primary: false,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: items.length,
+          onReorderItem: (from, to) {
+            if (to == from) return;
+            unawaited(
+              LeadActions.of(context, ref).todoMove(items[from].id, to + 1),
+            );
+          },
+          proxyDecorator: (child, index, animation) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: c.layer02,
+              border: Border.all(color: c.focus),
             ),
-            child: panel,
+            child: child,
+          ),
+          itemBuilder: (context, i) => _UpNextRow(
+            key: ValueKey(items[i].id),
+            item: items[i],
+            index: i,
+            count: items.length,
+            phone: phone,
+            reviewing: reviewing.contains(items[i].id),
+            onReview: () => onReview(items[i].id),
+            onReviewDone: () => onReviewDone(items[i].id),
           ),
         ),
-      ),
+      ],
     );
   }
 
-  Widget _heading(CarbonThemeData t, String text) => Padding(
-    padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
-    child: Semantics(
-      header: true,
-      child: Text(
-        text,
-        style: t.typography.label.copyWith(color: t.colors.textSecondary),
-      ),
-    ),
-  );
-
-  Widget _header(BuildContext context, String? sub, bool phone) {
-    final t = CarbonTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(
-        left: CarbonSpacing.spacing05,
-        top: CarbonSpacing.spacing03,
-        bottom: CarbonSpacing.spacing03,
-        right: CarbonSpacing.spacing03,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      kLeadTodosTitle,
-                      style: t.typography.heading.copyWith(
-                        color: t.colors.textPrimary,
-                      ),
-                    ),
-                  ),
-                  if (sub != null)
-                    Text(sub, style: _body(t, color: t.colors.textSecondary)),
-                ],
-              ),
-            ),
-          ),
-          CarbonButton.iconOnly(
-            icon: const CarbonIcon(CarbonIcons.close),
-            semanticLabel: kLeadCloseTodosAria,
-            kind: CarbonButtonKind.ghost,
-            onPressed: widget.onClose,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _keepGoing(
-    BuildContext context,
-    LeadTodosModel todos,
-    bool phone,
-  ) {
+  Widget _keepGoing(BuildContext context, WidgetRef ref, bool phone) {
     final t = CarbonTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -294,176 +130,61 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
       ],
     );
   }
+}
 
-  Widget _runningRow(
-    BuildContext context,
-    LeadTaskModel task,
-    DateTime now,
-    bool phone,
-  ) {
-    final t = CarbonTheme.of(context);
-    final c = t.colors;
-    final nowText = task.now == null
-        ? null
-        : phone
-        ? leadRunningPhone(task.now!.text)
-        : leadNowLine(task.now!.text, leadAgo(leadTime(task.now!.at), now));
-    return Padding(
-      padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing04),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    style: _body(t),
-                    children: [
-                      TextSpan(text: '${task.title} '),
-                      TextSpan(
-                        text: '${task.n}/${task.m}',
-                        style: _mono(t, color: c.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-                if (nowText != null)
-                  Text(nowText, style: _body(t, color: c.textSecondary)),
-              ],
-            ),
-          ),
-          const SizedBox(width: CarbonSpacing.spacing03),
-          CarbonLink(
-            label: kLeadOpen,
-            icon: const CarbonIcon(CarbonIcons.arrowRight),
-            button: true,
-            onPressed: () => _openTask(task.id),
-          ),
-        ],
-      ),
-    );
-  }
+/// The "Suggested" rows of the Tasks tab.
+class LeadSuggestedSection extends StatelessWidget {
+  const LeadSuggestedSection({super.key, required this.items});
 
-  Widget _upNextList(
-    BuildContext context,
-    List<LeadTodoItemModel> items,
-    bool phone,
-  ) {
-    final t = CarbonTheme.of(context);
-    final c = t.colors;
-    return ReorderableList(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: items.length,
-      onReorderItem: (from, to) {
-        if (to == from) return;
-        unawaited(
-          LeadActions.of(context, ref).todoMove(items[from].id, to + 1),
-        );
-      },
-      proxyDecorator: (child, index, animation) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: c.layer02,
-          border: Border.all(color: c.focus),
-        ),
-        child: child,
-      ),
-      itemBuilder: (context, i) => _UpNextRow(
-        key: ValueKey(items[i].id),
-        item: items[i],
-        index: i,
-        count: items.length,
-        phone: phone,
-        reviewing: _reviewing.contains(items[i].id),
-        onReview: () => _toggleReview(items[i].id),
-        onReviewDone: () => setState(() => _reviewing.remove(items[i].id)),
-      ),
-    );
-  }
+  final List<LeadTodoItemModel> items;
 
-  Widget _suggestions(
-    BuildContext context,
-    List<LeadTodoItemModel> suggestions,
-    bool phone,
-  ) {
-    final t = CarbonTheme.of(context);
-    final collapsed = phone && !_suggestionsOpen;
-    if (phone) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: t.touchTarget),
-              child: Center(
-                widthFactor: 1,
-                child: CarbonDisclosureButton(
-                  label: leadSuggestsHeading(suggestions.length),
-                  open: !collapsed,
-                  onPressed: () =>
-                      setState(() => _suggestionsOpen = !_suggestionsOpen),
-                ),
-              ),
-            ),
-          ),
-          if (!collapsed)
-            for (final s in suggestions) _SuggestionTile(item: s, phone: true),
-        ],
-      );
-    }
+  @override
+  Widget build(BuildContext context) {
+    final phone = leadIsPhone(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _heading(t, leadSuggestsHeading(suggestions.length)),
-        for (final s in suggestions) _SuggestionTile(item: s, phone: false),
+        for (final s in items) _SuggestionTile(item: s, phone: phone),
       ],
     );
   }
+}
 
-  Widget _dropped(BuildContext context, LeadTodosModel todos, int count) {
+/// The "Dropped" rows of the Tasks tab: what was dropped, and what an import
+/// left out.
+class LeadDroppedSection extends StatelessWidget {
+  const LeadDroppedSection({super.key, required this.todos});
+
+  final LeadTodosModel todos;
+
+  @override
+  Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
+    final style = _body(t, color: t.colors.textSecondary);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: CarbonDisclosureButton(
-            label: leadDroppedToggle(count),
-            open: _droppedOpen,
-            onPressed: () => setState(() => _droppedOpen = !_droppedOpen),
+        for (final d in todos.dropped)
+          Padding(
+            padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
+            child: Text(
+              leadDroppedRow(
+                d.title,
+                clockTime(leadTime(d.at)),
+                byYou: d.by == 'user',
+                reason: d.by == 'user' ? null : d.reason,
+                leadReason: d.leadSuggested,
+              ),
+              style: style,
+            ),
           ),
-        ),
-        if (_droppedOpen) ...[
-          for (final d in todos.dropped)
-            Padding(
-              padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
-              child: Text(
-                leadDroppedRow(
-                  d.title,
-                  clockTime(leadTime(d.at)),
-                  byYou: d.by == 'user',
-                  reason: d.by == 'user' ? null : d.reason,
-                  leadReason: d.leadSuggested,
-                ),
-                style: _body(t, color: t.colors.textSecondary),
-              ),
-            ),
-          for (final l in todos.leftOut)
-            Padding(
-              padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
-              child: Text(
-                leadLeftOutAtImport(l.text, l.why),
-                style: _body(t, color: t.colors.textSecondary),
-              ),
-            ),
-        ],
+        for (final l in todos.leftOut)
+          Padding(
+            padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
+            child: Text(leadLeftOutAtImport(l.text, l.why), style: style),
+          ),
       ],
     );
   }
@@ -1040,17 +761,3 @@ class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
     );
   }
 }
-
-/// Presents the to-do list as the phone's sheet.
-Future<void> showLeadTodosSheet(
-  BuildContext context, {
-  required String sessionId,
-}) => showCarbonModal<void>(
-  context,
-  presentation: const CarbonBottomSheetPresentation(),
-  builder: (sheetContext) => LeadTodosPanel(
-    sessionId: sessionId,
-    sheet: true,
-    onClose: () => Navigator.of(sheetContext).pop(),
-  ),
-);

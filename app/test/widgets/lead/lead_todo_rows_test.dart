@@ -1,10 +1,11 @@
-// The to-do list panel: what it shows is read off the laid-out tree, and every
+// The to-do rows of the Tasks list: what they show is read off the laid-out tree, and every
 // control is checked by the request it sends.
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
-import 'package:antgrid/widgets/lead/lead_todos_panel.dart';
+import 'package:antgrid/widgets/lead/lead_tasks_body.dart';
+import 'package:antgrid/widgets/lead/lead_todo_rows.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -83,13 +84,13 @@ Future<List<Map<String, Object?>>> _pump(
   Map<String, Object?>? todos,
   List<Map<String, Object?>>? decisions,
   Map<String, LeadTaskDetailModel?>? details,
-  VoidCallback? onClose,
 }) async {
   tester.view.physicalSize = phone ? const Size(390, 1800) : const Size(1000, 1800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final sent = <Map<String, Object?>>[];
   final state = leadStateFixture(
+    tasks: const [],
     todos: todos ?? _items(),
     decisions: decisions,
   );
@@ -98,20 +99,11 @@ Future<List<Map<String, Object?>>> _pump(
       overrides: leadTestOverrides(state: state, sentLog: sent, details: details),
       child: MaterialApp(
         theme: buildAbTheme(),
-        home: Scaffold(
-          body: AbCarbonScope(
-            density: phone ? CarbonDensity.touch : CarbonDensity.compact,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: phone ? 390 : 440,
-                height: 1700,
-                child: LeadTodosPanel(
-                  sessionId: 's-lead',
-                  sheet: phone,
-                  onClose: onClose ?? () {},
-                ),
-              ),
+        home: AbCarbonScope(
+          density: phone ? CarbonDensity.touch : CarbonDensity.compact,
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: LeadTasksBody(state: state, sessionId: 's-lead'),
             ),
           ),
         ),
@@ -130,20 +122,15 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
 }
 
 void main() {
-  testWidgets('shows every section with its heading', (tester) async {
+  testWidgets('shows every to-do group under its heading', (tester) async {
     await _pump(tester);
 
-    expect(find.text('To-do'), findsOneWidget);
-    expect(
-      find.text('From TODO.md, imported 10:20'),
-      findsOneWidget,
-    );
+    expect(find.text('From TODO.md, imported 10:20'), findsOneWidget);
     expect(find.text('Keep going'), findsOneWidget);
     expect(
       find.text('Start confirmed items in order. Stops when something needs you.'),
       findsOneWidget,
     );
-    expect(find.text('Running · 3'), findsOneWidget);
     expect(find.text('Up next · 4'), findsOneWidget);
     expect(find.text('Settings search'), findsOneWidget);
     expect(find.text('After Dark mode tokens'), findsOneWidget);
@@ -165,18 +152,37 @@ void main() {
     expect(find.byType(CarbonTag).evaluate().where((e) =>
         (e.widget as CarbonTag).label == 'Needs your OK'), isEmpty);
     expect(find.text('adds a command'), findsOneWidget);
-    expect(find.text('Orchestrator suggests · 1'), findsOneWidget);
+    expect(find.text('Suggested · 1'), findsOneWidget);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
     expect(find.text('Dropped · 2'), findsOneWidget);
-    expect(
-      find.text('To split, rewrite or add items, ask the orchestrator in the chat.'),
-      findsNothing,
-    );
-    expect(
-      find.text('None yet. Tell the orchestrator what should hold for every task.'),
-      findsNothing,
-      reason: 'decisions have their own panel',
-    );
+  });
+
+  testWidgets('Up next reads source line, Keep going, then the rows', (
+    tester,
+  ) async {
+    await _pump(tester);
+
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(top('Up next · 4'), lessThan(top('From TODO.md, imported 10:20')));
+    expect(top('From TODO.md, imported 10:20'), lessThan(top('Keep going')));
+    expect(top('Keep going'), lessThan(top('Settings search')));
+    expect(top('Release notes page'), lessThan(top('Suggested · 1')));
+  });
+
+  testWidgets('a folded group keeps the review that was open in it', (
+    tester,
+  ) async {
+    await _pump(tester, details: {'b4': _detail('b4')});
+
+    await _tap(tester, find.text('Review').at(1));
+    expect(find.byType(LeadTodosReview), findsOneWidget);
+
+    await _tap(tester, find.text('Up next · 4'));
+    expect(find.byType(LeadTodosReview), findsNothing);
+    expect(find.text('Settings search'), findsNothing);
+
+    await _tap(tester, find.text('Up next · 4'));
+    expect(find.byType(LeadTodosReview), findsOneWidget);
   });
 
   testWidgets('buttons and toggles send their requests', (tester) async {
@@ -200,12 +206,12 @@ void main() {
     expect(find.textContaining('dropped by you'), findsNothing);
     expect(
       iconBeside(tester, find.text('Dropped · 2')),
-      CarbonIcons.chevronDown,
+      CarbonIcons.chevronRight,
     );
     await _tap(tester, find.text('Dropped · 2'));
     expect(
       iconBeside(tester, find.text('Dropped · 2')),
-      CarbonIcons.chevronUp,
+      CarbonIcons.chevronDown,
     );
     expect(
       find.text('Old sidebar tweaks · dropped by you, 10:07'),
@@ -474,6 +480,26 @@ void main() {
     expect(move.single['toPosition'], greaterThan(1));
   });
 
+  testWidgets('a drag past the end of Up next stops at its last place', (
+    tester,
+  ) async {
+    final sent = await _pump(tester);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('⋮⋮').first),
+    );
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 20));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 1500));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    final move = sent.where((a) => a['kind'] == LeadActionKind.todoMove);
+    expect(move.single['toPosition'], 4);
+  });
+
   testWidgets('desktop drags at once and the phone waits for a hold', (
     tester,
   ) async {
@@ -491,19 +517,31 @@ void main() {
     expect(find.text('Up next · 4'), findsOneWidget);
   });
 
-  testWidgets('phone targets are at least 44pt and suggestions fold', (
+  testWidgets('phone targets are at least 44pt and Suggested folds', (
     tester,
   ) async {
     final sent = await _pump(tester, phone: true);
 
-    final suggests = find.text('Orchestrator suggests · 1');
+    final suggests = find.text('Suggested · 1');
     expect(iconBeside(tester, suggests), CarbonIcons.chevronDown);
-    expect(find.text('Add a test for the theme switch'), findsNothing);
-    await _tap(tester, suggests);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
-    expect(iconBeside(tester, suggests), CarbonIcons.chevronUp);
+    await _tap(tester, suggests);
+    expect(find.text('Add a test for the theme switch'), findsNothing);
+    expect(iconBeside(tester, suggests), CarbonIcons.chevronRight);
+    await _tap(tester, suggests);
     expect(find.text('Start confirmed items in order'), findsOneWidget);
 
+    for (final label in ['Up next · 4', 'Suggested · 1', 'Dropped · 2']) {
+      final header = find.ancestor(
+        of: find.text(label),
+        matching: find.byType(CarbonInteraction),
+      );
+      expect(
+        tester.getSize(header.first).height,
+        greaterThanOrEqualTo(44),
+        reason: label,
+      );
+    }
     for (final b in find.byType(CarbonButton).evaluate()) {
       expect(
         tester.getSize(find.byWidget(b.widget)).height,
@@ -516,8 +554,6 @@ void main() {
         greaterThanOrEqualTo(44),
       );
     }
-    final handle = tester.getSize(find.text('⋮⋮').first);
-    expect(handle.height, greaterThanOrEqualTo(0));
     final handleBox = tester.getSize(
       find.ancestor(
         of: find.text('⋮⋮').first,
@@ -531,7 +567,7 @@ void main() {
     expect(sent.last['kind'], LeadActionKind.startTask);
   });
 
-  testWidgets('decisions stay out of the to-do panel', (tester) async {
+  testWidgets('decisions stay out of the Tasks list', (tester) async {
     await _pump(
       tester,
       decisions: [
@@ -542,19 +578,13 @@ void main() {
     expect(find.textContaining('Project decisions'), findsNothing);
   });
 
-  testWidgets('the close button calls onClose and nothing is Material', (
-    tester,
-  ) async {
-    var closed = 0;
-    await _pump(tester, onClose: () => closed++);
+  testWidgets('nothing in the list is Material', (tester) async {
+    await _pump(tester);
 
-    await tester.tap(find.byType(CarbonButton).first);
-    expect(closed, 1);
-
-    final panel = find.byType(LeadTodosPanel);
+    final body = find.byType(LeadTasksBody);
     for (final type in [Material, Icon, InkWell, ListTile, Divider, Card]) {
       expect(
-        find.descendant(of: panel, matching: find.byType(type)),
+        find.descendant(of: body, matching: find.byType(type)),
         findsNothing,
         reason: '$type',
       );
@@ -564,8 +594,26 @@ void main() {
   testWidgets('keep going waits shows its note', (tester) async {
     await _pump(
       tester,
-      todos: leadTodosJson(keepGoing: true, keepGoingWaits: true),
+      todos: leadTodosJson(
+        keepGoing: true,
+        keepGoingWaits: true,
+        items: [leadTodoItemJson('b1', confirmedAt: leadAt(9, 12))],
+      ),
     );
     expect(find.text('Keep going waits for you'), findsOneWidget);
+  });
+
+  testWidgets('Keep going can be switched off while nothing is up next', (tester) async {
+    final sent = await _pump(tester, todos: leadTodosJson(keepGoing: true));
+
+    expect(find.text('Keep going'), findsOneWidget);
+    await _tap(tester, find.byType(CarbonToggle));
+    expect(sent.single['on'], isFalse);
+  });
+
+  testWidgets('an empty queue is hidden while Keep going is off', (tester) async {
+    await _pump(tester, todos: leadTodosJson());
+
+    expect(find.text('Keep going'), findsNothing);
   });
 }

@@ -10,7 +10,6 @@ import {
   MAX_OPEN_TODOS,
   MAX_LEAD_SUGGESTIONS,
   MAX_TASK_DEPS,
-  MAX_TASKS_STORED,
   USER_TEXT_MAX,
   authorizes,
   citesTask,
@@ -34,6 +33,7 @@ import {
 import { itemReady, keepGoingCandidates, openTodoItems, positionOf } from "../todo-order";
 import { waitReaches } from "../slots";
 import { taskSlug } from "../branch-names";
+import { assertTaskRoom, makeTaskRoom } from "../store";
 import { draftDigest } from "../draft-digest";
 import { readLeadFile, type LeadReadRoots } from "../read-tools";
 import type { LeadCtx } from "../service";
@@ -298,6 +298,7 @@ function newDraft(
     base?: LeadTaskBase | undefined;
   },
 ): LeadTask {
+  makeTaskRoom(d, 1, a.afterTaskIds ?? []);
   const task: LeadTask = {
     id: randomUUID(),
     title: a.title,
@@ -436,9 +437,11 @@ export async function proposeTodos(
   return ctx.mutate((d) => {
     requireLeadOpen(d);
     const at = ctx.now();
-    if (openTodoItems(d).length + i.items.length > MAX_OPEN_TODOS || d.tasks.length + i.items.length > MAX_TASKS_STORED) {
+    if (openTodoItems(d).length + i.items.length > MAX_OPEN_TODOS) {
       throw new LeadRefusal("TODOS_FULL", "The to-do list is full. Ask the user to drop or finish items first.");
     }
+    // Only a check: a plan makes no task until the user confirms it, so nothing is dropped for it yet.
+    assertTaskRoom(d, i.items.length);
     const waiting = d.todos.plans.filter((p) => p.status === "waiting");
     if (i.replacesPlanId !== undefined) {
       const old = d.todos.plans.find((p) => p.id === i.replacesPlanId);
@@ -629,9 +632,10 @@ export async function confirmPlan(
   requireLeadOpen(before);
   const waiting = before.todos.plans.find((p) => p.id === input.planId);
   if (!waiting || waiting.status !== "waiting") throw new LeadRefusal("PLAN_NOT_WAITING", "That plan is no longer waiting.");
-  if (openTodoItems(before).length + waiting.items.length > MAX_OPEN_TODOS || before.tasks.length + waiting.items.length > MAX_TASKS_STORED) {
+  if (openTodoItems(before).length + waiting.items.length > MAX_OPEN_TODOS) {
     throw new LeadRefusal("TODOS_FULL", "The to-do list is full. Drop or finish items first.");
   }
+  assertTaskRoom(before, waiting.items.length);
   // Before the plan's questions are answered, so a plan that cannot land records nothing.
   refuseTakenLinks(before, waiting.items.map((it) => it.link), undefined, true);
 

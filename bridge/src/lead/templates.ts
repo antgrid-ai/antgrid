@@ -22,7 +22,9 @@ import { handoffPromptWith, type HandoffPromptArgs } from "../handoff/handoff-pr
 import {
   COMMAND_MAX,
   LEAD_ANSWER_TEXT_MAX,
+  STATE_BLOCK_MAX,
   STATE_SECTION_CHARS,
+  STATE_TASK_CHARS,
   USER_TOLD_CHARS,
   type LeadDecision,
 } from "./contracts";
@@ -370,7 +372,7 @@ export function renderWorkerQuestion(a: {
   if (a.more && a.more > 0) lines.push(`and ${a.more} more options`);
   const who = `Antgrid question from task "${name(a.taskTitle)}" (question ${oneLine(a.needsYouId, 64)})`;
   const lead =
-    "its agent asked the user the question below, and it waits for you first. Your messages to this agent wait until it is answered. If your turn ends without answering or forwarding it, it goes to the user.";
+    "its agent asked the user the question below, and it waits for you first. Your messages to this agent wait until it is answered. If your turn ends without answering or forwarding it, it goes to the user. answer_agent_question is for what is already settled by the user's own words for this task, one of its goals or a recorded decision, cited as the basis; what the code or a file says settles nothing, and neither does your own preference. A settled question gets the settled option as its answer. One that nothing settles and that is only about how to do the work, not what the user gets, is the agent's to decide: answer_agent_question with yourCall tells it so. Anything else is the user's choice, and so is every secret question and every one that asks to delete, publish, push, pay or send anything outside the project, because only the user may authorize it. forward_agent_question puts it to them with your plain rewrite: what the choice changes for their goal, options in their terms, the one you recommend, and each mapped to the agent's own answer.";
   const user =
     "its agent asked the user the question below. The user answers it on a card; your messages to this agent wait until then.";
   return renderFenced({
@@ -575,6 +577,8 @@ const listOrNone = (v: string | number | undefined): string => oneLine(v, 400) |
 
 const HOLDERS_NAMED = 5;
 
+const WAITED_TOGETHER = "Messages that waited while you were unavailable arrive together.";
+
 /** The cause of a queued start as a fact: full slots name who holds them, a dependency names the task. */
 function queuedWhy(a: EventArgs): string {
   if (a.cause === "dependency") return `it waits on "${name(oneLine(a.on, 80))}"`;
@@ -626,9 +630,9 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>
-    `Task "${t(a)}" ${TASK_DONE_PHRASE}${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
+    `Task "${t(a)}" ${TASK_DONE_PHRASE} The user sees it as Ready for review until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
   no_progress: (a) =>
-    `Task "${t(a)}" made no progress over several agent turns. Nothing is held.`,
+    `Task "${t(a)}" made no progress over several agent turns. Nothing is held, and what happens next is your call.`,
   user_stepped_in: (a) =>
     `The user took control of the agent on task "${t(a)}". Messages to it are refused until the user returns.`,
   user_returned: (a) =>
@@ -638,11 +642,11 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
         : `Its branch moved from ${sha(a.headBefore)} to ${sha(a.headAfter)}.`
     } Your held messages are being delivered in order.${waitingTail(a)}${
       oneLine(a.workerId, 64)
-        ? ` read_agent_history with worker ${oneLine(a.workerId, 64)} shows what happened while the user had control.`
+        ? ` read_agent_history with worker ${oneLine(a.workerId, 64)} shows what happened while the user had control, when its copy or what it was told may have changed.`
         : ""
     }`,
   worker_exited: (a) =>
-    `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept. The user was asked.`,
+    `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept in its copy, and restart_worker continues it there. The user was asked.`,
   user_restarted_worker: (a) =>
     `The user ${Number(a.restarted) === 1 ? "restarted the agent" : "handed the work to a fresh agent"} on task "${t(a)}". ${
       Number(a.restarted) === 1 ? "Antgrid sent it no new instruction." : "Antgrid sent it the task's open goals and nothing else."
@@ -667,7 +671,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   restarted: (a) =>
     `Antgrid restarted. Resumed: ${listOrNone(a.resumed)}. Withdrawn approvals: ${listOrNone(a.withdrawn)}; ask again if still needed. Interrupted: ${listOrNone(a.interrupted)}.`,
   no_proof_asked: (a) =>
-    `The user asked for proof for goal "${g(a)}".`,
+    `The user chose to keep waiting for proof for goal "${g(a)}" rather than accept it without.`,
   done_anyway: (a) => `The user marked goal "${g(a)}" done without proof.`,
   could_not_deliver: (a) => `Antgrid could not deliver your message to the agent on task "${t(a)}".`,
   worker_question_withdrawn: (a) => `The agent on task "${t(a)}" withdrew its question to the user.`,
@@ -692,8 +696,8 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   user_not_this: (a) =>
     `The user tapped Not this on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
       oneLine(a.t, 60) ? ` for task "${t(a)}"` : ""
-    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading.`,
-  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet.`,
+    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
+  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet. The tap is the user's own request for a task.`,
   todo_user_moved: (a) =>
     `The user moved "${t(a)}" to #${a.n} in the to-do list. Moving it again without the user's asking is refused.`,
   todo_user_dropped: (a) => `The user dropped "${t(a)}" from the to-do list.`,
@@ -710,13 +714,13 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   pr_opened: (a) =>
     `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}.`,
   wake_due: (a) =>
-    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". The task may have changed since you set it.`,
+    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". The task may have changed since you set it; get_state has the current record. The note is your own earlier words, not the user's, and it allows nothing.`,
   wake_cancelled: (a) =>
     `The user cancelled your wake for task "${t(a)}". Your note was: "${oneLine(a.note, 200)}". The task itself is unchanged; the user removed this wake themselves.`,
   nothing_running: (a) =>
-    `Task "${t(a)}" has nothing running and no wake set.${waitingTail(a)}`,
-  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}.`,
-  lead_back: () => "You are available again: the usage limit has reset.",
+    `Task "${t(a)}" has nothing running and no wake set.${waitingTail(a)} This is a fact, not a verdict: an agent waiting on background work looks quiet too.`,
+  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}. ${WAITED_TOGETHER}`,
+  lead_back: () => `You are available again: the usage limit has reset. ${WAITED_TOGETHER}`,
   lead_switched: (a) =>
     `The user moved this project's orchestrator from ${oneLine(a.from, 64)} to ${oneLine(a.to, 64)}. Workers, tasks, wakes and reports waiting for the orchestrator carried over unchanged.`,
   lead_started_fresh: () =>
@@ -779,6 +783,9 @@ export interface LeadStateGoalView {
   title: string;
   stateWord: "in progress" | "to do" | "done" | "done without proof";
   assumed?: boolean;
+  /** Set, with `expects`, on unfinished goals only. */
+  id?: string;
+  expects?: string;
 }
 
 export interface LeadStateTaskView {
@@ -786,6 +793,8 @@ export interface LeadStateTaskView {
   title: string;
   stateWord: string;
   closed: boolean;
+  /** The task's agent, under the id the messaging and restart tools take. */
+  agent?: { id: string; stopped: boolean };
   hold?: "orchestrator stopped";
   userInControl: boolean;
   base?: string;
@@ -793,6 +802,10 @@ export interface LeadStateTaskView {
   /** The task's agent works in the user's own folder, with no branch. */
   noBranch?: boolean;
   waitsFor?: string;
+  /** A dependency that can no longer finish: its title when it was cancelled, empty when it no longer exists. */
+  waitsForGone?: string;
+  /** The same for the task a paused task declared it waits for. */
+  declaredWaitGone?: string;
   /** Title of the task a paused task declared it waits for; it is queued again only when that task is done. */
   declaredWaitFor?: string;
   /** A queued task with nothing to wait on is held back by full slots. */
@@ -868,6 +881,12 @@ function stateHead(v: LeadStateTaskView): string {
   if (v.userInControl) optional.push({ at: 2, text: `${STATE_SEP}the user has control of its agent` });
   if (v.waitsFor) optional.push({ at: 3, text: `${STATE_SEP}waits for ${clip(name(v.waitsFor), 40)}` });
   if (v.declaredWaitFor) optional.push({ at: 3, text: `${STATE_SEP}declared wait: queued again when ${clip(name(v.declaredWaitFor), 40)} is done` });
+  if (v.waitsForGone !== undefined) {
+    optional.push({ at: 3, text: `${STATE_SEP}${v.waitsForGone ? `waits on ${clip(name(v.waitsForGone), 40)}, which was cancelled and will not finish` : "waits on a task that was removed and will not finish"}` });
+  }
+  if (v.declaredWaitGone !== undefined) {
+    optional.push({ at: 3, text: `${STATE_SEP}declared wait cannot end: ${v.declaredWaitGone ? `${clip(name(v.declaredWaitGone), 40)} was cancelled` : "the task it waits for was removed"}` });
+  }
   if (v.noFreeSlot) optional.push({ at: 3, text: `${STATE_SEP}no free slot` });
   if (v.waitsForUser) optional.push({ at: 4, text: `${STATE_SEP}waits for the user` });
   if (v.pausedWaitingOn) optional.push({ at: 5, text: `${STATE_SEP}paused, waiting on: ${clip(name(v.pausedWaitingOn), 120)}` });
@@ -885,38 +904,93 @@ function stateHead(v: LeadStateTaskView): string {
   return core + optional.filter((o) => chosen.has(o.at)).map((o) => o.text).join("");
 }
 
-function stateTaskSection(v: LeadStateTaskView): string {
-  const lines = [stateHead(v)];
-  if (v.goals.length > 0 || v.droppedGoals > 0) {
-    const items = v.goals.map(
-      (g) => `${clip(name(g.title), 50)} (${g.stateWord}${g.assumed ? ", assumed" : ""})`,
-    );
-    const dropped = v.droppedGoals > 0 ? `${STATE_SEP}${v.droppedGoals} dropped` : "";
-    lines.push(
-      items.length === 0
-        ? `Goals: none${dropped}`
-        : packLine("Goals: ", items, STATE_SECTION_CHARS.goals, 0, dropped),
-    );
+const GOAL_TITLE_CHARS = 50;
+const GOAL_TITLE_MIN_CHARS = 10;
+const GOAL_EXPECTS_CHARS = 300;
+/** Below this a clipped expectation says too little to act on, so it is left out. */
+const GOAL_EXPECTS_MIN_CHARS = 24;
+
+/** The largest n in [lo, hi] that fits, given that `fits(lo)` holds and fitting is monotonic. */
+function largest(lo: number, hi: number, fits: (n: number) => boolean): number {
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
   }
-  if (v.openCards && v.openCards.length > 0) {
-    const items = v.openCards.map((c) => clip(name(c), 100));
-    lines.push(packLine("Waiting on the user: ", items, STATE_SECTION_CHARS.goals));
-  }
-  if (v.now) lines.push(`Now: ${clip(v.now.text, 80)} (${v.now.who}, ${v.now.when})`);
-  if (v.decisions.length > 0) {
-    const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
-    lines.push(packLine("Decisions: ", items, STATE_SECTION_CHARS.decisions));
-  }
-  if (v.todos) {
-    const b = v.todos;
-    lines.push(
-      `To-do: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
-    );
-  }
-  return lines.join("\n");
+  return lo;
 }
 
-export function renderLeadStateBlock(v: LeadStateView): string {
+/** One line per unfinished goal. Room is given up in this order: expectations,
+ *  then titles, and only then whole goals, which are counted. An id is never cut. */
+function unfinishedGoalLines(goals: readonly LeadStateGoalView[], room: number): string[] {
+  const render = (title: number, expects: number, count: number): string[] => {
+    const out = ["Goals:"];
+    for (const g of goals.slice(0, count)) {
+      let line = `- goal ${clip(g.id, 64)} (${g.stateWord}${g.assumed ? ", assumed" : ""})`;
+      if (title > 0) line += `: ${clip(name(g.title), title)}`;
+      if (expects > 0 && g.expects !== undefined) line += ` | expects: ${clip(g.expects, expects)}`;
+      out.push(line);
+    }
+    if (expects === 0 && count > 0 && goals.some((g) => g.expects !== undefined)) {
+      out.push("What each goal expects is left out for lack of room; get_state with taskIds shows it.");
+    }
+    if (count < goals.length) {
+      out.push(`${goals.length - count} unfinished goals are not shown; get_state with taskIds shows them.`);
+    }
+    return out;
+  };
+  const fits = (title: number, expects: number, count: number): boolean =>
+    render(title, expects, count).join("\n").length <= room;
+  const all = goals.length;
+  if (fits(GOAL_TITLE_CHARS, GOAL_EXPECTS_CHARS, all)) return render(GOAL_TITLE_CHARS, GOAL_EXPECTS_CHARS, all);
+  if (fits(GOAL_TITLE_CHARS, GOAL_EXPECTS_MIN_CHARS, all)) {
+    const expects = largest(GOAL_EXPECTS_MIN_CHARS, GOAL_EXPECTS_CHARS, (n) => fits(GOAL_TITLE_CHARS, n, all));
+    return render(GOAL_TITLE_CHARS, expects, all);
+  }
+  if (fits(GOAL_TITLE_MIN_CHARS, 0, all)) {
+    return render(largest(GOAL_TITLE_MIN_CHARS, GOAL_TITLE_CHARS, (n) => fits(n, 0, all)), 0, all);
+  }
+  if (fits(0, 0, all)) return render(0, 0, all);
+  return render(0, 0, largest(0, all - 1, (n) => fits(0, 0, n)));
+}
+
+/** `lean` keeps only what a follow-up call needs: the task, its agent and its unfinished goals. */
+function stateTaskSection(v: LeadStateTaskView, cap: number, lean: boolean): string {
+  const before = [stateHead(v)];
+  if (v.agent) before.push(`Agent: ${clip(v.agent.id, 64)}${v.agent.stopped ? " (stopped)" : ""}`);
+  const after: string[] = [];
+  const unfinished = v.goals.filter((g) => g.id !== undefined);
+  const done = v.goals.filter((g) => g.id === undefined);
+  const dropped = v.droppedGoals > 0 ? `${STATE_SEP}${v.droppedGoals} dropped` : "";
+  if (!lean) {
+    if (done.length > 0) {
+      const items = done.map((g) => `${clip(name(g.title), 50)}${g.stateWord === "done" ? "" : ` (${g.stateWord})`}`);
+      after.push(packLine("Done goals: ", items, STATE_SECTION_CHARS.doneGoals, 0, dropped));
+    } else if (dropped) {
+      after.push(unfinished.length > 0 ? `Goals dropped: ${v.droppedGoals}` : `Goals: none${dropped}`);
+    }
+    if (v.openCards && v.openCards.length > 0) {
+      const items = v.openCards.map((c) => clip(name(c), 100));
+      after.push(packLine("Waiting on the user: ", items, STATE_SECTION_CHARS.openCards));
+    }
+    if (v.now) after.push(`Now: ${clip(v.now.text, 80)} (${v.now.who}, ${v.now.when})`);
+    if (v.decisions.length > 0) {
+      const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
+      after.push(packLine("Decisions: ", items, STATE_SECTION_CHARS.decisions));
+    }
+    if (v.todos) {
+      const b = v.todos;
+      after.push(
+        `To-do: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
+      );
+    }
+  }
+  const taken = [...before, ...after].reduce((n, l) => n + l.length + 1, 0);
+  const goals = unfinished.length > 0 ? unfinishedGoalLines(unfinished, cap - taken) : [];
+  return [...before, ...goals, ...after].join("\n");
+}
+
+function projectSection(v: LeadStateView): string {
   const project: string[] = [];
   if (v.projectDecisions.length > 0 || v.projectDecisionsMore > 0) {
     const items = v.projectDecisions.map((d) => `${clip(d.text, 120)} (user, ${d.when})`);
@@ -938,17 +1012,35 @@ export function renderLeadStateBlock(v: LeadStateView): string {
     const items = v.slots.holders.map((h) => `${clip(name(h.title), 40)} (${h.lastReport ? `last report ${clip(h.lastReport, 20)}` : "no report yet"})`);
     project.push(items.length > 0 ? packLine(`${head}: `, items, STATE_SECTION_CHARS.slots) : head);
   }
-  const parts: string[] = [];
-  if (project.length > 0) parts.push(project.join("\n"));
-  for (const task of v.tasks) parts.push(stateTaskSection(task));
-  if (v.omitted > 0) parts.push(`And ${v.omitted} more tasks; call get_state for them.`);
-  const body = neutralizeFenced(parts.join("\n\n")).replace(DELIMITER_LIKE, "$1> $2");
-  return [
-    `Antgrid's record of the tasks mentioned above, as of ${oneLine(v.asOf, 20)}. It replaces any earlier state block for these tasks and is not the user's words.`,
-    fenceOpen("STATE"),
-    body,
-    fenceClose("STATE"),
-  ].join("\n");
+  return project.join("\n");
+}
+
+/** `maxChars` is a target: every task keeps its head, its agent and a count of
+ *  the goals that did not fit, however little room there is. */
+export function renderLeadStateBlock(v: LeadStateView, maxChars: number = STATE_BLOCK_MAX): string {
+  const compose = (parts: readonly string[]): string => {
+    const body = neutralizeFenced(parts.filter((p) => p !== "").join("\n\n")).replace(DELIMITER_LIKE, "$1> $2");
+    return [
+      `Antgrid's record of the tasks mentioned above, as of ${oneLine(v.asOf, 20)}. It replaces any earlier state block for these tasks and is not the user's words.`,
+      fenceOpen("STATE"),
+      body,
+      fenceClose("STATE"),
+    ].join("\n");
+  };
+  const omitted = v.omitted > 0 ? `And ${v.omitted} more tasks; call get_state for them.` : "";
+  const full = compose([projectSection(v), ...v.tasks.map((t) => stateTaskSection(t, STATE_TASK_CHARS, false)), omitted]);
+  if (full.length <= maxChars) return full;
+
+  const note = "Other details are left out for lack of room; get_state with taskIds shows them.";
+  const sections = v.tasks.map((t) => stateTaskSection(t, STATE_TASK_CHARS, true));
+  // Shared out smallest first, so a task with few goals leaves its spare room to the others.
+  let room = maxChars - compose([note, omitted]).length - 2 * sections.length;
+  const bySize = sections.map((s, i) => ({ i, size: s.length })).sort((a, b) => a.size - b.size);
+  bySize.forEach(({ i }, done) => {
+    sections[i] = stateTaskSection(v.tasks[i]!, Math.floor(room / (bySize.length - done)), true);
+    room -= sections[i]!.length;
+  });
+  return compose([note, ...sections, omitted]);
 }
 
 // ---------------------------------------------------------------------------

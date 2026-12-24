@@ -77,6 +77,25 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('the Tasks tab sits after Terminals, and activating it selects '
+      'it', (tester) async {
+    WorkspaceView? picked;
+    await _pump(
+      tester,
+      WorkspaceTabBar(
+        selected: WorkspaceView.files,
+        onSelected: (view) => picked = view,
+      ),
+    );
+
+    expect(
+      tester.getTopLeft(find.text('Tasks')).dx,
+      greaterThan(tester.getTopRight(find.text('Terminals')).dx),
+    );
+    await tester.tap(find.text('Tasks'));
+    expect(picked, WorkspaceView.tasks);
+  });
+
   testWidgets('activating a tab selects it', (tester) async {
     WorkspaceView? picked;
     await _pump(

@@ -104,6 +104,85 @@ describe("how a task ends is a goal the user asked for", () => {
     expect(rig.svc.state().tasks.find((x) => x.id === t.taskId)!.goals.find((g) => g.id === goalId)!.state).not.toBe("done");
   });
 
+  describe("the card for a goal with no proof", () => {
+    async function asked(blocker?: string) {
+      const t = await finished();
+      const added = await prGoal(t);
+      const goalId = added.ok ? (added.result as { goalId: string }).goalId : "";
+      const ask = (b?: string) => rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", askUser: true, ...(b ? { blocker: b } : {}) });
+      expect(await ask(blocker)).toMatchObject({ ok: true, result: { asked: true } });
+      const cards = () => rig.svc.state().needsYou.filter((n) => n.kind === "no_proof" && n.goalId === goalId);
+      const goal = () => t.task().goals.find((g) => g.id === goalId)!;
+      const accept = () => rig.svc.request({ kind: "answer_needs_you", needsYouId: cards()[0]!.id, choice: "mark_done_anyway" } as never, LOCAL);
+      return { ...t, goalId, ask, cards, goal, accept };
+    }
+
+    test("askUser alone raises it at once; a later blocker lands on the same card and reaches the app", async () => {
+      const t = await asked();
+      expect(t.cards()).toHaveLength(1);
+      expect(t.cards()[0]!.detail).toBeUndefined();
+      const onWire = () => rig.svc.wire().needsYou.find((n) => n.id === t.cards()[0]!.id)?.detail;
+      await t.ask("The base branch does not build.");
+      expect(onWire()).toEqual({ blocker: "The base branch does not build." });
+      await t.ask("The remote refuses the sign-in.");
+      expect(onWire()).toEqual({ blocker: "The remote refuses the sign-in." });
+      await t.ask();
+      expect(onWire()).toEqual({ blocker: "The remote refuses the sign-in." });
+      expect(t.cards()).toHaveLength(1);
+    });
+
+    test("a blocker on the first ask is on the card, and one without askUser is ignored", async () => {
+      const t = await asked("The host is down.");
+      expect(t.cards()[0]!.detail).toEqual({ blocker: "The host is down." });
+      await report(t.workerId, "Opened https://github.com/acme/app/pull/42.");
+      const r = await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "opened", citation: "https://github.com/acme/app/pull/42", blocker: "stale" });
+      expect(r.ok).toBe(true);
+      expect(t.cards()).toHaveLength(1);
+      expect(t.cards()[0]!.detail).toEqual({ blocker: "The host is down." });
+    });
+
+    const settled = async (t: Awaited<ReturnType<typeof asked>>, state: "done" | "dropped") => {
+      expect(t.cards()[0]!.resolvedAt).toBeDefined();
+      await expect(t.accept()).rejects.toMatchObject({ code: "ALREADY_ANSWERED" });
+      expect(t.goal().state).toBe(state);
+      expect(t.goal().waived).toBeUndefined();
+    };
+
+    test("proving the goal closes it, and a late Accept waives nothing", async () => {
+      const t = await asked("The host is down.");
+      await report(t.workerId, "Opened https://github.com/acme/app/pull/42.");
+      expect((await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "opened", citation: "https://github.com/acme/app/pull/42" })).ok).toBe(true);
+      await settled(t, "done");
+    });
+
+    test("dropping the goal closes it, and a late Accept waives nothing", async () => {
+      const t = await asked();
+      expect((await rig.call(t.id, "change_task", { taskId: t.taskId, op: "drop_goal", goalId: t.goalId })).ok).toBe(true);
+      await settled(t, "dropped");
+    });
+
+    test("asking about a goal the user drops at the same moment leaves no card open", async () => {
+      const t = await finished();
+      const added = await prGoal(t);
+      const goalId = added.ok ? (added.result as { goalId: string }).goalId : "";
+      const drop = rig.svc.request({ kind: "drop_goal", goalId } as never, LOCAL);
+      const ask = rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", askUser: true });
+      await drop;
+      expect(code(await ask)).toBe("GOAL_FINISHED");
+      expect(rig.svc.state().needsYou.some((n) => n.kind === "no_proof" && n.resolvedAt === undefined)).toBe(false);
+    });
+
+    test("replacing the goal closes it, and a late Accept waives nothing", async () => {
+      const t = await asked();
+      const m = await say("push the branch instead");
+      const r = await rig.call(t.id, "replace_goal", {
+        goalId: t.goalId, title: "Push", quote: "push the branch", userMessageId: m, proof: { kind: "report" }, expects: "the pushed commit",
+      });
+      expect(r.ok).toBe(true);
+      await settled(t, "dropped");
+    });
+  });
+
   test("a pull request link on plain http proves a pull request goal", async () => {
     const t = await finished();
     const added = await prGoal(t);

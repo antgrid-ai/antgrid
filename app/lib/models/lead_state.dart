@@ -61,10 +61,11 @@ enum LeadWorkerMode {
       values.firstWhereOrNull((v) => v.wire == s);
 }
 
-/// How long a finished task waits before the bridge closes it by itself.
+/// How long a finished task waits before the bridge marks it done by itself.
 enum LeadCleanupAfter {
   oneDay(1),
   threeDays(3),
+  fiveDays(5),
   sevenDays(7),
   never(null);
 
@@ -72,6 +73,12 @@ enum LeadCleanupAfter {
 
   /// The wire value; null is the user's "never".
   final int? days;
+
+  /// What a bridge that sends `markDoneAfterDays` offers.
+  static const options = [oneDay, threeDays, fiveDays, never];
+
+  /// What an older bridge offers: it refuses 5.
+  static const legacyOptions = [oneDay, threeDays, sevenDays, never];
 
   /// Null for a period this app does not know, so the picker hides rather
   /// than guesses.
@@ -453,6 +460,7 @@ class LeadRunModel {
     this.since,
     this.workerMode,
     this.cleanupAfter,
+    this.cleanupOptions = LeadCleanupAfter.legacyOptions,
     this.quietPushes = const {},
     this.freshFrom,
     this.compacting = false,
@@ -473,6 +481,9 @@ class LeadRunModel {
 
   /// Null only for a value this app does not know, which hides the picker.
   final LeadCleanupAfter? cleanupAfter;
+
+  /// The periods this bridge accepts, in menu order.
+  final List<LeadCleanupAfter> cleanupOptions;
 
   /// Notices the user muted for this project; empty when none or when an older
   /// bridge sent none.
@@ -507,11 +518,16 @@ class LeadRunModel {
       slotsUsed: (_int(json['slotsUsed']) ?? 0).clamp(0, 5),
       since: _int(json['since']),
       workerMode: LeadWorkerMode.fromWire(json['workerMode']),
-      // Presence decides: null is the user's "never", and a frame without the
-      // key reads as the bridge's own default.
-      cleanupAfter: json.containsKey('cleanupAfterDays')
+      // Presence decides: null is the user's "never", so a missing key is not
+      // the same as a null one.
+      cleanupAfter: json.containsKey('markDoneAfterDays')
+          ? LeadCleanupAfter.fromWire(json['markDoneAfterDays'])
+          : json.containsKey('cleanupAfterDays')
           ? LeadCleanupAfter.fromWire(json['cleanupAfterDays'])
           : null,
+      cleanupOptions: json.containsKey('markDoneAfterDays')
+          ? LeadCleanupAfter.options
+          : LeadCleanupAfter.legacyOptions,
       quietPushes: _quietPushes(json['quietPushes']),
       freshFrom: json['freshFrom'] is String ? json['freshFrom'] as String : null,
       compacting: json['compacting'] == true,
@@ -1797,16 +1813,6 @@ class LeadTodosModel {
       if (i.suggested) i,
   ];
 
-  /// The newest plan still waiting for the owner's OK.
-  LeadPlanHeaderModel? get waitingPlan {
-    LeadPlanHeaderModel? newest;
-    for (final p in plans) {
-      if (p.status != LeadPlanStatus.waiting) continue;
-      if (newest == null || p.at >= newest.at) newest = p;
-    }
-    return newest;
-  }
-
   static LeadTodosModel? fromJson(Map<String, dynamic> json) {
     return LeadTodosModel(
       keepGoing: _bool(json['keepGoing']),
@@ -2120,6 +2126,7 @@ class LeadTaskDetailModel {
     this.startedAt,
     this.finishedAt,
     this.closedAt,
+    this.closedBy,
     required this.firstMessageId,
     this.goals = const [],
     this.now,
@@ -2155,6 +2162,7 @@ class LeadTaskDetailModel {
   final int? startedAt;
   final int? finishedAt;
   final int? closedAt;
+  final LeadClosedBy? closedBy;
   final String firstMessageId;
   final List<LeadGoalModel> goals;
   final LeadNowModel? now;
@@ -2238,6 +2246,7 @@ class LeadTaskDetailModel {
       startedAt: _int(json['startedAt']),
       finishedAt: _int(json['finishedAt']),
       closedAt: _int(json['closedAt']),
+      closedBy: LeadClosedBy.fromWire(json['closedBy']),
       firstMessageId: firstMessageId,
       goals: _list(goals, LeadGoalModel.fromJson),
       now: now is Map<String, dynamic> ? LeadNowModel.fromJson(now) : null,
@@ -2302,6 +2311,7 @@ class LeadTaskModel {
     this.link,
     this.waitingOn,
     this.waitingOnTaskId,
+    this.waitGone,
     this.needsYouIds = const [],
     this.safeguardCount = 0,
     this.routineCount = 0,
@@ -2367,6 +2377,10 @@ class LeadTaskModel {
 
   /// The task a paused task waits for, when one was named.
   final String? waitingOnTaskId;
+
+  /// Set when the task waits on one that was cancelled or removed, so the wait
+  /// cannot end by itself; no title when the bridge no longer has that task.
+  final ({String? title})? waitGone;
   final List<String> needsYouIds;
   final int safeguardCount;
   final int routineCount;
@@ -2456,6 +2470,7 @@ class LeadTaskModel {
     final hold = json['hold'];
     final questionWithLead = json['questionWithLead'];
     final wake = json['wake'];
+    final waitGone = json['waitGone'];
     return LeadTaskModel(
       id: id,
       title: title,
@@ -2488,6 +2503,9 @@ class LeadTaskModel {
       link: LeadTodoLink.parse(json['link']),
       waitingOn: _str(json['waitingOn']),
       waitingOnTaskId: _str(json['waitingOnTaskId']),
+      waitGone: waitGone is Map<String, dynamic>
+          ? (title: _str(waitGone['title']))
+          : null,
       needsYouIds: needsYouIds,
       safeguardCount: _int(json['safeguardCount']) ?? 0,
       routineCount: _int(json['routineCount']) ?? 0,
@@ -2891,6 +2909,7 @@ class LeadStateModel {
     this.leadAnswers = const [],
     this.decisions = const [],
     this.todos = const LeadTodosModel(),
+    this.doneCount,
   });
 
   final String projectId;
@@ -2909,6 +2928,10 @@ class LeadStateModel {
   final List<LeadAnswerSummary> leadAnswers;
   final List<LeadDecisionModel> decisions;
   final LeadTodosModel todos;
+
+  /// Rows in the bridge's record of closed tasks, which are not in [tasks].
+  /// Null for a bridge that keeps no such record.
+  final int? doneCount;
 
   bool get isOpen => lead != null && lead!.status != LeadRunStatus.closed;
 
@@ -2995,7 +3018,220 @@ class LeadStateModel {
       todos: todos is Map<String, dynamic>
           ? (LeadTodosModel.fromJson(todos) ?? const LeadTodosModel())
           : const LeadTodosModel(),
+      doneCount: _int(json['doneCount']),
     );
+  }
+}
+
+/// Who marked a finished task done.
+enum LeadClosedBy {
+  user('user'),
+  timer('timer');
+
+  const LeadClosedBy(this.wire);
+  final String wire;
+
+  static LeadClosedBy? fromWire(Object? s) =>
+      values.firstWhereOrNull((v) => v.wire == s);
+}
+
+/// One closed task from the bridge's record. The task itself is gone from the
+/// state frame, so this is all there is to show for it.
+@immutable
+class LeadDoneRecord {
+  const LeadDoneRecord({
+    required this.id,
+    required this.title,
+    this.summary,
+    this.cancelled = false,
+    required this.finishedAt,
+    required this.closedAt,
+    this.closedBy,
+    this.n = 0,
+    this.m = 0,
+    this.branches = const [],
+    this.copiesKept = 0,
+    this.mergedInto = const [],
+    this.pr,
+    this.noBranch = false,
+  });
+
+  final String id;
+  final String title;
+  final String? summary;
+  final bool cancelled;
+  final int finishedAt;
+  final int closedAt;
+
+  /// Null when the bridge does not know.
+  final LeadClosedBy? closedBy;
+
+  /// Goals done, and goals counted.
+  final int n;
+  final int m;
+
+  /// Branches that still held the work when the task closed.
+  final List<String> branches;
+
+  /// Copies the close left on disk.
+  final int copiesKept;
+
+  /// Where merge goals landed the work.
+  final List<String> mergedInto;
+  final String? pr;
+
+  /// The task worked in the user's own project folder and never had a copy.
+  final bool noBranch;
+
+  LeadDoneRecord withCopiesKept(int copiesKept) => LeadDoneRecord(
+    id: id,
+    title: title,
+    summary: summary,
+    cancelled: cancelled,
+    finishedAt: finishedAt,
+    closedAt: closedAt,
+    closedBy: closedBy,
+    n: n,
+    m: m,
+    branches: branches,
+    copiesKept: copiesKept,
+    mergedInto: mergedInto,
+    pr: pr,
+    noBranch: noBranch,
+  );
+
+  static LeadDoneRecord? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final title = json['title'];
+    final state = json['state'];
+    final finishedAt = _int(json['finishedAt']);
+    final closedAt = _int(json['closedAt']);
+    if (id is! String ||
+        title is! String ||
+        (state != 'done' && state != 'cancelled') ||
+        finishedAt == null ||
+        closedAt == null) {
+      return null;
+    }
+    return LeadDoneRecord(
+      id: id,
+      title: title,
+      summary: _str(json['summary']),
+      cancelled: state == 'cancelled',
+      finishedAt: finishedAt,
+      closedAt: closedAt,
+      closedBy: LeadClosedBy.fromWire(json['closedBy']),
+      n: _int(json['n']) ?? 0,
+      m: _int(json['m']) ?? 0,
+      branches: _strings(json['branches']),
+      copiesKept: _int(json['copiesKept']) ?? 0,
+      mergedInto: _strings(json['mergedInto']),
+      pr: _str(json['pr']),
+      noBranch: json['noBranch'] == true,
+    );
+  }
+}
+
+/// A `list_done` result: rows newest first, and how many the record holds.
+@immutable
+class LeadDonePage {
+  const LeadDonePage({required this.rows, required this.total});
+
+  final List<LeadDoneRecord> rows;
+  final int total;
+
+  static LeadDonePage? fromJson(Map<String, dynamic> json) {
+    final rows = json['rows'];
+    final total = _int(json['total']);
+    if (rows is! List || total == null) return null;
+    return LeadDonePage(
+      rows: _list(rows, LeadDoneRecord.fromJson),
+      total: total,
+    );
+  }
+}
+
+/// Why a closed task's copy is still on disk.
+enum LeadKeptCopyReason {
+  uncommitted('uncommitted'),
+  noBranch('no_branch'),
+  unowned('unowned'),
+  unreadable('unreadable'),
+  missing('missing'),
+  held('held'),
+
+  /// Nothing would be lost, so Antgrid removes it by itself.
+  free('free'),
+  unknown('unknown');
+
+  const LeadKeptCopyReason(this.wire);
+  final String wire;
+
+  static LeadKeptCopyReason fromWire(Object? v) =>
+      values.firstWhere((e) => e.wire == v, orElse: () => unknown);
+}
+
+/// One copy from `list_kept_copies`.
+@immutable
+class LeadKeptCopy {
+  const LeadKeptCopy({
+    required this.copyId,
+    required this.path,
+    this.branch,
+    required this.reason,
+    this.changedFiles,
+    this.looseCommit,
+    this.inUse = false,
+    this.removable = false,
+    required this.seen,
+  });
+
+  final String copyId;
+  final String path;
+  final String? branch;
+  final LeadKeptCopyReason reason;
+
+  /// Files with uncommitted changes, untracked ones included.
+  final int? changedFiles;
+
+  /// The latest commit, when no branch has it.
+  final String? looseCommit;
+  final bool inUse;
+  final bool removable;
+
+  /// The state of the folder these facts describe; removal sends it back.
+  final String seen;
+
+  static LeadKeptCopy? fromJson(Map<String, dynamic> json) {
+    final copyId = json['copyId'];
+    final path = json['path'];
+    final seen = json['seen'];
+    if (copyId is! String || path is! String || seen is! String) return null;
+    return LeadKeptCopy(
+      copyId: copyId,
+      path: path,
+      branch: _str(json['branch']),
+      reason: LeadKeptCopyReason.fromWire(json['reason']),
+      changedFiles: _int(json['changedFiles']),
+      looseCommit: _str(json['looseCommit']),
+      inUse: json['inUse'] == true,
+      removable: json['removable'] == true,
+      seen: seen,
+    );
+  }
+}
+
+/// A `list_kept_copies` result.
+@immutable
+class LeadKeptCopies {
+  const LeadKeptCopies({required this.copies});
+
+  final List<LeadKeptCopy> copies;
+
+  static LeadKeptCopies? fromJson(Map<String, dynamic> json) {
+    final copies = json['copies'];
+    if (copies is! List) return null;
+    return LeadKeptCopies(copies: _list(copies, LeadKeptCopy.fromJson));
   }
 }
 

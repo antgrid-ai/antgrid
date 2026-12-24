@@ -5,8 +5,9 @@ import '../../lead/lead_strings.dart';
 import '../../models/lead_state.dart';
 import 'lead_decision_list.dart';
 
-/// How many decisions the Decisions panel lists, live ones only. A task's own
-/// decision counts only while its task is in the state, as the panel lists it.
+/// How many decisions the Tasks tab's Decisions side lists, live ones only. A
+/// task's own decision counts only while its task is in the state, as that list
+/// shows it.
 int leadPanelDecisionCount(LeadStateModel s) {
   final taskIds = {for (final t in s.tasks) t.id};
   var n = 0;
@@ -24,8 +25,7 @@ int leadPanelDecisionCount(LeadStateModel s) {
 
 /// Every decision in one place: those for every task, how the lead reports,
 /// each task's own, and those not on a task yet. A task's own decisions show
-/// in its task panel too. The Tasks panel supplies the chrome, scrolling and
-/// close.
+/// in its task page too. The Tasks tab supplies the chrome and scrolling.
 class LeadDecisionsBody extends StatelessWidget {
   const LeadDecisionsBody({super.key, required this.state});
 

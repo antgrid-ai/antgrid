@@ -24,9 +24,11 @@ import '../providers/ui_attention_providers.dart';
 import '../providers/value_controller.dart';
 import '../providers/visible_surface.dart';
 import '../services/lead_service.dart';
-import '../services/pending_reply.dart' show SessionDownException;
+import '../services/pending_reply.dart'
+    show NotConnectedException, SessionDownException;
 import '../util/device_id.dart';
 import 'lead_strings.dart';
+import 'lead_time.dart';
 
 // The enums are the models' own; re-exported so widgets import one file.
 export '../models/lead_state.dart'
@@ -53,6 +55,20 @@ bool leadTaskFinished(LeadTaskModel t) =>
 /// a frame, so they need no check.
 bool leadTaskActive(LeadTaskModel t) =>
     t.state != LeadTaskState.draft && !leadTaskFinished(t);
+
+/// A task a message can be aimed at. A finished one still takes a change, a
+/// merge or a pull request until it is marked done.
+bool leadTaskTakesMessages(LeadTaskModel t) =>
+    t.state != LeadTaskState.draft && t.state != LeadTaskState.cancelled;
+
+/// The tasks a message can be aimed at: open ones in the bridge's order, then
+/// the finished ones.
+List<LeadTaskModel> leadMessageTargets(LeadStateModel s) => [
+  for (final t in s.tasks)
+    if (leadTaskActive(t)) t,
+  for (final t in s.tasks)
+    if (t.state == LeadTaskState.done) t,
+];
 
 /// Whether any task got past its draft: until one has, the workers' settings
 /// sit on the draft cards, and after, at the top of the Tasks tab.
@@ -87,7 +103,11 @@ final class LeadRefused extends LeadOutcome {
 }
 
 final class LeadUnreachable extends LeadOutcome {
-  const LeadUnreachable();
+  const LeadUnreachable({this.sent = false});
+
+  /// The request went out before the answer was lost, so the action may still
+  /// happen.
+  final bool sent;
 }
 
 typedef LeadRequestFn = Future<LeadOutcome> Function(Map<String, Object?> action);
@@ -111,9 +131,11 @@ final leadRequestFnProvider = Provider<LeadRequestFn?>((ref) {
       if (r.ok) return LeadOk(r.result ?? const {});
       return LeadRefused(r.errorCode ?? 'INTERNAL');
     } on LeadRequestTimeout {
+      return const LeadUnreachable(sent: true);
+    } on NotConnectedException {
       return const LeadUnreachable();
     } on SessionDownException {
-      return const LeadUnreachable();
+      return const LeadUnreachable(sent: true);
     } catch (_) {
       return const LeadUnreachable();
     }
@@ -266,9 +288,11 @@ class LeadActions {
 
   /// An already-answered item shows nothing: the next `lead:state` drops it.
   /// [toastOnFailure] false silences every failure, for background reads.
+  /// [unanswered] is the text for a request that went out but got no answer.
   Future<LeadOutcome> send(
     Map<String, Object?> action, {
     bool toastOnFailure = true,
+    String unanswered = kLeadCouldNotReach,
   }) async {
     final request = _request;
     LeadOutcome outcome;
@@ -287,8 +311,8 @@ class LeadActions {
           break;
         case LeadRefused(:final code):
           if (code != 'ALREADY_ANSWERED') _toast(leadErrorText(code));
-        case LeadUnreachable():
-          _toast(kLeadCouldNotReach);
+        case LeadUnreachable(:final sent):
+          _toast(sent ? unanswered : kLeadCouldNotReach);
       }
     }
     return outcome;
@@ -296,6 +320,23 @@ class LeadActions {
 
   void _toast(String text) =>
       _toaster?.showMessage(text, kind: ToastKind.error);
+
+  /// [seen] is the state of the folder the user was shown; the bridge refuses
+  /// the removal if the folder changed since.
+  Future<LeadOutcome> removeKeptCopy(
+    String taskId,
+    String copyId, {
+    required String seen,
+  }) => send({
+    'kind': LeadActionKind.removeKeptCopy,
+    'taskId': taskId,
+    'copyId': copyId,
+    'seen': seen,
+  }, unanswered: kLeadRemovalUnanswered);
+
+  /// Null when it could not be read.
+  Future<List<LeadKeptCopy>?> keptCopies(String taskId) =>
+      _readKeptCopies(_request, taskId);
 
   Future<LeadOutcome> say(String text, {String? targetTaskId}) => send({
     'kind': LeadActionKind.say,
@@ -354,6 +395,13 @@ class LeadActions {
     'taskId': taskId,
     'text': text,
   });
+
+  /// The user's words on [task]. A finished task goes through `say`: the
+  /// bridge refuses `add_to_task` on it, while a message can reopen it.
+  Future<LeadOutcome> messageTask(LeadTaskModel task, String text) =>
+      leadTaskFinished(task)
+      ? say(text, targetTaskId: task.id)
+      : addToTask(task.id, text);
 
   Future<LeadOutcome> renameTask(String taskId, String title) => send({
     'kind': LeadActionKind.renameTask,
@@ -612,11 +660,25 @@ enum LeadCopyKeptReason {
   };
 }
 
+enum LeadCloseAskKind {
+  question,
+  approval,
+  message;
+
+  /// An unknown kind reads as a question: whatever it is, closing drops it.
+  static LeadCloseAskKind fromWire(Object? s) =>
+      values.firstWhereOrNull((v) => v.name == s) ?? question;
+}
+
+/// Something open on a task that closing it would drop unanswered.
+typedef LeadCloseAsk = ({LeadCloseAskKind kind, String text});
+
 class LeadClosePreviewView {
   const LeadClosePreviewView({
     required this.removable,
     this.branchesKept = const [],
     this.kept = const [],
+    this.asks,
   });
 
   /// Copies whose folders go.
@@ -628,24 +690,210 @@ class LeadClosePreviewView {
   /// Copies left whole.
   final List<({String branch, LeadCopyKeptReason reason})> kept;
 
+  /// Null when the bridge is too old to say; see [leadCloseAsksFromState].
+  final List<LeadCloseAsk>? asks;
+
   int keptFor(LeadCopyKeptReason reason) =>
       kept.where((k) => k.reason == reason).length;
 }
 
-/// The sorted session ids of a task's workers, so a change in who works on it
-/// forces the close preview to be asked again.
-String leadWorkerSig(LeadStateModel s, String taskId) {
-  final ids = [
+typedef LeadClosePreviewKey = ({String taskId, String sig});
+
+/// The key [leadClosePreviewProvider] is asked under. It holds what the answer
+/// depends on, so a new agent, question, approval or message asks again: a
+/// preview read before a question arrived would close the task over it.
+LeadClosePreviewKey leadClosePreviewKey(LeadStateModel s, String taskId) {
+  final parts = [
     for (final w in s.workers)
-      if (w.taskId == taskId) w.sessionId,
+      if (w.taskId == taskId) 'w:${w.sessionId}',
+    for (final a in s.approvals)
+      if (a.taskId == taskId && a.state == LeadApprovalState.open) 'a:${a.id}',
+    for (final n in s.needsYou)
+      if (n.taskId == taskId && n.resolvedAt == null) 'n:${n.id}',
+    for (final m in s.userMessages)
+      if (m.taskId == taskId || m.alsoTaskIds.contains(taskId))
+        'm:${m.id}:${m.triage != null}',
   ]..sort();
-  return ids.join(',');
+  return (taskId: taskId, sig: parts.join(','));
 }
 
-/// `close_preview`. The [workerSig] key re-requests it when the task's workers
-/// change.
+/// The needs-you item's card title, for a line that has no question or command
+/// to quote.
+String leadNeedsYouTitle(LeadNeedsYouModel n, LeadTaskModel task) {
+  final goalTitle = task.goals
+      .where((g) => g.id == n.goalId)
+      .map((g) => g.title)
+      .firstOrNull;
+  return switch (n.kind) {
+    LeadNeedsYouKind.workerExited => leadWorkerStoppedTitle(
+      goalTitle ?? task.title,
+    ),
+    LeadNeedsYouKind.noProof => kLeadNoProofTitle,
+    LeadNeedsYouKind.leadStopped => kLeadStoppedTitle,
+    LeadNeedsYouKind.cancelConfirm => leadCancelConfirmTitle(task.title),
+    LeadNeedsYouKind.cleanupHeld => leadCleanupHeldTitle(task.title),
+    LeadNeedsYouKind.approval ||
+    LeadNeedsYouKind.unknown => kLeadApprovalDefaultQuestion,
+    LeadNeedsYouKind.workerQuestion =>
+      n.plain != null ? kLeadPlainQuestionRowTitle : kLeadQuestionRowTitle,
+    LeadNeedsYouKind.leadQuestion => kLeadAskRowTitle,
+    // A lead outage has no task, so no task row ever shows it.
+    LeadNeedsYouKind.leadUnavailable => leadUnavailableTitle(null),
+    LeadNeedsYouKind.workerFailed => leadWorkerFailedTitle(
+      switch (n.detail['agent']) {
+        final String a when a.isNotEmpty => a,
+        _ => kLeadAnAgent,
+      },
+      switch (n.detail['reason']) {
+        final String r => r,
+        _ => null,
+      },
+    ),
+  };
+}
+
+/// What is open on [taskId] as the state frame shows it, for a bridge whose
+/// preview does not say. A held cleanup is left out because closing is what
+/// finishes it, and an approval row because the approval itself is listed.
+List<LeadCloseAsk> leadCloseAsksFromState(LeadStateModel s, String taskId) => [
+  for (final n in s.needsYou)
+    if (n.taskId == taskId &&
+        n.resolvedAt == null &&
+        n.kind != LeadNeedsYouKind.cleanupHeld &&
+        n.kind != LeadNeedsYouKind.approval)
+      for (final text in _askTexts(s, n))
+        (kind: LeadCloseAskKind.question, text: _oneLine(text)),
+  for (final a in s.approvals)
+    if (a.taskId == taskId && a.state == LeadApprovalState.open)
+      (kind: LeadCloseAskKind.approval, text: _oneLine(a.command)),
+];
+
+List<String> _askTexts(LeadStateModel s, LeadNeedsYouModel n) {
+  final prompt = n.plain?.prompt ?? n.question?.prompt;
+  if (prompt != null) return [prompt];
+  final asked = n.ask?.questions ?? const [];
+  if (asked.isNotEmpty) return [for (final q in asked) q.text];
+  final task = s.taskById(n.taskId!);
+  return [if (task != null) leadNeedsYouTitle(n, task)];
+}
+
+String _oneLine(String text) =>
+    leadCut(text.replaceAll(RegExp(r'\s+'), ' ').trim(), 200);
+
+/// What closing [taskId] would drop, asked at the moment the user presses the
+/// button: a preview still loading is waited for, and one that failed is asked
+/// once more before the frame's own view stands in for it. `preview` is null
+/// when both failed.
+Future<({List<LeadCloseAsk> asks, LeadClosePreviewView? preview})>
+leadCloseAsks(
+  ProviderContainer c,
+  LeadStateModel s,
+  String taskId,
+) async {
+  final provider = leadClosePreviewProvider(leadClosePreviewKey(s, taskId));
+  // Held so an auto-disposed preview survives the wait when no widget shows it.
+  final hold = c.listen(provider, (_, _) {});
+  try {
+    var preview = await c.read(provider.future);
+    if (preview == null) {
+      c.invalidate(provider);
+      preview = await c.read(provider.future);
+    }
+    return (
+      asks: preview?.asks ?? leadCloseAsksFromState(s, taskId),
+      preview: preview,
+    );
+  } finally {
+    hold.close();
+  }
+}
+
+/// [asks] as the dialog lists them: one sentence per kind, then its quotes.
+List<({String intro, List<String> quotes})> leadCloseAskGroups(
+  String title,
+  List<LeadCloseAsk> asks,
+) {
+  final out = <({String intro, List<String> quotes})>[];
+  for (final kind in LeadCloseAskKind.values) {
+    final quotes = [
+      for (final a in asks)
+        if (a.kind == kind) leadQuoted(a.text),
+    ];
+    if (quotes.isEmpty) continue;
+    out.add((
+      intro: switch (kind) {
+        LeadCloseAskKind.question => leadAskQuestions(title, quotes.length),
+        LeadCloseAskKind.approval => leadAskApprovals(title),
+        LeadCloseAskKind.message => leadAskMessages(title, quotes.length),
+      },
+      quotes: quotes,
+    ));
+  }
+  return out;
+}
+
+/// The dialog's line on where the work stays; null when no branch does.
+String? leadCloseAskBranchLine(
+  LeadStateModel s,
+  LeadTaskModel task,
+  LeadClosePreviewView? p,
+) {
+  final branches = {
+    ...?p?.branchesKept,
+    for (final k in p?.kept ?? const <({String branch, LeadCopyKeptReason reason})>[])
+      k.branch,
+  }.where((b) => b.isNotEmpty).toList();
+  if (branches.isEmpty) return null;
+  // The bridge also keeps a branch without checking whether it is merged: one
+  // the user asked for, one whose copy stays, and one that another task builds
+  // on. The frame does not say what a started task is based on, so any other
+  // task may be that one.
+  final unmerged =
+      p!.kept.isEmpty &&
+      task.newBranch == null &&
+      task.pr == null &&
+      !task.goals.any((g) => g.isMerge && g.state == LeadGoalState.done) &&
+      s.todos.items.isEmpty &&
+      s.tasks.every((t) => t.id == task.id);
+  return leadBranchStays(branches, unmerged: unmerged);
+}
+
+/// The label of the button that closes a finished task. A cancelled one has
+/// nothing to mark done, so it says what the press does; until the preview
+/// answers, that is the more serious of the two.
+String leadCloseLabel(LeadTaskModel task, LeadClosePreviewView? preview) {
+  if (task.state != LeadTaskState.cancelled) return kLeadMarkDone;
+  final removes = preview == null ? !task.noBranch : preview.removable > 0;
+  return removes ? kLeadRemoveCopy : kLeadRemoveFromList;
+}
+
+/// The text over that button; null when closing deletes nothing.
+String? leadClosePreviewText(LeadTaskModel task, LeadClosePreviewView p) =>
+    leadDeletionText(
+      action: leadCloseLabel(task, p),
+      removable: p.removable,
+      branchesKept: p.branchesKept.length,
+      uncommitted: p.keptFor(LeadCopyKeptReason.uncommitted),
+      notOnBranch: p.keptFor(LeadCopyKeptReason.noBranch),
+    );
+
+/// The line on when the bridge closes [task] by itself; null when it will not,
+/// or when that would change nothing the user can see.
+String? leadClosesLine(
+  LeadTaskModel task,
+  LeadClosePreviewView? preview,
+  DateTime now,
+) {
+  final at = task.closesAt;
+  if (at == null) return null;
+  final day = leadCloseDay(leadTime(at), now);
+  if (task.state != LeadTaskState.cancelled) return leadMarkedDoneAfter(day);
+  return (preview?.removable ?? 0) > 0 ? leadCopyRemovedAfter(day) : null;
+}
+
+/// `close_preview`, keyed by [leadClosePreviewKey].
 final leadClosePreviewProvider = FutureProvider.autoDispose
-    .family<LeadClosePreviewView?, ({String taskId, String workerSig})>((
+    .family<LeadClosePreviewView?, LeadClosePreviewKey>((
       ref,
       key,
     ) async {
@@ -659,6 +907,7 @@ final leadClosePreviewProvider = FutureProvider.autoDispose
       final removable = outcome.result['removable'];
       final kept = outcome.result['kept'];
       final branchesKept = outcome.result['branchesKept'];
+      final asks = outcome.result['asks'];
       if (removable is! num) return null;
       return LeadClosePreviewView(
         removable: removable.toInt(),
@@ -676,8 +925,41 @@ final leadClosePreviewProvider = FutureProvider.autoDispose
                   reason: LeadCopyKeptReason.fromWire(k['reason']),
                 ),
         ],
+        asks: asks is! List
+            ? null
+            : [
+                for (final a in asks)
+                  if (a is Map && a['text'] is String)
+                    (
+                      kind: LeadCloseAskKind.fromWire(a['kind']),
+                      text: a['text'] as String,
+                    ),
+              ],
       );
     });
+
+/// `list_kept_copies`. Null when it could not be read, which an older bridge
+/// also is; an empty list means no copy is left.
+final leadKeptCopiesProvider = FutureProvider.autoDispose
+    .family<List<LeadKeptCopy>?, String>(
+      (ref, taskId) =>
+          _readKeptCopies(ref.watch(leadRequestFnProvider), taskId),
+    );
+
+Future<List<LeadKeptCopy>?> _readKeptCopies(
+  LeadRequestFn? request,
+  String taskId,
+) async {
+  if (request == null) return null;
+  final outcome = await _quietly(request, {
+    'kind': LeadActionKind.listKeptCopies,
+    'taskId': taskId,
+  });
+  if (outcome is! LeadOk) return null;
+  return LeadKeptCopies.fromJson(
+    Map<String, dynamic>.from(outcome.result),
+  )?.copies;
+}
 
 Future<LeadOutcome> _quietly(
   LeadRequestFn request,
@@ -691,71 +973,6 @@ Future<LeadOutcome> _quietly(
 }
 
 // ---- UI selection state ----------------------------------------------------
-
-typedef LeadPanelTarget = ({String sessionId, String taskId});
-
-/// Which task the desktop panel shows, for which Lead chat.
-///
-/// Opening one leaves the Tasks panel set: the slot shows a task over it, and
-/// the task panel's Back returns to that list.
-final NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>
-leadPanelTaskProvider =
-    NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>(
-      () => _ExclusivePanel<LeadPanelTarget>(
-        (ref) => [ref.read(leadTodosPanelProvider.notifier)],
-      ),
-    );
-
-/// A panel selection that closes the other desktop panels when it opens, since
-/// they share one slot.
-class _ExclusivePanel<T> extends ValueController<T?> {
-  _ExclusivePanel(this._others) : super(null);
-  final List<ValueController<Object?>> Function(Ref ref) _others;
-
-  @override
-  void set(T? value) {
-    super.set(value);
-    if (value == null) return;
-    for (final other in _others(ref)) {
-      other.set(null);
-    }
-  }
-}
-
-/// The Lead chat whose to-do panel is open on the desktop.
-final NotifierProvider<ValueController<String?>, String?>
-leadTodosPanelProvider =
-    NotifierProvider<ValueController<String?>, String?>(
-      () => _ExclusivePanel<String>(
-        (ref) => [
-          ref.read(leadPanelTaskProvider.notifier),
-          ref.read(leadTasksPanelProvider.notifier),
-        ],
-      ),
-    );
-
-/// The tabs of the Tasks panel.
-enum LeadTasksTab { tasks, decisions }
-
-typedef LeadTasksPanelTarget = ({String sessionId, LeadTasksTab tab});
-
-/// The Lead chat whose desktop Tasks panel is open, and on which tab.
-final NotifierProvider<
-  ValueController<LeadTasksPanelTarget?>,
-  LeadTasksPanelTarget?
->
-leadTasksPanelProvider =
-    NotifierProvider<
-      ValueController<LeadTasksPanelTarget?>,
-      LeadTasksPanelTarget?
-    >(
-      () => _ExclusivePanel<LeadTasksPanelTarget>(
-        (ref) => [
-          ref.read(leadPanelTaskProvider.notifier),
-          ref.read(leadTodosPanelProvider.notifier),
-        ],
-      ),
-    );
 
 /// A plan card's items (`get_plan`, which answers `{plan}`). Plans never change
 /// once written, so a plan that loaded is kept; a failed read is not, so the
@@ -784,6 +1001,9 @@ final leadRevealApprovalProvider =
       () => ValueController(null),
     );
 
+/// An approval's card in the pinned stack.
+String leadApprovalCardId(String approvalId) => 'approval:$approvalId';
+
 /// Entry ids of the pinned cards the stack held when the user folded it (the
 /// stack's own ids: `approval:<id>`, `needs_you:<id>`). The stack is folded
 /// while any of them is still pinned, so once every one has resolved the next
@@ -800,7 +1020,7 @@ final leadNeedsYouFoldedProvider =
 /// Entry ids of the cards the pinned stack shows for [s].
 Set<String> leadPinnedIds(LeadStateModel s) => {
   for (final a in s.approvals)
-    if (leadApprovalPinned(s, a)) 'approval:${a.id}',
+    if (leadApprovalPinned(s, a)) leadApprovalCardId(a.id),
   for (final n in s.needsYou)
     if (leadNeedsYouPinned(n)) 'needs_you:${n.id}',
 };
@@ -833,10 +1053,15 @@ final leadComposerTargetProvider =
       (sessionId) => ValueController<String?>(null),
     );
 
-/// Client-only navigation to a worker session.
-void openLeadWorkerSession(WidgetRef ref, String sessionId) {
+/// Client-only navigation to a worker session: its transcript, or [view] when
+/// one is named. False when the session cannot be focused.
+bool openLeadWorkerSession(
+  WidgetRef ref,
+  String sessionId, {
+  WorkspaceView? view,
+}) {
   final container = ref.container;
-  if (!focusSessionInFocusedProject(container, sessionId)) return;
+  if (!focusSessionInFocusedProject(container, sessionId)) return false;
   container
       .read(workbenchSurfaceProvider.notifier)
       .set(WorkbenchSurface.workspace);
@@ -849,14 +1074,30 @@ void openLeadWorkerSession(WidgetRef ref, String sessionId) {
           sessionId: sessionId,
         ),
       );
+  if (view == null) {
+    // A phone on the Tasks tab has the transcript a page away.
+    requestAgentPage(container);
+  } else {
+    container.read(pendingAgentPageProvider.notifier).set(null);
+    // Handed over rather than revealed: until the shell rebuilds, a reveal
+    // would still select the tab on the session being left.
+    container.read(pendingWorkspaceViewProvider.notifier).set((
+      target: container.read(selectedTargetProvider),
+      value: view,
+    ));
+  }
+  return true;
 }
 
 /// "Open the diff": the task's most recent worker (running first, else the
-/// latest in state order), then the Git tab. With no worker, the Git tab only.
+/// latest in state order), then the Git tab. With no worker to open, the Git
+/// tab only.
 void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
   final pick = leadWorkerForTask(s, taskId);
-  if (pick != null) openLeadWorkerSession(ref, pick.sessionId);
-  revealWorkspaceView(ref, WorkspaceView.git);
+  if (pick == null ||
+      !openLeadWorkerSession(ref, pick.sessionId, view: WorkspaceView.git)) {
+    revealWorkspaceView(ref, WorkspaceView.git);
+  }
 }
 
 // ---- View lease ------------------------------------------------------------
@@ -864,7 +1105,10 @@ void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
 /// Tells the bridge a Lead view is on screen so pushes stay quiet. The 60 s
 /// refresh lives in the service; this only signals.
 class LeadViewLease extends ConsumerStatefulWidget {
-  const LeadViewLease({super.key, required this.child});
+  const LeadViewLease({super.key, this.view, required this.child});
+
+  /// The workspace tab [child] is on, or null for the chat.
+  final WorkspaceView? view;
 
   final Widget child;
 
@@ -886,9 +1130,11 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
   /// Holds the lease on [service] while [visible]; moving to another service
   /// (a session replaced under a steady focus) releases the old one first.
   void _apply(LeadService? service, {required bool visible}) {
-    if (!identical(service, _service)) _service?.setViewVisible(false);
+    if (!identical(service, _service)) {
+      _service?.setViewVisible(false, holder: this);
+    }
     _service = service;
-    service?.setViewVisible(visible);
+    service?.setViewVisible(visible, holder: this);
   }
 
   @override
@@ -899,7 +1145,7 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
         setState(() {});
       case AppLifecycleState.paused || AppLifecycleState.hidden:
         _resumed = false;
-        _service?.setViewVisible(false);
+        _service?.setViewVisible(false, holder: this);
       case AppLifecycleState.inactive || AppLifecycleState.detached:
         break;
     }
@@ -910,7 +1156,7 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
     WidgetsBinding.instance.removeObserver(this);
     // The service captured while visible, not a fresh lookup: focus may have
     // moved to another project since, and its lease is not ours to drop.
-    _service?.setViewVisible(false);
+    _service?.setViewVisible(false, holder: this);
     super.dispose();
   }
 
@@ -924,7 +1170,10 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
     final service = id == null
         ? null
         : ref.watch(projectSessionProvider(id)).value?.leadService;
-    final shown = ref.watch(agentSurfaceVisibleProvider);
+    final view = widget.view;
+    final shown = view == null
+        ? ref.watch(agentSurfaceVisibleProvider)
+        : ref.watch(visibleWorkspaceViewProvider) == view;
     final visible = _resumed && shown;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _apply(service, visible: visible);

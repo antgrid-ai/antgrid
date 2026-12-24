@@ -33,6 +33,9 @@ const String _kWakeLead = 'wake_lead';
 /// The cut applied to a bridge-supplied reason before it is shown.
 const int _kReasonMax = 200;
 
+// The bridge caps a blocker at this length (mark_goal_done), so none is cut here.
+const int _kBlockerMax = 300;
+
 class _Btn {
   const _Btn(this.label, this.onPressed);
 
@@ -235,18 +238,32 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         );
       case LeadNeedsYouKind.noProof:
         title = kLeadNoProofTitle;
-        final ref = goal?.ref ?? 'the goal';
-        body.add(line(leadNoProofBody(ref, goal?.expects)));
+        final blocker = _detailString('blocker')?.trim() ?? '';
+        body.add(line(leadNoProofBody(goal?.title, goal?.expects)));
+        if (blocker.isNotEmpty) {
+          body.add(line(leadNoProofBlocker(leadCut(blocker, _kBlockerMax))));
+        }
         body.add(line(kLeadNoProofNote));
-        body.add(line(leadNoProofStaysOpen(ref)));
-        buttons = _arrange(
-          primary: _Btn(kLeadAskForProof, _act(_kAskForProof)),
-          others: [
-            _Btn(kLeadMarkDoneAnyway, _act(_kMarkDoneAnyway)),
-            if (_item.workerId != null)
-              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          ],
-        );
+        // The two answers to this card read as a pair, the terminal link as
+        // only a way to look.
+        buttons = [
+          (
+            btn: _Btn(kLeadKeepWaitingForProof, _act(_kAskForProof)),
+            kind: CarbonButtonKind.primary,
+            flush: false,
+          ),
+          (
+            btn: _Btn(kLeadAcceptWithoutProof, _act(_kMarkDoneAnyway)),
+            kind: CarbonButtonKind.secondary,
+            flush: false,
+          ),
+          if (_item.workerId != null)
+            (
+              btn: _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+              kind: CarbonButtonKind.ghost,
+              flush: false,
+            ),
+        ];
       case LeadNeedsYouKind.leadStopped:
         title = kLeadStoppedTitle;
         final reasonBody = leadStoppedReasonBody(_detailString('reason'), tool);
@@ -863,7 +880,6 @@ class _StackEntry {
   final Widget Function() build;
 }
 
-const String _kApprovalPrefix = 'approval:';
 
 /// Every open approval and needs-you card, oldest first, as ONE card with a
 /// stepper. Every card stays mounted while another is shown, and while the
@@ -906,6 +922,19 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
 
   bool get _sheet => widget.onCloseSheet != null;
 
+  @override
+  void initState() {
+    super.initState();
+    // A reveal set while no stack was mounted never reaches the listener in
+    // [build]: the phone opens its sheet for one, and an expanded context panel
+    // unmounts the chat.
+    final asked = ref.read(leadRevealApprovalProvider);
+    if (asked == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reveal(leadApprovalCardId(asked));
+    });
+  }
+
   void _fold() => leadFold(ref.container, widget.state);
 
   void _unfold() => leadUnfold(ref.container, widget.state);
@@ -920,7 +949,7 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
       final task = taskOf(a.taskId);
       entries.add(
         _StackEntry(
-          id: '$_kApprovalPrefix${a.id}',
+          id: leadApprovalCardId(a.id),
           at: a.createdAt,
           label: task?.title ?? kLeadNeedsYouLead,
           build: () => LeadApprovalCard(approval: a, task: task),
@@ -973,10 +1002,9 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
     }
   }
 
-  /// Selects the named card and unfolds the stack, then scrolls it into view and gives
-  /// it focus so a keyboard user lands on its buttons. A card that is not here
-  /// (a cancel confirmation is a chat row) is ignored. Clearing waits for the
-  /// frame so the chat frame's own listener sees the request too.
+  /// Selects the named card and unfolds the stack, then scrolls it into view and
+  /// gives it focus so a keyboard user lands on its buttons. A card that is not
+  /// here (a cancel confirmation is a chat row) is ignored.
   void _reveal(String id) {
     if (_ids.contains(id)) {
       setState(() => _selected = id);
@@ -998,7 +1026,7 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
   @override
   Widget build(BuildContext context) {
     ref.listen(leadRevealApprovalProvider, (_, next) {
-      if (next != null) _reveal('$_kApprovalPrefix$next');
+      if (next != null) _reveal(leadApprovalCardId(next));
     });
 
     final entries = _entries();

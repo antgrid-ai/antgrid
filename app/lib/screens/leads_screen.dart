@@ -7,9 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
 import '../demo/demo_identity.dart' show kDemoMachineName;
-import '../design/app_toast.dart';
-import '../lead/lead_capability.dart';
-import '../lead/lead_request_ui.dart';
 import '../lead/lead_strings.dart';
 import '../lead/open_lead.dart';
 import '../models/agent_descriptor.dart';
@@ -25,23 +22,14 @@ import '../providers/lead_sidebar.dart' show leadMemberName;
 import '../providers/lead_summary.dart';
 import '../providers/project_index.dart';
 import '../providers/projects.dart' show projectsProvider;
-import '../providers/providers.dart' show warmServiceFor;
 import '../providers/ui_attention_providers.dart';
-import '../services/app_settings_service.dart';
-import '../services/lead_service.dart' show LeadActionKind;
 import '../utils/platform_utils.dart';
 import '../widgets/carbon_machine_selector.dart';
+import '../widgets/lead/lead_start_button.dart';
 import '../widgets/new_session/launch_pad_header.dart' show launchPadHeadingStyle;
-
-/// Workers a new Lead may run at once until the user changes it in the chat.
-const int kLeadDefaultConcurrency = 3;
 
 /// The bridge's ceiling on workers at once.
 const int kLeadMaxConcurrency = 5;
-
-/// How long a project the app just warmed may take to send its first Lead
-/// state before Start reads it as having no Lead.
-const Duration _kFirstStateWait = Duration(seconds: 5);
 
 /// The widest the Start button grows on a wide row.
 const double _kActionWidth = CarbonSpacing.spacing13 * 2;
@@ -126,7 +114,7 @@ String leadsStateWord(LeadAdvertSummary s) {
   return switch (s.status) {
     LeadRunStatus.paused => kLeadStatePaused,
     LeadRunStatus.stopped => kLeadStateStopped,
-    _ => s.finished ? kLeadStateDone : kLeadStateWorking,
+    _ => s.finished ? kLeadStateReady : kLeadStateWorking,
   };
 }
 
@@ -299,8 +287,6 @@ class LeadsProjectRow extends ConsumerStatefulWidget {
 }
 
 class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
-  bool _busy = false;
-
   String _toolLabel(List<AgentDescriptor> descs, String? id) {
     if (id == null) return '';
     return descs.firstWhereOrNull((d) => d.tool == id)?.label ??
@@ -310,66 +296,6 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
 
   Future<void> _open() async {
     await openLeadChat(context, ref.container, entryId: widget.row.entryId);
-  }
-
-  /// Opens the project's Lead with [tool] and lands in its chat. A cold
-  /// project may already have a Lead the row could not show; that one opens
-  /// instead of a second.
-  Future<void> _start(String tool) async {
-    if (_busy) return;
-    final container = ref.container;
-    final entryId = widget.row.entryId;
-    setState(() => _busy = true);
-    try {
-      final service = await warmServiceFor(
-        container,
-        entryId,
-        (s) => s.leadService,
-      );
-      if (!mounted) return;
-      if (service == null) {
-        showAppToast(context, kLeadCouldNotReach, kind: ToastKind.error);
-        return;
-      }
-      LeadStateModel? state = service.currentState;
-      if (state == null) {
-        try {
-          state = await service.stateStream.first.timeout(
-            _kFirstStateWait,
-            onTimeout: () => throw TimeoutException('no lead state'),
-          );
-        } catch (_) {
-          state = null;
-        }
-        if (!mounted) return;
-      }
-      String? sessionId;
-      if (state?.isOpen == true) {
-        sessionId = state!.lead!.sessionId;
-      } else {
-        final opened = await leadRequestOrToast(
-          context,
-          service,
-          LeadActionKind.open,
-          {'tool': tool, 'concurrency': kLeadDefaultConcurrency},
-        );
-        if (opened == null) return;
-        sessionId = opened.result?['sessionId'] as String?;
-        unawaited(
-          container
-              .read(appSettingsServiceProvider.notifier)
-              .setLastLeadTool(tool),
-        );
-      }
-      await openLeadChat(
-        mounted ? context : null,
-        container,
-        entryId: entryId,
-        sessionId: sessionId,
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   @override
@@ -392,7 +318,9 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
         : leadsTasksCell(summary.tasks, summary.needsYou);
     final needsYou = (summary?.needsYou ?? 0) > 0;
 
-    final action = row.leadOpen ? null : _startButton(descs);
+    final action = row.leadOpen
+        ? null
+        : LeadStartButton(entryId: row.entryId, agents: descs);
 
     final secondary = t.typography.body.copyWith(color: t.colors.textSecondary);
     final nameBlock = Column(
@@ -476,52 +404,6 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
         border: Border(bottom: BorderSide(color: t.borderSubtle(1))),
       ),
       child: body,
-    );
-  }
-
-  Widget _startButton(List<AgentDescriptor> descs) {
-    final capable = leadCapableTools(descs);
-    final last = ref.watch(
-      appSettingsServiceProvider.select((s) => s.lastLeadTool),
-    );
-    final chosen =
-        capable.firstWhereOrNull((d) => d.tool == last) ?? capable.firstOrNull;
-    // Ghost, not a combo button: the action repeats on every row, and Carbon
-    // keeps row actions quiet and extra row actions in an overflow menu.
-    final start = CarbonButton(
-      kind: CarbonButtonKind.ghost,
-      size: CarbonButtonSize.small,
-      label: leadsStartWith(chosen?.label ?? ''),
-      maxLines: 1,
-      busy: _busy,
-      // Non-null while busy: the button swallows presses itself, and a null
-      // handler would grey it out and drop its focus.
-      onPressed: _busy
-          ? () {}
-          : chosen == null
-          ? null
-          : () => unawaited(_start(chosen.tool)),
-    );
-    final others = capable.where((d) => d.tool != chosen?.tool).toList();
-    final picker = others.isEmpty
-        ? null
-        : CarbonOverflowMenu(
-            size: CarbonButtonSize.small,
-            icon: const CarbonIcon(CarbonIcons.overflowMenuVertical),
-            semanticLabel: kLeadsMoreStartOptions,
-            menuLabel: kLeadsMoreStartOptions,
-            enabled: !_busy,
-            entries: [
-              for (final d in others)
-                CarbonMenuItem(
-                  label: leadsStartWith(d.label),
-                  onPressed: () => unawaited(_start(d.tool)),
-                ),
-            ],
-          );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [Flexible(child: start), ?picker],
     );
   }
 }
