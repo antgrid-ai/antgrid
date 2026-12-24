@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   GET_STATE_FINISHED_CHARS,
+  GET_STATE_OLD_MESSAGE_CHARS,
   GET_STATE_RESULT_CHARS,
   defaultLeadGit,
   type LeadGit,
@@ -289,10 +290,8 @@ describe("modes", () => {
         scopeBy: "lead", state: "live", at: 1,
       }];
     });
-    const path = doneLogPath(rig.abDir, "p");
-    mkdirSync(dirname(path), { recursive: true });
     const gone = randomUUID();
-    writeFileSync(path, `${JSON.stringify({ id: gone, title: "Old parser work", state: "done", finishedAt: 1, closedAt: 2, n: 1, m: 1, branches: [], mergedInto: [] })}\n`);
+    writeDoneRows([doneRow({ id: gone, title: "Old parser work" })]);
     const hit = (await read(id, { search: "PARSER" })).result;
     expect(hit.matches.map((m: State) => m.id)).toEqual([closed.id, gone]);
     expect(hit.matches[0]).toMatchObject({ title: "Parser Fix", state: "done", closed: true });
@@ -301,10 +300,12 @@ describe("modes", () => {
     expect(none.matches).toEqual([]);
     expect(none.note).toContain("No task matched");
   });
-  test("both arguments and only unknown ids are refused", async () => {
+  test("two arguments and only unknown ids are refused", async () => {
     const { id } = await boot();
-    const both = await rig.call(id, "get_state", { taskIds: ["a"], search: "b" });
-    expect(both.ok ? "" : both.error.message).toBe("Pass taskIds or search, not both.");
+    for (const args of [{ taskIds: ["a"], search: "b" }, { taskIds: ["a"], messageIds: ["b"] }, { messageIds: ["a"], search: "b" }]) {
+      const both = await rig.call(id, "get_state", args);
+      expect(both.ok ? "" : both.error.message).toBe("Pass only one of taskIds, messageIds or search.");
+    }
     const unknown = await rig.call(id, "get_state", { taskIds: ["nope"] });
     expect(unknown.ok ? "" : unknown.error.code).toBe("UNKNOWN_TASK");
   });
@@ -319,4 +320,161 @@ test("a done goal keeps what proved it readable by id once its agent and report 
   const goal = (await read(id, { taskIds: [t.id] })).result.tasks[0].goals[0];
   expect(goal).toMatchObject({ proofLine: "212 pass", provedBy: "The refresh call was never sent." });
   expect(JSON.stringify((await read(id)).result)).not.toContain("refresh call");
+});
+
+const writeDoneRows = (rows: object[]) => {
+  const path = doneLogPath(rig.abDir, "p");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+};
+
+const doneRow = (over: object) => ({ id: randomUUID(), title: "Old work", state: "done", finishedAt: 1, closedAt: 2, n: 1, m: 1, branches: [], mergedInto: [], ...over });
+
+const WORK = {
+  summary: "Rewrote the zebra cache",
+  branches: ["orchestrator/t1/cache"],
+  mergedInto: ["release/next"],
+  pr: "https://github.com/o/r/pull/41",
+};
+
+describe("search of old tasks", () => {
+  test("closed tasks are found by summary, branch, merge target and pull request, and say where the work is", async () => {
+    const { id, template } = await boot();
+    const closed = finishedTask(template, 1, {
+      title: "Cache",
+      closedAt: 9,
+      doneSummary: WORK.summary,
+      branchesLeft: WORK.branches,
+      pr: { url: WORK.pr, at: 1, goalId: template.goals[0]!.id },
+    });
+    closed.goals = closed.goals.map((g) => ({ ...g, state: "done", proof: { kind: "merge", into: WORK.mergedInto[0]! } }) as never);
+    const gone = doneRow({ title: "Older cache", ...WORK });
+    await mutate((d) => void (d.tasks = [closed]));
+    writeDoneRows([gone, doneRow({ id: closed.id, title: "Cache", closedAt: 9, ...WORK })]);
+    for (const word of ["zebra", "t1/cache", "release/next", "pull/41"]) {
+      const matches = (await read(id, { search: word })).result.matches as State[];
+      expect(matches.map((m) => m.id).sort()).toEqual([closed.id, gone.id].sort());
+      for (const m of matches) expect(m).toMatchObject(WORK);
+    }
+    const result = (await read(id, { search: "zebra" })).result;
+    expect(result.omitted.join(" ")).toContain("what the match holds is all that is kept");
+    expect(result.matches.find((m: State) => m.id === closed.id).noBranch).toBeUndefined();
+  });
+
+  test("a stored closed task that does not name its branches is found by those in its done record", async () => {
+    const { id, template } = await boot();
+    const closed = finishedTask(template, 1, { title: "Cache", closedAt: 9 });
+    await mutate((d) => void (d.tasks = [closed]));
+    writeDoneRows([doneRow({ id: closed.id, title: "Cache", closedAt: 9, branches: ["orchestrator/t7/x"] })]);
+    const { matches } = (await read(id, { search: "orchestrator/t7" })).result;
+    expect(matches).toMatchObject([{ id: closed.id, branches: ["orchestrator/t7/x"] }]);
+  });
+
+  test("an unclosed task is found by its agent's branch and keeps the short shape", async () => {
+    const { id, template } = await boot();
+    const t = task(template, 1, { title: "Live", newBranch: { name: "feature/giraffe", at: 1 } });
+    await mutate((d) => {
+      d.tasks = [t];
+      d.workers = [worker(t.id, 7)];
+    });
+    for (const word of ["orchestrator/t7", "giraffe"]) {
+      const matches = (await read(id, { search: word })).result.matches as State[];
+      expect(matches).toEqual([{ id: t.id, title: "Live", state: "working", closed: false }]);
+    }
+  });
+});
+
+const message = (over: object = {}) => ({
+  id: randomUUID(), at: 1, text: "hello", via: "chat" as const, taskId: null, binding: null, ...over,
+});
+const dealt = { triage: { outcome: "discussion" as const, taskIds: [], at: 2 } };
+
+describe("chat text", () => {
+  test("a message is listed once, and a long dealt-with one is cut and read whole by id", async () => {
+    const { id } = await boot();
+    const long = "a".repeat(2_000);
+    const open = message({ text: `open ${long}` });
+    const old = message({ text: long, ...dealt });
+    await mutate((d) => void (d.userMessages = [old, open] as never));
+    const { result } = await read(id);
+    expect(result.untriagedMessages.map((m: State) => m.id)).toEqual([open.id]);
+    expect(result.untriagedMessages[0].text).toBe(open.text);
+    expect(result.unboundMessages.map((m: State) => m.id)).toEqual([old.id]);
+    expect(result.unboundMessages[0].text).toBe(
+      `${long.slice(0, GET_STATE_OLD_MESSAGE_CHARS)} [cut: ${long.length - GET_STATE_OLD_MESSAGE_CHARS} more characters of this message are not shown]`,
+    );
+    expect(result.omitted.join(" ")).toContain("get_state with messageIds reads them in full. Never quote across a cut mark.");
+    const whole = (await read(id, { messageIds: [old.id] })).result;
+    expect(whole.messages).toEqual([{ id: old.id, at: 1, taskId: null, text: long }]);
+    expect(whole.omitted).toBeUndefined();
+  });
+
+  test("a size step does not lengthen a dealt-with message again, and older counts stay apart", async () => {
+    const { id } = await boot();
+    await mutate((d) => {
+      d.userMessages = [
+        ...Array.from({ length: 40 }, (_, n) => message({ at: n, text: "b".repeat(8_000), ...dealt })),
+        ...Array.from({ length: 33 }, (_, n) => message({ at: 100 + n, text: "c".repeat(3_000) })),
+      ] as never;
+    });
+    const { result, size } = await read(id);
+    expect(size).toBeLessThanOrEqual(GET_STATE_RESULT_CHARS);
+    for (const m of result.unboundMessages) expect(m.text.length).toBeLessThan(GET_STATE_OLD_MESSAGE_CHARS + 100);
+    const notes = result.omitted.join(" ");
+    expect(notes).toContain(`${33 - result.untriagedMessages.length} older messages you have not dealt with`);
+    expect(notes).toContain(`${40 - result.unboundMessages.length} older messages that belong to no task`);
+  });
+
+  test("the notes count toward the cap when the rest only just fits", async () => {
+    const { id } = await boot();
+    const old = Array.from({ length: 35 }, (_, n) => message({ at: n, text: "a".repeat(400), ...dealt }));
+    const fill = async (last: number) => {
+      const open = [15_000, 6_000, last].map((n, i) => message({ at: 100 + i, text: "b".repeat(n) }));
+      await mutate((d) => void (d.userMessages = [...old, ...open] as never));
+      return read(id);
+    };
+    const { result } = await fill(100);
+    const { omitted: _, ...body } = result;
+    // A body 50 characters under the cap, which leaves no room for any note.
+    const { size } = await fill(100 + GET_STATE_RESULT_CHARS - 50 - JSON.stringify({ ok: true, result: body }).length);
+    expect(size).toBeLessThanOrEqual(GET_STATE_RESULT_CHARS);
+  });
+
+  test("messageIds keeps the asked order, names unknown ids and marks a kept opening", async () => {
+    const { id, template } = await boot();
+    const t = task(template, 1);
+    const other = randomUUID();
+    const a = message({ taskId: t.id, binding: "lead", alsoTaskIds: [other] });
+    const b = message({ text: "only the opening", trimmed: true });
+    await mutate((d) => {
+      d.tasks = [t];
+      d.userMessages = [a, b] as never;
+    });
+    const { result } = await read(id, { messageIds: [b.id, "nope", a.id, b.id] });
+    expect(result.messages).toEqual([
+      { id: b.id, at: 1, taskId: null, text: "only the opening", trimmed: true },
+      { id: a.id, at: 1, taskId: t.id, text: "hello", alsoTaskIds: [other] },
+    ]);
+    expect(result.notFound).toEqual(["nope"]);
+    expect(result.omitted.join(" ")).toContain(`kept only the opening of these messages: ${b.id}.`);
+    const unknown = await rig.call(id, "get_state", { messageIds: ["nope"] });
+    expect(unknown.ok ? "" : unknown.error.code).toBe("UNKNOWN_MESSAGE");
+  });
+
+  test("messageIds past the cap names the rest, and one too large alone is cut", async () => {
+    const { id } = await boot();
+    const all = Array.from({ length: 10 }, () => message({ text: "d".repeat(8_000) }));
+    const escaped = message({ text: "\u0001".repeat(8_000) });
+    await mutate((d) => void (d.userMessages = [...all, escaped] as never));
+    const asked = all.map((m) => m.id);
+    const { result, size } = await read(id, { messageIds: asked });
+    expect(size).toBeLessThanOrEqual(GET_STATE_RESULT_CHARS);
+    const got = result.messages.map((m: State) => m.id);
+    expect(got).toEqual(asked.slice(0, got.length));
+    expect(got.length).toBeLessThan(10);
+    expect(result.omitted.join(" ")).toContain(`messageIds ${asked.slice(got.length).join(", ")}.`);
+    const big = await read(id, { messageIds: [escaped.id] });
+    expect(big.size).toBeLessThanOrEqual(GET_STATE_RESULT_CHARS);
+    expect(big.result.messages[0].text).toContain("[cut: ");
+  });
 });

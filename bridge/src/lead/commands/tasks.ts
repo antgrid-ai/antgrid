@@ -2,14 +2,17 @@
 // record the owner's text, and the writers of it live in user-text.ts, whose
 // call sites authorization-feed.test.ts scans.
 
-import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import { reportForCitation } from "../report-clip";
 import {
   isFinished,
   CLEANUP_HELD_CARD_MS,
+  DAY_MS,
   EVIDENCE_TASK_MAX_BYTES,
   LeadRefusal,
   MAX_GOALS_PER_TASK,
@@ -28,6 +31,8 @@ import {
   type LeadApproval,
   type LeadEvidence,
   type LeadGoal,
+  type LeadKeptCopies,
+  type LeadKeptCopy,
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
@@ -54,10 +59,11 @@ import { firstUnfinishedDep, isOpenItem, keepGoingCandidates } from "../todo-ord
 import { workersToSync } from "../decisions";
 import { needsYouQuestion } from "../lead-advert";
 import { leadBranchStem, taskSlug } from "../branch-names";
-import { branchTexts, timerCloseText } from "../done-log";
-import { makeTaskRoom, ring } from "../store";
+import { branchTexts, liveBranches, mergedTargets, timerCloseText } from "../done-log";
+import { makeTaskRoom, ownsCopy, ring } from "../store";
 import { workerModeFor } from "../worker-mode";
-import { autoCloseDueAt, cleanupPeriodDays, copyDirty, copyState, notePassStart, setCleanupPeriod, unseenSince } from "../cleanup-rules";
+import { parseWorktreeList } from "../../worktrees/git-worktree-list";
+import { autoCloseDueAt, changesState, cleanupPeriodDays, copyDirty, copyState, notePassStart, setCleanupPeriod, unseenSince } from "../cleanup-rules";
 import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser } from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
@@ -348,7 +354,7 @@ export const isUntriaged = (m: UserMessage): boolean =>
 
 export function messageById(state: LeadStoreState, id: string): UserMessage {
   const m = state.userMessages.find((x) => x.id === id);
-  if (!m) throw new LeadRefusal("UNKNOWN_MESSAGE", `There is no message ${id}. Call get_state to see the unbound messages.`);
+  if (!m) throw new LeadRefusal("UNKNOWN_MESSAGE", `There is no message ${id}. Call get_state to see the current ids.`);
   return m;
 }
 
@@ -1955,14 +1961,54 @@ export async function resetStore(ctx: LeadCtx, actor: Actor): Promise<Result> {
 // ---------------------------------------------------------------------------
 
 /** One folder; a fresh hand-off leaves the predecessor's row on the same checkout as its successor's. */
-type Copy = { workers: LeadWorker[]; branch: string } & (
+type Copy = {
+  workers: LeadWorker[];
+  /** The newest row, which says where the copy is. */
+  worker: LeadWorker;
+  branch: string;
+  checkoutId?: string;
+} & (
   | { kind: "keep"; reason: CopyKeptReason }
-  | { kind: "remove"; checkoutId: string; deleteBranch: boolean }
-  /** A removal that finished just before Antgrid stopped, so only the rows are left. */
+  /** `mergedTip`: the branch tip whose work was found merged, the only one the branch may be deleted at. */
+  | { kind: "remove"; checkoutId: string; mergedTip: string | null }
+  /** Nothing is left on disk or in the checkout records, so only the rows are. */
   | { kind: "removed"; branchLeft: boolean }
   /** A removal that started, whose record cannot be read while the folder is still there. */
   | { kind: "unread" }
 );
+
+interface CopyGroup {
+  /** `session:<id>` when the session row no longer names a checkout. */
+  copyId: string;
+  checkoutId: string | undefined;
+  workers: LeadWorker[];
+  /** The newest row, which says where the copy is and what branch it is on. */
+  worker: LeadWorker;
+}
+
+function copyGroups(ctx: LeadCtx, workers: readonly LeadWorker[]): CopyGroup[] {
+  const groups = new Map<string, CopyGroup>();
+  for (const w of workers.filter((x) => !inProjectFolder(x))) {
+    const checkoutId = ctx.deps.sessions.get(w.sessionId)?.checkoutId;
+    const copyId = checkoutId ?? `session:${w.sessionId}`;
+    const g = groups.get(copyId);
+    if (!g) groups.set(copyId, { copyId, checkoutId, workers: [w], worker: w });
+    else {
+      g.workers.push(w);
+      if (w.startedAt > g.worker.startedAt) g.worker = w;
+    }
+  }
+  return [...groups.values()];
+}
+
+async function branchTip(ctx: LeadCtx, worker: LeadWorker): Promise<string | null> {
+  return worker.branch ? gitOut(ctx, ctx.projectPath, ["rev-parse", worker.branch]) : null;
+}
+
+/** Commits on a detached HEAD, or on another branch, would not be on the agent's branch once the folder is gone. */
+async function onOwnBranch(ctx: LeadCtx, cwd: string, tip: string | null, commit = "HEAD"): Promise<boolean> {
+  return tip !== null && (await ctx.git(cwd, ["merge-base", "--is-ancestor", commit, tip])).exitCode === 0;
+}
 
 /** Whether an unclosed task still builds on this branch or ends in it, so deleting it would break that task even when its work is merged. */
 function branchNeeded(d: Pick<LeadStoreState, "tasks">, branch: string, exceptTaskId: string): boolean {
@@ -1979,32 +2025,26 @@ function branchNeeded(d: Pick<LeadStoreState, "tasks">, branch: string, exceptTa
 async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<Copy[]> {
   const ref = task.base?.branch ?? "HEAD";
   // A merge goal can name a branch other than the base; work that landed there counts as merged too.
-  const goalTargets = task.goals.flatMap((g) => (g.proof.kind === "merge" && g.state === "done" ? [g.proof.into] : []));
-  const groups = new Map<string, { checkoutId: string | undefined; workers: LeadWorker[] }>();
-  for (const w of workers.filter((x) => !inProjectFolder(x))) {
-    const checkoutId = ctx.deps.sessions.get(w.sessionId)?.checkoutId;
-    const key = checkoutId ?? `session:${w.sessionId}`;
-    const g = groups.get(key);
-    if (g) g.workers.push(w);
-    else groups.set(key, { checkoutId, workers: [w] });
-  }
+  const goalTargets = mergedTargets(task);
   const out: Copy[] = [];
-  for (const { checkoutId, workers: rows } of groups.values()) {
-    const worker = rows.reduce((a, b) => (b.startedAt > a.startedAt ? b : a));
+  for (const { checkoutId, workers: rows, worker } of copyGroups(ctx, workers)) {
     const branch = worker.branch ?? "";
-    const keep = (reason: CopyKeptReason): void => void out.push({ workers: rows, branch, kind: "keep", reason });
+    const base = { workers: rows, worker, branch, checkoutId };
+    const keep = (reason: CopyKeptReason): void => void out.push({ ...base, kind: "keep", reason });
     const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
     // A removal that already started passed these checks once. Git may have deleted files or the folder's `.git` since; anything the user changed after still keeps the copy.
     const started = rows.some((r) => r.cleanupHeldSince !== undefined);
-    // The record is the last thing a removal deletes, but a file that could not be read also gives none, so only a missing folder proves the removal finished.
-    if (checkoutId && started && !record) {
-      if (existsSync(worker.profile.checkoutPath)) {
-        out.push({ workers: rows, branch, kind: "unread" });
+    // The record is the last thing a removal deletes, but a file that could not be read also gives none, so only a missing folder proves nothing is left.
+    if (checkoutId && !record) {
+      if (!existsSync(worker.profile.checkoutPath)) {
+        const left = branch !== "" && (await localBranchExists(ctx, branch));
+        out.push({ ...base, kind: "removed", branchLeft: left });
         continue;
       }
-      const left = branch !== "" && (await localBranchExists(ctx, branch));
-      out.push({ workers: rows, branch, kind: "removed", branchLeft: left });
-      continue;
+      if (started) {
+        out.push({ ...base, kind: "unread" });
+        continue;
+      }
     }
     if (!checkoutId || record?.leadOwnerTaskId !== task.id) {
       keep("unowned");
@@ -2016,9 +2056,8 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
       keep("uncommitted");
       continue;
     }
-    const tip = worker.branch ? await gitOut(ctx, ctx.projectPath, ["rev-parse", worker.branch]) : null;
-    // Commits on a detached HEAD would go with the folder.
-    if (state === "clean" && (tip === null || (await ctx.git(cwd, ["merge-base", "--is-ancestor", "HEAD", tip])).exitCode !== 0)) {
+    const tip = await branchTip(ctx, worker);
+    if (state === "clean" && !(await onOwnBranch(ctx, cwd, tip))) {
       keep("no_branch");
       continue;
     }
@@ -2032,7 +2071,7 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
         }
       }
     }
-    out.push({ workers: rows, branch, kind: "remove", checkoutId, deleteBranch: merged });
+    out.push({ ...base, checkoutId, kind: "remove", mergedTip: merged ? tip : null });
   }
   return out;
 }
@@ -2077,7 +2116,7 @@ export async function closePreview(ctx: LeadCtx, taskId: string): Promise<CloseP
     }
     if (c.kind === "removed") continue;
     removable += 1;
-    if (!c.deleteBranch) branchesKept.add(c.branch);
+    if (c.mergedTip === null) branchesKept.add(c.branch);
   }
   const now = ctx.read();
   return { removable, branchesKept: [...branchesKept], kept, asks: openAsks(now, now.tasks.find((t) => t.id === taskId) ?? task) };
@@ -2091,11 +2130,23 @@ export interface CleanupResult {
   branches: string[];
 }
 
-/** `evictHolders` ends other programs that hold a copy's folder, so only a Retry the user pressed on a held copy passes it. */
-export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[], evictHolders: boolean): Promise<CleanupResult> {
-  const copies = await inspectCopies(ctx, task, workers);
+interface CleanupOptions {
+  /** Ends other programs that hold a copy's folder, so only a Retry the user pressed on a held copy passes it. */
+  evictHolders: boolean;
+  /** What to do with these copies, when the caller has judged them itself. */
+  copies?: Copy[];
+  /** Asked before a copy is touched and again just before its folder goes; a copy it rejects is left exactly as it was. */
+  stillOk?: (copy: Copy) => Promise<boolean>;
+  /** A removal that fails leaves the copy and its rows as they were instead of holding it for the timer. */
+  keepOnFailure?: boolean;
+}
+
+export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[], opts: CleanupOptions): Promise<CleanupResult> {
+  const copies = opts.copies ?? (await inspectCopies(ctx, task, workers));
   let removed = 0;
   const branches = new Set<string>();
+  /** Branches of copies that went, which may have gone with them. */
+  const dropped = new Set<string>();
   const kept: CleanupResult["kept"] = [];
   const held: CleanupResult["held"] = [];
   const rowFate = new Map<string, "gone" | "held" | "kept">();
@@ -2117,6 +2168,7 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
     await dropSessions([w.sessionId], "lead:cleanupProjectWorker");
   }
   for (const c of copies) {
+    if (opts.stillOk && !(await opts.stillOk(c))) continue;
     const ids = c.workers.map((w) => w.sessionId);
     for (const id of ids) ctx.ledger.retire(id);
     const archiveAll = (fate: "held" | "kept"): void => {
@@ -2140,33 +2192,56 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
       continue;
     }
     if (c.kind === "removed") {
+      dropped.add(c.branch);
       if (c.branchLeft) branches.add(c.branch);
       await dropSessions(ids, "lead:cleanupCopy");
       continue;
     }
     // Stored before the folder is touched: after a crash half way, the missing files must not read as the user's own changes.
+    const marked = new Set<string>();
     await ctx.mutate((d) => {
-      for (const w of d.workers) if (ids.includes(w.sessionId)) w.cleanupHeldSince ??= ctx.now();
+      for (const w of d.workers) {
+        if (!ids.includes(w.sessionId) || w.cleanupHeldSince !== undefined) continue;
+        w.cleanupHeldSince = ctx.now();
+        marked.add(w.sessionId);
+      }
     }, { durable: true, silent: true });
-    // Read again: a task may have been based on this branch since the copies were inspected.
-    const deleteBranch = c.deleteBranch && !branchNeeded(ctx.read(), c.branch, task.id);
+    const unmark = (): Promise<void> =>
+      ctx.mutate((d) => {
+        for (const w of d.workers) if (marked.has(w.sessionId)) delete w.cleanupHeldSince;
+      }, { durable: true, silent: true });
+    if (opts.stillOk && !(await opts.stillOk(c))) {
+      await unmark();
+      continue;
+    }
+    // Read again: the branch may have got a commit, or a task been based on it, since the copies were inspected.
+    const tipKept = c.mergedTip !== null && (await gitOut(ctx, ctx.projectPath, ["rev-parse", c.branch])) === c.mergedTip;
+    const deleteBranch = tipKept && !branchNeeded(ctx.read(), c.branch, task.id);
     if (!deleteBranch) branches.add(c.branch);
     try {
-      await ctx.deps.worktrees.remove({ checkoutId: c.checkoutId, force: true, deleteBranch, evictHolders });
+      await ctx.deps.worktrees.remove({ checkoutId: c.checkoutId, force: true, deleteBranch, evictHolders: opts.evictHolders });
     } catch (err) {
       const code = (err as { code?: string }).code ?? "ERROR";
       log.warn({ taskId: task.id, workerId: ids[0], code }, "lead_cleanup_failed");
       held.push({ branch: c.branch, reason: code === CLOSE_HELD_CODE ? "held" : code });
       kept.push({ branch: c.branch, reason: "held" });
-      archiveAll("held");
+      if (opts.keepOnFailure) await unmark();
+      else archiveAll("held");
       continue;
     }
+    dropped.add(c.branch);
     removed += 1;
     await dropSessions(ids, "lead:cleanupCopy");
   }
   if (rowFate.size > 0) {
     const at = ctx.now();
     await ctx.mutate((d) => {
+      // In the same commit that drops the rows, so the done record never names a branch that went with them.
+      const closed = d.tasks.find((t) => t.id === task.id && t.closedAt !== undefined);
+      if (closed) {
+        const before = closed.branchesLeft ?? liveBranches(d, task.id);
+        closed.branchesLeft = branchTexts([...before.filter((b) => !dropped.has(b)), ...branches]);
+      }
       for (const w of d.workers) {
         const fate = rowFate.get(w.sessionId);
         if (fate === "held") w.cleanupHeldSince ??= at;
@@ -2195,14 +2270,23 @@ async function releasingClaim<T>(ctx: LeadCtx, taskId: string, attemptId: string
   }
 }
 
-/** Cleans a task's copies again under its claim. `pick` names the workers, or null to leave the task alone; `settle` runs in the commit that drops the claim. */
+export interface RecleanResult extends CleanupResult {
+  /** Rows of the copies left alone because a session is open on them. */
+  inUse: string[];
+}
+
+export const copyInUseRefusal = (): LeadRefusal =>
+  new LeadRefusal("COPY_IN_USE", "A session is open on this folder. Archive or delete that session first.");
+
+/** Cleans a closed task's copies again under its claim, never one a session is open on. `pick` names the workers, or null to leave the task alone; `settle` runs in the commit that drops the claim. */
 export async function recleanCopies(
   ctx: LeadCtx,
   taskId: string,
   by: CloseBy,
   pick: (d: LeadStoreState, t: LeadTask) => LeadWorker[] | null,
-  settle: (d: LeadStoreState, at: number, result: CleanupResult) => void,
-): Promise<CleanupResult | null> {
+  settle: (d: LeadStoreState, at: number, result: RecleanResult) => void,
+  stillOk?: (copy: Copy) => Promise<boolean>,
+): Promise<RecleanResult | null> {
   const attemptId = randomUUID();
   const claim = await ctx.mutate(
     (d) => {
@@ -2216,7 +2300,18 @@ export async function recleanCopies(
   );
   if (!claim) return null;
   return releasingClaim(ctx, taskId, attemptId, async () => {
-    const result = await cleanupCopies(ctx, claim.task, claim.workers, by === "user");
+    const inUse: string[] = [];
+    const cleaned = await cleanupCopies(ctx, claim.task, claim.workers, {
+      evictHolders: by === "user",
+      stillOk: async (c) => {
+        if (copyInUse(ctx, c.checkoutId, c.workers)) {
+          inUse.push(...c.workers.map((w) => w.sessionId));
+          return false;
+        }
+        return stillOk ? stillOk(c) : true;
+      },
+    });
+    const result = { ...cleaned, inUse };
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === taskId);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
@@ -2270,7 +2365,7 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
   if (!claim) return null;
   return releasingClaim(ctx, taskId, attemptId, async () => {
     await stopWorkerSessions(ctx, claim.workers.map((w) => w.sessionId));
-    const result = await cleanupCopies(ctx, claim.task, claim.workers, false);
+    const result = await cleanupCopies(ctx, claim.task, claim.workers, { evictHolders: false });
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === taskId);
       if (!t || t.busy?.attemptId !== attemptId) return;
@@ -2284,6 +2379,8 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
       resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind !== "cleanup_held");
       resolveLeadQuestionsFor(d, at, t.id);
       ctx.idleTold.delete(t.id);
+      // Control cannot be given back on a closed task, so a mark left here would hold a kept copy for good.
+      for (const w of d.workers) if (w.taskId === t.id) delete w.inControl;
       // The timer retries a held copy and asks only after a day; a manual Close asks at once.
       if (by === "user") raiseCleanupHeld(d, at, t.id, result.held);
     });
@@ -2335,12 +2432,321 @@ async function retryHeldCleanups(ctx: LeadCtx, stopped: () => boolean): Promise<
   }
 }
 
+/** A person can open their own session on a copy, so every session row counts, not only the task's agents. */
+function copyInUse(ctx: LeadCtx, checkoutId: string | undefined, rows: readonly LeadWorker[]): boolean {
+  const ids = new Set(rows.map((w) => w.sessionId));
+  const paths = new Set(rows.map((w) => w.profile.checkoutPath));
+  return (
+    ctx.deps.sessions
+      .list()
+      .some((r) => (checkoutId ? r.checkoutId === checkoutId : ids.has(r.id)) && (ctx.deps.sessions.isRunning(r.id) || !r.archived)) ||
+    ctx.read().workers.some((w) => w.inControl !== undefined && ownsCopy(w) && paths.has(w.profile.checkoutPath))
+  );
+}
+
+/**
+ * Looks again at the copies closed tasks had to leave. A copy that has become safe to remove goes only after a day of
+ * being so at one commit, so that somebody working in that folder by hand does not lose it between two commits.
+ */
+async function recheckKeptCopies(ctx: LeadCtx, stopped: () => boolean): Promise<void> {
+  const ids = ctx.read().tasks.filter((t) => t.closedAt !== undefined && !t.busy).map((t) => t.id);
+  for (const id of ids) {
+    if (stopped()) return;
+    try {
+      await recheckTaskCopies(ctx, id);
+    } catch (err) {
+      ctx.deps.reportError(err, "lead:recheckKeptCopies");
+    }
+  }
+}
+
+async function recheckTaskCopies(ctx: LeadCtx, taskId: string): Promise<void> {
+  const state = ctx.read();
+  const task = state.tasks.find((t) => t.id === taskId);
+  const rows = state.workers.filter((w) => w.taskId === taskId && ownsCopy(w));
+  if (!task || task.closedAt === undefined || task.busy || rows.length === 0) return;
+  // A held copy is the retry's, together with every row that shares its folder.
+  const heldPaths = new Set(rows.filter((w) => w.cleanupHeldSince !== undefined).map((w) => w.profile.checkoutPath));
+  const unheld = copyGroups(ctx, rows.filter((w) => !heldPaths.has(w.profile.checkoutPath)));
+  // Asked first because it costs no git, and it settles the copy.
+  const idle = unheld.filter((g) => !copyInUse(ctx, g.checkoutId, g.workers));
+  const copies = await inspectCopies(ctx, task, idle.flatMap((g) => g.workers));
+  const now = ctx.now();
+  /** Head each copy was seen at; null for one with nothing left on disk. */
+  const due = new Map<string, string | null>();
+  const marks = new Map<string, LeadWorker["copyFreeSince"]>(unheld.flatMap((g) => g.workers.map((w) => [w.sessionId, undefined])));
+  for (const c of copies) {
+    let mark: LeadWorker["copyFreeSince"];
+    if (c.kind === "removed") for (const w of c.workers) due.set(w.sessionId, null);
+    if (c.kind === "remove") {
+      const head = await gitOut(ctx, c.worker.profile.checkoutPath, ["rev-parse", "HEAD"]);
+      if (head !== null) {
+        const seen = c.workers.find((w) => w.copyFreeSince?.head === head)?.copyFreeSince;
+        mark = seen ?? { at: now, head };
+        if (now - mark.at >= DAY_MS) for (const w of c.workers) due.set(w.sessionId, head);
+      }
+    }
+    for (const w of c.workers) marks.set(w.sessionId, mark);
+  }
+  const differs = (w: LeadWorker): boolean => {
+    if (!marks.has(w.sessionId)) return false;
+    const next = marks.get(w.sessionId);
+    return w.copyFreeSince?.at !== next?.at || w.copyFreeSince?.head !== next?.head;
+  };
+  if (rows.some(differs)) {
+    await ctx.mutate((d) => {
+      for (const w of d.workers) {
+        if (!differs(w)) continue;
+        const next = marks.get(w.sessionId);
+        if (next) w.copyFreeSince = next;
+        else delete w.copyFreeSince;
+      }
+    }, { silent: true });
+  }
+  if (due.size === 0) return;
+  await recleanCopies(
+    ctx,
+    taskId,
+    "timer",
+    (d, t) => {
+      const workers = d.workers.filter((w) => due.has(w.sessionId) && ownsCopy(w) && w.cleanupHeldSince === undefined);
+      return t.closedAt === undefined || t.busy || workers.length === 0 ? null : workers;
+    },
+    () => {},
+    async (c) => {
+      if (c.kind === "removed") return true;
+      if (c.kind !== "remove") return false;
+      const cwd = c.worker.profile.checkoutPath;
+      const head = await gitOut(ctx, cwd, ["rev-parse", "HEAD"]);
+      return head !== null && c.workers.every((w) => due.get(w.sessionId) === head) && (await copyState(ctx.git, cwd)) === "clean";
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Copies a closed task left, as the user sees and removes them
+// ---------------------------------------------------------------------------
+
+interface SeenCopy {
+  copy: LeadKeptCopy;
+  /** Whether nothing is left of it: no folder and no record. */
+  gone: boolean;
+}
+
+/** Entries of `status -z` output; a rename is followed by its old path, which is not a file of its own. */
+function statusEntries(out: string): { code: string; path: string }[] {
+  const parts = out.split("\0");
+  const entries: { code: string; path: string }[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i]!;
+    if (entry.length < 4) continue;
+    const code = entry.slice(0, 2);
+    entries.push({ code, path: entry.slice(3) });
+    if (/[RC]/.test(code)) i++;
+  }
+  return entries;
+}
+
+interface FolderWork {
+  entries: { code: string; path: string }[];
+  /** An entry that is a folder, so the number of entries is not a number of files. */
+  hasFolder: boolean;
+  /** Changes with the status and with what is in the files it names, since an edit to a file that is already dirty leaves the status as it was. */
+  fingerprint: string;
+}
+
+/** Uncommitted work in a repository's folder, or null when git cannot list it. */
+async function readWork(ctx: LeadCtx, cwd: string): Promise<FolderWork | null> {
+  const listed = await ctx.git(cwd, ["status", "--porcelain=v1", "-uall", "-z"]);
+  if (listed.exitCode !== 0) return null;
+  const entries = statusEntries(listed.stdout);
+  let hasFolder = false;
+  const stats = await Promise.all(
+    entries.map(async ({ path }) => {
+      const full = join(cwd, path);
+      const s = await lstat(full).catch(() => null);
+      if (!s) return "-";
+      if (!s.isDirectory()) return `${s.size}:${s.mtimeMs}`;
+      hasFolder = true;
+      return existsSync(join(full, ".git")) ? nestedRepository(ctx, full) : "-";
+    }),
+  );
+  const staged = entries.some((e) => !/^[ ?]/.test(e.code)) ? (await ctx.git(cwd, ["diff", "--cached", "--raw", "--no-renames"])).stdout : "";
+  return { entries, hasFolder, fingerprint: JSON.stringify([listed.stdout, staged, stats]) };
+}
+
+/** Status gives a repository inside a copy as one entry, but its commits and files go with the folder too. */
+async function nestedRepository(ctx: LeadCtx, cwd: string): Promise<string> {
+  const [head, refs, work] = await Promise.all([
+    gitOut(ctx, cwd, ["rev-parse", "HEAD"]),
+    gitOut(ctx, cwd, ["for-each-ref"]),
+    readWork(ctx, cwd),
+  ]);
+  return JSON.stringify([head, refs, work?.fingerprint]);
+}
+
+/** Resolves the part of a path that still exists, so a missing folder compares equal however it was spelled. */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    const up = dirname(path);
+    return up === path ? path : join(realPath(up), basename(path));
+  }
+}
+
+/** The commit Git still keeps for a copy whose own folder cannot say. */
+async function registeredHead(ctx: LeadCtx, cwd: string): Promise<string | null> {
+  const list = await ctx.git(ctx.projectPath, ["worktree", "list", "--porcelain", "-z"]);
+  if (list.exitCode !== 0) return null;
+  const path = realPath(cwd);
+  const head = parseWorktreeList(list.stdout).find((w) => realPath(w.path) === path)?.head ?? null;
+  // Git gives a commit of zeros for a branch that no longer exists.
+  return head === null || /^0+$/.test(head) ? null : head;
+}
+
+async function describeCopy(ctx: LeadCtx, task: LeadTask, group: CopyGroup): Promise<SeenCopy> {
+  const { checkoutId, worker, workers: rows } = group;
+  const cwd = worker.profile.checkoutPath;
+  const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
+  const exists = existsSync(cwd);
+  const owned = record !== undefined && record.leadOwnerTaskId === task.id;
+  const gone = !exists && !record;
+  const held = rows.some((w) => w.cleanupHeldSince !== undefined);
+
+  const [work, folderHead, tip] = await Promise.all([
+    exists ? readWork(ctx, cwd) : null,
+    exists ? gitOut(ctx, cwd, ["rev-parse", "HEAD"]) : null,
+    branchTip(ctx, worker),
+  ]);
+  const state = work ? await changesState(ctx.git, cwd, work.entries.map((e) => e.code), held) : "unreadable";
+  const head = folderHead ?? (record ? await registeredHead(ctx, cwd) : null);
+  const ownBranch = head !== null && (await onOwnBranch(ctx, ctx.projectPath, tip, head));
+  let looseCommit: string | undefined;
+  if (head !== null && !ownBranch) {
+    const holders = await ctx.git(ctx.projectPath, ["for-each-ref", "--contains", head, "--format=%(refname)", "refs/heads", "refs/remotes"]);
+    if (holders.exitCode === 0 && holders.stdout.trim() === "") looseCommit = head;
+  }
+  // A removal that started deletes files as it goes, so one that is only missing is not the user's change.
+  const changedFiles = work && !work.hasFolder ? work.entries.filter((e) => !(held && e.code === " D")).length : 0;
+
+  // `held` comes after everything that says what would be lost, which the user must hear before they confirm.
+  const reason: LeadKeptCopy["reason"] =
+    gone ? "missing"
+    : !owned ? (held && !record ? "held" : "unowned")
+    : !exists ? "missing"
+    : state === "unreadable" ? "unreadable"
+    : state === "dirty" ? "uncommitted"
+    : !ownBranch ? "no_branch"
+    : held ? "held"
+    : "free";
+  return {
+    gone,
+    copy: {
+      copyId: group.copyId,
+      path: cwd,
+      branch: worker.branch ?? null,
+      reason,
+      ...(reason === "uncommitted" && changedFiles > 0 ? { changedFiles } : {}),
+      ...(looseCommit !== undefined && owned ? { looseCommit } : {}),
+      inUse: copyInUse(ctx, checkoutId, rows),
+      removable: owned || gone,
+      seen: createHash("sha256").update(JSON.stringify([reason, head, work?.fingerprint ?? ""])).digest("hex").slice(0, 32),
+    },
+  };
+}
+
+const keptGroups = (ctx: LeadCtx, taskId: string): CopyGroup[] =>
+  copyGroups(ctx, ctx.read().workers.filter((w) => w.taskId === taskId && ownsCopy(w)));
+
+/** A closed task, which `findTask` refuses because it takes no more changes. */
+function closedTask(state: LeadStoreState, taskId: string): LeadTask {
+  const task = state.tasks.find((t) => t.id === taskId);
+  if (!task) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}.`);
+  if (task.closedAt === undefined) throw new LeadRefusal("TASK_NOT_FINISHED", "This task is not closed yet.");
+  return task;
+}
+
+export async function listKeptCopies(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<LeadKeptCopies> {
+  requireUser(actor, "look at the copies a task left");
+  const task = closedTask(ctx.read(), input.taskId);
+  // Git started in a folder that is being deleted would hold it on Windows, and the app asks again and again during a slow removal.
+  notBusy(task);
+  const copies: LeadKeptCopy[] = [];
+  for (const group of keptGroups(ctx, task.id)) copies.push((await describeCopy(ctx, task, group)).copy);
+  return { copies };
+}
+
+function refuseRemoval(seenBefore: string, now: SeenCopy["copy"]): void {
+  if (!now.removable) throw new LeadRefusal("COPY_NOT_OWNED", "Antgrid cannot tell that this folder belongs to this task, so it will not remove it.");
+  if (now.inUse) throw copyInUseRefusal();
+  if (now.seen !== seenBefore) throw new LeadRefusal("COPY_CHANGED", "This folder has changed since you looked at it. Check it again.");
+}
+
+/** The user has seen what would be lost and confirmed, so this removes what the timer would keep. */
+export async function removeKeptCopy(ctx: LeadCtx, actor: Actor, input: { taskId: string; copyId: string; seen: string }): Promise<Result> {
+  requireUser(actor, "remove a copy");
+  const attemptId = randomUUID();
+  const task = await ctx.mutate(
+    (d) => {
+      const t = closedTask(d, input.taskId);
+      notBusy(t);
+      t.busy = { op: "close_task", attemptId, since: ctx.now() };
+      return t;
+    },
+    { durable: true },
+  );
+  await releasingClaim(ctx, task.id, attemptId, async () => {
+    const group = keptGroups(ctx, task.id).find((g) => g.copyId === input.copyId);
+    if (!group) throw new LeadRefusal("COPY_NOT_FOUND", "That copy is no longer there.");
+    const first = await describeCopy(ctx, task, group);
+    refuseRemoval(input.seen, first.copy);
+    const branch = group.worker.branch ?? "";
+    const base = { workers: group.workers, worker: group.worker, branch, checkoutId: group.checkoutId };
+    let copy: Copy;
+    if (first.gone || group.checkoutId === undefined) {
+      copy = { ...base, kind: "removed", branchLeft: branch !== "" && (await localBranchExists(ctx, branch)) };
+    } else {
+      const judged = (await inspectCopies(ctx, task, group.workers))[0];
+      copy = { ...base, checkoutId: group.checkoutId, kind: "remove", mergedTip: judged?.kind === "remove" ? judged.mergedTip : null };
+    }
+    let refused: unknown;
+    const result = await cleanupCopies(ctx, task, group.workers, {
+      evictHolders: false,
+      copies: [copy],
+      keepOnFailure: true,
+      stillOk: async () => {
+        try {
+          // The rows as they were before the removal marked them, so the mark alone does not read as a change.
+          refuseRemoval(input.seen, (await describeCopy(ctx, task, group)).copy);
+          return true;
+        } catch (err) {
+          refused = err;
+          return false;
+        }
+      },
+    });
+    if (refused !== undefined) throw refused;
+    if (result.held.length > 0) {
+      throw new LeadRefusal("COPY_HELD", "The folder could not be removed. Close the programs that use it and try again.");
+    }
+    await ctx.mutate((d) => {
+      const t = d.tasks.find((x) => x.id === task.id);
+      if (t?.busy?.attemptId === attemptId) delete t.busy;
+      if (stillHeld(d, task.id).length === 0) resolveNeedsYou(d, ctx.now(), (n) => n.taskId === task.id && n.kind === "cleanup_held");
+    });
+  });
+  // The removal can let the store drop this old task, which leaves nothing to list.
+  const after = ctx.read().tasks.find((t) => t.id === task.id);
+  return { removed: 1, copies: after ? (await listKeptCopies(ctx, actor, { taskId: task.id })).copies : [] };
+}
+
 /** Finishes closes the user asked for that a restart cut short. Each claims its task before the first wait, so no request gets at a copy that is half removed. */
 export function finishInterruptedCloses(ctx: LeadCtx, taskIds: readonly string[]): Promise<unknown> {
   return Promise.all(taskIds.map((id) => closeFinishedTask(ctx, id, "user").catch((err) => ctx.deps.reportError(err, "lead:finishClose"))));
 }
 
-/** One cleanup pass: retries held copies of closed tasks, then closes each finished task whose period has run out. */
+/** One cleanup pass: retries held copies of closed tasks, looks again at the kept ones, then closes each finished task whose period has run out. */
 export async function autoCloseFinished(ctx: LeadCtx, stopped: () => boolean): Promise<void> {
   const before = ctx.read();
   // Nothing to look after, and a project that never had an orchestrator must not get a store file.
@@ -2348,6 +2754,7 @@ export async function autoCloseFinished(ctx: LeadCtx, stopped: () => boolean): P
   // Only a new grace moves a date the app shows.
   await ctx.mutate((d) => notePassStart(d, ctx.now()), { silent: unseenSince(before, ctx.now()) === undefined });
   await retryHeldCleanups(ctx, stopped);
+  await recheckKeptCopies(ctx, stopped);
   const now = ctx.now();
   const state = ctx.read();
   const due = state.tasks.filter((t) => !t.busy && (autoCloseDueAt(state, t) ?? Infinity) <= now).map((t) => t.id);

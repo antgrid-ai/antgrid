@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LEAD_TOOL_SPECS, DAY_MS, CLEANUP_HELD_CARD_MS, MAX_FINISHED_TASKS_KEPT, MAX_WORKERS_STORED, type LeadStoreState } from "../../src/lead/contracts";
 import { raiseNeedsYou, autoCloseFinished, closeFinishedTask, setCleanupAfter } from "../../src/lead/commands/tasks";
@@ -68,7 +68,7 @@ async function finished(opts: { how?: "cancel" | "done" | "none";before?: (w: Wo
   removals.length = 0;
   evicts.length = 0;
   rig = makeRig({ now: () => clock.t, worktrees: worktrees() });
-  git(rig.repo, "config", "core.autocrlf", "false");
+  appendFileSync(join(rig.repo, ".git", "config"), "[core]\n\tautocrlf = false\n");
   const { id, taskId, workerId } = await working(rig);
   const w = rig.svc.state().workers[0]!;
   opts.before?.(w);
@@ -88,12 +88,17 @@ async function finished(opts: { how?: "cancel" | "done" | "none";before?: (w: Wo
 const heldCards = () => rig.svc.state().needsYou.filter((n) => n.kind === "cleanup_held" && !n.resolvedAt);
 
 describe("what a close does with a copy", () => {
-  test("a merged copy loses its folder and its branch", async () => {
-    const { taskId } = await finished();
+  test("a merged copy loses its folder and its branch, and its row and task close", async () => {
+    const { taskId, workerId } = await finished();
+    expect(taskOf(taskId).state).toBe("cancelled");
     expect(await rig.svc.closePreview(taskId)).toEqual({ removable: 1, branchesKept: [], kept: [], asks: [] });
-    await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
+    const out = await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
+    expect(out.removed).toBe(1);
     expect(removals).toHaveLength(1);
     expect(removals[0]!.deleteBranch).toBe(true);
+    expect(rig.svc.state().workers.find((w) => w.sessionId === workerId)!.gone).toBe(true);
+    expect(taskOf(taskId).closedAt).toBeDefined();
+    expect(taskOf(taskId).history.at(-1)!.text).toBe("Task closed.");
   });
 
   test("a clean unmerged copy loses its folder and keeps its branch", async () => {
@@ -150,14 +155,6 @@ describe("what a close does with a copy", () => {
     expect(removals).toHaveLength(1);
     expect(rig.svc.state().workers.every((w) => w.gone)).toBe(true);
     expect(heldCards()).toHaveLength(0);
-  });
-
-  test("a cancelled task closes by hand", async () => {
-    const { taskId } = await finished();
-    expect(taskOf(taskId).state).toBe("cancelled");
-    await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
-    expect(taskOf(taskId).closedAt).toBeDefined();
-    expect(taskOf(taskId).history.at(-1)!.text).toBe("Task closed.");
   });
 });
 
@@ -416,6 +413,10 @@ describe("a held copy whose .git is already gone", () => {
     expect(removals[0]!.deleteBranch).toBe(true);
     expect(row().gone).toBe(true);
     expect(heldCards()).toHaveLength(0);
+    // The held close had recorded the branch; the retry deleted it.
+    expect(taskOf(taskId).branchesLeft).toEqual([]);
+    const done = await rig.svc.request({ kind: "list_done", offset: 0, limit: 5 } as never, LOCAL) as unknown as { rows: { branches: string[] }[] };
+    expect(done.rows[0]!.branches).toEqual([]);
   });
 
   test("a retry removes a copy Git had partly deleted, whose files are only missing", async () => {

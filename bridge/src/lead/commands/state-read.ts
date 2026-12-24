@@ -4,16 +4,18 @@
 
 import {
   GET_STATE_FINISHED_CHARS,
+  GET_STATE_OLD_MESSAGE_CHARS,
   GET_STATE_RESULT_CHARS,
   LeadRefusal,
   type LeadDoneRecord,
   type LeadStoreState,
   type LeadTask,
   type LeadWorker,
+  type UserMessage,
 } from "../contracts";
 import { autoCloseDueAt } from "../cleanup-rules";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions } from "../decisions";
-import { LeadDoneLog } from "../done-log";
+import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
 import { openUserWaits } from "../lead-advert";
 import type { LeadCtx } from "../service";
 import { lastReportAt, queuedCause, slotUsage } from "../slots";
@@ -35,11 +37,12 @@ type Row = Record<string, unknown>;
 const sizeOf = (result: unknown): number => JSON.stringify({ ok: true, result }).length;
 const jsonLength = (v: unknown): number => JSON.stringify(v).length;
 
-export async function getState(ctx: LeadCtx, input: { taskIds?: string[]; search?: string } = {}): Promise<Result> {
-  if (input.taskIds !== undefined && input.search !== undefined) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "Pass taskIds or search, not both.");
+export async function getState(ctx: LeadCtx, input: { taskIds?: string[]; messageIds?: string[]; search?: string } = {}): Promise<Result> {
+  if ([input.taskIds, input.messageIds, input.search].filter((v) => v !== undefined).length > 1) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "Pass only one of taskIds, messageIds or search.");
   }
   if (input.taskIds !== undefined) return readTasks(ctx, input.taskIds);
+  if (input.messageIds !== undefined) return readMessages(ctx, input.messageIds);
   if (input.search !== undefined) return searchTasks(ctx, input.search);
   return overview(ctx);
 }
@@ -267,7 +270,7 @@ function openThings(state: LeadStoreState, taskId: string): Row {
 }
 
 function finishedEntry(state: LeadStoreState, task: LeadTask): { row: Row; open: boolean } {
-  const branches = [...new Set(state.workers.flatMap((w) => (w.taskId === task.id && !w.gone && w.branch ? [w.branch] : [])))];
+  const branches = [...new Set(liveBranches(state, task.id))];
   const closesAt = autoCloseDueAt(state, task);
   const waiting = openThings(state, task.id);
   const unfinishedGoals = task.goals.filter((g) => g.state !== "done" && g.state !== "dropped").map((g) => ({ id: g.id, title: g.title }));
@@ -362,9 +365,14 @@ async function overview(ctx: LeadCtx): Promise<Result> {
   });
 
   const untriagedAll = state.userMessages.filter(isUntriaged);
-  const unboundAll = state.userMessages.filter((m) => m.taskId === null && m.via === "chat");
+  const unboundAll = state.userMessages.filter((m) => m.taskId === null && m.via === "chat" && !isUntriaged(m));
   const untriagedMessages: Row[] = untriagedAll.slice(-MESSAGES_SHOWN_MAX).map((m) => ({ id: m.id, at: m.at, taskId: m.taskId, text: m.text }));
-  const unboundMessages: Row[] = unboundAll.slice(-MESSAGES_SHOWN_MAX).map((m) => ({ id: m.id, at: m.at, text: m.text }));
+  const messageCuts = new Set<Row>();
+  const unboundMessages: Row[] = unboundAll.slice(-MESSAGES_SHOWN_MAX).map((m) => {
+    const row: Row = { id: m.id, at: m.at, text: clipped(m.text, GET_STATE_OLD_MESSAGE_CHARS, "message") };
+    if (m.text.length > GET_STATE_OLD_MESSAGE_CHARS) messageCuts.add(row);
+    return row;
+  });
 
   const bl = state.todos;
   const lead = state.lead;
@@ -427,7 +435,10 @@ async function overview(ctx: LeadCtx): Promise<Result> {
   };
   const over = () => sizeOf(body) > GET_STATE_RESULT_CHARS;
   // Each step runs only while the result is still too large, so the order is the order of what is given up.
-  let cutting = over();
+  // A note that is already certain needs its room too, also when nothing else is cut.
+  const noted =
+    messageCuts.size > 0 || untriagedAll.length > untriagedMessages.length || unboundAll.length > unboundMessages.length || finishedCompacted;
+  let cutting = noted ? sizeOf(body) > LIMIT : over();
   const step = (run: () => void) => {
     if (cutting && sizeOf(body) > LIMIT) run();
   };
@@ -440,12 +451,12 @@ async function overview(ctx: LeadCtx): Promise<Result> {
     const n = tasks.reduce((sum, t) => sum + countDirtyFiles(t.workers as Row[]), 0);
     note(n, `The changed file names of ${n} agents are given as a count; get_state with taskIds lists them.`);
   });
-  const messageCuts = new Set<Row>();
   const clipMessages = (max: number) => {
     for (const m of [...untriagedMessages, ...unboundMessages]) {
-      const full = state.userMessages.find((x) => x.id === m.id)!.text;
-      if (full.length <= max) continue;
-      m.text = clipped(full, max, "message");
+      const next = clipped(state.userMessages.find((x) => x.id === m.id)!.text, max, "message");
+      // The mark adds length, and a message may already be cut shorter than this step asks.
+      if (next.length >= (m.text as string).length) continue;
+      m.text = next;
       messageCuts.add(m);
     }
   };
@@ -560,7 +571,9 @@ async function overview(ctx: LeadCtx): Promise<Result> {
 
   const cutShown = [...untriagedMessages, ...unboundMessages].filter((m) => messageCuts.has(m)).length;
   if (cutShown > 0) {
-    notes.push(`${cutShown} of the user's messages are cut short where marked; the chat turn that delivered each has the full text. Never quote across a cut mark.`);
+    notes.push(
+      `${cutShown} of the user's messages in untriagedMessages and unboundMessages are cut short where marked; get_state with messageIds reads them in full. Never quote across a cut mark.`,
+    );
   }
   if (olderUntriaged > 0) notes.push(`${olderUntriaged} older messages you have not dealt with are not listed.`);
   if (olderUnbound > 0) notes.push(`${olderUnbound} older messages that belong to no task are not listed.`);
@@ -653,12 +666,87 @@ async function readTasks(ctx: LeadCtx, ids: readonly string[]): Promise<Result> 
 }
 
 // ---------------------------------------------------------------------------
+// messageIds
+// ---------------------------------------------------------------------------
+
+function messageView(m: UserMessage): Row {
+  return {
+    id: m.id,
+    at: m.at,
+    taskId: m.taskId,
+    text: m.text,
+    ...(m.alsoTaskIds && m.alsoTaskIds.length > 0 ? { alsoTaskIds: m.alsoTaskIds } : {}),
+    ...(m.trimmed ? { trimmed: true } : {}),
+  };
+}
+
+function readMessages(ctx: LeadCtx, ids: readonly string[]): Result {
+  const state = ctx.read();
+  const asked = [...new Set(ids)];
+  const found = asked.flatMap((id) => state.userMessages.find((m) => m.id === id) ?? []);
+  const notFound = asked.filter((id) => !found.some((m) => m.id === id));
+  if (found.length === 0) {
+    throw new LeadRefusal("UNKNOWN_MESSAGE", `There is no message ${notFound.join(", ")}. Call get_state to see the current ids.`);
+  }
+  const messages: Row[] = [];
+  const body = { nowMs: ctx.now(), messages, ...(notFound.length > 0 ? { notFound } : {}) };
+  const notes: string[] = [];
+  for (let i = 0; i < found.length; i++) {
+    const row = messageView(found[i]!);
+    messages.push(row);
+    if (sizeOf(body) <= LIMIT) continue;
+    if (messages.length === 1) {
+      // Escaping can make a text several times its own length, so the cut is found by trying.
+      for (let max = found[i]!.text.length; max > 0 && sizeOf(body) > LIMIT; ) {
+        max = Math.floor(max * 0.9);
+        row.text = clipped(found[i]!.text, max, "message");
+      }
+      notes.push(`Message ${found[i]!.id} is too large to show in full and is cut where marked. Never quote across a cut mark.`);
+      continue;
+    }
+    messages.pop();
+    const rest = found.slice(i).map((m) => m.id);
+    notes.push(`${rest.length} of the messages asked for did not fit; call get_state again with messageIds ${rest.join(", ")}.`);
+    break;
+  }
+  const trimmed = messages.filter((m) => m.trimmed).map((m) => m.id);
+  if (trimmed.length > 0) notes.push(`Antgrid kept only the opening of these messages: ${trimmed.join(", ")}.`);
+  return withOmitted(notes, body);
+}
+
+// ---------------------------------------------------------------------------
 // search
 // ---------------------------------------------------------------------------
 
 interface Match {
   at: number;
   row: Row;
+}
+
+/** Where a closed task's work is, as its done record has it. */
+function whereWork(r: LeadDoneRecord): Row {
+  return {
+    ...(r.summary ? { summary: r.summary } : {}),
+    ...(r.branches.length > 0 ? { branches: r.branches } : {}),
+    ...(r.mergedInto.length > 0 ? { mergedInto: r.mergedInto } : {}),
+    ...(r.pr ? { pr: r.pr } : {}),
+    ...(r.noBranch ? { noBranch: true } : {}),
+  };
+}
+
+/** The text a stored task can be found by. */
+function searchableParts(state: LeadStoreState, t: LeadTask, record: LeadDoneRecord | undefined): string[] {
+  const branches = t.closedAt !== undefined ? (t.branchesLeft ?? record?.branches ?? []) : liveBranches(state, t.id);
+  return [
+    t.title,
+    t.doneSummary ?? "",
+    ...branches,
+    t.newBranch?.name ?? "",
+    t.pr?.url ?? "",
+    ...mergedTargets(t),
+    ...t.goals.flatMap((g) => [g.title, g.quote]),
+    ...state.decisions.filter((d) => d.taskId === t.id).flatMap((d) => [d.text, d.quote]),
+  ];
 }
 
 function searchTasks(ctx: LeadCtx, search: string): Result {
@@ -669,14 +757,12 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
     const hay = parts.join("\n").toLowerCase();
     return words.every((w) => hay.includes(w));
   };
+  const records = new LeadDoneLog(ctx.deps.abDir, ctx.projectId).page(0, Number.MAX_SAFE_INTEGER).rows;
+  const recordById = new Map(records.map((r) => [r.id, r]));
   const matches: Match[] = [];
   for (const t of state.tasks) {
-    const parts = [
-      t.title,
-      ...t.goals.flatMap((g) => [g.title, g.quote]),
-      ...state.decisions.filter((d) => d.taskId === t.id).flatMap((d) => [d.text, d.quote]),
-    ];
-    if (!hit(parts)) continue;
+    const record = t.closedAt !== undefined ? recordById.get(t.id) : undefined;
+    if (!hit(searchableParts(state, t, record))) continue;
     matches.push({
       at: t.finishedAt ?? t.lastActivityAt ?? t.createdAt,
       row: {
@@ -685,19 +771,18 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
         state: t.state,
         closed: t.closedAt !== undefined,
         ...(t.finishedAt !== undefined ? { finishedAt: t.finishedAt } : {}),
+        ...(record ? whereWork(record) : {}),
       },
     });
   }
   // The store drops old closed tasks; the done record is all that is left of them.
   const stored = new Set(state.tasks.map((t) => t.id));
-  const gone: LeadDoneRecord[] = new LeadDoneLog(ctx.deps.abDir, ctx.projectId)
-    .page(0, Number.MAX_SAFE_INTEGER)
-    .rows.filter((r) => !stored.has(r.id));
+  const gone = records.filter((r) => !stored.has(r.id));
   for (const r of gone) {
-    if (!hit([r.title, r.summary ?? ""])) continue;
+    if (!hit([r.title, r.summary ?? "", ...r.branches, ...r.mergedInto, r.pr ?? ""])) continue;
     matches.push({
       at: r.finishedAt,
-      row: { id: r.id, title: r.title, state: r.state, closed: true, finishedAt: r.finishedAt, recordOnly: true },
+      row: { id: r.id, title: r.title, state: r.state, closed: true, finishedAt: r.finishedAt, recordOnly: true, ...whereWork(r) },
     });
   }
   matches.sort((a, b) => b.at - a.at);
@@ -709,7 +794,7 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
     notes.push(`${matches.length - shown.length} more matching tasks are not shown; add words to narrow the search.`);
   }
   if (shown.some((r) => r.recordOnly)) {
-    notes.push("Matches marked recordOnly are long closed: only their title and summary were searched, and taskIds cannot read them.");
+    notes.push("Matches marked recordOnly are long closed: taskIds cannot read them, and what the match holds is all that is kept of them.");
   }
   return withOmitted(notes, body);
 }

@@ -53,6 +53,7 @@ import {
   claimedNewBranches,
   raiseCleanupHeld,
   recleanCopies,
+  copyInUseRefusal,
   findTask,
   heldForSignIn,
   gitOut,
@@ -703,8 +704,10 @@ async function markInControl(ctx: LeadCtx, sessionId: string, via: "step_in" | "
     const row = d.workers.find((x) => x.sessionId === sessionId);
     if (!row || row.inControl) return false;
     const at = ctx.now();
-    row.inControl = { since: at, via, ...(baseSha ? { baseSha } : {}) };
     const t = d.tasks.find((x) => x.id === row.taskId);
+    // Nothing else drives the agent of a closed task, and its control could not be given back.
+    if (t?.closedAt !== undefined) return false;
+    row.inControl = { since: at, via, ...(baseSha ? { baseSha } : {}) };
     if (t) {
       hist(t, at, "user_stepped_in", via === "typed" ? "The user typed to an agent and took control of it." : "The user took control of an agent.");
     }
@@ -1362,6 +1365,7 @@ export async function retryCleanup(ctx: LeadCtx, needsYouId: string): Promise<Re
   const task = ny?.taskId ? ctx.read().tasks.find((t) => t.id === ny.taskId) : undefined;
   if (!ny || !task) throw new LeadRefusal("UNKNOWN_TASK", "That task is gone.");
   notBusy(task);
+  let heldInUse = false;
   const result = await recleanCopies(
     ctx,
     task.id,
@@ -1371,10 +1375,14 @@ export async function retryCleanup(ctx: LeadCtx, needsYouId: string): Promise<Re
       return d.workers.filter((w) => w.taskId === t.id && !w.gone);
     },
     (d, at, r) => {
+      heldInUse = d.workers.some((w) => !w.gone && w.cleanupHeldSince !== undefined && r.inUse.includes(w.sessionId));
+      // The card stays for the copy that is still to go.
+      if (heldInUse) return;
       resolveNeedsYou(d, at, (n) => n.id === needsYouId);
       raiseCleanupHeld(d, at, task.id, r.held);
     },
   );
   if (!result) throw new LeadRefusal("UNKNOWN_TASK", "That task is gone.");
+  if (heldInUse) throw copyInUseRefusal();
   return { removed: result.removed, kept: result.kept };
 }

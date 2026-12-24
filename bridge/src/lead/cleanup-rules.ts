@@ -93,11 +93,15 @@ export type CopyState = "clean" | "dirty" | "unreadable";
 export async function copyState(git: LeadGit, cwd: string, partlyRemoved = false): Promise<CopyState> {
   const status = await git(cwd, ["status", "--porcelain=v1", "-uall"]);
   if (status.exitCode !== 0) return "unreadable";
+  const codes = status.stdout.split("\n").filter((line) => line.trim().length > 0).map((line) => line.slice(0, 2));
+  return changesState(git, cwd, codes, partlyRemoved);
+}
+
+/** The same answer for a caller that has read the status already, from its two-letter codes. */
+export async function changesState(git: LeadGit, cwd: string, codes: readonly string[], partlyRemoved: boolean): Promise<CopyState> {
   let staged = false;
   let unstaged = false;
-  for (const line of status.stdout.split("\n")) {
-    if (line.trim().length === 0) continue;
-    const xy = line.slice(0, 2);
+  for (const xy of codes) {
     if (xy === "??" || isConflictCode(xy)) return "dirty";
     if (partlyRemoved && xy === " D") continue;
     staged ||= xy[0] !== " ";

@@ -539,7 +539,11 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   the base or a done merge goal's target, otherwise the branch is kept. A change that is only line
   endings counts as clean (`copyDirty`). A dirty copy, one the task does not own and one whose
   commits are on no branch are kept whole. A removal Windows holds is retried on each tick; the timer's card waits a
-  day, a manual Close raises it at once.
+  day, a manual Close raises it at once. Each tick also looks again at the kept copies of closed tasks
+  (`recheckKeptCopies`): one goes only after a day removable at one commit, and never while any session row on it,
+  anyone's, is running or unarchived; the timer's retry of a held copy waits for that too. A folder that is missing while its record exists stays, since a drive can be
+  unplugged. Only the user removes what would lose something (`list_kept_copies`, `remove_kept_copy`, refused once
+  the folder differs from what they were shown); uncommitted or loose work always keeps its branch.
 - **Store mutations are claim, work, commit.** The store lock is never held across git, a session
   start or a delete; the commit step re-reads the task, because one held across an await is stale.
 - **Restart is not a crash.** `beginShutdown()` runs before sessions close, and `start()` resumes

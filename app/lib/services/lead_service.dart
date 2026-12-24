@@ -57,6 +57,8 @@ abstract final class LeadActionKind {
   static const closeTask = 'close_task';
   static const closePreview = 'close_preview';
   static const listDone = 'list_done';
+  static const listKeptCopies = 'list_kept_copies';
+  static const removeKeptCopy = 'remove_kept_copy';
   static const reopenGoal = 'reopen_goal';
   static const answerApproval = 'answer_approval';
   static const answerNeedsYou = 'answer_needs_you';
@@ -113,6 +115,8 @@ abstract final class LeadActionKind {
     cancelTask,
     closeTask,
     closePreview,
+    listKeptCopies,
+    removeKeptCopy,
     listDone,
     reopenGoal,
     answerApproval,

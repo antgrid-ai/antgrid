@@ -90,6 +90,23 @@ class LeadDoneLogController extends Notifier<LeadDoneLog> {
 
   Future<void> retry() => _run(_last);
 
+  /// A copy of [taskId] was removed and [left] remain. Set here as well as read
+  /// again: a refresh reads only the newest rows, and this one can be older.
+  Future<void> copyRemoved(String taskId, {int? left}) {
+    if (left != null) {
+      state = LeadDoneLog(
+        rows: List.unmodifiable([
+          for (final r in state.rows)
+            r.id == taskId ? r.withCopiesKept(left) : r,
+        ]),
+        total: state.total,
+        loading: state.loading,
+        failed: state.failed,
+      );
+    }
+    return _run(_Read.refresh);
+  }
+
   Future<void> _run(_Read read) async {
     if (!ref.mounted) return;
     if (_busy) {
@@ -112,9 +129,11 @@ class LeadDoneLogController extends Notifier<LeadDoneLog> {
     final again = _refreshAgain;
     _refreshAgain = false;
     if (project != _project) return _run(_Read.refresh);
+    // Not `before`: a row can change while the read is out.
+    final rows = state.rows;
     state = page == null
-        ? LeadDoneLog(rows: before.rows, total: before.total, failed: true)
-        : _merge(before.rows, page, read);
+        ? LeadDoneLog(rows: rows, total: before.total, failed: true)
+        : _merge(rows, page, read);
     if (again) await _run(_Read.refresh);
   }
 

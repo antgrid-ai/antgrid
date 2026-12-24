@@ -865,6 +865,7 @@ Map<String, Object?> leadDoneRecordJson(
   List<String> mergedInto = const [],
   String? pr,
   bool noBranch = false,
+  int copiesKept = 0,
 }) => {
   'id': id,
   'title': title ?? 'Task $id',
@@ -876,6 +877,7 @@ Map<String, Object?> leadDoneRecordJson(
   'n': n,
   'm': m,
   'branches': branches,
+  if (copiesKept > 0) 'copiesKept': copiesKept,
   'mergedInto': mergedInto,
   'pr': ?pr,
   if (noBranch) 'noBranch': true,

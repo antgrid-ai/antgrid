@@ -87,6 +87,11 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
+  'COPY_NOT_FOUND' => kLeadGone,
+  'COPY_NOT_OWNED' => "That copy isn't this task's to remove.",
+  'COPY_IN_USE' => 'A session on this copy is still open.',
+  'COPY_CHANGED' => 'This copy changed since you looked. Check it again.',
+  'COPY_HELD' => 'Another program is using this copy. Close it, then try again.',
   'LEAD_SAME_TOOL' => 'The orchestrator already runs on that tool.',
   'LEAD_TURN_OPEN' => kLeadCompactDisabled,
   'LEAD_CANNOT_COMPACT' => kLeadCannotCompact,
@@ -96,6 +101,8 @@ String leadErrorText(String? code) => switch (code) {
 };
 
 const String kLeadGone = "That's no longer there.";
+const String kLeadRemovalUnanswered =
+    "Your computer hasn't answered yet. It may still be removing the copy.";
 const String kLeadTaskAlreadyStarted = 'That task has already started.';
 const String kLeadAlreadyFinished = "That's already finished.";
 const String kLeadTaskNotRunning = "That task isn't running.";
@@ -472,26 +479,103 @@ String leadDoneRecordWhen(LeadDoneRecord r, String at) => r.cancelled
 String leadMergedInto(List<String> branches) =>
     'Merged into ${leadJoinAnd(branches)}';
 
-/// What became of the copy, and how to carry on. A record with no branch does
-/// not show whether a copy was deleted, so that one does not claim it.
-String leadDoneCarryOn(LeadDoneRecord r) {
+String leadDoneAsk(LeadDoneRecord r) {
   const ask = 'To carry on, ask the orchestrator for a new task';
   if (r.noBranch) return '$ask.';
-  final carryOn = switch (r.branches.length) {
+  return switch (r.branches.length) {
     0 => '$ask.',
     1 => '$ask from this branch.',
     _ => '$ask from one of these branches.',
   };
-  if (r.copiesKept == 1) return '1 copy of this task was kept. $carryOn';
-  if (r.copiesKept > 1) {
-    return '${r.copiesKept} copies of this task were kept. $carryOn';
-  }
+}
+
+/// What became of the copy, and how to carry on. A record with no branch does
+/// not show whether a copy was deleted, so that one does not claim it.
+/// [copiesKept] is newer than the record's own count.
+String leadDoneCarryOn(LeadDoneRecord r, {int? copiesKept}) {
+  final carryOn = leadDoneAsk(r);
+  if (r.noBranch) return carryOn;
+  final kept = copiesKept ?? r.copiesKept;
+  if (kept == 1) return '1 copy of this task was kept. $carryOn';
+  if (kept > 1) return '$kept copies of this task were kept. $carryOn';
   return switch (r.branches.length) {
     0 => carryOn,
     1 => "This task's copy was deleted. $carryOn",
     _ => "This task's copies were deleted. $carryOn",
   };
 }
+
+// ---- Kept copies -----------------------------------------------------------
+
+/// [one] when the task has only this copy.
+String leadKeptCopyWhy(LeadKeptCopy c, {required bool one}) {
+  final kept = '${one ? "This task's copy" : 'This copy'} was kept because';
+  final files = switch (c.changedFiles) {
+    null => 'uncommitted changes',
+    1 => '1 file with uncommitted changes',
+    final n => '$n files with uncommitted changes',
+  };
+  return switch (c.reason) {
+    LeadKeptCopyReason.uncommitted => '$kept it has $files.',
+    LeadKeptCopyReason.noBranch =>
+      c.looseCommit != null
+          ? '$kept its latest commit is not on any branch.'
+          : "$kept its latest commit is not on this task's branch.",
+    LeadKeptCopyReason.unowned =>
+      '$kept it belongs to another task or was made outside this one.',
+    LeadKeptCopyReason.unreadable =>
+      'Antgrid could not read this copy, so it was kept.',
+    LeadKeptCopyReason.missing => "This copy's folder is missing.",
+    LeadKeptCopyReason.held =>
+      'Another program was using this copy, so it could not be removed. '
+          'Antgrid keeps trying.',
+    LeadKeptCopyReason.free =>
+      'Nothing in this copy would be lost. Antgrid removes it by itself.',
+    LeadKeptCopyReason.unknown => one
+        ? "This task's copy was kept."
+        : 'This copy was kept.',
+  };
+}
+
+const String kLeadKeptCopyInUse = 'A session on it is still open.';
+
+/// A button's spoken name when the task has several copies.
+String leadRemoveCopyOn(String branch) => '$kLeadRemoveCopy on $branch';
+
+/// [several] puts the folder in the text, to say which copy goes.
+String leadRemoveCopyBody(LeadKeptCopy c, {required bool several}) {
+  final loose = c.looseCommit;
+  final files = switch (c.changedFiles) {
+    null when c.reason == LeadKeptCopyReason.uncommitted =>
+      'The uncommitted changes are lost for good.',
+    // A newer bridge's reason may mean that the folder has changes.
+    null when c.reason == LeadKeptCopyReason.unknown =>
+      'Any uncommitted changes in it are lost for good.',
+    null => null,
+    1 => 'The changes in 1 file are lost for good.',
+    final n => 'The changes in $n files are lost for good.',
+  };
+  final keepsBranch =
+      c.reason == LeadKeptCopyReason.uncommitted ||
+      c.reason == LeadKeptCopyReason.noBranch;
+  return [
+    if (c.reason == LeadKeptCopyReason.missing)
+      "This copy's folder is already missing. This removes what is left of the copy."
+    else
+      "This deletes the copy's folder, including files git ignores, such as .env.",
+    ?files,
+    if (c.reason == LeadKeptCopyReason.unreadable)
+      'Antgrid could not read this copy, so it cannot tell what would be lost.',
+    if (loose != null)
+      'Its latest commit ${loose.length > 8 ? loose.substring(0, 8) : loose} '
+          'is on no branch, so its commits can be lost.',
+    // Not that the branch stays: it may have been renamed or deleted already.
+    if (c.branch != null && keepsBranch) 'No branch is deleted.',
+    if (several) 'Folder: ${c.path}',
+  ].join(' ');
+}
+
+const String kLeadRemoveCopyTitle = 'Remove this copy?';
 
 // ---- Developer setting -----------------------------------------------------
 

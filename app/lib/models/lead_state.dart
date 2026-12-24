@@ -3083,6 +3083,23 @@ class LeadDoneRecord {
   /// The task worked in the user's own project folder and never had a copy.
   final bool noBranch;
 
+  LeadDoneRecord withCopiesKept(int copiesKept) => LeadDoneRecord(
+    id: id,
+    title: title,
+    summary: summary,
+    cancelled: cancelled,
+    finishedAt: finishedAt,
+    closedAt: closedAt,
+    closedBy: closedBy,
+    n: n,
+    m: m,
+    branches: branches,
+    copiesKept: copiesKept,
+    mergedInto: mergedInto,
+    pr: pr,
+    noBranch: noBranch,
+  );
+
   static LeadDoneRecord? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final title = json['title'];
@@ -3131,6 +3148,90 @@ class LeadDonePage {
       rows: _list(rows, LeadDoneRecord.fromJson),
       total: total,
     );
+  }
+}
+
+/// Why a closed task's copy is still on disk.
+enum LeadKeptCopyReason {
+  uncommitted('uncommitted'),
+  noBranch('no_branch'),
+  unowned('unowned'),
+  unreadable('unreadable'),
+  missing('missing'),
+  held('held'),
+
+  /// Nothing would be lost, so Antgrid removes it by itself.
+  free('free'),
+  unknown('unknown');
+
+  const LeadKeptCopyReason(this.wire);
+  final String wire;
+
+  static LeadKeptCopyReason fromWire(Object? v) =>
+      values.firstWhere((e) => e.wire == v, orElse: () => unknown);
+}
+
+/// One copy from `list_kept_copies`.
+@immutable
+class LeadKeptCopy {
+  const LeadKeptCopy({
+    required this.copyId,
+    required this.path,
+    this.branch,
+    required this.reason,
+    this.changedFiles,
+    this.looseCommit,
+    this.inUse = false,
+    this.removable = false,
+    required this.seen,
+  });
+
+  final String copyId;
+  final String path;
+  final String? branch;
+  final LeadKeptCopyReason reason;
+
+  /// Files with uncommitted changes, untracked ones included.
+  final int? changedFiles;
+
+  /// The latest commit, when no branch has it.
+  final String? looseCommit;
+  final bool inUse;
+  final bool removable;
+
+  /// The state of the folder these facts describe; removal sends it back.
+  final String seen;
+
+  static LeadKeptCopy? fromJson(Map<String, dynamic> json) {
+    final copyId = json['copyId'];
+    final path = json['path'];
+    final seen = json['seen'];
+    if (copyId is! String || path is! String || seen is! String) return null;
+    return LeadKeptCopy(
+      copyId: copyId,
+      path: path,
+      branch: _str(json['branch']),
+      reason: LeadKeptCopyReason.fromWire(json['reason']),
+      changedFiles: _int(json['changedFiles']),
+      looseCommit: _str(json['looseCommit']),
+      inUse: json['inUse'] == true,
+      removable: json['removable'] == true,
+      seen: seen,
+    );
+  }
+}
+
+/// A `list_kept_copies` result.
+@immutable
+class LeadKeptCopies {
+  const LeadKeptCopies({required this.copies});
+
+  final List<LeadKeptCopy> copies;
+
+  static LeadKeptCopies? fromJson(Map<String, dynamic> json) {
+    final copies = json['copies'];
+    if (copies is! List) return null;
+    return LeadKeptCopies(copies: _list(copies, LeadKeptCopy.fromJson));
   }
 }
 

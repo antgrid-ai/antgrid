@@ -15,6 +15,14 @@ export const timerCloseText = (days: number): string => `${TIMER_CLOSE_PREFIX} $
 export const branchTexts = (values: readonly string[], max = DONE_BRANCHES_MAX): string[] =>
   [...new Set(values.filter((v) => v.length > 0).map((v) => v.slice(0, DONE_BRANCH_TEXT_MAX)))].slice(0, max);
 
+/** Branches of the task's agents whose copies are still there. */
+export const liveBranches = (state: Pick<LeadStoreState, "workers">, taskId: string): string[] =>
+  state.workers.flatMap((w) => (w.taskId === taskId && !w.gone && w.branch ? [w.branch] : []));
+
+/** Branches the task's work was merged into, by its done merge goals. */
+export const mergedTargets = (task: Pick<LeadTask, "goals">): string[] =>
+  task.goals.flatMap((g) => (g.proof.kind === "merge" && g.state === "done" ? [g.proof.into] : []));
+
 export function doneLogPath(abDir: string, projectId: string): string {
   return join(dirname(leadStorePath(abDir, projectId)), "lead-done.jsonl");
 }
@@ -31,7 +39,7 @@ export function doneRecordFor(state: Pick<LeadStoreState, "workers">, task: Lead
   const live = task.goals.filter((g) => g.state !== "dropped");
   const copiesKept = copiesLeft(state, task.id);
   // Absent on a task an earlier version closed.
-  const branches = task.branchesLeft ?? state.workers.flatMap((w) => (w.taskId === task.id && !w.gone && w.branch ? [w.branch] : []));
+  const branches = task.branchesLeft ?? liveBranches(state, task.id);
   const closedBy =
     task.closedBy ?? (task.history.some((h) => h.kind === "task_closed" && h.text.startsWith(TIMER_CLOSE_PREFIX)) ? "timer" : undefined);
   return {
@@ -45,7 +53,7 @@ export function doneRecordFor(state: Pick<LeadStoreState, "workers">, task: Lead
     n: live.filter((g) => g.state === "done").length,
     m: live.length,
     branches: branchTexts(branches),
-    mergedInto: branchTexts(task.goals.flatMap((g) => (g.proof.kind === "merge" && g.state === "done" ? [g.proof.into] : [])), 5),
+    mergedInto: branchTexts(mergedTargets(task), 5),
     ...(task.pr ? { pr: task.pr.url } : {}),
     ...(task.noBranch ? { noBranch: true as const } : {}),
     ...(copiesKept > 0 ? { copiesKept } : {}),
@@ -101,12 +109,14 @@ export class LeadDoneLog {
       if (task.closedAt === undefined) continue;
       const known = rows.get(task.id);
       if (known?.closedAt === task.closedAt) {
-        // A later Retry can delete a copy the close had to leave.
+        // A copy the close had to leave can be removed later.
         if (known.copiesKept === undefined) continue;
         const left = copiesLeft(state, task.id);
         if (left >= known.copiesKept) continue;
         const { copiesKept: _, ...rest } = known;
-        if (!this.append(rows, { ...rest, ...(left > 0 ? { copiesKept: left } : {}) })) return false;
+        // A branch can go with its copy, and the record must not name one that did.
+        const branches = task.branchesLeft ?? rest.branches;
+        if (!this.append(rows, { ...rest, branches, ...(left > 0 ? { copiesKept: left } : {}) })) return false;
         continue;
       }
       const record = doneRecordFor(state, task);

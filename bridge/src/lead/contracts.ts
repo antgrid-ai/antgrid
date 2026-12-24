@@ -108,6 +108,12 @@ export const LEAD_ERRORS = {
   // agent chat reads
   WORKER_NOT_RUNNING: 409,
   HISTORY_UNAVAILABLE: 409,
+  // copies a closed task left on disk
+  COPY_NOT_FOUND: 404,
+  COPY_NOT_OWNED: 403,
+  COPY_IN_USE: 409,
+  COPY_CHANGED: 409,
+  COPY_HELD: 409,
   INTERNAL: 500,
 } as const;
 export type LeadErrorCode = keyof typeof LEAD_ERRORS;
@@ -242,6 +248,9 @@ export const GET_STATE_RESULT_CHARS = 40_000;
 export const GET_STATE_FINISHED_CHARS = 14_000;
 export const GET_STATE_TASK_IDS_MAX = 10;
 export const GET_STATE_SEARCH_MAX = 200;
+export const GET_STATE_MESSAGE_IDS_MAX = 10;
+/** What the overview shows of a message that was already dealt with; messageIds reads the rest. */
+export const GET_STATE_OLD_MESSAGE_CHARS = 300;
 
 export const STATE_TASKS_MAX = 3;
 export const STATE_TASK_CHARS = 4_000;
@@ -842,6 +851,8 @@ export const LeadWorkerSchema = z.object({
   gone: z.boolean().optional(),
   /** First time a copy removal for this row was held; a retry skips the folder checks Git may have half-deleted, and the timer asks the user after a day. */
   cleanupHeldSince: Ms.optional(),
+  /** Since when a copy that outlived its task's close has been found removable at this commit; it goes only after a day of that, so nobody loses a folder they are still working in. */
+  copyFreeSince: z.object({ at: Ms, head: z.string().max(64) }).optional(),
   inControl: z.object({ since: Ms, via: z.enum(["step_in", "typed"]), baseSha: z.string().optional() }).optional(),
   failedTurns: z
     .object({
@@ -1208,9 +1219,10 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and recent ones on no task, which may already be answered (unboundMessages). With taskIds: those tasks in full, with each agent's last report and what proved each done goal. With search: the tasks whose title, goals or decisions contain all the words, closed ones included. Pass taskIds or search, not both. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review until they or the timer mark it Done; closesAt is when the timer will.",
+      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report and what proved each done goal. With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review until they or the timer mark it Done; closesAt is when the timer will.",
     input: S({
       taskIds: z.array(Id).min(1).max(GET_STATE_TASK_IDS_MAX).optional().describe("Tasks to read in full."),
+      messageIds: z.array(Id).min(1).max(GET_STATE_MESSAGE_IDS_MAX).optional().describe("The user's messages to read in full."),
       search: Str(1, GET_STATE_SEARCH_MAX).optional().describe("Words to find; a task must contain all of them."),
     }),
   },
@@ -1986,6 +1998,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cancel_task"), taskId: Id, confirmed: z.boolean() }),
   z.object({ kind: z.literal("close_task"), taskId: Id }),
   z.object({ kind: z.literal("close_preview"), taskId: Id }),
+  S({ kind: z.literal("list_kept_copies"), taskId: Id }),
+  S({ kind: z.literal("remove_kept_copy"), taskId: Id, copyId: Str(1, 100), seen: Str(1, 64) }),
   S({ kind: z.literal("list_done"), offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(DONE_PAGE_MAX).default(20) }),
   z.object({ kind: z.literal("reopen_goal"), goalId: Id }),
   z.object({ kind: z.literal("answer_approval"), approvalId: Id, decision: z.enum(["deny", "approve_once"]),
@@ -2052,6 +2066,28 @@ export interface ClosePreview {
   /** What closing would drop unanswered: open questions, open approvals and user messages the Lead has not dealt with. One line each. */
   asks: { kind: "question" | "approval" | "message"; text: string }[];
 }
+/** `list_kept_copies`: the copies a closed task still has on disk. */
+export const LeadKeptCopySchema = z.object({
+  copyId: Str(1, 100),
+  path: Str(1, 1_000),
+  /** Null for a copy whose agent never had a branch. */
+  branch: z.string().max(200).nullable(),
+  /** `free`: nothing would be lost, so Antgrid removes it by itself. `missing`: the folder is no longer there. */
+  reason: z.enum(["uncommitted", "no_branch", "unowned", "unreadable", "missing", "held", "free"]),
+  /** Files with uncommitted changes, untracked ones included. Left out when a whole repository inside the copy is one of the changes. */
+  changedFiles: z.number().int().positive().optional(),
+  /** The commit no branch has, for `no_branch` and for an uncommitted copy that is also on no branch. */
+  looseCommit: z.string().max(64).optional(),
+  /** A session on it is open or running. */
+  inUse: z.boolean(),
+  /** False for a copy that is not this task's to remove. */
+  removable: z.boolean(),
+  /** What the user is shown stands for this state of the folder; `remove_kept_copy` is refused once it differs. */
+  seen: Str(1, 64),
+});
+export type LeadKeptCopy = z.infer<typeof LeadKeptCopySchema>;
+export const LeadKeptCopiesSchema = z.object({ copies: z.array(LeadKeptCopySchema) });
+export type LeadKeptCopies = z.infer<typeof LeadKeptCopiesSchema>;
 export interface LeadClientInfo {
   clientId: string;
   /** Loopback, never read from a frame. */

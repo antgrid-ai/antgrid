@@ -119,6 +119,8 @@ import {
   resumeTask,
   say,
   autoCloseFinished,
+  listKeptCopies,
+  removeKeptCopy,
   finishInterruptedCloses,
   setCleanupAfter,
   setQuietPushes,
@@ -769,6 +771,8 @@ export class LeadService implements LeadServiceHost {
       case "cancel_task": return cancelTask(c, u, a);
       case "close_task": return this.thenSweepEvidence(await closeTask(c, u, a));
       case "close_preview": return { ...(await closePreview(c, a.taskId)) };
+      case "list_kept_copies": return { ...(await listKeptCopies(c, u, a)) };
+      case "remove_kept_copy": return removeKeptCopy(c, u, a);
       case "reopen_goal": return this.thenSweepEvidence(await reopenGoal(c, u, a));
       case "answer_approval": return answerApproval(c, u, a);
       case "answer_needs_you": return answerNeedsYou(c, u, a);

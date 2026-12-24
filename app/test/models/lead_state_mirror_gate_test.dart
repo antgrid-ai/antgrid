@@ -415,6 +415,17 @@ void main() {
     _expectRead(_tsKeys('LeadDonePageSchema'), 'LeadDonePage');
   });
 
+  test('the kept copy shapes and reasons are mirrored', () {
+    expect(_tsKeys('LeadKeptCopySchema'), containsAll(['copyId', 'seen']));
+    _expectRead(_tsKeys('LeadKeptCopySchema'), 'LeadKeptCopy');
+    _expectRead(_tsKeys('LeadKeptCopiesSchema'), 'LeadKeptCopies');
+    _expectEnum(
+      _enumAfter('const LeadKeptCopySchema'),
+      LeadKeptCopyReason.values.map((e) => e.wire),
+      'kept copy reason',
+    );
+  });
+
   test('each period menu carries exactly the periods its bridge accepts', () {
     final source = _stripComments(
       File('../bridge/src/lead/contracts.ts').readAsStringSync(),

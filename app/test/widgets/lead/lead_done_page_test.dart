@@ -1,14 +1,20 @@
 import 'dart:async';
 
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_tasks_tab.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/services/sessions_service.dart' show SessionsState;
 import 'package:antgrid/widgets/lead/lead_done_page.dart';
 import 'package:antgrid/widgets/lead/lead_done_rows.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../lead/lead_fixtures.dart';
@@ -22,6 +28,17 @@ class _Bridge {
   List<Map<String, Object?>> record;
   bool fail = false;
   Completer<LeadOutcome>? preview;
+
+  /// What `list_kept_copies` answers; null refuses it, as an older bridge does.
+  List<Map<String, Object?>>? copies;
+  Completer<LeadOutcome>? listing;
+  LeadOutcome removal = const LeadOk({});
+  Completer<LeadOutcome>? removing;
+
+  List<Map<String, Object?>> of(String kind) => [
+    for (final a in sent)
+      if (a['kind'] == kind) a,
+  ];
   final sent = <Map<String, Object?>>[];
 
   List<Map<String, Object?>> get reads => [
@@ -32,6 +49,16 @@ class _Bridge {
   Future<LeadOutcome> call(Map<String, Object?> a) async {
     sent.add(a);
     if (a['kind'] == 'close_preview' && preview != null) return preview!.future;
+    if (a['kind'] == 'list_kept_copies') {
+      if (listing != null) return listing!.future;
+      final found = copies;
+      return found == null
+          ? const LeadRefused('INVALID')
+          : LeadOk({'copies': found});
+    }
+    if (a['kind'] == 'remove_kept_copy') {
+      return removing?.future ?? Future.value(removal);
+    }
     if (a['kind'] != 'list_done') return const LeadOk({});
     if (fail) return const LeadUnreachable();
     return leadDonePageReply(record, a);
@@ -75,14 +102,21 @@ Future<_Rig> _pump(
   List<Map<String, Object?>> record = const [],
   bool phone = false,
   bool fail = false,
+  List<Map<String, Object?>>? copies,
+  List<Override> overrides = const [],
+  Widget? above,
 }) async {
-  final bridge = _Bridge(record)..fail = fail;
+  final bridge = _Bridge(record)
+    ..fail = fail
+    ..copies = copies;
   final rig = await pumpLeadTasksTab(
     tester,
     state: state,
     size: phone ? const Size(390, 844) : const Size(1000, 900),
     now: DateTime(2026, 12, 12, 11),
     request: bridge.call,
+    overrides: overrides,
+    above: above,
   );
   await tester.pumpAndSettle();
   return (container: rig.container, bridge: bridge, frame: rig.frame);
@@ -101,8 +135,442 @@ Finder _group(String label) => find.byWidgetPredicate(
   (w) => w is CarbonInteraction && w.label == label,
 );
 
+Map<String, Object?> _copy(
+  String id, {
+  String reason = 'uncommitted',
+  String path = 'C:/copies/one',
+  String? branch = 'fix/login-timeout',
+  int? changedFiles,
+  String? looseCommit,
+  bool inUse = false,
+  bool removable = true,
+}) => {
+  'copyId': id,
+  'path': path,
+  'branch': branch,
+  'reason': reason,
+  'changedFiles': ?changedFiles,
+  'looseCommit': ?looseCommit,
+  'inUse': inUse,
+  'removable': removable,
+  'seen': 'seen-$id',
+};
+
+const _kAsk =
+    'To carry on, ask the orchestrator for a new task from this branch.';
+const _kStillKept = '1 copy of this task was kept. $_kAsk';
+
+Future<_Rig> _kept(
+  WidgetTester tester,
+  List<Map<String, Object?>>? copies, {
+  bool phone = false,
+  int copiesKept = 1,
+  List<Override> overrides = const [],
+  Widget? above,
+}) async {
+  final rig = await _pump(
+    tester,
+    phone: phone,
+    state: _state(doneCount: 1),
+    record: [leadDoneRecordJson('k', copiesKept: copiesKept)],
+    copies: copies,
+    overrides: overrides,
+    above: above,
+  );
+  await _open(tester, rig, 'k');
+  return rig;
+}
+
+/// [held] while the removal is unanswered: its spinner never settles.
+Future<void> _confirm(WidgetTester tester, {bool held = false}) async {
+  await tester.ensureVisible(leadButton('Remove copy'));
+  await tester.tap(leadButton('Remove copy'));
+  await tester.pumpAndSettle();
+  await tester.tap(leadButton('Remove copy').last);
+  if (!held) {
+    await tester.pumpAndSettle();
+    return;
+  }
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+}
+
+CarbonButton _removeButton(WidgetTester tester) =>
+    tester.widget<CarbonButton>(leadButton('Remove copy'));
+
 void main() {
   setUpAll(loadCarbonFonts);
+
+  test('each reason reads as one plain sentence', () {
+    String why(Map<String, Object?> json, {bool one = true}) =>
+        leadKeptCopyWhy(LeadKeptCopy.fromJson(json)!, one: one);
+    const kept = "This task's copy was kept because";
+    expect(
+      why(_copy('a', changedFiles: 3)),
+      '$kept it has 3 files with uncommitted changes.',
+    );
+    expect(
+      why(_copy('a', changedFiles: 1)),
+      '$kept it has 1 file with uncommitted changes.',
+    );
+    expect(
+      why(_copy('a', reason: 'no_branch', looseCommit: 'abc')),
+      '$kept its latest commit is not on any branch.',
+    );
+    expect(
+      why(_copy('a', reason: 'no_branch')),
+      "$kept its latest commit is not on this task's branch.",
+    );
+    expect(
+      why(_copy('a', reason: 'unowned'), one: false),
+      'This copy was kept because it belongs to another task or was made '
+      'outside this one.',
+    );
+    expect(why(_copy('a', reason: 'someday')), "This task's copy was kept.");
+  });
+
+  test('the confirm text names only what is lost', () {
+    String body(Map<String, Object?> json) =>
+        leadRemoveCopyBody(LeadKeptCopy.fromJson(json)!, several: false);
+    expect(
+      body(_copy('a', changedFiles: 2)),
+      "This deletes the copy's folder, including files git ignores, such as "
+      '.env. The changes in 2 files are lost for good. No branch '
+      'is deleted.',
+    );
+    expect(
+      body(
+        _copy(
+          'a',
+          reason: 'no_branch',
+          branch: null,
+          looseCommit: '0123456789abcdef',
+        ),
+      ),
+      "This deletes the copy's folder, including files git ignores, such as "
+      '.env. Its latest commit 01234567 is on no branch, so its commits can '
+      'be lost.',
+    );
+    expect(body(_copy('a', reason: 'unowned')), isNot(contains('branch')));
+    expect(
+      body(_copy('a', reason: 'someday')),
+      contains('Any uncommitted changes in it are lost for good.'),
+    );
+    expect(
+      body(_copy('a', reason: 'held', changedFiles: 3)),
+      contains('The changes in 3 files are lost for good.'),
+    );
+    for (final clean in ['free', 'held']) {
+      expect(body(_copy('a', reason: clean)), isNot(contains('lost')));
+    }
+    // The branch may be gone already, so the text does not say that it stays.
+    expect(
+      body(_copy('a', reason: 'no_branch', looseCommit: 'abc')),
+      allOf(contains('No branch is deleted.'), isNot(contains('stays'))),
+    );
+  });
+
+  test('error codes read plainly', () {
+    expect(leadErrorText('COPY_NOT_FOUND'), kLeadGone);
+    expect(
+      leadErrorText('COPY_CHANGED'),
+      'This copy changed since you looked. Check it again.',
+    );
+    expect(
+      leadErrorText('COPY_HELD'),
+      'Another program is using this copy. Close it, then try again.',
+    );
+  });
+
+  test('the provider answers null on a refusal and skips broken rows', () async {
+    Future<List<LeadKeptCopy>?> read(LeadOutcome outcome) async {
+      final c = ProviderContainer(
+        overrides: [
+          leadRequestFnProvider.overrideWithValue((_) async => outcome),
+        ],
+      );
+      addTearDown(c.dispose);
+      final sub = c.listen(leadKeptCopiesProvider('k'), (_, _) {});
+      addTearDown(sub.close);
+      return c.read(leadKeptCopiesProvider('k').future);
+    }
+
+    expect(await read(const LeadRefused('INVALID')), isNull);
+    expect(await read(const LeadUnreachable()), isNull);
+    expect(await read(const LeadOk({})), isNull);
+    final found = await read(
+      LeadOk({
+        'copies': [
+          _copy('a', reason: 'from_the_future'),
+          {'copyId': 'b'},
+        ],
+      }),
+    );
+    expect(found!.single.reason, LeadKeptCopyReason.unknown);
+  });
+
+  for (final phone in [false, true]) {
+    final where = phone ? 'phone' : 'desktop';
+
+    for (final (reason, text) in [
+      ('uncommitted', 'it has uncommitted changes.'),
+      ('no_branch', "its latest commit is not on this task's branch."),
+      ('unowned', 'it belongs to another task or was made outside this one.'),
+      ('unreadable', 'Antgrid could not read this copy'),
+      ('missing', "This copy's folder is missing."),
+      ('held', 'Antgrid keeps trying.'),
+      ('free', 'Antgrid removes it by itself.'),
+    ]) {
+      // The words do not depend on the width, so a phone needs only one.
+      if (phone && reason != 'uncommitted') continue;
+      testWidgets('$where: a $reason copy says why and where', (tester) async {
+        await _kept(
+          tester,
+          [_copy('a', reason: reason, removable: reason != 'unowned')],
+          phone: phone,
+        );
+        expect(find.textContaining(text), findsOneWidget);
+        expect(find.text('C:/copies/one'), findsOneWidget);
+        expect(find.text(_kAsk), findsOneWidget);
+        expect(find.textContaining('copy of this task was kept'), findsNothing);
+        expect(
+          leadButton('Remove copy'),
+          reason == 'unowned' ? findsNothing : findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('$where: several copies show their branches', (tester) async {
+      await _kept(
+        tester,
+        [_copy('a'), _copy('b', branch: 'fix/other', path: 'C:/copies/two')],
+        phone: phone,
+        copiesKept: 2,
+      );
+      expect(find.text('fix/other'), findsOneWidget);
+      expect(find.text('C:/copies/two'), findsOneWidget);
+      expect(
+        [
+          for (final b in tester.widgetList<CarbonButton>(
+            leadButton('Remove copy'),
+          ))
+            b.semanticLabel,
+        ],
+        ['Remove copy on fix/login-timeout', 'Remove copy on fix/other'],
+      );
+    });
+  }
+
+  testWidgets('a long path wraps on a phone', (tester) async {
+    final path = 'C:/Users/someone/${'averylongfoldername' * 8}/copy';
+    await _kept(tester, [_copy('a', path: path)], phone: true);
+    expect(tester.takeException(), isNull);
+    final box = tester.getRect(find.text(path));
+    expect(box.right, lessThanOrEqualTo(390));
+    expect(box.height, greaterThan(40));
+  });
+
+  testWidgets('a copy in use says so and cannot be removed', (tester) async {
+    await _kept(tester, [_copy('a', inUse: true)]);
+    expect(
+      find.textContaining('A session on it is still open.'),
+      findsOneWidget,
+    );
+    expect(_removeButton(tester).onPressed, isNull);
+    expect(
+      _removeButton(tester).semanticLabel,
+      'Remove copy. A session on it is still open.',
+    );
+  });
+
+  testWidgets('a failed read keeps the old text and offers nothing', (
+    tester,
+  ) async {
+    await _kept(tester, null);
+    expect(find.text(_kStillKept), findsOneWidget);
+    expect(leadButton('Remove copy'), findsNothing);
+  });
+
+  testWidgets('the old text stands while the copies load', (tester) async {
+    final rig = await _pump(
+      tester,
+      state: _state(doneCount: 1),
+      record: [leadDoneRecordJson('k', copiesKept: 1)],
+    );
+    final listing = rig.bridge.listing = Completer();
+    await _open(tester, rig, 'k');
+    expect(find.text(_kStillKept), findsOneWidget);
+    listing.complete(const LeadOk({'copies': <Object?>[]}));
+    await tester.pumpAndSettle();
+    expect(find.text("This task's copy was deleted. $_kAsk"), findsOneWidget);
+  });
+
+  testWidgets('a record with no kept copy does not ask', (tester) async {
+    final rig = await _kept(tester, [_copy('a')], copiesKept: 0);
+    expect(rig.bridge.of('list_kept_copies'), isEmpty);
+  });
+
+  testWidgets('cancelling the confirm sends nothing', (tester) async {
+    final rig = await _kept(tester, [_copy('a', changedFiles: 4)]);
+    await tester.tap(leadButton('Remove copy'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('The changes in 4 files are lost for good.'),
+      findsOneWidget,
+    );
+    await tester.tap(leadButton('Cancel'));
+    await tester.pumpAndSettle();
+    expect(rig.bridge.of('remove_kept_copy'), isEmpty);
+  });
+
+  testWidgets('confirming sends what was seen and reads both again', (
+    tester,
+  ) async {
+    final rig = await _kept(tester, [_copy('a')]);
+    final removing = rig.bridge.removing = Completer();
+    await _confirm(tester, held: true);
+    expect(rig.bridge.of('remove_kept_copy'), [
+      {
+        'kind': 'remove_kept_copy',
+        'taskId': 'k',
+        'copyId': 'a',
+        'seen': 'seen-a',
+      },
+    ]);
+    expect(_removeButton(tester).busy, isTrue);
+
+    final reads = rig.bridge.reads.length;
+    rig.bridge
+      ..copies = []
+      ..record = [leadDoneRecordJson('k')];
+    removing.complete(const LeadOk({}));
+    await tester.pumpAndSettle();
+    expect(rig.bridge.of('list_kept_copies'), hasLength(2));
+    expect(rig.bridge.reads.length, reads + 1);
+    expect(leadButton('Remove copy'), findsNothing);
+    final line = find.text("This task's copy was deleted. $_kAsk");
+    expect(line, findsOneWidget);
+    expect(Focus.of(tester.element(line)).hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('a refused removal reads the copies again', (tester) async {
+    final rig = await _kept(tester, [_copy('a')]);
+    rig.bridge.removal = const LeadRefused('COPY_CHANGED');
+    await _confirm(tester);
+    expect(rig.bridge.of('list_kept_copies'), hasLength(2));
+    expect(_removeButton(tester).busy, isFalse);
+  });
+
+  testWidgets('a removal that was never sent reads nothing again', (
+    tester,
+  ) async {
+    final rig = await _kept(tester, [_copy('a')]);
+    rig.bridge.removal = const LeadUnreachable();
+    await _confirm(tester);
+    expect(rig.bridge.of('list_kept_copies'), hasLength(1));
+    expect(_removeButton(tester).busy, isFalse);
+  });
+
+  testWidgets('an unanswered removal is watched until the copy goes', (
+    tester,
+  ) async {
+    final rig = await _kept(tester, [_copy('a')]);
+    rig.bridge.removal = const LeadUnreachable(sent: true);
+    await _confirm(tester, held: true);
+    await tester.pump(const Duration(seconds: 5));
+    expect(_removeButton(tester).busy, isTrue);
+    rig.bridge.copies = [];
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text("This task's copy was deleted. $_kAsk"), findsOneWidget);
+  });
+
+  testWidgets('an unanswered removal that never ends frees the button', (
+    tester,
+  ) async {
+    final rig = await _kept(tester, [_copy('a')]);
+    rig.bridge.removal = const LeadUnreachable(sent: true);
+    await _confirm(tester, held: true);
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(seconds: 5));
+    }
+    await tester.pumpAndSettle();
+    expect(_removeButton(tester).busy, isFalse);
+  });
+
+  testWidgets('the record forgets the copy of a task the store dropped', (
+    tester,
+  ) async {
+    final newer = leadDoneRecordJson('newer');
+    final rig = await _pump(
+      tester,
+      state: _state(doneCount: 2),
+      record: [newer, leadDoneRecordJson('k', copiesKept: 1)],
+      copies: [_copy('a')],
+    );
+    await _open(tester, rig, 'k');
+    // A refresh reads only the newest rows, and this one is older.
+    rig.bridge
+      ..copies = null
+      ..record = [newer]
+      ..removal = const LeadOk({'removed': 1, 'copies': <Object?>[]});
+    await _confirm(tester);
+    expect(find.text("This task's copy was deleted. $_kAsk"), findsOneWidget);
+  });
+
+  testWidgets('a field the user moved to keeps its focus', (tester) async {
+    final typing = FocusNode();
+    addTearDown(typing.dispose);
+    final rig = await _kept(tester, [
+      _copy('a'),
+    ], above: TextField(focusNode: typing));
+    final removing = rig.bridge.removing = Completer();
+    await _confirm(tester, held: true);
+    typing.requestFocus();
+    await tester.pump();
+    rig.bridge.copies = [];
+    removing.complete(const LeadOk({'copies': <Object?>[]}));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(leadButton('Remove copy'), findsNothing);
+    expect(typing.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('closing the session frees a copy in use', (tester) async {
+    SessionsState sessions({required bool archived}) => SessionsState(
+      projectId: 'p',
+      sessions: [
+        SessionEntry(
+          id: 's9',
+          name: 's9',
+          createdAt: 0,
+          lastUsedAt: 0,
+          archived: archived,
+          running: false,
+        ),
+      ],
+    );
+    final list = NotifierProvider<ValueController<SessionsState?>, SessionsState?>(
+      () => ValueController(sessions(archived: false)),
+    );
+    final rig = await _kept(
+      tester,
+      [_copy('a', inUse: true)],
+      overrides: [
+        freshSessionsStateProvider.overrideWith((ref) => ref.watch(list)),
+      ],
+    );
+    final set = rig.container.read(list.notifier).set;
+    rig.bridge.copies = [_copy('a')];
+    set(null);
+    await tester.pumpAndSettle();
+    expect(rig.bridge.of('list_kept_copies'), hasLength(1));
+    set(sessions(archived: true));
+    await tester.pumpAndSettle();
+    expect(_removeButton(tester).onPressed, isNotNull);
+    expect(find.textContaining('still open'), findsNothing);
+  });
 
   for (final phone in [false, true]) {
     final where = phone ? 'phone' : 'desktop';

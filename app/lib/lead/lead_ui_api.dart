@@ -24,7 +24,8 @@ import '../providers/ui_attention_providers.dart';
 import '../providers/value_controller.dart';
 import '../providers/visible_surface.dart';
 import '../services/lead_service.dart';
-import '../services/pending_reply.dart' show SessionDownException;
+import '../services/pending_reply.dart'
+    show NotConnectedException, SessionDownException;
 import '../util/device_id.dart';
 import 'lead_strings.dart';
 import 'lead_time.dart';
@@ -102,7 +103,11 @@ final class LeadRefused extends LeadOutcome {
 }
 
 final class LeadUnreachable extends LeadOutcome {
-  const LeadUnreachable();
+  const LeadUnreachable({this.sent = false});
+
+  /// The request went out before the answer was lost, so the action may still
+  /// happen.
+  final bool sent;
 }
 
 typedef LeadRequestFn = Future<LeadOutcome> Function(Map<String, Object?> action);
@@ -126,9 +131,11 @@ final leadRequestFnProvider = Provider<LeadRequestFn?>((ref) {
       if (r.ok) return LeadOk(r.result ?? const {});
       return LeadRefused(r.errorCode ?? 'INTERNAL');
     } on LeadRequestTimeout {
+      return const LeadUnreachable(sent: true);
+    } on NotConnectedException {
       return const LeadUnreachable();
     } on SessionDownException {
-      return const LeadUnreachable();
+      return const LeadUnreachable(sent: true);
     } catch (_) {
       return const LeadUnreachable();
     }
@@ -281,9 +288,11 @@ class LeadActions {
 
   /// An already-answered item shows nothing: the next `lead:state` drops it.
   /// [toastOnFailure] false silences every failure, for background reads.
+  /// [unanswered] is the text for a request that went out but got no answer.
   Future<LeadOutcome> send(
     Map<String, Object?> action, {
     bool toastOnFailure = true,
+    String unanswered = kLeadCouldNotReach,
   }) async {
     final request = _request;
     LeadOutcome outcome;
@@ -302,8 +311,8 @@ class LeadActions {
           break;
         case LeadRefused(:final code):
           if (code != 'ALREADY_ANSWERED') _toast(leadErrorText(code));
-        case LeadUnreachable():
-          _toast(kLeadCouldNotReach);
+        case LeadUnreachable(:final sent):
+          _toast(sent ? unanswered : kLeadCouldNotReach);
       }
     }
     return outcome;
@@ -311,6 +320,23 @@ class LeadActions {
 
   void _toast(String text) =>
       _toaster?.showMessage(text, kind: ToastKind.error);
+
+  /// [seen] is the state of the folder the user was shown; the bridge refuses
+  /// the removal if the folder changed since.
+  Future<LeadOutcome> removeKeptCopy(
+    String taskId,
+    String copyId, {
+    required String seen,
+  }) => send({
+    'kind': LeadActionKind.removeKeptCopy,
+    'taskId': taskId,
+    'copyId': copyId,
+    'seen': seen,
+  }, unanswered: kLeadRemovalUnanswered);
+
+  /// Null when it could not be read.
+  Future<List<LeadKeptCopy>?> keptCopies(String taskId) =>
+      _readKeptCopies(_request, taskId);
 
   Future<LeadOutcome> say(String text, {String? targetTaskId}) => send({
     'kind': LeadActionKind.say,
@@ -911,6 +937,29 @@ final leadClosePreviewProvider = FutureProvider.autoDispose
               ],
       );
     });
+
+/// `list_kept_copies`. Null when it could not be read, which an older bridge
+/// also is; an empty list means no copy is left.
+final leadKeptCopiesProvider = FutureProvider.autoDispose
+    .family<List<LeadKeptCopy>?, String>(
+      (ref, taskId) =>
+          _readKeptCopies(ref.watch(leadRequestFnProvider), taskId),
+    );
+
+Future<List<LeadKeptCopy>?> _readKeptCopies(
+  LeadRequestFn? request,
+  String taskId,
+) async {
+  if (request == null) return null;
+  final outcome = await _quietly(request, {
+    'kind': LeadActionKind.listKeptCopies,
+    'taskId': taskId,
+  });
+  if (outcome is! LeadOk) return null;
+  return LeadKeptCopies.fromJson(
+    Map<String, dynamic>.from(outcome.result),
+  )?.copies;
+}
 
 Future<LeadOutcome> _quietly(
   LeadRequestFn request,
