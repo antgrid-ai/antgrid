@@ -3,6 +3,16 @@
 
 import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
+import {
+  ActionLink,
+  Button,
+  Checkbox,
+  Column,
+  InlineNotification,
+  Note,
+  TextField,
+  TextLink,
+} from "./carbon.js";
 
 export type LoginPasswordPageProps = {
   email: string;
@@ -21,110 +31,76 @@ export type LoginPasswordPageProps = {
 export function LoginPasswordPage({ email, error }: LoginPasswordPageProps) {
   return (
     <Layout title="Sign in">
-      <div class="max-w-md mx-auto mt-16 card bg-panel shadow-xl">
-        <div class="card-body">
-          <h1 class="card-title">Enter your password</h1>
+      <Column
+        title="Enter your password"
+        lead={
+          <>
+            {email} <TextLink href={`/login?email=${encodeURIComponent(email)}`}>change</TextLink>
+          </>
+        }
+      >
+        {error && <InlineNotification kind="error">{error}</InlineNotification>}
 
-          <div class="flex items-center gap-2 text-sm">
-            <span class="font-mono break-all">{email}</span>
-            <a class="link text-xs" href={`/login?email=${encodeURIComponent(email)}`}>
-              change
-            </a>
+        <form
+          method="post"
+          action="/ui/login/password"
+          class="ab-form"
+          data-ab-remember="password"
+          data-ab-email={email}
+        >
+          <input type="hidden" name="email" value={email} />
+          <TextField
+            type="password"
+            id="login-password"
+            name="password"
+            label="Password"
+            required
+            autofocus
+            autocomplete="current-password"
+          />
+          <div class="ab-row">
+            {/* Unchecked checkboxes are simply absent from the body, which
+                is what the route reads as "do not remember". */}
+            <Checkbox id="login-remember" label="Keep me signed in" name="rememberMe" value="1" checked />
+            <ActionLink href={`/forgot-password?email=${encodeURIComponent(email)}`}>
+              Forgot your password?
+            </ActionLink>
           </div>
+          <Button full arrow data-ab-once="Signing in…">
+            Sign in
+          </Button>
+        </form>
 
-          {error && (
-            <div class="alert alert-error mt-4" role="alert">
-              <span>{error}</span>
-            </div>
-          )}
+        <form
+          method="post"
+          action="/ui/login/start"
+          data-ab-remember="link"
+          data-ab-email={email}
+        >
+          <input type="hidden" name="email" value={email} />
+          <Button kind="tertiary" full data-ab-once="Sending…">
+            Email me a link instead
+          </Button>
+        </form>
 
-          <form
-            method="post"
-            action="/ui/login/password"
-            class="mt-4 space-y-3"
-            data-ab-remember="password"
-            data-ab-email={email}
-          >
-            <input type="hidden" name="email" value={email} />
-            <fieldset class="fieldset">
-              <label class="fieldset-legend" for="login-password">
-                Password
-              </label>
-              <input
-                type="password"
-                id="login-password"
-                name="password"
-                required
-                autofocus
-                autocomplete="current-password"
-                class="input input-bordered font-mono w-full"
-              />
-            </fieldset>
-            <div class="flex items-center justify-between gap-3">
-              <label class="label cursor-pointer gap-2 text-sm">
-                {/* Unchecked checkboxes are simply absent from the body, which
-                    is what the route reads as "do not remember". */}
-                <input
-                  type="checkbox"
-                  name="rememberMe"
-                  value="1"
-                  checked
-                  class="checkbox checkbox-sm"
-                />
-                <span>Keep me signed in</span>
-              </label>
-              <a
-                class="link text-xs"
-                href={`/forgot-password?email=${encodeURIComponent(email)}`}
-              >
-                Forgot your password?
-              </a>
-            </div>
-            <button
-              type="submit"
-              class="btn btn-primary w-full"
-              data-ab-once="Signing in…"
-            >
-              Sign in
-            </button>
-          </form>
+        <Note>
+          No password on this account? The link above signs you in — and
+          creates the account if you don't have one yet.
+        </Note>
 
-          <form
-            method="post"
-            action="/ui/login/start"
-            class="mt-2"
-            data-ab-remember="link"
-            data-ab-email={email}
-          >
-            <input type="hidden" name="email" value={email} />
-            <button
-              type="submit"
-              class="btn btn-quiet w-full"
-              data-ab-once="Sending…"
-            >
-              Email me a link instead
-            </button>
-          </form>
-
-          <p class="text-xs text-muted mt-4 text-center">
-            No password on this account? The link above signs you in — and
-            creates the account if you don't have one yet.
-          </p>
-
-          {/* The only door to a password account, and this is where it belongs:
-              reaching this page at all means the user asked for a password, and
-              for someone who has never had one the form above is a dead end.
-              Step 1 deliberately does not carry it — a sign-up link there would
-              re-open the sign-in/sign-up decision that step exists to remove. */}
-          <p class="text-xs text-muted mt-2 text-center">
-            No account yet?{" "}
-            <a class="link" href={`/signup?email=${encodeURIComponent(email)}`}>
-              Create one with a password
-            </a>
-            .
-          </p>
-        </div>
-      </div>
+        {/* The only door to a password account, and this is where it belongs:
+            reaching this page at all means the user asked for a password, and
+            for someone who has never had one the form above is a dead end.
+            Step 1 deliberately does not carry it — a sign-up link there would
+            re-open the sign-in/sign-up decision that step exists to remove. */}
+        <Note>
+          No account yet?{" "}
+          <TextLink href={`/signup?email=${encodeURIComponent(email)}`}>
+            Create one with a password
+          </TextLink>
+          .
+        </Note>
+      </Column>
       <script dangerouslySetInnerHTML={{ __html: AUTH_MEMORY_SCRIPT }} />
     </Layout>
   );

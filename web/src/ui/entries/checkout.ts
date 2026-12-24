@@ -294,7 +294,7 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
       name: "antgrid",
       description: rzpSession.planId || plan.id,
       prefill: { email: data.email },
-      theme: { color: "#D2542A" },
+      theme: { color: "#0f62fe" },
       config: RAZORPAY_CARD_ONLY_CONFIG,
       redirect: false,
       ...(rzpSession.callbackUrl ? { callback_url: rzpSession.callbackUrl } : {}),

@@ -1,0 +1,41 @@
+/* SPDX-FileCopyrightText: 2026 Radha AI Products
+ * SPDX-License-Identifier: LicenseRef-Elastic-2.0 */
+
+// `layout` holds the size tokens every control's height is computed from; the
+// components do not load it themselves.
+//
+// Loading any Carbon component module emits its CSS on the spot, which cannot
+// happen inside an `@layer`. They are gathered here so carbon.scss can load this
+// one file into its layer, with modules they share (button) emitted once.
+@use '@carbon/styles/scss/layout';
+@use '@carbon/styles/scss/theme';
+@use '@carbon/styles/scss/themes';
+@use '@carbon/styles/scss/components/button';
+@use '@carbon/styles/scss/components/checkbox';
+@use '@carbon/styles/scss/components/form';
+@use '@carbon/styles/scss/components/link';
+@use '@carbon/styles/scss/components/tag';
+@use '@carbon/styles/scss/components/text-input';
+@use '@carbon/styles/scss/components/tile';
+@use '@carbon/styles/scss/components/ui-shell/header';
+// The notification index also emits toast and actionable, which nothing uses.
+@use '@carbon/styles/scss/components/notification/inline-notification';
+@use '@carbon/styles/scss/components/notification/tokens' as notification;
+
+@include theme.add-component-tokens(notification.$notification-tokens);
+@include inline-notification.inline-notification;
+
+// White in light, Gray 100 in dark, the pair the app's own default theme uses.
+// Carbon's tokens are plain values rather than `light-dark()` pairs, so the dark
+// set is stated twice: for the OS preference, and for a reader who pinned dark.
+:root {
+  @include theme.theme(themes.$white);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    @include theme.theme(themes.$g100);
+  }
+}
+:root[data-theme='dark'] {
+  @include theme.theme(themes.$g100);
+}

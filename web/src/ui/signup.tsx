@@ -4,7 +4,7 @@
 import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
 import { ProviderIcon } from "./login.js";
-
+import { Button, Column, InlineNotification, Note, TextField, TextLink } from "./carbon.js";
 
 export type SignUpPageProps = {
   /** Carried in from step 2's "create one" link, so deciding to sign up never
@@ -36,116 +36,85 @@ export function SignUpPage({
 }: SignUpPageProps) {
   return (
     <Layout title="Create an account">
-      <div class="max-w-md mx-auto mt-16 card bg-panel shadow-xl">
-        <div class="card-body">
-          <h1 class="card-title">Create an account</h1>
-          <p class="text-sm text-muted">
-            We'll email you a link to confirm the address before you can sign
-            in.
-          </p>
+      <Column
+        title="Create an account"
+        lead="We'll email you a link to confirm the address before you can sign in."
+      >
+        {error && <InlineNotification kind="error">{error}</InlineNotification>}
 
-          {error && (
-            <div class="alert alert-error mt-4" role="alert">
-              <span>{error}</span>
-            </div>
-          )}
-
-          {/* No `data-ab-prefill`: that fills from the last address this browser
-              remembered, and the whole point of this page is an address it has
-              never seen. The `email` prop is a deliberate hand-off from step 2. */}
-          <form method="post" action="/ui/signup" class="mt-4 space-y-3">
-            <fieldset class="fieldset">
-              <label class="fieldset-legend" for="signup-email">
-                Email
-              </label>
-              <input
-                type="email"
-                id="signup-email"
-                name="email"
-                required
-                autofocus
-                autocomplete="email"
-                value={email ?? ""}
-                placeholder="you@example.com"
-                class="input input-bordered font-mono w-full"
-              />
-            </fieldset>
-            <fieldset class="fieldset">
-              <label class="fieldset-legend" for="signup-password">
-                Password
-              </label>
-              <input
-                type="password"
-                id="signup-password"
-                name="password"
-                required
-                minlength={minPasswordLength}
-                maxlength={maxPasswordLength}
-                autocomplete="new-password"
-                class="input input-bordered font-mono w-full"
-              />
-              <p class="label text-xs">
+        {/* No `data-ab-prefill`: that fills from the last address this browser
+            remembered, and the whole point of this page is an address it has
+            never seen. The `email` prop is a deliberate hand-off from step 2. */}
+        <form method="post" action="/ui/signup" class="ab-form">
+          <TextField
+            type="email"
+            id="signup-email"
+            name="email"
+            label="Email"
+            required
+            autofocus
+            autocomplete="email"
+            value={email ?? ""}
+            placeholder="you@example.com"
+          />
+          <TextField
+            type="password"
+            id="signup-password"
+            name="password"
+            label="Password"
+            helper={
+              <>
                 Between {minPasswordLength} and {maxPasswordLength} characters.
-              </p>
-            </fieldset>
-            {/* A typo here would otherwise only surface at the first sign-in,
-                by which point the reset flow is the only way back in. */}
-            <fieldset class="fieldset">
-              <label class="fieldset-legend" for="signup-confirm">
-                Confirm password
-              </label>
-              <input
-                type="password"
-                id="signup-confirm"
-                name="confirmPassword"
-                required
-                minlength={minPasswordLength}
-                maxlength={maxPasswordLength}
-                autocomplete="new-password"
-                class="input input-bordered font-mono w-full"
-              />
-            </fieldset>
-            {/* No `data-ab-remember`: this is a submit-time INTENT and would
-                outlive a password the server rejects. The hint is written by
-                the page the successful post lands on (check-email.tsx), which
-                is the only place the write is a fact. */}
-            <button
-              type="submit"
-              class="btn btn-primary w-full"
-              data-ab-once="Creating…"
-            >
-              Create account
-            </button>
-          </form>
+              </>
+            }
+            required
+            minlength={minPasswordLength}
+            maxlength={maxPasswordLength}
+            autocomplete="new-password"
+          />
+          {/* A typo here would otherwise only surface at the first sign-in,
+              by which point the reset flow is the only way back in. */}
+          <TextField
+            type="password"
+            id="signup-confirm"
+            name="confirmPassword"
+            label="Confirm password"
+            required
+            minlength={minPasswordLength}
+            maxlength={maxPasswordLength}
+            autocomplete="new-password"
+          />
+          {/* No `data-ab-remember`: this is a submit-time INTENT and would
+              outlive a password the server rejects. The hint is written by
+              the page the successful post lands on (check-email.tsx), which
+              is the only place the write is a fact. */}
+          <Button full arrow data-ab-once="Creating…">
+            Create account
+          </Button>
+        </form>
 
-          {/* Gmail addresses are refused by the form above, so the door they are
-              sent to has to be on this page. */}
-          <div class="mt-4 mb-4 flex items-center gap-3 text-xs text-muted">
-            <span class="h-px flex-1 bg-edge" />
-            <span>or</span>
-            <span class="h-px flex-1 bg-edge" />
-          </div>
+        {/* Gmail addresses are refused by the form above, so the door they are
+            sent to has to be on this page. */}
+        <div class="ab-divider">or</div>
+        <div class="ab-providers">
           <a
             href="/oauth/start?provider=google&callbackURL=/dashboard"
-            class="btn btn-quiet relative h-11 w-full gap-2 px-2 shadow-none text-sm font-medium"
+            class="ab-provider"
             data-ab-remember="google"
           >
             <ProviderIcon provider="google" />
             <span>Continue with Google</span>
           </a>
-
-          <p class="text-xs text-muted mt-4 text-center">
-            Already have an account?{" "}
-            <a
-              class="link"
-              href={email ? `/login?email=${encodeURIComponent(email)}` : "/login"}
-            >
-              Sign in
-            </a>
-            .
-          </p>
         </div>
-      </div>
+
+        <Note>
+          Already have an account?{" "}
+          <TextLink href={email ? `/login?email=${encodeURIComponent(email)}` : "/login"}>
+            Sign in
+          </TextLink>
+          .
+        </Note>
+      </Column>
       <script dangerouslySetInnerHTML={{ __html: AUTH_MEMORY_SCRIPT }} />
     </Layout>
   );

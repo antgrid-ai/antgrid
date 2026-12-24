@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
+import { Button, Column, Note, TextLink } from "./carbon.js";
 import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
 import { AUTH_WAKE_SCRIPT } from "./auth-signal.js";
@@ -34,7 +35,7 @@ export function PollingIndicator({
   return (
     <div
       id="poll"
-      class="mt-6 text-xs text-muted2"
+      class="ab-note"
       hx-get={`/ui/login/poll/${pendingId}`}
       hx-trigger={`${firstPaint ? "load delay:2s, " : ""}every 3s, visibilitychange[document.visibilityState=='visible'] from:document`}
       hx-swap="outerHTML"
@@ -47,68 +48,56 @@ export function PollingIndicator({
 export function PendingPage({ email, pendingId }: PendingPageProps) {
   return (
     <Layout title="Check your email">
-      {/* Marks the page as waiting on this address — see auth-signal.ts. */}
-      <div
-        class="max-w-md mx-auto mt-16 card bg-panel border border-edge"
+      {/* `data-ab-wake` marks the page as waiting on this address — see
+          auth-signal.ts. */}
+      <Column
+        title="Check your email"
+        lead={<>A sign-in link was requested for {email}.</>}
         data-ab-wake={email}
         data-ab-remember-now="link"
         data-ab-email={email}
       >
-        <div class="card-body items-center text-center">
-          <h1 class="card-title">Check your email</h1>
-          <p class="text-sm text-muted">
-            A sign-in link was requested for <span class="font-mono">{email}</span>.
-          </p>
-          <p class="text-xs text-muted mt-2">
-            Check your spam folder if it has not arrived. Open the link and
-            tap <strong>Approve</strong> and this page follows along. The link
-            expires in {EXPIRY_MINUTES} minutes.
-          </p>
-          <PollingIndicator pendingId={pendingId} firstPaint />
+        <Note>
+          Check your spam folder if it has not arrived. Open the link and tap{" "}
+          <strong>Approve</strong> and this page follows along. The link expires
+          in {EXPIRY_MINUTES} minutes.
+        </Note>
+        <PollingIndicator pendingId={pendingId} firstPaint />
 
-          {/* No resend route of its own: /ui/login/start mints a fresh pending
-              row and redirects to a new pending page, which is precisely what a
-              resend is. `-arm` starts the clock on load because THIS page is the
-              landing after a send — without it the first retry is offered
-              instantly, before the mail it would replace can arrive.
+        {/* No resend route of its own: /ui/login/start mints a fresh pending
+            row and redirects to a new pending page, which is precisely what a
+            resend is. `-arm` starts the clock on load because THIS page is the
+            landing after a send — without it the first retry is offered
+            instantly, before the mail it would replace can arrive.
 
-              The row id is in the cooldown KIND, so the stamp is scoped to this
-              send rather than to the address: `-arm` only stamps a slot it
-              finds unset, so a slot shared across sends would already hold a
-              lapsed stamp from an earlier link and hand the next pending page
-              an enabled button on load — the exact instant retry `-arm` exists
-              to prevent. A reload of THIS page still finds its own stamp and
-              so extends nothing. */}
-          <form
-            method="post"
-            action="/ui/login/start"
-            class="mt-6"
-            data-ab-cooldown={`link.${pendingId}`}
-            data-ab-cooldown-arm
-          >
-            <input type="hidden" name="email" value={email} />
-            <input type="hidden" name="previousId" value={pendingId} />
-            <button type="submit" class="btn btn-quiet btn-sm">
-              Resend the link
-            </button>
-          </form>
+            The row id is in the cooldown KIND, so the stamp is scoped to this
+            send rather than to the address: `-arm` only stamps a slot it
+            finds unset, so a slot shared across sends would already hold a
+            lapsed stamp from an earlier link and hand the next pending page
+            an enabled button on load — the exact instant retry `-arm` exists
+            to prevent. A reload of THIS page still finds its own stamp and
+            so extends nothing. */}
+        <form
+          method="post"
+          action="/ui/login/start"
+          data-ab-cooldown={`link.${pendingId}`}
+          data-ab-cooldown-arm
+        >
+          <input type="hidden" name="email" value={email} />
+          <input type="hidden" name="previousId" value={pendingId} />
+          <Button kind="tertiary" full>
+            Resend the link
+          </Button>
+        </form>
 
-          <p class="text-xs text-muted mt-6">
-            Wrong address?{" "}
-            <a class="link" href="/login">
-              Start over
-            </a>{" "}
-            — or{" "}
-            <a
-              class="link"
-              href={`/login/password?email=${encodeURIComponent(email)}`}
-            >
-              use a password
-            </a>
-            .
-          </p>
-        </div>
-      </div>
+        <Note>
+          Wrong address? <TextLink href="/login">Start over</TextLink> — or{" "}
+          <TextLink href={`/login/password?email=${encodeURIComponent(email)}`}>
+            use a password
+          </TextLink>
+          .
+        </Note>
+      </Column>
       <script dangerouslySetInnerHTML={{ __html: AUTH_MEMORY_SCRIPT }} />
       <script dangerouslySetInnerHTML={{ __html: AUTH_WAKE_SCRIPT }} />
     </Layout>

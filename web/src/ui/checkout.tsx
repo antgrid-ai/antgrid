@@ -228,7 +228,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
       <div id="checkout-modal" class="modal modal-open">
         <div class="modal-box w-full max-w-none sm:max-w-4xl p-0 overflow-hidden flex flex-col rounded-none sm:rounded-2xl h-auto max-h-[92dvh]">
           <div class="flex items-stretch border-b border-edge shrink-0">
-            <div class="flex-1 py-4 text-sm font-mono font-medium text-primary flex items-center justify-center">
+            <div class="flex-1 py-4 text-sm font-mono font-medium text-signal flex items-center justify-center">
               Billing
             </div>
             <a
@@ -411,7 +411,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
                 <div class="flex items-center gap-3">
                   <span
                     id="checkout-spinner"
-                    class="loading loading-spinner loading-sm text-primary shrink-0"
+                    class="loading loading-spinner loading-sm text-signal shrink-0"
                   />
                   <p id="checkout-status-text" class="text-sm text-muted" />
                 </div>

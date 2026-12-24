@@ -16,134 +16,53 @@
 }
 
 /* ---- Faces -------------------------------------------------------------
-   The same three the marketing site uses, from the same @fontsource-variable
-   packages, latin subset only. Someone signing in crosses from antgrid.ai into
-   this service mid-flow, so a different typeface here reads as a different
-   product — or a phishing page.
-
-   Declared by hand rather than through Astro's Fonts API, which this service
-   does not have. The `fallback:` faces below are the metric-matched stand-ins
-   that API generates, copied verbatim from the site's build output so both
-   sides substitute identically. To refresh them after a font-package bump:
-   build antgrid-site and read the @font-face rules out of its `dist/index.html`.
+   IBM Plex, latin subset only, under the plain family names Carbon's own rules
+   ask for. The `fallback:` faces are the local fonts scaled to Plex Sans's
+   average width and line box, so the swap does not move the page.
 
    Vite fingerprints and emits the woff2 into public/build/ from these URLs. */
 @font-face {
-  font-family: "Archivo Variable";
-  src: url("../../node_modules/@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2") format("woff2");
+  font-family: "IBM Plex Sans";
+  src: url("../../node_modules/@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2") format("woff2");
   font-display: swap;
-  font-weight: 100 900;
+  font-weight: 100 700;
   font-style: normal;
 }
 @font-face {
-  font-family: "Archivo fallback: Segoe UI";
+  font-family: "Plex fallback: Segoe UI";
   src: local("Segoe UI");
-  font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 102.8511%;
-  ascent-override: 85.3661%;
-  descent-override: 20.4179%;
+  size-adjust: 100.8793%;
+  ascent-override: 101.6066%;
+  descent-override: 27.2603%;
 }
 @font-face {
-  font-family: "Archivo fallback: BlinkMacSystemFont";
-  src: local("BlinkMacSystemFont");
-  font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 109.4828%;
-  ascent-override: 80.1953%;
-  descent-override: 19.1811%;
-}
-@font-face {
-  font-family: "Archivo fallback: Roboto";
-  src: local("Roboto");
-  font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 102.5124%;
-  ascent-override: 85.6482%;
-  descent-override: 20.4853%;
-}
-@font-face {
-  font-family: "Archivo fallback: Arial";
+  font-family: "Plex fallback: Arial";
   src: local("Arial");
-  font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 102.2878%;
-  ascent-override: 85.8362%;
-  descent-override: 20.5303%;
+  size-adjust: 101.2225%;
+  ascent-override: 101.2621%;
+  descent-override: 27.1679%;
   line-gap-override: 0%;
 }
-
 @font-face {
-  font-family: "Inter Variable";
-  src: url("../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-family: "IBM Plex Mono";
+  src: url("../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
   font-display: swap;
-  font-weight: 100 900;
+  font-weight: 400;
   font-style: normal;
 }
 @font-face {
-  font-family: "Inter fallback: Segoe UI";
-  src: local("Segoe UI");
+  font-family: "IBM Plex Mono";
+  src: url("../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
   font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 107.7093%;
-  ascent-override: 89.9412%;
-  descent-override: 22.3946%;
-}
-@font-face {
-  font-family: "Inter fallback: BlinkMacSystemFont";
-  src: local("BlinkMacSystemFont");
-  font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 114.6542%;
-  ascent-override: 84.4932%;
-  descent-override: 21.0381%;
-}
-@font-face {
-  font-family: "Inter fallback: Roboto";
-  src: local("Roboto");
-  font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 107.3546%;
-  ascent-override: 90.2384%;
-  descent-override: 22.4686%;
-}
-@font-face {
-  font-family: "Inter fallback: Arial";
-  src: local("Arial");
-  font-display: swap;
-  font-weight: 100 900;
-  font-style: normal;
-  size-adjust: 107.1194%;
-  ascent-override: 90.4365%;
-  descent-override: 22.518%;
-  line-gap-override: 0%;
-}
-
-/* No metric-matched fallback, matching the site: both CSS mono generics map to
-   Courier New, and a thin typewriter face standing in for JetBrains Mono is a
-   harsher swap than an unmatched Consolas/SF Mono at the sizes mono is used. */
-@font-face {
-  font-family: "JetBrains Mono Variable";
-  src: url("../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
-  font-display: swap;
-  font-weight: 100 800;
+  font-weight: 600;
   font-style: normal;
 }
 
 /* ---- Tokens ------------------------------------------------------------
-   The Signal accent ramp is the marketing site's verbatim
-   (antgrid-site's src/styles/global.css) — the two are one product and a user crosses
-   between them mid sign-in, and tests/ui/accent-contrast.test.ts holds the two
-   copies together. Surfaces are NOT shared: the site went warm so its zinc app
-   windows read as objects on a bench; this service draws no windows, so its
-   surfaces stay zinc-neutral and are tuned here.
+   Carbon's palette under the names the daisyUI-era pages use: White in light,
+   Gray 100 in dark. Pages built from carbon.tsx read Carbon's own `--cds-*`
+   properties instead; these exist so a page not yet rebuilt sits in the same
+   shell without looking like another product.
 
    Every colour token is a `light-dark(<light>, <dark>)` pair and `html` sets
    `color-scheme: light dark`, so the OS preference picks the half and the
@@ -152,69 +71,51 @@
    Tailwind lifts the block out and drops the condition silently, so the pair
    is the ONLY place a scheme-specific value may live. Floor: `light-dark()`
    needs Chrome/Edge 123, Firefox 120, Safari 17.5; below that every token is
-   invalid and the page renders unstyled. Accepted, same as the site.
-
-   Three faces, three jobs, no overlap: display carries the voice, sans carries
-   the reading, mono carries anything a machine produced (device names,
-   timestamps, counts, prices, identifiers). Never set Archivo below ~1.5rem —
-   it has none of Inter's small-size tuning. */
+   invalid and the page renders unstyled. Accepted, same as the site. */
 @theme {
-  --color-page: light-dark(#f5f5f7, #101015);
-  --color-group: light-dark(#efeff2, #17171d);
-  --color-panel: light-dark(#ffffff, #1d1d24);
-  --color-chrome: light-dark(#eeeef1, #23232b);
+  --color-page: light-dark(#ffffff, #161616);
+  --color-group: light-dark(#f4f4f4, #262626);
+  --color-panel: light-dark(#f4f4f4, #262626);
+  --color-chrome: light-dark(#e8e8e8, #333333);
 
-  --color-edge: light-dark(#d4d4da, #2f2f38);
-  --color-edge-inner: light-dark(#e3e3e8, #26262e);
-  --color-edge-emph: light-dark(#b3b3bb, #474751);
+  --color-edge: light-dark(#c6c6c6, #525252);
+  --color-edge-inner: light-dark(#e0e0e0, #393939);
+  --color-edge-emph: light-dark(#8d8d8d, #6f6f6f);
 
-  --color-ink: light-dark(#131116, #f2f2f5);
-  --color-ink2: light-dark(#2c2c33, #d4d4d8);
-  --color-muted: light-dark(#5b5b64, #a1a1aa);
-  /* Both tiers below `muted` clear 4.5:1 on the darkest surface they land
-     on (chrome), not just on page, so one token is safe anywhere. Kept in
-     step with the site's ramp -- same floors, zinc hue. */
-  --color-muted2: light-dark(#62626b, #95959c);
-  --color-faint: light-dark(#6b6b74, #898993);
+  /* Carbon has three text tiers, so the two in-between names repeat their
+     neighbour. The quietest is one step darker than Carbon's helper grey in
+     light, because it also lands on `chrome`, where helper is under 4.5:1. */
+  --color-ink: light-dark(#161616, #f4f4f4);
+  --color-ink2: light-dark(#525252, #c6c6c6);
+  --color-muted: light-dark(#525252, #c6c6c6);
+  --color-muted2: light-dark(#5e5e5e, #a8a8a8);
+  --color-faint: light-dark(#5e5e5e, #a8a8a8);
 
-  /* Signal, the brand accent. `signal` is the TEXT tier — it clears 4.5:1 on
-     page, panel and chrome, which pure #d2542a does not (3.75:1 on dark
-     chrome). `signalbtn` is a FILL only and its label is `signalink`: in the
-     dark half it is the pure brand orange, on which white is 4.16:1 (under
-     AA), so the label is page ink; in the light half it is the app's
-     accentMuted and the label is white. Lighten either and the pairing breaks
-     silently — tests/ui/accent-contrast.test.ts says so. */
-  --color-signal: light-dark(#b3431f, #db6f4b);
-  --color-signal2: light-dark(#a63d1c, #ea997f);
-  --color-signalbtn: light-dark(#a03e1f, #d2542a);
-  --color-signaldeep: light-dark(#fdece4, #401405);
-  /* The ink on ANY saturated fill (signalbtn, signal, ok, amber, danger):
-     never `text-page` or `text-ink` there, since page inverts with the scheme
-     and the fill does not. daisyUI's `*-content` colours all point here. */
-  --color-signalink: light-dark(#ffffff, #101015);
+  /* The interactive accent. `signal` is the TEXT tier (Carbon's link colour);
+     `signalbtn` is a FILL only and its label is `signalink`, white in both
+     halves because Carbon's primary button is the same blue in both. */
+  --color-signal: light-dark(#0f62fe, #78a9ff);
+  --color-signal2: light-dark(#0043ce, #a6c8ff);
+  --color-signalbtn: light-dark(#0f62fe, #0f62fe);
+  --color-signaldeep: light-dark(#edf5ff, #001d6c);
+  --color-signalink: light-dark(#ffffff, #ffffff);
+  /* Ink on every OTHER saturated fill. Those hues lighten in dark, where white
+     no longer reads on them. */
+  --color-statusink: light-dark(#ffffff, #161616);
 
-  --color-amber: light-dark(#945805, #fbbf24);
-  --color-ok: light-dark(#116e35, #4ade80);
-  --color-danger: light-dark(#cf1f1f, #f87171);
+  --color-amber: light-dark(#8e6a00, #f1c21b);
+  --color-ok: light-dark(#198038, #42be65);
+  --color-danger: light-dark(#da1e28, #ff8389);
 
-  /* Shadows whose darkness changes with the scheme: depth on a dark page is a
-     smudge on a light one. The colour half is a pair, the geometry stays put. */
-  --shadow-menu: 0 16px 40px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.55));
-  --shadow-float: 0 14px 36px -12px light-dark(rgb(0 0 0 / 0.25), rgb(0 0 0 / 0.8)),
-    inset 0 1px 0 rgb(255 255 255 / 0.18);
-
-  --font-display: "Archivo Variable", "Archivo fallback: Segoe UI",
-    "Archivo fallback: BlinkMacSystemFont", "Archivo fallback: Roboto",
-    "Archivo fallback: Arial", sans-serif;
-  --font-sans: "Inter Variable", "Inter fallback: Segoe UI",
-    "Inter fallback: BlinkMacSystemFont", "Inter fallback: Roboto",
-    "Inter fallback: Arial", sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo,
-    Consolas, "Liberation Mono", "DejaVu Sans Mono";
+  --font-sans: "IBM Plex Sans", "Plex fallback: Segoe UI", "Plex fallback: Arial",
+    system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    "Liberation Mono", "DejaVu Sans Mono", monospace;
 }
 
 /* daisyUI reads these, so every `btn-primary`, `alert-error`, `badge-success`
-   and `bg-base-*` already in the markup lands on an Antgrid value without
+   and `bg-base-*` already in the markup lands on a Carbon value without
    being rewritten. The names are daisyUI's; the values are ours.
 
    base-100 is the CARD surface and base-200 the page, which is the inverse of
@@ -236,23 +137,28 @@
   --color-secondary: var(--color-signaldeep);
   --color-secondary-content: var(--color-signal2);
   --color-accent: var(--color-signal);
-  --color-accent-content: var(--color-signalink);
+  --color-accent-content: var(--color-statusink);
   --color-neutral: var(--color-chrome);
   --color-neutral-content: var(--color-muted);
 
   --color-info: var(--color-signal);
-  --color-info-content: var(--color-signalink);
+  --color-info-content: var(--color-statusink);
   --color-success: var(--color-ok);
-  --color-success-content: var(--color-signalink);
+  --color-success-content: var(--color-statusink);
   --color-warning: var(--color-amber);
-  --color-warning-content: var(--color-signalink);
+  --color-warning-content: var(--color-statusink);
   --color-error: var(--color-danger);
-  --color-error-content: var(--color-signalink);
+  --color-error-content: var(--color-statusink);
 
-  --radius-selector: 0.5rem;
-  --radius-field: 0.375rem;
-  --radius-box: 0.625rem;
+  --radius-selector: 0;
+  --radius-field: 0;
+  --radius-box: 0;
   --border: 1px;
+  --depth: 0;
+}
+
+.btn {
+  font-weight: 400;
 }
 
 /* Zoho re-shows its own float button as a close X every time the chat window
@@ -265,90 +171,6 @@
    Zoho draws its own X inside the iframe, so nothing traps the visitor. */
 #zsiq_float {
   display: none !important;
-}
-
-.support-launcher {
-  position: fixed;
-  z-index: 60;
-  right: max(1rem, env(safe-area-inset-right));
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.5rem;
-}
-
-.support-launcher-button {
-  display: grid;
-  width: 3.25rem;
-  height: 3.25rem;
-  place-items: center;
-  border: 1px solid var(--color-signal2);
-  border-radius: 0.75rem;
-  padding: 0;
-  background: var(--color-signalbtn);
-  color: var(--color-signalink);
-  cursor: pointer;
-  box-shadow: var(--shadow-float);
-  transition: transform 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
-}
-
-.support-launcher-button:hover {
-  transform: translateY(-2px);
-  background: var(--color-signal);
-  box-shadow: 0 18px 42px -12px light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.9)), inset 0 1px 0 rgb(255 255 255 / 0.2);
-}
-
-.support-launcher-icon {
-  grid-area: 1 / 1;
-  width: 1.65rem;
-  height: 1.65rem;
-  stroke: currentColor;
-  stroke-width: 1.65;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.support-launcher-icon-close {
-  display: none;
-}
-
-body:has(#zsiq_chat_wrap.chat-iframe-open) .support-launcher-icon-chat {
-  display: none;
-}
-
-body:has(#zsiq_chat_wrap.chat-iframe-open) .support-launcher-icon-close {
-  display: block;
-}
-
-.support-launcher-button:disabled {
-  cursor: wait;
-  opacity: 0.65;
-  transform: none;
-}
-
-.support-launcher-status {
-  max-width: min(20rem, calc(100vw - 2rem));
-  border: 1px solid var(--color-edge);
-  border-radius: 0.375rem;
-  padding: 0.45rem 0.65rem;
-  background: var(--color-panel);
-  color: var(--color-ink2);
-  box-shadow: 0 10px 28px -12px light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.8));
-  font-size: 0.75rem;
-}
-
-.support-launcher-status:empty {
-  display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .support-launcher-button {
-    transition: none;
-  }
-  .support-launcher-button:hover {
-    transform: none;
-  }
 }
 
 /* The scheme follows the OS unless the override attribute pins it. This is
@@ -370,16 +192,18 @@ body {
 }
 
 /* One global ring rather than per-component ones, so nothing keyboard-reachable
-   can be added later without a visible focus state. Matches the site's. */
-:focus-visible {
-  outline: 2px solid var(--color-signal2);
-  outline-offset: 2px;
-  border-radius: 3px;
+   can be added later without a visible focus state. In `base` so Carbon's
+   components, which draw their own, still win. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid light-dark(#0f62fe, #ffffff);
+    outline-offset: 2px;
+  }
 }
 
 /* The secondary button. daisyUI's uncolored `btn-outline` takes its border from
    base-content, so it draws near-white on these surfaces and fills solid white
-   on hover — three of them stacked under the sign-in form outshouted the form.
+   on hover, louder than the primary action beside it.
    Colored variants (`btn-outline btn-error`) are correct as they are and keep
    using daisyUI's. */
 .btn.btn-quiet {
@@ -393,8 +217,8 @@ body {
   color: var(--color-ink);
 }
 
-/* daisyUI draws a field's focus ring in `currentColor` — near-white against
-   these surfaces, and the one accent on the sign-in card that isn't the brand's. */
+/* daisyUI draws a field's focus ring in `currentColor`, which reads as text
+   colour rather than as focus. */
 .input:focus,
 .input:focus-within,
 .textarea:focus,
@@ -465,62 +289,3 @@ body {
 }
 .operator-definitions[open] > summary { margin-bottom: 0.5rem; }
 .operator-definitions > p { max-width: 72rem; }
-
-.input.login-email:focus,
-.input.login-email:focus-within {
-  border-color: var(--color-signal2);
-  outline-offset: 0;
-}
-
-.login-card-body {
-  container: login-card / inline-size;
-}
-
-.login-providers {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.5rem;
-}
-
-.login-provider {
-  display: flex;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-@container login-card (min-width: 13rem) {
-  .login-providers:not(.login-providers-three) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container login-card (min-width: 19rem) {
-  .login-providers-three {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.auth-last-used {
-  display: inline-flex;
-  flex-shrink: 0;
-  border: 1px solid var(--color-edge-emph);
-  border-radius: var(--radius-field);
-  padding: 0.125rem 0.375rem;
-  background: var(--color-panel);
-  color: var(--color-muted);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-.auth-last-used[hidden] {
-  display: none;
-}
-
-.auth-last-used-floating {
-  position: absolute;
-  top: 0;
-  right: 0.75rem;
-  transform: translateY(-50%);
-}

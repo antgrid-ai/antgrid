@@ -1,0 +1,614 @@
+/* SPDX-FileCopyrightText: 2026 Radha AI Products
+ * SPDX-License-Identifier: LicenseRef-Elastic-2.0 */
+
+/*! Includes Carbon Design System styles. Copyright IBM Corp. 2014, 2026. Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0 */
+
+// Carbon's component rules for the parts these pages use, plus the shell and
+// page layout Carbon leaves to the product (`ab-` classes). Markup reaches both
+// through carbon.tsx and layout.tsx.
+//
+// The layer sits above Tailwind's `base` so preflight cannot undo a component,
+// and below `utilities` so a utility can still adjust one. The first `@layer`
+// statement a page meets fixes that order, which is why layout.tsx links this
+// sheet before styles.css.
+@use 'sass:meta';
+@use '@carbon/styles/scss/breakpoint' as *;
+@use '@carbon/styles/scss/motion' as *;
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type' as *;
+
+@layer theme, base, carbon, components, utilities;
+
+@layer carbon {
+  @include meta.load-css('carbon-components');
+
+  $header-height: 3rem;
+
+  html {
+    scroll-padding-block-start: $header-height;
+  }
+
+  // ---- Shell ------------------------------------------------------------
+
+  // Sticky rather than Carbon's fixed: it keeps its own space, so no page has to
+  // pad itself clear of it.
+  .ab-header.cds--header {
+    position: sticky;
+    // Under daisyUI's dialogs (999), over everything a page draws.
+    z-index: 100;
+    padding-inline: $spacing-05;
+  }
+
+  .ab-header__home {
+    display: flex;
+    flex: none;
+    align-items: center;
+    block-size: 100%;
+    color: $text-primary;
+    gap: $spacing-03;
+    outline-offset: -2px;
+  }
+
+  .ab-header__home:focus-visible {
+    outline: 2px solid $focus;
+  }
+
+  .ab-header__nav {
+    display: none;
+    block-size: 100%;
+    margin-inline-start: $spacing-06;
+  }
+
+  .ab-header__spacer {
+    flex: 1;
+  }
+
+  // A disclosure rather than a script-driven panel, so both menus still open
+  // with JavaScript off.
+  .ab-menu {
+    flex: none;
+    block-size: 100%;
+  }
+
+  // Carbon gives everything in its header `box-sizing: inherit`, and inside an open
+  // `<details>` that resolves to content-box.
+  .ab-header .ab-menu > :not(summary),
+  .ab-header .ab-menu > :not(summary) * {
+    box-sizing: border-box;
+  }
+
+  .ab-menu > summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    block-size: $header-height;
+    color: $icon-primary;
+    cursor: pointer;
+    inline-size: $header-height;
+    list-style: none;
+    outline-offset: -2px;
+    transition: background-color $duration-fast-02;
+  }
+
+  .ab-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .ab-menu > summary:hover {
+    background-color: $background-hover;
+  }
+
+  .ab-menu > summary:focus-visible {
+    outline: 2px solid $focus;
+  }
+
+  .ab-menu[open] > summary {
+    background-color: $layer;
+  }
+
+  .ab-menu__item {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    align-items: center;
+    background-color: transparent;
+    block-size: 3rem;
+    color: $text-secondary;
+    cursor: pointer;
+    gap: $spacing-05;
+    inline-size: 100%;
+    outline-offset: -2px;
+    padding-inline: $spacing-05;
+    text-align: start;
+    transition:
+      background-color $duration-fast-02,
+      color $duration-fast-02;
+  }
+
+  .ab-menu__item:hover {
+    background-color: $layer-hover;
+    color: $text-primary;
+  }
+
+  .ab-menu__item:focus-visible {
+    outline: 2px solid $focus;
+  }
+
+  // ---- Phone navigation ---------------------------------------------------
+
+  .ab-header:has(> .ab-nav-menu) {
+    padding-inline: 0;
+  }
+
+  .ab-nav-menu__panel {
+    position: fixed;
+    background-color: $background;
+    block-size: calc(100dvh - #{$header-height});
+    border-inline-end: 1px solid $border-subtle;
+    inline-size: 16rem;
+    inset-block-start: $header-height;
+    inset-inline-start: 0;
+    overflow-y: auto;
+    padding-block: $spacing-05;
+  }
+
+  // The scrim belongs to the `<details>` itself, so a tap on it reports the
+  // `<details>` as its target, which is how the dismiss script tells it from a
+  // tap on the panel.
+  .ab-nav-menu[open]::before {
+    position: fixed;
+    background-color: $overlay;
+    content: '';
+    inset: $header-height 0 0;
+  }
+
+  .ab-nav-menu .ab-menu__item:hover {
+    background-color: $background-hover;
+  }
+
+  .ab-nav-menu .ab-menu__item[aria-current='page'] {
+    background-color: $background-selected;
+    box-shadow: inset 3px 0 0 $border-interactive;
+    color: $text-primary;
+  }
+
+  body:has(.ab-nav-menu[open]) {
+    overflow: hidden;
+  }
+
+  @include breakpoint('md') {
+    .ab-header.cds--header,
+    .ab-header:has(> .ab-nav-menu) {
+      padding-inline: $spacing-07 $spacing-05;
+    }
+
+    .ab-header__nav {
+      display: block;
+    }
+
+    .ab-nav-menu {
+      display: none;
+    }
+
+    body:has(.ab-nav-menu[open]) {
+      overflow: visible;
+    }
+  }
+
+  // ---- Account menu -------------------------------------------------------
+
+  .ab-account-menu {
+    position: relative;
+  }
+
+  .ab-account-menu__panel {
+    position: absolute;
+    border: 1px solid $border-subtle;
+    background-color: $layer;
+    box-shadow: 0 2px 6px $shadow;
+    inline-size: 18rem;
+    inset-block-start: 100%;
+    inset-inline-end: 0;
+    max-inline-size: calc(100vw - #{$spacing-05});
+  }
+
+  .ab-account-menu__group {
+    padding: $spacing-05;
+  }
+
+  .ab-account-menu__group + .ab-account-menu__group,
+  .ab-account-menu__item-group {
+    border-block-start: 1px solid $border-subtle;
+  }
+
+  .ab-account-menu__label {
+    @include type-style('label-01');
+
+    color: $text-secondary;
+  }
+
+  // Wraps rather than truncating: the address is what tells the reader WHICH
+  // account they are about to sign out of.
+  .ab-account-menu__email {
+    @include type-style('body-compact-01');
+
+    color: $text-primary;
+    margin-block-start: $spacing-02;
+    overflow-wrap: anywhere;
+  }
+
+  .ab-theme-switch {
+    display: flex;
+    margin-block-start: $spacing-03;
+  }
+
+  .ab-theme-switch button {
+    @include type-style('body-compact-01');
+
+    flex: 1;
+    border: 1px solid $border-strong;
+    block-size: 2.75rem;
+    color: $text-secondary;
+    cursor: pointer;
+    outline-offset: -2px;
+  }
+
+  .ab-theme-switch button + button {
+    border-inline-start: 0;
+  }
+
+  .ab-theme-switch button:hover {
+    background-color: $layer-hover;
+    color: $text-primary;
+  }
+
+  .ab-theme-switch button[aria-pressed='true'] {
+    border-color: $layer-selected-inverse;
+    background-color: $layer-selected-inverse;
+    color: $text-inverse;
+  }
+
+  .ab-theme-switch button:focus-visible {
+    box-shadow: inset 0 0 0 3px $focus-inset;
+    outline: 2px solid $focus;
+  }
+
+  // ---- Buttons ------------------------------------------------------------
+
+  .ab-btn--full.cds--btn {
+    inline-size: 100%;
+    max-inline-size: none;
+  }
+
+  // Drawn by CSS, not as a child element: the sign-in scripts swap a busy or
+  // cooling-down button's label through `textContent`, which would delete it.
+  .ab-btn--arrow.cds--btn::after {
+    position: absolute;
+    background-color: currentColor;
+    block-size: 1rem;
+    content: '';
+    inline-size: 1rem;
+    inset-block-start: calc(50% - 0.5rem);
+    inset-inline-end: $spacing-05;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M18 6 16.57 7.393 24.15 15H4v2h20.15l-7.58 7.573L18 26l10-10z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  // Text that acts: a link's look on a control that submits. Standing alone it
+  // takes a full touch target; inside a sentence it must not.
+  .ab-action.cds--link {
+    align-items: center;
+    background-color: transparent;
+    cursor: pointer;
+    gap: $spacing-03;
+    min-block-size: 2.75rem;
+  }
+
+  // ---- Fields and messages --------------------------------------------------
+
+  // Carbon caps these for a wide form grid; here the column is the limit.
+  .ab-notification.cds--inline-notification {
+    max-inline-size: none;
+    min-inline-size: 0;
+  }
+
+  .ab-notification .cds--inline-notification__details {
+    margin-inline-end: $spacing-05;
+  }
+
+  .ab-field__label-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: $spacing-03;
+    inline-size: 100%;
+  }
+
+  .ab-field .cds--text-input::placeholder {
+    color: $text-placeholder;
+    opacity: 1;
+  }
+
+  // Below 16px iOS zooms the page when a field takes focus.
+  @media (pointer: coarse) {
+    .ab-field .cds--text-input {
+      font-size: 1rem;
+    }
+  }
+
+  // Preflight hides `[hidden]` from `base`, but an unlayered or later `display`
+  // on the same element would show it again.
+  .cds--tag[hidden] {
+    display: none;
+  }
+
+  // ---- Single-column pages ---------------------------------------------------
+
+  .ab-column {
+    inline-size: 100%;
+    margin-inline: auto;
+    max-inline-size: 25rem;
+    padding-block: $spacing-03 4.5rem;
+
+    @include breakpoint('md') {
+      padding-block: $spacing-08;
+    }
+  }
+
+  .ab-column--wide {
+    max-inline-size: 36rem;
+  }
+
+  .ab-column__title {
+    @include type-style('heading-04');
+
+    text-align: center;
+  }
+
+  .ab-column__lead {
+    @include type-style('body-01');
+
+    color: $text-secondary;
+    margin-block-start: $spacing-03;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
+  .ab-column__body {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+    margin-block-start: $spacing-07;
+  }
+
+  .ab-form {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+  }
+
+  .ab-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: $spacing-05;
+  }
+
+  .ab-checkbox.cds--form-item {
+    flex: none;
+    justify-content: center;
+    min-block-size: 2.75rem;
+  }
+
+  // Carbon's label is 20px high. This stretches what a thumb can hit, still inside
+  // the label, without moving the box or its tick.
+  .ab-checkbox .cds--checkbox-label-text::before {
+    position: absolute;
+    content: '';
+    inset: -0.75rem 0;
+  }
+
+  .ab-column__subtitle {
+    @include type-style('heading-03');
+
+    text-align: center;
+  }
+
+  .ab-column__subtitle + .ab-column__lead {
+    margin-block-start: -$spacing-03;
+  }
+
+  .ab-column__body > .ab-action,
+  .ab-form > .ab-action {
+    align-self: center;
+  }
+
+  .ab-note {
+    @include type-style('helper-text-01');
+
+    color: $text-secondary;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
+  // Inline links are told apart from the words around them by more than colour.
+  .ab-note .cds--link,
+  .ab-column__lead .cds--link {
+    display: inline;
+    font-size: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+    text-decoration: underline;
+  }
+
+  .ab-divider {
+    @include type-style('label-01');
+
+    display: flex;
+    align-items: center;
+    color: $text-secondary;
+    gap: $spacing-05;
+  }
+
+  .ab-divider::before,
+  .ab-divider::after {
+    flex: 1;
+    background-color: $border-subtle-01;
+    block-size: 1px;
+    content: '';
+  }
+
+  // ---- Label and value rows ---------------------------------------------------
+
+  .ab-facts {
+    background-color: $layer;
+  }
+
+  .ab-facts > div {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    justify-content: space-between;
+    padding: $spacing-04 $spacing-05;
+    gap: $spacing-05;
+  }
+
+  .ab-facts > div + div {
+    border-block-start: 1px solid $border-subtle-01;
+  }
+
+  .ab-facts dt {
+    flex: none;
+    color: $text-secondary;
+  }
+
+  .ab-facts dd {
+    overflow-wrap: anywhere;
+    text-align: end;
+  }
+
+  // ---- Sign-in providers --------------------------------------------------------
+
+  .ab-providers {
+    display: flex;
+  }
+
+  .ab-provider {
+    @include type-style('body-compact-01');
+
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid $border-inverse;
+    block-size: 3rem;
+    color: $text-primary;
+    gap: $spacing-03;
+    min-inline-size: 0;
+    outline-offset: -4px;
+    transition:
+      background-color $duration-fast-02,
+      color $duration-fast-02;
+  }
+
+  .ab-provider + .ab-provider {
+    margin-inline-start: -1px;
+  }
+
+  .ab-provider svg {
+    flex: none;
+    block-size: 1rem;
+    inline-size: 1rem;
+  }
+
+  .ab-provider:hover {
+    background-color: $background-inverse;
+    color: $text-inverse;
+  }
+
+  .ab-provider:focus-visible {
+    outline: 2px solid $focus;
+  }
+
+  .ab-provider .cds--tag {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 0;
+    inset-inline-end: $spacing-03;
+    transform: translateY(-50%);
+    white-space: nowrap;
+  }
+
+  // ---- Support launcher ------------------------------------------------------------
+
+  .support-launcher {
+    position: fixed;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: $spacing-03;
+    inset-block-end: max(#{$spacing-05}, env(safe-area-inset-bottom));
+    inset-inline-end: max(#{$spacing-05}, env(safe-area-inset-right));
+  }
+
+  .support-launcher-button {
+    display: grid;
+    background-color: var(--cds-button-primary);
+    block-size: 3rem;
+    color: $text-on-color;
+    cursor: pointer;
+    inline-size: 3rem;
+    outline-offset: 2px;
+    place-items: center;
+    transition: background-color $duration-fast-02;
+  }
+
+  .support-launcher-button:hover {
+    background-color: var(--cds-button-primary-hover);
+  }
+
+  .support-launcher-button:focus-visible {
+    outline: 2px solid $focus;
+  }
+
+  .support-launcher-button:disabled {
+    background-color: var(--cds-button-disabled);
+    color: $text-on-color-disabled;
+    cursor: wait;
+  }
+
+  .support-launcher-icon-close,
+  body:has(#zsiq_chat_wrap.chat-iframe-open) .support-launcher-icon-chat {
+    display: none;
+  }
+
+  body:has(#zsiq_chat_wrap.chat-iframe-open) .support-launcher-icon-close {
+    display: block;
+  }
+
+  .support-launcher-status {
+    @include type-style('body-compact-01');
+
+    border: 1px solid $border-subtle;
+    background-color: $layer;
+    color: $text-primary;
+    max-inline-size: min(20rem, calc(100vw - 2rem));
+    padding: $spacing-03 $spacing-05;
+  }
+
+  .support-launcher-status:empty {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0s !important;
+    }
+  }
+}

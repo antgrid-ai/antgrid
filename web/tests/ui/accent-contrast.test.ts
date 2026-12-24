@@ -9,11 +9,9 @@ import { SITE_REPO, siteFile } from "../helpers/site-checkout.js";
 // Parsed out of the shipped stylesheets rather than restated here: a test
 // carrying its own copy of the palette passes while the real colours drift.
 //
-// The marketing site is read from here too. Someone signing in crosses from
-// antgrid.ai into this service mid-flow — the same reason the font faces above
-// are duplicated verbatim — so the two accent ramps are one palette in two
-// files, and only a test that reads both can catch them diverging. The site's
-// sheet comes from an antgrid-site checkout; without one only web's is held.
+// The marketing site's sheet is held to the same floors from here, read out of
+// an antgrid-site checkout; without one only web's is held. The two palettes are
+// separate on purpose: the site is the brand's, this service is the app's Carbon.
 const css = {
   web: readFileSync(resolve(import.meta.dir, "../../src/ui/styles.css"), "utf8"),
   site: SITE_REPO ? siteFile("src/styles/global.css") : "",
@@ -65,21 +63,21 @@ describe("Signal accent ramp", () => {
     for (const scheme of SCHEMES) {
       const t = `${sheet}/${scheme}`;
 
-      // `signal` carries text — links, counts, the active nav item — so it
-      // owes the 4.5:1 body floor on every surface it can land on, not the
-      // 3:1 non-text one. Chrome is the tightest of the three in the dark
-      // half, which is why pure #d2542a cannot be the text tier.
-      for (const surface of ["page", "panel", "chrome"]) {
+      // `signal` carries text (links, counts), so it owes the 4.5:1 body floor
+      // on every surface it can land on, not the 3:1 non-text one. On web that
+      // excludes chrome, which is a hover fill: Carbon's link blue is under
+      // 4.5:1 there, and Carbon darkens a link that is hovered.
+      const accentSurfaces = sheet === "web" ? ["page", "panel"] : ["page", "panel", "chrome"];
+      for (const surface of accentSurfaces) {
         test(`${t}: signal reads as text on ${surface}`, () => {
           expect(ratio(sheet, scheme, "signal", surface)).toBeGreaterThanOrEqual(4.5);
         });
       }
 
-      // The label on a Signal fill is `signalink`, on both the idle fill and
-      // the lighter `signal` hover. This is the pairing that breaks silently
-      // if either signalbtn half is lightened.
-      test(`${t}: signalink reads on signalbtn and signal`, () => {
-        for (const fill of ["signalbtn", "signal"]) {
+      // The label on a button fill is `signalink`. The site also uses the
+      // lighter `signal` as its hover fill; web's hover darkens the fill.
+      test(`${t}: signalink reads on the button fill`, () => {
+        for (const fill of sheet === "web" ? ["signalbtn"] : ["signalbtn", "signal"]) {
           expect(ratio(sheet, scheme, "signalink", fill)).toBeGreaterThanOrEqual(4.5);
         }
       });
@@ -109,13 +107,15 @@ describe("Signal accent ramp", () => {
         });
       }
 
-      // The ramp still has to be ordered, or the tiers are only noise: three
-      // greys that measure the same are worse than two that differ.
-      test(`${t}: the text ramp is strictly ordered`, () => {
+      // The ramp still has to be ordered. The site's five tiers are all
+      // distinct; web's are Carbon's three, so there a neighbour may repeat but
+      // must never come out louder than the tier above it.
+      test(`${t}: the text ramp is ordered`, () => {
         const steps = ["ink", "ink2", "muted", "muted2", "faint"]
           .map((n) => ratio(sheet, scheme, n, "page"));
         for (let i = 1; i < steps.length; i++) {
-          expect(steps[i - 1]).toBeGreaterThan(steps[i]);
+          if (sheet === "web") expect(steps[i - 1]).toBeGreaterThanOrEqual(steps[i]);
+          else expect(steps[i - 1]).toBeGreaterThan(steps[i]);
         }
       });
 
@@ -129,13 +129,13 @@ describe("Signal accent ramp", () => {
       }
     }
 
-    // In the dark half white is 4.16:1 on the brand orange, under AA — which
-    // is why dark signalink is page ink rather than white, and why the two
-    // halves of signalink differ at all.
-    test(`${sheet}/dark: white would fail on signalbtn`, () => {
-      expect(contrast("#ffffff", token(sheet, "signalbtn").dark)).toBeLessThan(4.5);
-    });
   }
+
+  // In the dark half white is 4.16:1 on the brand orange, under AA — which is
+  // why the site's dark signalink is page ink rather than white.
+  test.skipIf(!SITE_REPO)("site/dark: white would fail on signalbtn", () => {
+    expect(contrast("#ffffff", token("site", "signalbtn").dark)).toBeLessThan(4.5);
+  });
 
   // The Readout marks sit on chrome, the tightest site surface.
   for (const scheme of SCHEMES) {
@@ -171,11 +171,11 @@ describe("Signal accent ramp", () => {
       }
     });
 
-    // daisyUI's `*-content` colours all point at signalink, so it has to read
-    // on every semantic fill, not only the brand one.
-    test(`web/${scheme}: signalink reads on every daisyUI fill`, () => {
-      for (const fill of ["ok", "amber", "danger"]) {
-        expect(ratio("web", scheme, "signalink", fill)).toBeGreaterThanOrEqual(4.5);
+    // Every daisyUI `*-content` colour but primary's points at statusink, so it
+    // has to read on each of those fills.
+    test(`web/${scheme}: statusink reads on every other daisyUI fill`, () => {
+      for (const fill of ["signal", "ok", "amber", "danger"]) {
+        expect(ratio("web", scheme, "statusink", fill)).toBeGreaterThanOrEqual(4.5);
       }
     });
   }
@@ -191,20 +191,5 @@ describe("Signal accent ramp", () => {
   // line start so the `html[data-theme="dark"]` scheme pin stays allowed.
   test("the daisyUI override is not keyed on the override attribute", () => {
     expect(css.web).not.toMatch(/^\[data-theme="dark"\]\s*\{/m);
-  });
-
-  // The accent alone. Surfaces diverged on purpose (#149): the site is warm so
-  // its zinc app windows read as objects on a bench, while this service has no
-  // windows and stays zinc. The signal ramp is the contract a reader carries
-  // across the sign-in crossing, so only it is held byte-identical, in both
-  // halves. The site's third tint and second deep have no surface here.
-  test.skipIf(!SITE_REPO)("both sheets ship the same accent ramp", () => {
-    for (const name of ["signal", "signal2", "signalbtn", "signaldeep"]) {
-      for (const scheme of SCHEMES) {
-        expect(`${name}/${scheme}=${token("web", name)[scheme]}`).toBe(
-          `${name}/${scheme}=${token("site", name)[scheme]}`,
-        );
-      }
-    }
   });
 });

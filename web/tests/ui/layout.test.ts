@@ -42,8 +42,8 @@ describe("Layout colour scheme", () => {
 
   test("an override flips the theme-color metas by media, not by order", async () => {
     const html = await renderWithCookie("antgrid-theme=dark");
-    const light = html.indexOf('media="not all" content="#f5f5f7" data-scheme="light"');
-    const dark = html.indexOf('media="all" content="#101015" data-scheme="dark"');
+    const light = html.indexOf('media="not all" content="#ffffff" data-scheme="light"');
+    const dark = html.indexOf('media="all" content="#161616" data-scheme="dark"');
     expect(light).toBeGreaterThan(-1);
     expect(dark).toBeGreaterThan(-1);
     expect(light).toBeLessThan(dark);
@@ -167,14 +167,12 @@ describe("Layout brand mark", () => {
     expect(svg.slice(0, svg.indexOf(">"))).toContain("h-9");
   });
 
-  test("hides the mark on phones, where the nav has no width to give", () => {
-    // Measured, not stylistic: four nav labels plus the wordmark and the avatar
-    // already overflow a 414px header, and the nav is the only item in that row
-    // that gives up width.
+  test("shows the mark at every width", () => {
+    // On phones the nav is behind the menu button, so nothing competes for the
+    // room the mark takes.
     const markup = html();
-    const svg = markup.slice(markup.indexOf("<svg"));
-    expect(svg.slice(0, svg.indexOf(">"))).toContain("hidden");
-    expect(svg.slice(0, svg.indexOf(">"))).toContain("sm:block");
+    const svg = markup.slice(markup.indexOf("<svg", markup.indexOf('<a href="/"')));
+    expect(svg.slice(0, svg.indexOf(">"))).not.toMatch(/class="[^"]*hidden/);
   });
 
   test("keeps the home link announcing the brand once", () => {
@@ -274,6 +272,18 @@ describe("Layout account menu", () => {
     expect(block.slice(0, block.indexOf("gita@example.com"))).not.toContain("sm:");
   });
 
+  test("offers the nav from a menu button too, behind the same current-page mark", () => {
+    const markup = Layout({
+      title: "Test",
+      user: { id: "user-1", email: "gita@example.com" },
+      section: "devices",
+      children: "x",
+    }).toString();
+    expect(markup).toContain('<summary aria-label="Menu">');
+    expect(markup.match(/href="\/devices" aria-current="page"/g)).toHaveLength(2);
+    expect(markup.match(/aria-current="page"/g)).toHaveLength(2);
+  });
+
   test("opens as a disclosure rather than daisyUI's focus-within dropdown", () => {
     // `.dropdown` opens on :focus-within, so clicking an open trigger re-focuses
     // instead of closing it, and its `.menu` list centres a <button> child while
@@ -284,9 +294,9 @@ describe("Layout account menu", () => {
     expect(markup).not.toContain("dropdown");
   });
 
-  test("does not ship the menu's dismiss script to signed-out pages", () => {
+  test("does not ship the menus' dismiss script to signed-out pages", () => {
     expect(Layout({ title: "Test", children: "x" }).toString()).not.toContain(
-      "data-account-menu"
+      "data-shell-menu"
     );
   });
 });

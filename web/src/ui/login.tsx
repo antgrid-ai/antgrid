@@ -3,6 +3,16 @@
 
 import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT, type AuthMethod } from "./auth-memory.js";
+import {
+  ActionButton,
+  Button,
+  Column,
+  InlineNotification,
+  Note,
+  Tag,
+  TextField,
+  TextLink,
+} from "./carbon.js";
 
 // The legal pages live on the marketing site, not this service — and they are
 // the same documents whichever app environment you signed in from, so these are
@@ -45,137 +55,90 @@ export type LoginPageProps = {
 export function LoginPage({ error, notice, email, apple = false }: LoginPageProps) {
   return (
     <Layout title="Sign in">
-      <section aria-labelledby="login-title" class="max-w-md mx-auto my-6 sm:my-12 rounded-box border border-edge bg-panel">
-        <div class="login-card-body p-5 sm:p-8">
-          <h1 id="login-title" class="font-display text-[1.75rem] font-semibold tracking-[-0.026em] leading-tight">Sign in to Antgrid</h1>
-          <p class="mt-2 text-sm leading-relaxed text-muted">
-            Sign in or create an account to get started.
-          </p>
+      <Column title="Sign in to Antgrid" lead="Sign in or create an account to get started.">
+        {notice && <InlineNotification kind="success">{notice}</InlineNotification>}
+        {error && <InlineNotification kind="error">{error}</InlineNotification>}
 
-          {notice && (
-            <div class="alert alert-success mt-4" role="status">
-              <span>{notice}</span>
-            </div>
-          )}
-          {error && (
-            <div class="alert alert-error mt-4" role="alert">
-              <span>{error}</span>
-            </div>
-          )}
+        <form id="login-form" method="post" action="/ui/login/continue" class="ab-form" data-ab-recall>
+          {/* Filled from localStorage on submit. Empty is the honest default
+              and routes to the magic link — with JS off it always is. */}
+          <input type="hidden" name="method" value="" />
+          {/* Bait for form-filling bots; people never see or reach it. */}
+          <div aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">
+            <input type="text" name={HONEYPOT_FIELD} tabindex={-1} autocomplete="off" />
+          </div>
+          <TextField
+            type="email"
+            id="login-email"
+            name="email"
+            label="Email address"
+            aside={<LastUsedBadge method="link" />}
+            required
+            autofocus
+            autocomplete="email"
+            value={email ?? ""}
+            data-ab-prefill
+            placeholder="you@example.com"
+          />
+          <Button full arrow data-ab-once="Continuing…">
+            Continue with email
+          </Button>
+        </form>
+        {/* An explicit password choice must ignore remembered provider hints;
+            otherwise a fresh browser or a stale hint can trap a returning user. */}
+        <ActionButton form="login-form" name="fallback" value="password">
+          Use a password instead
+          <LastUsedBadge method="password" />
+        </ActionButton>
 
-          <form
-            id="login-form"
-            method="post"
-            action="/ui/login/continue"
-            class="mt-6"
-            data-ab-recall
-          >
-            {/* Filled from localStorage on submit. Empty is the honest default
-                and routes to the magic link — with JS off it always is. */}
-            <input type="hidden" name="method" value="" />
-            {/* Bait for form-filling bots; people never see or reach it. */}
-            <div aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">
-              <input type="text" name={HONEYPOT_FIELD} tabindex={-1} autocomplete="off" />
-            </div>
-            <div>
-              <div class="mb-2 flex items-center justify-between gap-2">
-                <label class="block text-sm font-medium" for="login-email">
-                  Email address
-                </label>
-                <LastUsedBadge method="link" />
-              </div>
-              <input
-                type="email"
-                id="login-email"
-                name="email"
-                required
-                autofocus
-                autocomplete="email"
-                value={email ?? ""}
-                data-ab-prefill
-                placeholder="you@example.com"
-                class="input input-bordered login-email h-11 font-mono text-sm w-full bg-transparent"
-              />
-            </div>
-            <button
-              type="submit"
-              class="btn btn-primary mt-3 h-11 w-full shadow-none font-semibold"
-              data-ab-once="Continuing…"
+        {/* Two tiers, and the split is what the hint is allowed to decide.
+            Continue above is the fast path and the only control that reads
+            the hint; every method below names itself and ignores it, so a
+            hint that is missing or wrong costs a click rather than the
+            account. */}
+        <div class="ab-divider">or continue with</div>
+
+        <div class="ab-providers">
+          {PROVIDERS.filter(({ method }) => method !== "apple" || apple).map(({ method, label }) => (
+            <a
+              href={`/oauth/start?provider=${method}&callbackURL=/dashboard`}
+              class="ab-provider"
+              data-ab-remember={method}
             >
-              Continue with email
-            </button>
-          </form>
-          {/* An explicit password choice must ignore remembered provider hints;
-              otherwise a fresh browser or a stale hint can trap a returning user. */}
-          <button
-            type="submit"
-            form="login-form"
-            name="fallback"
-            value="password"
-            class="mx-auto mt-1 flex min-h-11 items-center justify-center gap-2 rounded-field px-3 text-sm text-muted hover:text-ink hover:underline underline-offset-4 cursor-pointer"
-          >
-            Use a password instead
-            <LastUsedBadge method="password" />
-          </button>
-
-          {/* Two tiers, and the split is what the hint is allowed to decide.
-              Continue above is the fast path and the only control that reads
-              the hint; every method below names itself and ignores it, so a
-              hint that is missing or wrong costs a click rather than the
-              account. */}
-          <div class="mt-4 mb-5 flex items-center gap-3 text-xs text-muted">
-            <span class="h-px flex-1 bg-edge" />
-            <span>or continue with</span>
-            <span class="h-px flex-1 bg-edge" />
-          </div>
-
-          <div class={`login-providers${apple ? " login-providers-three" : ""}`}>
-            {PROVIDERS.filter(({ method }) => method !== "apple" || apple).map(({ method, label }) => (
-              <a
-                href={`/oauth/start?provider=${method}&callbackURL=/dashboard`}
-                class="btn btn-quiet login-provider relative h-11 gap-2 px-2 shadow-none text-sm font-medium"
-                data-ab-remember={method}
-              >
-                <ProviderIcon provider={method} />
-                <span>{label}</span>
-                <LastUsedBadge method={method} floating />
-              </a>
-            ))}
-          </div>
-
-          {/* New tab, so reading the terms never navigates out of a half-filled
-              form: `data-ab-prefill` only fills an EMPTY field and only from the
-              last address this browser remembered, so coming back to a fresh
-              load would silently restore a different address than the one being
-              typed. */}
-          <p class="text-xs leading-relaxed text-muted2 mt-7 text-center">
-            By continuing, you agree to our{" "}
-            <a class="link" href={SITE_TERMS_URL} target="_blank" rel="noopener noreferrer">
-              Terms
-            </a>{" "}
-            and{" "}
-            <a class="link" href={SITE_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
-              Privacy Policy
+              <ProviderIcon provider={method} />
+              <span>{label}</span>
+              <LastUsedBadge method={method} />
             </a>
-            .
-          </p>
+          ))}
         </div>
-      </section>
+
+        {/* New tab, so reading the terms never navigates out of a half-filled
+            form: `data-ab-prefill` only fills an EMPTY field and only from the
+            last address this browser remembered, so coming back to a fresh
+            load would silently restore a different address than the one being
+            typed. */}
+        <Note>
+          By continuing, you agree to our{" "}
+          <TextLink href={SITE_TERMS_URL} target="_blank" rel="noopener noreferrer">
+            Terms
+          </TextLink>{" "}
+          and{" "}
+          <TextLink href={SITE_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+            Privacy Policy
+          </TextLink>
+          .
+        </Note>
+      </Column>
       <script dangerouslySetInnerHTML={{ __html: AUTH_MEMORY_SCRIPT }} />
     </Layout>
   );
 }
 
-function LastUsedBadge({ method, floating = false }: { method: AuthMethod; floating?: boolean }) {
+function LastUsedBadge({ method }: { method: AuthMethod }) {
   return (
-    <span
-      hidden
-      data-ab-last-used={method}
-      title="Last used on this browser"
-      class={`auth-last-used${floating ? " auth-last-used-floating" : ""}`}
-    >
+    <Tag hidden data-ab-last-used={method} title="Last used on this browser">
       Last used
-    </span>
+    </Tag>
   );
 }
 
@@ -187,7 +150,7 @@ export function ProviderIcon({ provider }: { provider: "apple" | "github" | "goo
     google: "M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053z",
   };
   return (
-    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
       <path d={paths[provider]} />
     </svg>
   );

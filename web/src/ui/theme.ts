@@ -39,8 +39,8 @@ export function themeColorMedia(scheme: Theme, theme: Theme | undefined): string
 /**
  * The client half: the same logic as the marketing site's
  * src/scripts/theme.ts (antgrid-site), carried here as an inline string across the
- * licence boundary for the same reason the font faces are copied verbatim —
- * this service has no bundle the site's module could be shared into. Keep the
+ * licence boundary because this service has no bundle the site's module could be
+ * shared into. Keep the
  * two in step by hand: same cookie name, same scope, same meta flip.
  */
 export const THEME_TOGGLE_SCRIPT = `
