@@ -1,17 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-/** A one-line card standing in for content that is empty or failed to load. */
-export function Notice({ text, tone = "muted" }: { text: string; tone?: "muted" | "error" }) {
+import { InlineNotification, Panel } from "./carbon.js";
+
+/** Stands in for content that is empty. */
+export function Notice({ text }: { text: string }) {
   return (
-    <div class={`card bg-panel border ${tone === "error" ? "border-error/40" : "border-edge"}`}>
-      <div class="card-body">
-        <p class={`text-sm ${tone === "error" ? "text-error" : "text-muted"}`}>{text}</p>
-      </div>
-    </div>
+    <Panel>
+      <p>{text}</p>
+    </Panel>
   );
 }
 
 export function RelayUnreachable() {
-  return <Notice tone="error" text="Could not reach the relay. Check RELAY_INTERNAL_URL / secret." />;
+  return (
+    <InlineNotification kind="error" standing>
+      Could not reach the relay. Check RELAY_INTERNAL_URL / secret.
+    </InlineNotification>
+  );
 }

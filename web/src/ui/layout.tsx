@@ -33,8 +33,9 @@ export type LayoutProps = {
   user?: LayoutUser | null;
   section?: NavSection;
   analytics?: boolean;
-  /** `page` is the frame for everything built from carbon.tsx; the other two
-   *  serve pages not yet rebuilt, and `standard` the single-column ones too. */
+  /** `page` and `wide` frame everything built from carbon.tsx, `wide` where
+   *  tables have many columns; `standard` serves pages not yet rebuilt and the
+   *  single-column ones. */
   contentWidth?: keyof typeof MAIN_CLASS;
   children: Child;
 };
@@ -55,7 +56,7 @@ const NAV: { section: NavSection; href: string; label: string }[] = [
 const MAIN_CLASS = {
   page: "ab-page",
   standard: "max-w-5xl p-6 mx-auto",
-  wide: "operator-page max-w-[1600px] p-4 sm:p-6 mx-auto",
+  wide: "ab-page ab-page--wide",
 } as const;
 
 export function Layout({ title, user, section, children, analytics = true, contentWidth = "standard" }: LayoutProps) {

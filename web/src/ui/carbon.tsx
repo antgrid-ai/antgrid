@@ -137,6 +137,48 @@ export function TextField({
   );
 }
 
+export function Select({
+  id,
+  label,
+  options,
+  ...rest
+}: {
+  id: string;
+  label: string;
+  options: { value: string; label: string; selected?: boolean }[];
+} & Omit<Attrs<"select">, "id">) {
+  return (
+    <div class="cds--form-item ab-field">
+      <div class="cds--select">
+        <div class="ab-field__label-row">
+          <label class="cds--label" for={id}>
+            {label}
+          </label>
+        </div>
+        <div class="cds--select-input__wrapper">
+          <select {...rest} id={id} class="cds--select-input cds--select-input--lg cds--layout--size-lg">
+            {options.map((option) => (
+              <option value={option.value} selected={option.selected}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <svg
+            class="cds--select__arrow"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M8 11 3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Checkbox({ id, label, ...rest }: { id: string; label: string } & Omit<Attrs<"input">, "id" | "type">) {
   return (
     <div class="cds--form-item cds--checkbox-wrapper ab-checkbox">
@@ -338,7 +380,7 @@ export function DataTable({
   children: Child;
 }) {
   return (
-    <table class="ab-table" role="table" aria-label={label}>
+    <table class="ab-table ab-table--stack" role="table" aria-label={label}>
       <thead role="rowgroup">
         <tr role="row">
           {columns.map((column) => (
@@ -386,6 +428,118 @@ export function RowActions({ children }: { children?: Child }) {
       {children}
     </td>
   );
+}
+
+/**
+ * Many columns of reference data, for the operator pages. Rows never stack: they are
+ * compared down a column, so what does not fit scrolls sideways. Numbers are
+ * set flush right, under a heading that follows them. The first cell of a row
+ * is what the row is about.
+ */
+export function WideTable({
+  label,
+  columns,
+  rows,
+  empty,
+}: {
+  label: string;
+  columns: string[];
+  rows: Child[][];
+  /** Said in place of the table when it has no rows. */
+  empty: string;
+}) {
+  if (rows.length === 0) {
+    return (
+      <Panel>
+        <p>{empty}</p>
+      </Panel>
+    );
+  }
+  const numeric = columns.map((_, i) => rows.some((row) => typeof row[i] === "number"));
+  const cell = (value: Child) => (typeof value === "number" ? value.toLocaleString("en-US") : value);
+  const align = (i: number) => (numeric[i] ? "ab-table__number" : undefined);
+  return (
+    <div class="ab-table-scroll" role="region" aria-label={label} tabindex={0}>
+      <table class="ab-table ab-table--wide" aria-label={label}>
+        <thead>
+          <tr>
+            {columns.map((column, i) => (
+              <th scope="col" class={align(i)}>
+                {column}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr>
+              {row.map((value, i) =>
+                i === 0 ? <th scope="row">{cell(value)}</th> : <td class={align(i)}>{cell(value)}</td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A phone cannot fit every tab, and opening on the first hides which page this
+ *  is. Placed again once Plex is in, which is wider than the fallback. */
+const SHOW_CURRENT_TAB = `(() => {
+  const nav = document.currentScript.parentElement;
+  const tab = nav.querySelector("[aria-current]");
+  if (!tab) return;
+  const show = () => {
+    nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2;
+  };
+  show();
+  document.fonts?.ready.then(show);
+})();`;
+
+/** Pages of one area, as Carbon's line tabs. Real links, so `nav` and
+ *  `aria-current` rather than tab roles. */
+export function TabNav({
+  label,
+  tabs,
+}: {
+  label: string;
+  tabs: { href: string; label: string; current: boolean }[];
+}) {
+  return (
+    <nav class="ab-tabs" aria-label={label}>
+      {tabs.map((tab) => (
+        <a href={tab.href} aria-current={tab.current ? "page" : undefined} class="ab-tabs__item">
+          {tab.label}
+        </a>
+      ))}
+      <script dangerouslySetInnerHTML={{ __html: SHOW_CURRENT_TAB }} />
+    </nav>
+  );
+}
+
+/** Reference text folded away under a line that says what it is. */
+export function Disclosure({ summary, children }: { summary: string; children: Child }) {
+  return (
+    <details class="ab-disclosure">
+      <summary>{summary}</summary>
+      <div class="ab-disclosure__body">{children}</div>
+    </details>
+  );
+}
+
+/** Lines of one table cell or figure, one under the other. */
+export function Stack({ children }: { children: Child }) {
+  return <div class="ab-stack">{children}</div>;
+}
+
+export function Muted({ children }: { children: Child }) {
+  return <span class="ab-muted">{children}</span>;
+}
+
+/** An identifier: code face, and allowed to break anywhere. */
+export function Code({ children }: { children: Child }) {
+  return <span class="ab-code">{children}</span>;
 }
 
 /**

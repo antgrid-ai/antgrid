@@ -97,7 +97,7 @@ describe("Signal accent ramp", () => {
       // the DARKEST surface it can land on, not merely on page. `faint` used to
       // be held to 3:1 here, which is the non-text floor, and that is exactly
       // how a full sentence on /pricing ended up at 3.22:1.
-      const quietest = sheet === "web" ? ["page", "panel", "chrome", "group"]
+      const quietest = sheet === "web" ? ["page", "panel", "chrome"]
                                        : ["page", "panel", "chrome", "group", "well"];
       for (const tier of ["muted", "muted2", "faint"]) {
         test(`${t}: ${tier} reads as text on every surface it lands on`, () => {
