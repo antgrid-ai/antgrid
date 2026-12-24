@@ -16,52 +16,72 @@
  * bundle happens to expose itself.
  */
 
-type PendingRevoke = { url: string; target: string };
+import { bindDialog } from "../dialog.js";
+
+type PendingRevoke = { url: string; row: Element | null; name: string };
 
 let pending: PendingRevoke | null = null;
-let inFlight = false;
+let dialog: HTMLDialogElement | null = null;
+
+/** By device, not by object: closing and reopening the same row's dialog while
+ *  the request runs must still show its answer. */
+function stillOpenOn(target: PendingRevoke): boolean {
+  return pending?.url === target.url;
+}
 
 function byId(id: string): HTMLElement | null {
   return document.getElementById(id);
 }
 
 function setError(message: string) {
+  const box = byId("revoke-device-error-box");
   const el = byId("revoke-device-error");
-  if (!el) return;
+  if (!box || !el) return;
+  box.hidden = message === "";
   el.textContent = message;
-  el.classList.toggle("hidden", message === "");
-}
-
-function close() {
-  pending = null;
-  setError("");
-  byId("revoke-device-modal")?.classList.remove("modal-open");
 }
 
 function open(button: HTMLElement) {
   const url = button.dataset.revokeUrl;
-  const target = button.dataset.revokeTarget;
-  const el = byId("revoke-device-modal");
-  if (!url || !target || !el) return;
+  if (!url || !dialog) return;
 
-  pending = { url, target };
+  const label = button.dataset.revokeName || "This device";
+  pending = { url, row: button.closest("tr"), name: label };
   setError("");
   const name = byId("revoke-device-name");
   // textContent, never innerHTML — displayName is user-supplied.
-  if (name) name.textContent = button.dataset.revokeName || "This device";
+  if (name) name.textContent = label;
   // Distinguishes rows that share a display name; see RevokeDeviceModal.
   const meta = byId("revoke-device-meta");
   if (meta) meta.textContent = button.dataset.revokeMeta ?? "";
-  el.classList.add("modal-open");
-  byId("revoke-device-confirm")?.focus();
+  dialog.showModal();
+}
+
+function setBusy(busy: boolean) {
+  const confirm = byId("revoke-device-confirm") as HTMLButtonElement | null;
+  if (!confirm) return;
+  confirm.disabled = busy;
+  confirm.textContent = busy ? "Revoking…" : "Revoke";
+}
+
+/** The row took the button that opened the dialog with it, so focus goes to the
+ *  next one, and the page says what happened. */
+function announceRevoked(name: string, next: HTMLElement | null) {
+  const box = byId("revoke-device-done-box");
+  const el = byId("revoke-device-done");
+  if (box && el) {
+    box.hidden = false;
+    el.textContent = `${name} was revoked.`;
+  }
+  next?.focus();
 }
 
 async function confirmRevoke() {
   const target = pending;
-  // The row is removed on success, so a double-click must not fire a second
-  // DELETE against an id that is already gone.
-  if (!target || inFlight) return;
-  inFlight = true;
+  if (!target) return;
+  // Shuts the button too: the row is removed on success, so a double-click must
+  // not fire a second DELETE against an id that is already gone.
+  setBusy(true);
   setError("");
 
   try {
@@ -73,23 +93,51 @@ async function confirmRevoke() {
     if (!res.ok) {
       // Never fail silently — a revoke that did nothing must say so, or the
       // device looks cut off while it is still live on the account.
-      setError(
-        res.status === 404
-          ? "That device is already revoked. Reload the page."
-          : `Could not revoke (HTTP ${res.status}). Try again.`,
-      );
+      // The reader may have moved on to another row's dialog, where this
+      // failure would read as that device's.
+      if (stillOpenOn(target)) {
+        setError(
+          res.status === 404
+            ? "That device is already revoked. Reload the page."
+            : `Could not revoke (HTTP ${res.status}). Try again.`,
+        );
+      }
       return;
     }
-    document.querySelector(target.target)?.remove();
-    close();
+    const { row } = target;
+    const beside = row?.nextElementSibling ?? row?.previousElementSibling;
+    row?.remove();
+    if (!document.querySelector("[data-revoke-url]")) {
+      // The server draws what an account with no devices sees.
+      location.reload();
+      return;
+    }
+    const wasOpen = stillOpenOn(target);
+    if (wasOpen) dialog?.close();
+    announceRevoked(
+      target.name,
+      wasOpen ? (beside?.querySelector<HTMLElement>("[data-revoke-url]") ?? null) : null,
+    );
   } catch {
-    setError("Could not reach the server. Check your connection and try again.");
+    if (stillOpenOn(target)) {
+      setError("Could not reach the server. Check your connection and try again.");
+    }
   } finally {
-    inFlight = false;
+    setBusy(false);
   }
 }
 
 function init() {
+  dialog = bindDialog("revoke-device-modal");
+  // Escape, the close button and Cancel all end here, so none can leave a target
+  // behind.
+  dialog?.addEventListener("close", () => {
+    // The event is queued, so the dialog may already be open again.
+    if (dialog?.open) return;
+    pending = null;
+    setError("");
+  });
+
   // Delegated: rows disappear as they are revoked, and the table is re-rendered
   // server-side on navigation — nothing here should hold a per-row listener.
   document.addEventListener("click", (ev) => {
@@ -100,22 +148,11 @@ function init() {
       open(trigger);
       return;
     }
-    if (el?.closest("[data-revoke-dismiss]")) {
-      ev.preventDefault();
-      close();
-      return;
-    }
     if (el?.closest("#revoke-device-confirm")) {
       ev.preventDefault();
       void confirmRevoke();
     }
   });
-
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && pending) close();
-  });
 }
 
 init();
-
-export {};

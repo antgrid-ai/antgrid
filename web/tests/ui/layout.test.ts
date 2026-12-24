@@ -9,6 +9,7 @@ import { contextStorage } from "hono/context-storage";
 import { Layout, type LayoutUser } from "../../src/ui/layout.js";
 import { setPublicOrigin } from "../../src/ui/origin.js";
 import { setSalesIqWidgetUrl } from "../../src/ui/salesiq.js";
+import { carbon } from "../helpers/carbon-palette.js";
 
 /** Renders Layout inside a request, the way a route does, so `currentTheme()`
  *  has a context to read the cookie from. */
@@ -42,8 +43,8 @@ describe("Layout colour scheme", () => {
 
   test("an override flips the theme-color metas by media, not by order", async () => {
     const html = await renderWithCookie("antgrid-theme=dark");
-    const light = html.indexOf('media="not all" content="#f5f5f7" data-scheme="light"');
-    const dark = html.indexOf('media="all" content="#101015" data-scheme="dark"');
+    const light = html.indexOf('media="not all" content="#ffffff" data-scheme="light"');
+    const dark = html.indexOf('media="all" content="#161616" data-scheme="dark"');
     expect(light).toBeGreaterThan(-1);
     expect(dark).toBeGreaterThan(-1);
     expect(light).toBeLessThan(dark);
@@ -65,20 +66,15 @@ describe("Layout colour scheme", () => {
 });
 
 describe("Layout", () => {
-  test("theme-color metas are the two halves of --color-page", () => {
+  test("theme-color metas are Carbon's page background", () => {
     // Literals in the markup: the browser paints them before any CSS lands,
     // so they cannot read the token and only this keeps them equal to it.
-    const css = readFileSync(resolve(import.meta.dir, "../../src/ui/styles.css"), "utf8");
-    const pair = css.match(
-      /--color-page:\s*light-dark\(\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)\s*;/,
-    );
-    expect(pair).not.toBeNull();
     const html = Layout({ title: "Test", children: "x" }).toString();
     const light = html.indexOf(
-      `<meta name="theme-color" media="(prefers-color-scheme: light)" content="${pair![1]}" data-scheme="light"`,
+      `<meta name="theme-color" media="(prefers-color-scheme: light)" content="${carbon("light", "background")}" data-scheme="light"`,
     );
     const dark = html.indexOf(
-      `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="${pair![2]}" data-scheme="dark"`,
+      `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="${carbon("dark", "background")}" data-scheme="dark"`,
     );
     expect(light).toBeGreaterThan(-1);
     expect(dark).toBeGreaterThan(-1);
@@ -90,7 +86,7 @@ describe("Layout", () => {
     const html = Layout({ title: "Test", children: "x" }).toString();
     // The brand must be surfaced visibly in the header, not only as a
     // <link rel="icon"> in <head> — that's what brands the visible page.
-    // Inline, not an <img>: an <img> sized `h-7 w-auto` reserves no width until
+    // Inline, not an <img>: an <img> sized by height alone reserves no width until
     // the file loads, and the nav is the only item in that row that gives up
     // width — so the lockup landing late scrolls Devices out of a phone header.
     expect(html).not.toContain("<img");
@@ -158,30 +154,31 @@ describe("Layout brand mark", () => {
   });
 
   test("sets the mark at the size four agents need to separate", () => {
-    // h-9 is both the kit's lockup proportion against an h-7 wordmark and the
+    // 36px is both the kit's lockup proportion against a 28px wordmark and the
     // measured floor for the full tier — the reduction cut exists for chrome
-    // that cannot afford this, and a header that quietly shrank back to h-7
+    // that cannot afford this, and a header that quietly shrank back to 28px
     // would put four thin chevrons on top of the target.
     const markup = html();
     const svg = markup.slice(markup.indexOf("<svg"));
-    expect(svg.slice(0, svg.indexOf(">"))).toContain("h-9");
+    expect(svg.slice(0, svg.indexOf(">"))).toContain('class="ab-mark"');
+    const css = readFileSync(resolve(import.meta.dir, "../../src/ui/carbon.scss"), "utf8");
+    expect(css).toMatch(/\.ab-mark \{\s*block-size: 2\.25rem;/);
   });
 
-  test("hides the mark on phones, where the nav has no width to give", () => {
-    // Measured, not stylistic: four nav labels plus the wordmark and the avatar
-    // already overflow a 414px header, and the nav is the only item in that row
-    // that gives up width.
+  test("shows the mark at every width", () => {
+    // On phones the nav is behind the menu button, so nothing competes for the
+    // room the mark takes.
     const markup = html();
-    const svg = markup.slice(markup.indexOf("<svg"));
-    expect(svg.slice(0, svg.indexOf(">"))).toContain("hidden");
-    expect(svg.slice(0, svg.indexOf(">"))).toContain("sm:block");
+    const svg = markup.slice(markup.indexOf("<svg", markup.indexOf('<a href="/"')));
+    expect(svg.slice(0, svg.indexOf(">"))).not.toMatch(/class="[^"]*hidden/);
   });
 
   test("keeps the home link announcing the brand once", () => {
     // Both cuts ship role="img" aria-label="Antgrid" for standalone use, so the
     // decorative one must be hidden or the link reads as "Antgrid Antgrid".
     const markup = html();
-    const link = markup.slice(markup.indexOf('<a href="/"'), markup.indexOf("</a>"));
+    const start = markup.indexOf('<a href="/"');
+    const link = markup.slice(start, markup.indexOf("</a>", start));
     const labels = link.split('aria-label="Antgrid"').length - 1;
     const hidden = link.split('aria-hidden="true"').length - 1;
     expect(labels - hidden).toBe(1);
@@ -274,19 +271,30 @@ describe("Layout account menu", () => {
     expect(block.slice(0, block.indexOf("gita@example.com"))).not.toContain("sm:");
   });
 
-  test("opens as a disclosure rather than daisyUI's focus-within dropdown", () => {
-    // `.dropdown` opens on :focus-within, so clicking an open trigger re-focuses
-    // instead of closing it, and its `.menu` list centres a <button> child while
-    // left-aligning an <a> — the sign-out row never lined up with Account.
+  test("offers the nav from a menu button too, behind the same current-page mark", () => {
+    const markup = Layout({
+      title: "Test",
+      user: { id: "user-1", email: "gita@example.com" },
+      section: "devices",
+      children: "x",
+    }).toString();
+    expect(markup).toContain('<summary aria-label="Menu"');
+    expect(markup.match(/href="\/devices" aria-current="page"/g)).toHaveLength(2);
+    expect(markup.match(/aria-current="page"/g)).toHaveLength(2);
+  });
+
+  test("opens as a disclosure rather than a focus-within dropdown", () => {
+    // A panel opened by :focus-within cannot be closed by clicking its trigger,
+    // which only focuses it again.
     const markup = html();
     expect(markup).toContain("<details");
     expect(markup).toContain("<summary");
     expect(markup).not.toContain("dropdown");
   });
 
-  test("does not ship the menu's dismiss script to signed-out pages", () => {
+  test("does not ship the menus' dismiss script to signed-out pages", () => {
     expect(Layout({ title: "Test", children: "x" }).toString()).not.toContain(
-      "data-account-menu"
+      "data-shell-menu"
     );
   });
 });

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 /**
- * Checkout client — billing modal on subscription page, then Paddle/Razorpay overlay.
- * Matches grisb-training: close wizard modal before opening payment SDK.
+ * Checkout client — billing dialog on the subscription page, then the
+ * Paddle/Razorpay overlay. The dialog is in the browser's top layer, above
+ * anything a payment SDK can draw, so it closes before the overlay opens.
  *
  * This script never creates a transaction. The seat form does that server-side,
  * and the session it hands back is embedded in the page beside the total that
@@ -64,6 +65,9 @@ declare global {
   }
 }
 
+/** What `initializePaddle` would fetch. Fetched here first because that loader
+ *  remembers a failure for the life of the page, so no retry could succeed. */
+const PADDLE_CHECKOUT_SDK = "https://cdn.paddle.com/paddle/v2/paddle.js";
 const RAZORPAY_CHECKOUT_SDK = "https://checkout.razorpay.com/v1/checkout.js";
 
 const RAZORPAY_CARD_ONLY_CONFIG = {
@@ -80,7 +84,6 @@ const RAZORPAY_CARD_ONLY_CONFIG = {
 };
 
 let paddleInstance: Paddle | undefined;
-let razorpayScriptLoaded = false;
 
 function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -91,15 +94,13 @@ function loadScript(src: string): Promise<void> {
     const s = document.createElement("script");
     s.src = src;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error(`failed to load ${src}`));
+    s.onerror = () => {
+      // Left in place, the dead tag would pass for a loaded one on the next try.
+      s.remove();
+      reject(new Error(`failed to load ${src}`));
+    };
     document.head.appendChild(s);
   });
-}
-
-async function loadRazorpayCheckoutSdk(): Promise<void> {
-  if (razorpayScriptLoaded && window.Razorpay) return;
-  await loadScript(RAZORPAY_CHECKOUT_SDK);
-  razorpayScriptLoaded = true;
 }
 
 function readJson<T>(id: string): T | null {
@@ -128,10 +129,17 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   const seatForm = document.getElementById("seat-form") as HTMLFormElement;
   const seatCountry = document.getElementById("seat-country") as HTMLInputElement;
   const countrySelect = document.getElementById("billing-country") as HTMLSelectElement;
-  const gatewayLabel = document.getElementById("gateway-label")!;
   const summaryDue = document.getElementById("summary-due")!;
   const footerDue = document.getElementById("footer-due")!;
   const totalNote = document.getElementById("summary-total-note")!;
+  const btnRetry = document.getElementById("checkout-retry") as HTMLButtonElement;
+  const dialog = document.getElementById("checkout-modal") as HTMLDialogElement;
+  const payLabel = btnPay.textContent;
+  const seatControls = [
+    seatsInput,
+    document.getElementById("seats-dec") as HTMLButtonElement,
+    document.getElementById("seats-inc") as HTMLButtonElement,
+  ];
 
   function gatewayReady(gw: string, planId: string): boolean {
     const byPlan = data.readiness[gw];
@@ -144,11 +152,6 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   const checkoutAvailable = Object.values(data.readiness).some((byPlan) =>
     Object.values(byPlan).some((ready) => ready)
   );
-
-  function setGatewayLabel(provider: "paddle" | "razorpay") {
-    gateway = provider;
-    gatewayLabel.textContent = provider === "razorpay" ? "Razorpay" : "Paddle";
-  }
 
   function clampSeats(value: number): number {
     if (!Number.isFinite(value)) return 1;
@@ -165,15 +168,27 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
     btnPay.disabled = !quoted || !checkoutAvailable;
     btnReview.textContent = quoted ? "Update total" : "Review order";
     if (!quoted) {
+      // Retrying would press the pay button this just shut.
+      hideStatus();
       summaryDue.textContent = "—";
       footerDue.textContent = "—";
       totalNote.textContent = "Your total is quoted when you review the order.";
     }
   }
 
+  function setCountryInvalid(invalid: boolean) {
+    if (invalid) countrySelect.setAttribute("aria-invalid", "true");
+    else countrySelect.removeAttribute("aria-invalid");
+    countrySelect.setAttribute(
+      "aria-describedby",
+      invalid ? "billing-country-problem" : "billing-country-helper"
+    );
+  }
+
   countrySelect.addEventListener("change", () => {
     const code = countrySelect.value;
     seatCountry.value = code;
+    setCountryInvalid(false);
     if (!code) return;
     fetch("/billing/confirm-country", {
       method: "POST",
@@ -183,7 +198,7 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
       .then((res) => res.json())
       .then((body: { provider?: string }) => {
         if (body.provider === "paddle" || body.provider === "razorpay") {
-          setGatewayLabel(body.provider);
+          gateway = body.provider;
         }
       })
       .catch(() => {});
@@ -206,57 +221,75 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   seatsInput.addEventListener("change", syncSeatSelection);
 
   seatForm.addEventListener("submit", () => {
-    if (!countrySelect.value) return;
-    btnReview.classList.add("loading");
+    btnReview.disabled = true;
+    btnReview.textContent = "Getting your total…";
+  });
+  // Back can bring this page out of the browser's cache mid-submit or mid-payment.
+  window.addEventListener("pageshow", (ev) => {
+    if (ev.persisted) setPayBusy(false);
   });
 
-  function setCheckoutStatus(msg: string, showSpinner: boolean) {
-    const content = document.getElementById("checkout-status-content")!;
-    const text = document.getElementById("checkout-status-text")!;
-    const spinner = document.getElementById("checkout-spinner")!;
-    content.classList.remove("hidden");
-    text.textContent = msg;
-    spinner.classList.toggle("hidden", !showSpinner);
+  function showStatus(kind: "closed" | "failed", msg: string) {
+    hideStatus();
+    document.getElementById(`checkout-${kind}-text`)!.textContent = msg;
+    const box = document.getElementById(`checkout-${kind}`)!;
+    box.hidden = false;
+    box.scrollIntoView({ block: "nearest" });
   }
 
-  function hideCheckoutStatus() {
-    document.getElementById("checkout-status-content")!.classList.add("hidden");
+  function hideStatus() {
+    document.getElementById("checkout-closed")!.hidden = true;
+    document.getElementById("checkout-failed")!.hidden = true;
+    btnRetry.hidden = true;
   }
 
-  function setPayButtonLoading(loading: boolean) {
-    btnPay.classList.toggle("loading", loading);
-    if (loading) {
-      btnPay.disabled = true;
-      return;
-    }
-    syncSeatSelection();
+  function setPayBusy(busy: boolean) {
+    btnPay.textContent = busy ? "Opening payment…" : payLabel;
+    // The order being opened is the one on screen; it must stay that way.
+    for (const control of seatControls) control.disabled = busy;
+    btnReview.disabled = busy || !checkoutAvailable;
+    if (busy) btnPay.disabled = true;
+    else syncSeatSelection();
   }
 
   function redirectSuccess() {
     window.location.href = "/dashboard?purchase=success";
   }
 
-  /** Close billing wizard so subscription page shows behind Razorpay/Paddle (grisb pattern). */
-  function hideCheckoutModal() {
-    const modal = document.getElementById("checkout-modal");
-    if (!modal) return;
-    modal.classList.remove("modal-open");
-    modal.classList.add("hidden");
+  /** The markup ships the dialog open but not modal, so it works before this
+   *  runs. Making it modal traps focus; whoever got there first keeps theirs. */
+  function showDialog() {
+    if (dialog.matches(":modal")) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (dialog.open) dialog.close();
+    dialog.showModal();
+    if (active && dialog.contains(active)) active.focus();
   }
 
-  function showCheckoutModal() {
-    const modal = document.getElementById("checkout-modal");
-    if (!modal) return;
-    modal.classList.remove("hidden");
-    modal.classList.add("modal-open");
+  // Escape leaves the way the close link does: there is no page behind to use.
+  dialog.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    dialog.querySelector<HTMLAnchorElement>("[data-dialog-close]")!.click();
+  });
+
+  /** Razorpay keeps its window up after a declined card, for another try. The
+   *  dialog comes back underneath, out of the top layer and without taking
+   *  focus, so it is there however that window ends. */
+  function restoreUnderOverlay(msg: string) {
+    setPayBusy(false);
+    dialog.setAttribute("open", "");
+    showStatus("failed", msg);
+    btnRetry.hidden = false;
   }
 
-  function onPaymentDismissed(msg = "Checkout closed.") {
-    document.body.classList.remove("checkout-payment-active");
-    setPayButtonLoading(false);
-    showCheckoutModal();
-    setCheckoutStatus(msg, false);
-    document.getElementById("checkout-retry")!.classList.remove("hidden");
+  /** Back from the overlay without a payment. Focus lands on the way to try
+   *  again, which also brings the message above it into view. */
+  function returnToDialog(kind: "closed" | "failed", msg: string) {
+    setPayBusy(false);
+    showDialog();
+    showStatus(kind, msg);
+    btnRetry.hidden = false;
+    btnRetry.focus();
   }
 
   /** Razorpay injects its backdrop after open(); patch it into a translucent
@@ -278,14 +311,14 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   }
 
   function beginPaymentOverlay() {
-    document.body.classList.add("checkout-payment-active");
-    hideCheckoutModal();
+    dialog.close();
     patchRazorpayBackdrop();
   }
 
   async function openRazorpaySession(rzpSession: RazorpaySession) {
-    await loadRazorpayCheckoutSdk();
+    if (!window.Razorpay) await loadScript(RAZORPAY_CHECKOUT_SDK);
     if (!window.Razorpay) throw new Error("Razorpay checkout SDK failed to load");
+    let failure: string | null = null;
 
     beginPaymentOverlay();
 
@@ -294,12 +327,15 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
       name: "antgrid",
       description: rzpSession.planId || plan.id,
       prefill: { email: data.email },
-      theme: { color: "#D2542A" },
+      theme: { color: "#0f62fe" },
       config: RAZORPAY_CARD_ONLY_CONFIG,
       redirect: false,
       ...(rzpSession.callbackUrl ? { callback_url: rzpSession.callbackUrl } : {}),
       modal: {
-        ondismiss: () => onPaymentDismissed(),
+        ondismiss: () => {
+          if (failure) returnToDialog("failed", failure);
+          else returnToDialog("closed", "Checkout closed.");
+        },
       },
       // Subscriptions provision from the webhook, so the client only redirects.
       handler: () => redirectSuccess(),
@@ -309,13 +345,15 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
     const rzp = new window.Razorpay(options);
     rzp.on("payment.failed", (response) => {
       const err = response.error as { description?: string } | undefined;
-      onPaymentDismissed(err?.description || "Payment failed.");
+      failure = err?.description || "Payment failed.";
+      restoreUnderOverlay(failure);
     });
     rzp.open();
   }
 
   async function openPaddleSession(paddleSession: PaddleSession) {
     if (!paddleInstance) {
+      await loadScript(PADDLE_CHECKOUT_SDK);
       // The overlay draws outside our stylesheet, so it is told the scheme the
       // page is showing. Read once, when the instance is memoised: a scheme
       // change mid-checkout leaves the overlay on the old one until reload.
@@ -328,7 +366,7 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
         eventCallback: (event) => {
           if (event.name === "checkout.completed") redirectSuccess();
           if (event.name === "checkout.closed" && event.data?.status !== "completed") {
-            onPaymentDismissed();
+            returnToDialog("closed", "Checkout closed.");
           }
         },
       });
@@ -354,48 +392,39 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
 
   async function openCheckout() {
     if (!session) return;
-    setPayButtonLoading(true);
-    hideCheckoutStatus();
-    document.getElementById("checkout-retry")!.classList.add("hidden");
+    setPayBusy(true);
+    hideStatus();
     try {
-      setGatewayLabel(session.provider);
-      setPayButtonLoading(false);
+      gateway = session.provider;
       if (session.provider === "razorpay") await openRazorpaySession(session);
       else await openPaddleSession(session);
     } catch (e) {
-      setPayButtonLoading(false);
-      showCheckoutModal();
       const msg = e instanceof Error ? e.message : String(e);
-      setCheckoutStatus(`Unexpected error: ${msg}`, false);
-      document.getElementById("checkout-retry")!.classList.remove("hidden");
+      returnToDialog("failed", `Unexpected error: ${msg}`);
     }
   }
 
   btnPay.addEventListener("click", () => {
     if (!countrySelect.value) {
+      setCountryInvalid(true);
       countrySelect.focus();
-      countrySelect.classList.add("select-error");
       return;
     }
-    countrySelect.classList.remove("select-error");
     if (!gatewayReady(gateway, plan.id)) {
-      setCheckoutStatus(
+      showStatus(
+        "failed",
         gateway === "razorpay"
           ? "Razorpay is not configured for this plan."
-          : "Paddle is not configured for this plan.",
-        false
+          : "Paddle is not configured for this plan."
       );
       return;
     }
-    document.getElementById("checkout-retry")!.classList.add("hidden");
     void openCheckout();
   });
 
-  document.getElementById("checkout-retry")!.addEventListener("click", () => {
-    hideCheckoutStatus();
-    btnPay.click();
-  });
+  btnRetry.addEventListener("click", () => btnPay.click());
 
+  showDialog();
   syncSeatSelection();
 }
 

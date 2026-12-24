@@ -2,7 +2,22 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { Layout, type LayoutUser } from "./layout.js";
-import { asset } from "./asset.js";
+import { PageData, PageScript } from "./page-script.js";
+import { formatDate } from "./format.js";
+import {
+  Button,
+  Code,
+  Facts,
+  InlineNotification,
+  Metric,
+  MetricsPanel,
+  Modal,
+  NumberField,
+  PageHead,
+  Section,
+  Select,
+  TextLink,
+} from "./carbon.js";
 import { formatUsd, TRIAL_DAYS } from "../billing/plans.js";
 import {
   MAX_CHECKOUT_SEATS,
@@ -81,19 +96,9 @@ const BILLING_COUNTRIES: { code: string; name: string }[] = [
   { code: "ES", name: "Spain" },
 ];
 
-const SETTINGS_NAV = [
-  { label: "Dashboard", href: "/dashboard" },
-  { label: "Subscription", href: null, active: true },
-  { label: "Pricing", href: "/pricing" },
-] as const;
-
 /** Stands in for a total nobody has quoted yet. Deliberately not a currency
  *  amount: a placeholder that reads as money is a number the buyer will believe. */
 const NO_TOTAL = "—";
-
-function formatDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
 
 function trialFirstChargeDate(): string {
   const d = new Date();
@@ -146,59 +151,22 @@ function totalNote(props: CheckoutPageProps): string {
   return `Quoted by ${gatewayLabel(props.order.session.provider)} for ${seats} seat${seats === 1 ? "" : "s"}.`;
 }
 
-/** Inline JSON for a `<script type="application/json">` block. `<` is escaped
- *  because the HTML parser ends that block at the first `</script`, wherever it
- *  appears — including inside a string the gateway chose. */
-function jsonScript(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, "\\u003c");
-}
-
-function SubscriptionShell(props: CheckoutPageProps) {
-  const plan = props.plan;
+/** What shows behind the dialog, and alone while the gateway's own overlay is up. */
+function SelectedPlan({ plan }: { plan: CheckoutPlan }) {
   return (
-    <div class="flex flex-col lg:flex-row gap-8 min-h-[60vh]">
-      <aside class="lg:w-52 shrink-0">
-        <h1 class="text-2xl font-semibold mb-4">Account</h1>
-        <ul class="menu menu-sm bg-panel border border-edge rounded-lg p-1 w-full">
-          {SETTINGS_NAV.map((item) => (
-            <li>
-              {item.href ? (
-                <a href={item.href}>{item.label}</a>
-              ) : (
-                <span class="active font-semibold">{item.label}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </aside>
-
-      <section class="flex-1 min-w-0">
-        <h2 class="text-xl font-semibold">Subscription</h2>
-        <p class="text-sm text-muted mt-1 max-w-xl">
-          Upgrade to {plan.label} to give everyone on your team full remote access and up to{" "}
-          {plan.workerLimit} machines of their own.
-        </p>
-        <div class="card bg-panel border border-edge mt-6">
-          <div class="card-body">
-            <p class="text-xs font-mono text-muted2 uppercase tracking-wider">
-              Selected plan
-            </p>
-            <h3 class="text-lg font-semibold mt-1">{plan.label}</h3>
-            <p class="text-sm text-muted mt-1">{billingCadence(plan)}</p>
-            <div class="stats stats-horizontal mt-4 border border-edge">
-              <div class="stat py-3">
-                <div class="stat-title text-xs">Machines per seat</div>
-                <div class="stat-value text-xl font-mono">up to {plan.workerLimit}</div>
-              </div>
-              <div class="stat py-3">
-                <div class="stat-title text-xs">Per seat</div>
-                <div class="stat-value text-xl font-mono">{formatUsd(plan.chargePrice)}</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
+    <>
+      <PageHead title="Subscription">
+        Upgrade to {plan.label} to give everyone on your team full remote access and up to{" "}
+        {plan.workerLimit} machines of their own.
+      </PageHead>
+      <Section title="Selected plan" lead={billingCadence(plan)}>
+        <MetricsPanel>
+          <Metric label="Plan" value={plan.label} minor />
+          <Metric label="Machines per seat" value={`up to ${plan.workerLimit}`} minor />
+          <Metric label="Per seat" value={formatUsd(plan.chargePrice)} minor />
+        </MetricsPanel>
+      </Section>
+    </>
   );
 }
 
@@ -206,7 +174,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
   const plan = props.plan;
   const due = totalLabel(props.order);
   const ceiling = seatCeiling(props.maxSeats);
-  const wizardData = jsonScript({
+  const wizardData = {
     email: props.user.email ?? "",
     plan,
     detectedCountry: props.detectedCountry,
@@ -217,253 +185,167 @@ export function CheckoutPage(props: CheckoutPageProps) {
     /** Null until an order exists; a stepper away from it means the total on
      *  screen belongs to a transaction the buyer no longer wants. */
     orderSeats: props.order?.seats ?? null,
-  });
+  };
 
   return (
-    <Layout title="Subscription" user={props.user}>
-      <div id="checkout-settings-shell">
-        <SubscriptionShell {...props} />
-      </div>
+    <Layout title="Subscription" user={props.user} contentWidth="page">
+      <SelectedPlan plan={plan} />
 
-      <div id="checkout-modal" class="modal modal-open">
-        <div class="modal-box w-full max-w-none sm:max-w-4xl p-0 overflow-hidden flex flex-col rounded-none sm:rounded-2xl h-auto max-h-[92dvh]">
-          <div class="flex items-stretch border-b border-edge shrink-0">
-            <div class="flex-1 py-4 text-sm font-mono font-medium text-primary flex items-center justify-center">
-              Billing
-            </div>
-            <a
-              href="/pricing"
-              class="px-5 text-faint hover:text-base-content transition-colors text-lg flex items-center"
-              aria-label="Close"
-            >
-              ✕
-            </a>
-          </div>
-
-          <div class="overflow-y-auto p-4 sm:p-6">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              <div class="border border-edge rounded-xl p-5 h-fit">
-                <h3 class="font-semibold">Billing address</h3>
-                <p class="text-sm text-muted mt-0.5">
-                  Used for tax calculation and invoicing
-                </p>
-                <div class="form-control mt-4">
-                  <label class="label py-1" for="billing-country">
-                    <span class="label-text text-sm">Country</span>
-                  </label>
-                  <select
-                    id="billing-country"
-                    class="select select-bordered w-full font-mono text-sm"
-                  >
-                    <option value="">Select your country…</option>
-                    {BILLING_COUNTRIES.map((c) => (
-                      <option
-                        value={c.code}
-                        selected={c.code === (props.detectedCountry ?? "")}
-                      >
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <span id="gateway-label" class="hidden">
-                  {gatewayLabel(props.order?.session.provider ?? props.gateway)}
-                </span>
-              </div>
-
-              <div class="border border-edge rounded-xl p-5 space-y-3 h-fit">
-                <p class="text-xs font-mono font-semibold text-muted2 uppercase tracking-wider">
-                  Your order
-                </p>
-                <div>
-                  <h1 class="text-lg font-semibold">{plan.label}</h1>
-                  <p class="text-sm text-muted mt-1">{billingCadence(plan)}</p>
-                  {plan.discountLabel && (
-                    <p class="text-xs text-success font-mono mt-2">{plan.discountLabel}</p>
-                  )}
-                </div>
-
-                {/* Submitting this form is what creates the transaction, and the
-                    total below is read off that same response. The +/- buttons
-                    are deliberately not submits: one gateway object per click
-                    would litter the merchant account with abandoned orders. The
-                    plan rides in the query string rather than a hidden field
-                    because the handler must know which page to re-render before
-                    it may read the body, and a throttled request never does. */}
-                <form
-                  method="post"
-                  action={`/ui/checkout/seats?planId=${encodeURIComponent(plan.id)}`}
-                  id="seat-form"
-                  class="space-y-3 border-t border-edge pt-3"
-                >
-                  {/* The country control lives in the panel beside this one, so
-                      it is mirrored here — the form must still carry a country
-                      with scripting off. */}
-                  <input
-                    type="hidden"
-                    name="country"
-                    id="seat-country"
-                    value={props.detectedCountry ?? ""}
-                  />
-                  <div class="flex items-center justify-between gap-3">
-                    <label class="text-sm text-muted" for="seats-input">
-                      Seats
-                    </label>
-                    <div class="join">
-                      <button
-                        type="button"
-                        id="seats-dec"
-                        class="btn btn-sm join-item"
-                        aria-label="One fewer seat"
-                      >
-                        −
-                      </button>
-                      <input
-                        id="seats-input"
-                        name="seats"
-                        type="number"
-                        inputmode="numeric"
-                        min="1"
-                        max={String(ceiling)}
-                        step="1"
-                        value={String(props.seats)}
-                        class="input input-sm input-bordered join-item w-20 text-center font-mono"
-                      />
-                      <button
-                        type="button"
-                        id="seats-inc"
-                        class="btn btn-sm join-item"
-                        aria-label="One more seat"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                  <p id="seat-limit-note" class="text-xs text-muted2">
-                    {props.maxSeats === null
-                      ? "Add as many seats as you need."
-                      : `Up to ${props.maxSeats} seat${props.maxSeats === 1 ? "" : "s"} on this plan.`}
-                  </p>
-                  <button
-                    type="submit"
-                    id="btn-review"
-                    class="btn btn-quiet btn-sm w-full"
-                    disabled={!props.checkoutAvailable}
-                  >
-                    {props.order ? "Update total" : "Review order"}
-                  </button>
-                </form>
-
-                <div class="space-y-1.5 text-sm font-mono border-t border-edge pt-3">
-                  <div class="flex justify-between">
-                    <span class="text-muted">Machines per seat</span>
-                    <span id="summary-workers">up to {plan.workerLimit}</span>
-                  </div>
-                  <div class="flex justify-between">
-                    <span class="text-muted">Due today</span>
-                    <span id="summary-due" class="font-semibold">
-                      {due}
-                    </span>
-                  </div>
-                </div>
-                <p id="summary-total-note" class="text-xs text-muted2">
-                  {totalNote(props)}
-                </p>
-                <p
-                  id="summary-disclosure"
-                  class="text-xs text-muted2 leading-relaxed"
-                >
-                  {billingDisclosure(plan)}
-                </p>
-              </div>
-            </div>
-
-            {props.notice && (
-              <div id="checkout-notice" class="alert alert-warning mt-4">
-                <span class="text-sm">{props.notice}</span>
-              </div>
-            )}
-
-            {!props.checkoutAvailable && (
-              <div class="alert alert-warning mt-4">
-                <span class="font-mono text-sm">
-                  {props.isDev ? (
-                    <>
-                      Payment providers are not configured. Set billing secrets in{" "}
-                      <code class="text-xs">web/.env</code> and plan/price IDs in{" "}
-                      <code class="text-xs">web/src/config/billing.ts</code>.
-                    </>
-                  ) : (
-                    <>
-                      Checkout is temporarily unavailable. Contact{" "}
-                      <a href="mailto:support@antgrid.dev" class="underline">
-                        support@antgrid.dev
-                      </a>
-                      .
-                    </>
-                  )}
-                </span>
-              </div>
-            )}
-
-            <div id="checkout-status" class="mt-4 min-h-[2.5rem]">
-              <div id="checkout-status-content" class="hidden">
-                <div class="flex items-center gap-3">
-                  <span
-                    id="checkout-spinner"
-                    class="loading loading-spinner loading-sm text-primary shrink-0"
-                  />
-                  <p id="checkout-status-text" class="text-sm text-muted" />
-                </div>
-                <button
-                  type="button"
-                  id="checkout-retry"
-                  class="btn btn-primary btn-sm mt-3 hidden"
-                >
-                  Retry payment
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="shrink-0 border-t border-edge px-4 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-y-2 bg-panel">
-            <span class="text-sm font-mono text-muted">
-              Due today{" "}
-              <strong id="footer-due" class={plan.trial ? "text-success" : "text-base-content"}>
-                {due}
-              </strong>
-            </span>
-            <button
+      <Modal
+        id="checkout-modal"
+        title="Billing"
+        closeHref="/pricing"
+        describedBy={props.notice ? "checkout-notice" : undefined}
+        actions={
+          <>
+            <p id="checkout-due" class="ab-modal__total">
+              Due today <strong id="footer-due">{due}</strong>
+            </p>
+            <Button
               type="button"
               id="btn-pay"
-              class={`btn btn-sm gap-1 ${plan.trial ? "btn-success" : "btn-primary"}`}
+              aria-describedby="checkout-due"
+              arrow
+              autofocus={props.order !== null}
               // No order means no transaction to open and no quoted total. The
               // button that spends money stays shut until both exist.
               disabled={!props.checkoutAvailable || !props.order}
             >
               {checkoutCtaLabel(plan)}
-              <span aria-hidden="true">→</span>
-            </button>
-          </div>
-        </div>
-        <a href="/pricing" class="modal-backdrop checkout-backdrop" aria-label="Close">
-          close
-        </a>
-      </div>
+            </Button>
+          </>
+        }
+      >
+        {props.notice && (
+          <InlineNotification kind="warning" id="checkout-notice">
+            {props.notice}
+          </InlineNotification>
+        )}
 
-      <script
-        type="application/json"
-        id="checkout-wizard-data"
-        dangerouslySetInnerHTML={{ __html: wizardData }}
-      />
-      {props.order && (
-        <script
-          type="application/json"
-          id="checkout-session-data"
-          dangerouslySetInnerHTML={{ __html: jsonScript(props.order.session) }}
-        />
-      )}
-      <script src={asset("checkout")} defer />
+        {!props.checkoutAvailable && (
+          <InlineNotification kind="warning" standing>
+            {props.isDev ? (
+              <>
+                Payment providers are not configured. Set billing secrets in{" "}
+                <Code>web/.env</Code> and plan/price IDs in{" "}
+                <Code>web/src/config/billing.ts</Code>.
+              </>
+            ) : (
+              <>
+                Checkout is temporarily unavailable. Contact{" "}
+                <TextLink href="mailto:support@antgrid.dev">support@antgrid.dev</TextLink>.
+              </>
+            )}
+          </InlineNotification>
+        )}
+
+        <div class="ab-modal__columns">
+          <section class="ab-modal__group" aria-labelledby="checkout-address">
+            <h3 id="checkout-address" class="ab-modal__heading">
+              Billing address
+            </h3>
+            <Select
+              id="billing-country"
+              label="Country"
+              helper="Used for tax calculation and invoicing"
+              problem="Select your country."
+              autofocus={props.order === null}
+              options={[
+                { value: "", label: "Select your country…" },
+                ...BILLING_COUNTRIES.map((c) => ({
+                  value: c.code,
+                  label: c.name,
+                  selected: c.code === (props.detectedCountry ?? ""),
+                })),
+              ]}
+            />
+          </section>
+
+          <section class="ab-modal__group" aria-labelledby="checkout-order">
+            <h3 id="checkout-order" class="ab-modal__heading">
+              Your order
+            </h3>
+            <div>
+              <p>{plan.label}</p>
+              <p class="ab-modal__meta">{billingCadence(plan)}</p>
+              {plan.discountLabel && <p class="ab-modal__meta">{plan.discountLabel}</p>}
+            </div>
+
+            {/* Submitting this form is what creates the transaction, and the
+                total below is read off that same response. The +/- buttons
+                are deliberately not submits: one gateway object per click
+                would litter the merchant account with abandoned orders. The
+                plan rides in the query string rather than a hidden field
+                because the handler must know which page to re-render before
+                it may read the body, and a throttled request never does. */}
+            <form
+              method="post"
+              action={`/ui/checkout/seats?planId=${encodeURIComponent(plan.id)}`}
+              id="seat-form"
+              class="ab-form"
+            >
+              {/* The country control lives in the section beside this one, so
+                  it is mirrored here — the form must still carry a country
+                  with scripting off. */}
+              <input
+                type="hidden"
+                name="country"
+                id="seat-country"
+                value={props.detectedCountry ?? ""}
+              />
+              <NumberField
+                id="seats-input"
+                label="Seats"
+                helper={
+                  props.maxSeats === null
+                    ? "Add as many seats as you need."
+                    : `Up to ${props.maxSeats} seat${props.maxSeats === 1 ? "" : "s"} on this plan.`
+                }
+                decrement={{ id: "seats-dec", label: "One fewer seat" }}
+                increment={{ id: "seats-inc", label: "One more seat" }}
+                name="seats"
+                inputmode="numeric"
+                min="1"
+                max={String(ceiling)}
+                step="1"
+                value={String(props.seats)}
+              />
+              <Button id="btn-review" kind="tertiary" full disabled={!props.checkoutAvailable}>
+                {props.order ? "Update total" : "Review order"}
+              </Button>
+            </form>
+
+            <Facts
+              rows={[
+                ["Machines per seat", `up to ${plan.workerLimit}`],
+                ["Due today", <strong id="summary-due">{due}</strong>],
+              ]}
+            />
+            <div class="ab-modal__notes">
+              {/* Announced, because changing the seats withdraws the total. */}
+              <p id="summary-total-note" class="ab-modal__meta" role="status">
+                {totalNote(props)}
+              </p>
+              <p class="ab-modal__meta">{billingDisclosure(plan)}</p>
+            </div>
+          </section>
+        </div>
+
+        {/* Two, since a closed window is not a failure. The script fills one. */}
+        <InlineNotification kind="info" id="checkout-closed" hidden>
+          <span id="checkout-closed-text" />
+        </InlineNotification>
+        <InlineNotification kind="error" id="checkout-failed" hidden>
+          <span id="checkout-failed-text" />
+        </InlineNotification>
+        <Button type="button" id="checkout-retry" kind="tertiary" hidden>
+          Retry payment
+        </Button>
+      </Modal>
+
+      <PageData id="checkout-wizard-data" value={wizardData} />
+      {props.order && <PageData id="checkout-session-data" value={props.order.session} />}
+      <PageScript name="checkout" />
     </Layout>
   );
 }

@@ -135,6 +135,20 @@ function rowContaining(html: string, text: string): string {
   return row!;
 }
 
+test("the users table has a cell under every heading, with both recorded origins", async () => {
+  const { app } = buildTestApp(pg.db, pg.url);
+  const { cookie } = await operator();
+  const target = await createTestUser(pg.db, "origins@test.local");
+  const origin = { surface: "flutter", platform: "android", method: "magic_link", version: "1.2.3", quality: "reported" };
+  await pg.db.user.update({ where: { id: target.id }, data: { registrationOrigin: origin, activationOrigin: { ...origin, surface: "web", method: "google", version: null } } });
+  const html = await (await app.request("/internal/users", { headers: { cookie } })).text();
+  const row = rowContaining(html, "origins@test.local");
+  const headings = html.match(/<th\b[^>]*scope="col"/g)!.length;
+  expect(row.match(/<t[hd]\b/g)).toHaveLength(headings);
+  expect(row).toContain("flutter · android · magic_link · 1.2.3 · reported");
+  expect(row).toContain("web · android · google · reported");
+});
+
 test("loader observations retain timestamp precision, count only unexpired sessions and separate desktop controllers", async () => {
   const now = new Date("2026-10-05T12:00:00.000Z");
   const heartbeat = new Date("2026-10-04T11:12:13.456Z");

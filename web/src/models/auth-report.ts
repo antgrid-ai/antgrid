@@ -5,9 +5,11 @@ import { z } from "zod";
 import type { DB } from "../db/index.js";
 import { Prisma } from "../generated/prisma/client.js";
 
+export const AUTH_SURFACES = ["all", "flutter", "web", "unknown"] as const;
+export const AUTH_PLATFORMS = ["all", "android", "ios", "macos", "windows", "linux", "unknown"] as const;
 export const AuthReportQuery = z.object({
-  surface: z.enum(["all", "flutter", "web", "unknown"]).default("all"),
-  platform: z.enum(["all", "android", "ios", "macos", "windows", "linux", "unknown"]).default("all"),
+  surface: z.enum(AUTH_SURFACES).default("all"),
+  platform: z.enum(AUTH_PLATFORMS).default("all"),
   method: z.string().max(32).default("all"), version: z.string().max(64).default("all"),
   from: z.iso.date().default(() => new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)),
   to: z.iso.date().default(() => new Date().toISOString().slice(0, 10)),

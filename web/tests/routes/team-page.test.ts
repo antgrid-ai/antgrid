@@ -130,7 +130,7 @@ describe("GET /team — the owner's view", () => {
     // The form stays on the page so the reason sits with the control it blocks;
     // the fieldset is what refuses. The POST refuses again regardless.
     const html = await (await getTeam(app, cookie)).text();
-    expect(html).toContain('<fieldset class="fieldset" disabled="">');
+    expect(html).toContain('<fieldset class="ab-fieldset" disabled="">');
   });
 
   test("a notice the query string invents is not rendered", async () => {

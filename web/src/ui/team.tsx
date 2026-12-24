@@ -1,7 +1,28 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-import { Layout, PageHead, type LayoutUser } from "./layout.js";
+import type { Child } from "hono/jsx";
+import {
+  Button,
+  Cell,
+  DataTable,
+  InlineNotification,
+  Metric,
+  MetricsPanel,
+  Modal,
+  Notice,
+  PageHead,
+  RowActions,
+  RowHead,
+  Section,
+  TableRow,
+  Tag,
+  TextField,
+  busyOnSubmit,
+} from "./carbon.js";
+import { Layout, type LayoutUser } from "./layout.js";
+import { PageScript } from "./page-script.js";
+import { formatDate } from "./format.js";
 import { CellMeter } from "./cell-meter.js";
 import type { AccountMemberRole } from "../models/account-member.js";
 import type { TeamNotice } from "./team-notice.js";
@@ -67,12 +88,6 @@ export type TeamPageProps = {
   view: TeamView;
 };
 
-const ALERT_CLASS = {
-  success: "alert-success",
-  warning: "alert-warning",
-  error: "alert-error",
-} as const;
-
 /** Every outcome the invite verbs redirect back with, in the words the person
  *  reading them can act on. Wording lives here rather than in the query string
  *  so nobody can hand a signed-in owner a page that says whatever they like.
@@ -81,7 +96,7 @@ const ALERT_CLASS = {
  *  at buying anything (App Store guideline 3.1.1, see pricing-visibility.ts). */
 const NOTICE: Record<
   TeamNotice,
-  { tone: keyof typeof ALERT_CLASS; text: string; noPurchaseText?: string }
+  { tone: "success" | "warning" | "error"; text: string; noPurchaseText?: string }
 > = {
   sent: { tone: "success", text: "Invitation sent." },
   resent: {
@@ -138,10 +153,6 @@ const NOTICE: Record<
   failed: { tone: "error", text: "That did not work. Try again." },
 };
 
-function formatDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 function plural(n: number, word: string): string {
   return n === 1 ? word : `${word}s`;
 }
@@ -149,76 +160,98 @@ function plural(n: number, word: string): string {
 /** Only the owner is tinted. Every other row is `member`, and a table where
  *  every pill shouts marks nothing. */
 function RoleBadge({ role }: { role: AccountMemberRole | null }) {
-  return (
-    <span
-      class={
-        role === "owner"
-          ? "badge badge-sm border-signal/50 bg-signaldeep/40 text-signal2"
-          : "badge badge-sm border-edge text-muted"
-      }
-    >
-      {role ?? "unknown"}
-    </span>
-  );
+  return <Tag tone={role === "owner" ? "blue" : "gray"}>{role ?? "unknown"}</Tag>;
 }
 
 export function TeamPage(props: TeamPageProps) {
   const notice = props.notice ? NOTICE[props.notice] : null;
   const noticeText = notice && pricingHidden() ? (notice.noPurchaseText ?? notice.text) : notice?.text;
   return (
-    <Layout title="Team" user={props.user} section="team">
+    <Layout title="Team" user={props.user} section="team" contentWidth="page">
       <PageHead title="Team">
         Everyone on one account shares its plan and limits. Devices and
         machines stay with the person who registered them.
       </PageHead>
 
-      {notice && (
-        <div
-          class={`alert ${ALERT_CLASS[notice.tone]} text-sm mb-6`}
-          role={notice.tone === "error" ? "alert" : "status"}
-        >
-          <span>{noticeText}</span>
-        </div>
-      )}
-
       {props.hiddenTeamMembers > 0 && (
         <HiddenTeamNotice members={props.hiddenTeamMembers} canLeave={props.view.canLeave} />
       )}
 
+      {notice && (
+        <InlineNotification kind={notice.tone}>{noticeText}</InlineNotification>
+      )}
+
       {props.view.kind === "owner" ? (
-        <OwnerView view={props.view} />
+        <OwnerView view={props.view} emailError={props.notice === "invalid_email" ? noticeText : null} />
       ) : (
         <MemberView view={props.view} />
       )}
+      <PageScript name="team" />
     </Layout>
+  );
+}
+
+/** One question for both kinds of departure: entries/team.ts opens it over the
+ *  form that names it. */
+function ConfirmModal({
+  id,
+  title,
+  accept,
+  children,
+}: {
+  id: string;
+  title: string;
+  accept: string;
+  children: Child;
+}) {
+  return (
+    <Modal
+      id={id}
+      title={title}
+      actions={
+        <>
+          <Button type="button" kind="secondary" data-dialog-close autofocus>
+            Cancel
+          </Button>
+          <Button type="button" kind="danger" data-confirm-accept>
+            {accept}
+          </Button>
+        </>
+      }
+    >
+      <p>{children}</p>
+    </Modal>
   );
 }
 
 /**
  * Leaving, for whoever is reading — a second owner or a plain member.
  *
- * The cancellation is stated every time it is offered rather than behind a
- * confirm dialog: what a departing member loses is a subscription that does not
- * come back, and that is a sentence, not a yes/no.
+ * The cost is on the page as well as in the dialog: what a departing member
+ * loses is a subscription that does not come back, and they should know it
+ * before they reach for the button.
  */
 function LeaveCard() {
   return (
-    <div class="card bg-panel border border-edge mt-6">
-      <div class="card-body">
-        <h2 class="card-title">Leave this team</h2>
-        <p class="text-sm text-muted">
+    <Section
+      title="Leave this team"
+      lead={
+        <>
           You go back to your own account and its plan. The subscription
           cancelled when you joined does not come back, and your devices stay
           registered to you — but they sign out now and reconnect on your own
           entitlement.
-        </p>
-        <form method="post" action="/ui/team/leave" class="mt-2">
-          <button type="submit" class="btn btn-outline btn-error btn-sm">
-            Leave team
-          </button>
-        </form>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <form method="post" action="/ui/team/leave" data-confirm="leave-team-modal">
+        <Button kind="danger--tertiary">Leave team</Button>
+      </form>
+      <ConfirmModal id="leave-team-modal" title="Leave this team?" accept="Leave team">
+        You go back to your own account and its plan. The subscription cancelled
+        when you joined does not come back, and your devices sign out now.
+      </ConfirmModal>
+    </Section>
   );
 }
 
@@ -229,20 +262,24 @@ function LeaveCard() {
  */
 function HiddenTeamNotice({ members, canLeave }: { members: number; canLeave: boolean }) {
   return (
-    <div class="alert alert-warning text-sm mb-6" role="status">
-      <span>
-        You also own another team, which still has {members}{" "}
-        {plural(members, "member")}. It can't be managed from here while you're
-        on this one.{" "}
-        {canLeave
-          ? "Leave this team to manage it, or contact support to transfer its ownership."
-          : "Contact support to transfer its ownership."}
-      </span>
-    </div>
+    <InlineNotification kind="warning" standing>
+      You also own another team, which still has {members}{" "}
+      {plural(members, "member")}. It can't be managed from here while you're on
+      this one.{" "}
+      {canLeave
+        ? "Leave this team to manage it, or contact support to transfer its ownership."
+        : "Contact support to transfer its ownership."}
+    </InlineNotification>
   );
 }
 
-function OwnerView({ view }: { view: Extract<TeamView, { kind: "owner" }> }) {
+function OwnerView({
+  view,
+  emailError,
+}: {
+  view: Extract<TeamView, { kind: "owner" }>;
+  emailError?: string | null;
+}) {
   const { seatsPurchased, seatsUsed, members, invites, canLeave } = view;
   // Legal and deliberately not repaired: a seat count can be lowered below the
   // headcount, and nobody is ever removed to make the number fit. It blocks new
@@ -251,215 +288,146 @@ function OwnerView({ view }: { view: Extract<TeamView, { kind: "owner" }> }) {
 
   return (
     <>
-      <div class="card bg-panel border border-edge">
-        <div class="card-body">
-          <h2 class="card-title">Seats</h2>
-          <p class="text-sm text-muted">
-            {pricingHidden()
-              ? "A seat is a person on this account. Removing someone frees their seat."
-              : "A seat is a person on this account's bill. Removing someone frees their seat; it never lowers the invoice."}
-          </p>
-          <div class="mt-5 grid grid-cols-2 gap-x-8 gap-y-6 rounded-box border border-edge bg-page/40 p-5">
-            {/* No contract, no seat count to meter — the invite form below says
-                so in words rather than implying a ceiling of zero. */}
-            {seatsPurchased === null ? (
-              <div>
-                <div class="text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted2">
-                  Seats used
-                </div>
-                <div class="mt-1 font-mono text-2xl leading-none">
-                  {seatsUsed}
-                  <span class="text-faint"> / —</span>
-                </div>
-              </div>
-            ) : (
-              <CellMeter
-                label="Seats used"
-                used={seatsUsed}
-                limit={seatsPurchased}
-                unit="seats"
-              />
-            )}
-            <div>
-              <div class="text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted2">
-                Pending invites
-              </div>
-              <div class="mt-1 font-mono text-2xl leading-none">{invites.length}</div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <Section
+        title="Seats"
+        lead={
+          pricingHidden()
+            ? "A seat is a person on this account. Removing someone frees their seat."
+            : "A seat is a person on this account's bill. Removing someone frees their seat; it never lowers the invoice."
+        }
+      >
+        <MetricsPanel>
+          {/* No contract, no seat count to meter — the invite form below says
+              so in words rather than implying a ceiling of zero. */}
+          <CellMeter label="Seats used" used={seatsUsed} limit={seatsPurchased} unit="seats" />
+          <Metric label="Pending invites" value={invites.length} />
+        </MetricsPanel>
+      </Section>
 
-      <div class="card bg-panel border border-edge mt-6">
-        <div class="card-body">
-          <h2 class="card-title">Invite someone</h2>
-          <p class="text-sm text-muted">
+      <Section
+        title="Invite someone"
+        lead={
+          <>
             They move onto this account's plan and limits when they accept, and
             the subscription they hold today is cancelled — including a free Pro
             grant they were never charged for.
-          </p>
+          </>
+        }
+      >
+        {overSubscribed && (
+          <InlineNotification kind="warning" standing>
+            This account has {seatsUsed} {plural(seatsUsed, "member")} on{" "}
+            {seatsPurchased} {plural(seatsPurchased ?? 0, "seat")}.{" "}
+            {pricingHidden()
+              ? "Remove someone before inviting anyone else."
+              : "Buy seats or remove someone before inviting anyone else."}
+          </InlineNotification>
+        )}
+        {seatsPurchased === null && (
+          <InlineNotification kind="warning" standing>
+            This account has no active subscription, so it has no seat to give.
+          </InlineNotification>
+        )}
 
-          {overSubscribed && (
-            <div class="alert alert-warning text-sm mt-2" role="status">
-              <span>
-                This account has {seatsUsed} {plural(seatsUsed, "member")} on{" "}
-                {seatsPurchased} {plural(seatsPurchased ?? 0, "seat")}.{" "}
-                {pricingHidden()
-                  ? "Remove someone before inviting anyone else."
-                  : "Buy seats or remove someone before inviting anyone else."}
-              </span>
+        <form
+          method="post"
+          action="/ui/team/invite"
+          class="ab-form"
+          onsubmit={busyOnSubmit("Sending…")}
+        >
+          {/* No role field: everyone is invited as a member. The route accepts
+              one, but a second owner can cancel the contract, and there is no
+              ownership transfer to undo it with. */}
+          <fieldset class="ab-fieldset" disabled={overSubscribed || seatsPurchased === null}>
+            <div class="ab-field-action">
+              <TextField
+                id="invite-email"
+                label="Email address"
+                type="email"
+                name="email"
+                required
+                autocomplete="off"
+                placeholder="teammate@example.com"
+                error={emailError}
+                autofocus={!!emailError}
+              />
+              <Button>Send invitation</Button>
             </div>
-          )}
-          {seatsPurchased === null && (
-            <div class="alert alert-warning text-sm mt-2" role="status">
-              <span>
-                This account has no active subscription, so it has no seat to
-                give.
-              </span>
-            </div>
-          )}
+          </fieldset>
+        </form>
+      </Section>
 
-          <form
-            method="post"
-            action="/ui/team/invite"
-            class="mt-4"
-            onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Sending…';"
-          >
-            {/* No role field: everyone is invited as a member. The route accepts
-                one, but a second owner can cancel the contract, and there is no
-                ownership transfer to undo it with. */}
-            <fieldset class="fieldset" disabled={overSubscribed || seatsPurchased === null}>
-              <label class="fieldset-legend" for="invite-email">
-                Email address
-              </label>
-              {/* Row, not stacked: `.fieldset` lays its children out full-width,
-                  which turned one ordinary form action into the loudest object
-                  on the page. */}
-              <div class="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="email"
-                  id="invite-email"
-                  name="email"
-                  required
-                  autocomplete="off"
-                  placeholder="teammate@example.com"
-                  class="input input-bordered font-mono w-full sm:flex-1"
-                />
-                <button type="submit" class="btn btn-primary sm:w-auto">
-                  Send invitation
-                </button>
-              </div>
-            </fieldset>
-          </form>
-        </div>
-      </div>
+      <Section title="Members">
+        <DataTable label="Members" columns={["Member", "Role", "Joined", ""]}>
+          {members.map((m) => (
+            <TableRow>
+              <RowHead>
+                {m.email}
+                {m.isSelf && " (you)"}
+              </RowHead>
+              <Cell column="Role">
+                <RoleBadge role={m.role} />
+              </Cell>
+              <Cell column="Joined">{formatDate(m.joinedAt)}</Cell>
+              <RowActions>
+                {m.removable && (
+                  <form
+                    method="post"
+                    action={`/ui/team/members/${m.userId}/remove`}
+                    data-confirm="remove-member-modal"
+                    data-confirm-name={m.email}
+                  >
+                    <Button kind="danger--ghost" aria-label={`Remove ${m.email}`}>
+                      Remove
+                    </Button>
+                  </form>
+                )}
+              </RowActions>
+            </TableRow>
+          ))}
+        </DataTable>
+      </Section>
 
-      <h2 class="text-lg font-semibold mt-8 mb-2">Members</h2>
-      <div class="card bg-panel border border-edge overflow-x-auto">
-        <table class="table">
-          <thead>
-            <tr class="text-xs uppercase tracking-wide text-muted">
-              <th>Member</th>
-              <th>Role</th>
-              <th>Joined</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {members.map((m) => (
-              <tr class="font-mono text-sm">
-                <td>
-                  {m.email}
-                  {m.isSelf && <span class="text-muted2"> (you)</span>}
-                </td>
-                <td>
-                  <RoleBadge role={m.role} />
-                </td>
-                <td class="text-muted">{formatDate(m.joinedAt)}</td>
-                <td class="text-right whitespace-nowrap">
-                  {m.removable && (
-                    <form
-                      method="post"
-                      action={`/ui/team/members/${m.userId}/remove`}
-                      class="inline"
-                    >
-                      <button type="submit" class="btn btn-ghost btn-xs text-error">
-                        Remove
-                      </button>
-                    </form>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {members.some((m) => m.removable) && (
+        <ConfirmModal id="remove-member-modal" title="Remove member?" accept="Remove">
+          <span data-confirm-name>This person</span> loses this account's plan and
+          goes back to their own. Their devices sign out now. They need a new
+          invitation to return.
+        </ConfirmModal>
+      )}
 
       {canLeave && <LeaveCard />}
 
-      <h2 class="text-lg font-semibold mt-8 mb-2">Pending invitations</h2>
-      {invites.length === 0 ? (
-        <div class="card bg-panel border border-edge">
-          <div class="card-body">
-            <p class="text-sm text-muted">
-              Nobody is waiting on an invitation. A pending one holds a seat
-              until it is accepted, withdrawn, or expires.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div class="card bg-panel border border-edge overflow-x-auto">
-          <table class="table">
-            <thead>
-              <tr class="text-xs uppercase tracking-wide text-muted">
-                <th>Invited</th>
-                <th>Role</th>
-                <th>Expires</th>
-                <th>Delivery</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {invites.map((i) => (
-                <tr class="font-mono text-sm">
-                  <td>{i.email}</td>
-                  <td>
-                    <RoleBadge role={i.role} />
-                  </td>
-                  <td class="text-muted">{formatDate(i.expiresAt)}</td>
-                  <td>
-                    {i.bounced ? (
-                      <span class="badge badge-error badge-outline">bounced</span>
-                    ) : (
-                      <span class="text-faint">—</span>
-                    )}
-                  </td>
-                  <td class="text-right whitespace-nowrap">
-                    <form
-                      method="post"
-                      action={`/ui/team/invite/${i.id}/resend`}
-                      class="inline"
-                    >
-                      <button type="submit" class="btn btn-ghost btn-xs">
-                        Resend
-                      </button>
-                    </form>
-                    <form
-                      method="post"
-                      action={`/ui/team/invite/${i.id}/revoke`}
-                      class="inline"
-                    >
-                      <button type="submit" class="btn btn-ghost btn-xs text-error">
-                        Withdraw
-                      </button>
-                    </form>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <Section title="Pending invitations">
+        {invites.length === 0 ? (
+          <Notice text="Nobody is waiting on an invitation. A pending one holds a seat until it is accepted, withdrawn, or expires." />
+        ) : (
+          <DataTable label="Pending invitations" columns={["Invited", "Role", "Expires", "Delivery", ""]}>
+            {invites.map((i) => (
+              <TableRow>
+                <RowHead>{i.email}</RowHead>
+                <Cell column="Role">
+                  <RoleBadge role={i.role} />
+                </Cell>
+                <Cell column="Expires">{formatDate(i.expiresAt)}</Cell>
+                <Cell column="Delivery">{i.bounced ? <Tag tone="red">bounced</Tag> : "—"}</Cell>
+                <RowActions>
+                  <form method="post" action={`/ui/team/invite/${i.id}/resend`}>
+                    <Button kind="ghost" aria-label={`Resend invitation to ${i.email}`}>
+                      Resend
+                    </Button>
+                  </form>
+                  <form method="post" action={`/ui/team/invite/${i.id}/revoke`}>
+                    <Button kind="danger--ghost" aria-label={`Withdraw invitation to ${i.email}`}>
+                      Withdraw
+                    </Button>
+                  </form>
+                </RowActions>
+              </TableRow>
+            ))}
+          </DataTable>
+        )}
+      </Section>
     </>
   );
 }
@@ -467,29 +435,27 @@ function OwnerView({ view }: { view: Extract<TeamView, { kind: "owner" }> }) {
 function MemberView({ view }: { view: Extract<TeamView, { kind: "member" }> }) {
   return (
     <>
-      <div class="card bg-panel border border-edge">
-        <div class="card-body">
-          <h2 class="card-title">{pricingHidden() ? "Your plan" : "Your billing"}</h2>
-          <p class="text-sm text-muted">
+      <Section
+        title={pricingHidden() ? "Your plan" : "Your billing"}
+        lead={
+          <>
             {pricingHidden() ? "Your plan and limits" : "Your plan, limits and invoice"} come
             from the account owned by{" "}
-            <span class="font-mono">{view.ownerEmail ?? "the account owner"}</span>
+            {view.ownerEmail ?? "the account owner"}
             . Your own subscription was cancelled when you joined, and leaving
             does not bring it back.
-          </p>
-          <div class="stats stats-horizontal mt-2 border border-edge w-fit">
-            <div class="stat">
-              <div class="stat-title">Your role</div>
-              <div class="stat-value text-base font-mono">{view.role ?? "unknown"}</div>
-            </div>
-          </div>
-          <p class="text-xs text-muted mt-2">
-            {pricingHidden()
-              ? "Only the owner can change the subscription or invite people."
-              : "Only the owner can change the subscription, buy seats, or invite people."}
-          </p>
-        </div>
-      </div>
+          </>
+        }
+      >
+        <MetricsPanel>
+          <Metric label="Your role" value={view.role ?? "unknown"} />
+        </MetricsPanel>
+        <p class="ab-section__lead">
+          {pricingHidden()
+            ? "Only the owner can change the subscription or invite people."
+            : "Only the owner can change the subscription, buy seats, or invite people."}
+        </p>
+      </Section>
 
       {view.canLeave && <LeaveCard />}
     </>

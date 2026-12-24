@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import type { Child } from "hono/jsx";
+import { Icon } from "./carbon.js";
 
 let widgetUrl = "";
 
@@ -31,7 +32,7 @@ export function salesIqSupportLauncher(user?: {
           aria-label="Chat with support"
           title="Chat with support"
         >
-          <SupportIcon />
+          <Icon name="chat" class="support-launcher-icon-chat" />
         </a>
       </aside>
     );
@@ -50,27 +51,10 @@ export function salesIqSupportLauncher(user?: {
         aria-expanded="false"
         title="Chat with support"
       >
-        <SupportIcon />
-        <CloseIcon />
+        <Icon name="chat" class="support-launcher-icon-chat" />
+        <Icon name="close" class="support-launcher-icon-close" />
       </button>
     </aside>
-  );
-}
-
-function SupportIcon() {
-  return (
-    <svg class="support-launcher-icon support-launcher-icon-chat" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M5.75 4.75h12.5a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5h-6.1L7.5 20.5v-3.25H5.75a2.5 2.5 0 0 1-2.5-2.5v-7.5a2.5 2.5 0 0 1 2.5-2.5Z" />
-      <path d="m7.5 9 2 2-2 2M12 13h4.5" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg class="support-launcher-icon support-launcher-icon-close" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="m6.75 6.75 10.5 10.5M17.25 6.75 6.75 17.25" />
-    </svg>
   );
 }
 

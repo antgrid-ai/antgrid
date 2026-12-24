@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { z } from "zod";
+import { ActionLink, Button, ButtonLink, Column, InlineNotification, busyOnSubmit } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { pricingHidden } from "./pricing-visibility.js";
 
@@ -59,89 +60,73 @@ export type InvitePageProps = {
  *  lose is usually one nobody charged them for. */
 function CostWarning() {
   return (
-    <div class="alert alert-warning text-sm mt-4" role="status">
-      <span>
-        Accepting moves your account onto this team's subscription and cancels
-        the subscription you hold today — including a free Pro grant you were
-        never charged for. Leaving the team later does not bring it back.
-      </span>
-    </div>
+    <InlineNotification kind="warning" standing>
+      Accepting moves your account onto this team's subscription and cancels
+      the subscription you hold today — including a free Pro grant you were
+      never charged for. Leaving the team later does not bring it back.
+    </InlineNotification>
   );
 }
 
 export function InvitePage(p: InvitePageProps) {
   return (
     <Layout title="Team invitation" user={p.user}>
-      <div class="max-w-xl mx-auto mt-10">
-        <h1 class="text-2xl font-semibold mb-1">Team invitation</h1>
-        <p class="text-sm text-muted mb-8">
-          <span class="font-mono">{p.invitedBy}</span> invited{" "}
-          <span class="font-mono">{p.invitedEmail}</span> to join their team on
-          Antgrid.
+      <Column
+        wide
+        title="Team invitation"
+        lead={
+          <>
+            {p.invitedBy} invited {p.invitedEmail} to join their team on Antgrid.
+          </>
+        }
+      >
+        {p.notice && <InlineNotification kind="error">{noticeText(p.notice)}</InlineNotification>}
+        {p.state === "mismatch" && (
+          <InlineNotification kind="error">
+            You are signed in as {p.signedInAs}. This invitation was sent to{" "}
+            {p.invitedEmail} and only that account can accept it.
+          </InlineNotification>
+        )}
+
+        <h2 class="ab-column__subtitle">Join this team</h2>
+        <p class="ab-column__lead">
+          {pricingHidden()
+            ? "Your machines and devices stay yours. Your plan and limits move to the team owner."
+            : "Your machines and devices stay yours. Your plan, limits and billing move to the team owner."}
         </p>
 
-        <div class="card bg-panel border border-edge">
-          <div class="card-body">
-            <h2 class="card-title">Join this team</h2>
-            <p class="text-sm text-muted">
-              {pricingHidden()
-                ? "Your machines and devices stay yours. Your plan and limits move to the team owner."
-                : "Your machines and devices stay yours. Your plan, limits and billing move to the team owner."}
-            </p>
+        <CostWarning />
 
-            {p.notice && (
-              <div class="alert alert-error text-sm mt-2" role="alert">
-                <span>{noticeText(p.notice)}</span>
-              </div>
-            )}
-
-            <CostWarning />
-
-            {p.state === "ready" ? (
-              <form
-                method="post"
-                action="/ui/team/invite/accept"
-                class="mt-4"
-                onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Joining…';"
-              >
-                <input type="hidden" name="id" value={p.inviteId} />
-                <input type="hidden" name="token" value={p.token} />
-                <button type="submit" class="btn btn-primary">
-                  Accept and join
-                </button>
-              </form>
-            ) : p.state === "signed-out" ? (
-              <>
-                <div class="alert alert-info text-sm mt-2" role="status">
-                  <span>
-                    Sign in as {p.invitedEmail}, then open this link again.
-                    Accepting an invitation never signs you in and never
-                    confirms an address on its own.
-                  </span>
-                </div>
-                <a href={`/login?returnPath=${encodeURIComponent(`/invite?id=${p.inviteId}&t=${p.token}`)}`} class="btn btn-primary mt-4 w-fit">
-                  Sign in
-                </a>
-              </>
-            ) : (
-              <>
-                <div class="alert alert-error text-sm mt-2" role="alert">
-                  <span>
-                    You are signed in as {p.signedInAs}. This invitation was
-                    sent to {p.invitedEmail} and only that account can accept
-                    it.
-                  </span>
-                </div>
-                <form method="post" action="/logout" class="mt-4">
-                  <button type="submit" class="btn btn-ghost">
-                    Sign out
-                  </button>
-                </form>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+        {p.state === "ready" ? (
+          <form
+            method="post"
+            action="/ui/team/invite/accept"
+            class="ab-form"
+            onsubmit={busyOnSubmit("Joining…")}
+          >
+            <input type="hidden" name="id" value={p.inviteId} />
+            <input type="hidden" name="token" value={p.token} />
+            <Button full>Accept and join</Button>
+          </form>
+        ) : p.state === "signed-out" ? (
+          <>
+            <InlineNotification kind="info" standing>
+              Sign in as {p.invitedEmail}, then open this link again. Accepting
+              an invitation never signs you in and never confirms an address on
+              its own.
+            </InlineNotification>
+            <ButtonLink full href={`/login?returnPath=${encodeURIComponent(`/invite?id=${p.inviteId}&t=${p.token}`)}`}>
+              Sign in
+            </ButtonLink>
+          </>
+        ) : (
+          <form method="post" action="/logout" class="ab-form">
+            <Button full kind="tertiary">
+              Sign out
+            </Button>
+          </form>
+        )}
+      </Column>
     </Layout>
   );
 }
@@ -149,18 +134,15 @@ export function InvitePage(p: InvitePageProps) {
 export function InviteInvalidPage(props: { user: LayoutUser | null }) {
   return (
     <Layout title="Team invitation" user={props.user}>
-      <div class="max-w-xl mx-auto mt-10">
-        <h1 class="text-2xl font-semibold mb-1">
-          This invitation is no longer valid
-        </h1>
-        <p class="text-sm text-muted mb-8">
-          It may have expired, been withdrawn, or already been accepted. Ask the
-          team owner to send a new one.
-        </p>
-        <a href="/dashboard" class="btn btn-ghost">
+      <Column
+        wide
+        title="This invitation is no longer valid"
+        lead="It may have expired, been withdrawn, or already been accepted. Ask the team owner to send a new one."
+      >
+        <ActionLink href="/dashboard">
           Back to dashboard
-        </a>
-      </div>
+        </ActionLink>
+      </Column>
     </Layout>
   );
 }

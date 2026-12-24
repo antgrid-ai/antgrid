@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
+import { ActionLink, Button, ButtonLink, Column, InlineNotification, Note, TextLink } from "./carbon.js";
 import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
 
@@ -41,82 +42,65 @@ export function CheckEmailPage({
       : {};
   return (
     <Layout title="Check your email">
-      <div class="max-w-md mx-auto mt-16 card bg-panel border border-edge">
-        <div class="card-body items-center text-center">
-          <h1 class="card-title">Check your email</h1>
-          {isVerify ? (
-            <p class="text-sm text-muted" {...remember}>
-              We sent a verification link to{" "}
-              <span class="font-mono">{email}</span>. Open it to finish creating
+      <Column
+        title="Check your email"
+        lead={
+          isVerify ? (
+            <>
+              We sent a verification link to {email}. Open it to finish creating
               your account — you can't sign in until you do.
-            </p>
+            </>
           ) : (
-            <p class="text-sm text-muted">
-              If that address has an Antgrid account, a password reset link is
-              on its way. The link expires in one hour.
-            </p>
-          )}
+            "If that address has an Antgrid account, a password reset link is on its way. The link expires in one hour."
+          )
+        }
+        {...(isVerify ? remember : {})}
+      >
+        {notice && <InlineNotification kind="success">{notice}</InlineNotification>}
 
-          {notice && (
-            <div class="alert alert-success mt-4" role="status">
-              <span>{notice}</span>
-            </div>
-          )}
+        {error && <InlineNotification kind="error">{error}</InlineNotification>}
 
-          {error && (
-            <div class="alert alert-error mt-4" role="alert">
-              <span>{error}</span>
-            </div>
-          )}
+        {isVerify && email && (
+          <form
+            method="post"
+            // In the query rather than a hidden field so the route can bounce
+            // a throttled request back WITH the address without reading the
+            // body — it throttles before any body read.
+            action={`/ui/verify-email/resend?email=${encodeURIComponent(email)}`}
+            // The cooldown script owns `disabled` from here on; a second
+            // handler setting it would fight the countdown's re-enable.
+            // `-arm` because this page is itself the landing after a send.
+            // The address is in the action's query string, not a field, so
+            // without `data-ab-email` the slot would key on the empty string
+            // and every address in the tab would share one countdown.
+            data-ab-cooldown="verify"
+            data-ab-cooldown-arm
+            data-ab-email={email}
+          >
+            <Button kind="tertiary" full>
+              Resend the link
+            </Button>
+          </form>
+        )}
 
-          {isVerify && email && (
-            <form
-              method="post"
-              // In the query rather than a hidden field so the route can bounce
-              // a throttled request back WITH the address without reading the
-              // body — it throttles before any body read.
-              action={`/ui/verify-email/resend?email=${encodeURIComponent(email)}`}
-              class="mt-4"
-              // The cooldown script owns `disabled` from here on; a second
-              // handler setting it would fight the countdown's re-enable.
-              // `-arm` because this page is itself the landing after a send.
-              // The address is in the action's query string, not a field, so
-              // without `data-ab-email` the slot would key on the empty string
-              // and every address in the tab would share one countdown.
-              data-ab-cooldown="verify"
-              data-ab-cooldown-arm
-              data-ab-email={email}
-            >
-              <button type="submit" class="btn btn-quiet btn-sm">
-                Resend the link
-              </button>
-            </form>
-          )}
+        {/* Sign-up answers an address that ALREADY has an account with a
+            synthetic success and sends nothing (api/routes/sign-up.mjs) —
+            deliberately, so sign-up can't enumerate users. That user is
+            otherwise stranded here waiting on mail that will never arrive,
+            and the resend button is a no-op for them too. Say so without
+            claiming which case they are in. */}
+        {isVerify && (
+          <Note>
+            Already had an account with this address? Nothing was sent — sign
+            in with your magic link, GitHub or Google, or{" "}
+            <TextLink href="/forgot-password">reset your password</TextLink>.
+          </Note>
+        )}
 
-          {/* Sign-up answers an address that ALREADY has an account with a
-              synthetic success and sends nothing (api/routes/sign-up.mjs) —
-              deliberately, so sign-up can't enumerate users. That user is
-              otherwise stranded here waiting on mail that will never arrive,
-              and the resend button is a no-op for them too. Say so without
-              claiming which case they are in. */}
-          {isVerify && (
-            <p class="text-xs text-muted mt-6">
-              Already had an account with this address? Nothing was sent — sign
-              in with your magic link, GitHub or Google, or{" "}
-              <a class="link" href="/forgot-password">
-                reset your password
-              </a>
-              .
-            </p>
-          )}
-
-          <p class="text-xs text-muted mt-6">
-            <a class="link" href="/login">
-              Back to sign in
-            </a>
-          </p>
-        </div>
-      </div>
+        <ActionLink href="/login">
+          Back to sign in
+        </ActionLink>
+      </Column>
       <script dangerouslySetInnerHTML={{ __html: AUTH_MEMORY_SCRIPT }} />
     </Layout>
   );
@@ -128,18 +112,14 @@ export function CheckEmailPage({
 export function VerifyEmailFailedPage() {
   return (
     <Layout title="Verification link expired">
-      <div class="max-w-md mx-auto mt-16 card bg-panel border border-edge">
-        <div class="card-body items-center text-center">
-          <h1 class="card-title">Verification link expired</h1>
-          <p class="text-sm text-muted">
-            That link is no longer valid. Verification links last one hour.
-            Signing in again sends a fresh one.
-          </p>
-          <a class="btn btn-primary mt-4" href="/login">
-            Back to sign in
-          </a>
-        </div>
-      </div>
+      <Column
+        title="Verification link expired"
+        lead="That link is no longer valid. Verification links last one hour. Signing in again sends a fresh one."
+      >
+        <ButtonLink href="/login" full>
+          Back to sign in
+        </ButtonLink>
+      </Column>
     </Layout>
   );
 }

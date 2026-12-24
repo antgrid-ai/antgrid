@@ -1,0 +1,1681 @@
+/* SPDX-FileCopyrightText: 2026 Radha AI Products
+ * SPDX-License-Identifier: LicenseRef-Elastic-2.0 */
+
+/*! Includes Carbon Design System styles. Copyright IBM Corp. 2014, 2026. Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0 */
+
+// Carbon's component rules for the parts these pages use, plus the shell and
+// page layout Carbon leaves to the product (`ab-` classes). Markup reaches both
+// through carbon.tsx and layout.tsx.
+//
+// The layer sits above styles.css's `base` so the reset there cannot undo a
+// component. The first `@layer` statement a page meets fixes that order, which
+// is why layout.tsx links this sheet before styles.css.
+@use 'sass:meta';
+@use '@carbon/styles/scss/breakpoint' as *;
+@use '@carbon/styles/scss/motion' as *;
+@use '@carbon/styles/scss/spacing' as *;
+@use '@carbon/styles/scss/theme' as *;
+@use '@carbon/styles/scss/type' as *;
+
+@layer base, carbon;
+
+// A 1rem Carbon icon drawn in CSS, in the text's own colour unless told another.
+@mixin mask-icon($box, $path, $color: currentColor) {
+  background-color: $color;
+  block-size: 1rem;
+  content: '';
+  inline-size: 1rem;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 #{$box} #{$box}'%3E%3Cpath d='#{$path}'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+@layer carbon {
+  @include meta.load-css('carbon-components');
+
+  $header-height: 3rem;
+
+  html {
+    scroll-padding-block-start: $header-height;
+  }
+
+  // ---- Shell ------------------------------------------------------------
+
+  // Sticky rather than Carbon's fixed: it keeps its own space, so no page has to
+  // pad itself clear of it.
+  .ab-header.cds--header {
+    position: sticky;
+    // Over everything a page draws.
+    z-index: 100;
+    padding-inline: $spacing-05;
+  }
+
+  .ab-header__home {
+    display: flex;
+    flex: none;
+    align-items: center;
+    block-size: 100%;
+    color: $text-primary;
+    gap: $spacing-03;
+    outline-offset: -2px;
+  }
+
+  .ab-mark {
+    block-size: 2.25rem;
+    inline-size: auto;
+  }
+
+  .ab-wordmark {
+    block-size: 1.75rem;
+    inline-size: auto;
+  }
+
+  .ab-skip-link {
+    @include type-style('body-compact-01');
+
+    position: fixed;
+    z-index: 9000;
+    display: flex;
+    align-items: center;
+    border: 4px solid $focus;
+    background-color: $background;
+    block-size: 3rem;
+    color: $text-primary;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    padding-inline: $spacing-05;
+  }
+
+  .ab-skip-link:not(:focus) {
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
+
+  #main-content:focus {
+    outline: none;
+  }
+
+  .ab-header__nav {
+    display: none;
+    block-size: 100%;
+    margin-inline-start: $spacing-06;
+  }
+
+  .ab-header__spacer {
+    flex: 1;
+  }
+
+  // A disclosure rather than a script-driven panel, so both menus still open
+  // with JavaScript off.
+  .ab-menu {
+    flex: none;
+    block-size: 100%;
+  }
+
+  // Carbon gives everything in its header `box-sizing: inherit`, and inside an open
+  // `<details>` that resolves to content-box.
+  .ab-header .ab-menu > :not(summary),
+  .ab-header .ab-menu > :not(summary) * {
+    box-sizing: border-box;
+  }
+
+  .ab-menu > summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    block-size: $header-height;
+    color: $icon-primary;
+    cursor: pointer;
+    inline-size: $header-height;
+    list-style: none;
+    outline-offset: -2px;
+    position: relative;
+    transition: background-color $duration-fast-02;
+  }
+
+  .ab-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .ab-menu > summary:hover {
+    background-color: $background-hover;
+  }
+
+  .ab-menu:not([open]) > summary:is(:hover, :focus-visible)::after {
+    @include type-style('body-compact-01');
+
+    position: absolute;
+    background-color: $background-inverse;
+    color: $text-inverse;
+    content: attr(data-tooltip);
+    inset-block-start: calc(100% + #{$spacing-02});
+    inset-inline-end: $spacing-02;
+    padding: $spacing-02 $spacing-05;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .ab-nav-menu:not([open]) > summary::after {
+    inset-inline: $spacing-02 auto;
+  }
+
+  .ab-menu[open] > summary {
+    background-color: $layer;
+  }
+
+  .ab-menu__item {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    align-items: center;
+    background-color: transparent;
+    block-size: 3rem;
+    color: $text-secondary;
+    cursor: pointer;
+    gap: $spacing-05;
+    inline-size: 100%;
+    outline-offset: -2px;
+    padding-inline: $spacing-05;
+    text-align: start;
+    transition:
+      background-color $duration-fast-02,
+      color $duration-fast-02;
+  }
+
+  .ab-menu__item:hover {
+    background-color: $layer-hover;
+    color: $text-primary;
+  }
+
+  // ---- Phone navigation ---------------------------------------------------
+
+  .ab-header:has(> .ab-nav-menu) {
+    padding-inline: 0;
+  }
+
+  .ab-nav-menu__panel {
+    position: fixed;
+    background-color: $background;
+    block-size: calc(100dvh - #{$header-height});
+    border-inline-end: 1px solid $border-subtle;
+    inline-size: 16rem;
+    inset-block-start: $header-height;
+    inset-inline-start: 0;
+    overflow-y: auto;
+    padding-block: $spacing-05;
+  }
+
+  // The scrim belongs to the `<details>` itself, so a tap on it reports the
+  // `<details>` as its target, which is how the dismiss script tells it from a
+  // tap on the panel.
+  .ab-nav-menu[open]::before {
+    position: fixed;
+    background-color: $overlay;
+    content: '';
+    inset: $header-height 0 0;
+  }
+
+  .ab-nav-menu .ab-menu__item:hover {
+    background-color: $background-hover;
+  }
+
+  .ab-nav-menu .ab-menu__item[aria-current='page'] {
+    background-color: $background-selected;
+    box-shadow: inset 3px 0 0 $border-interactive;
+    color: $text-primary;
+  }
+
+  body:has(.ab-nav-menu[open]) {
+    overflow: hidden;
+  }
+
+  @include breakpoint('md') {
+    .ab-header.cds--header,
+    .ab-header:has(> .ab-nav-menu) {
+      padding-inline: $spacing-07 $spacing-05;
+    }
+
+    .ab-header__nav {
+      display: block;
+    }
+
+    .ab-nav-menu {
+      display: none;
+    }
+
+    body:has(.ab-nav-menu[open]) {
+      overflow: visible;
+    }
+  }
+
+  // ---- Account menu -------------------------------------------------------
+
+  .ab-account-menu {
+    position: relative;
+  }
+
+  .ab-account-menu__panel {
+    position: absolute;
+    border: 1px solid $border-subtle;
+    background-color: $layer;
+    box-shadow: 0 2px 6px $shadow;
+    inline-size: 18rem;
+    inset-block-start: 100%;
+    inset-inline-end: 0;
+    max-inline-size: calc(100vw - #{$spacing-05});
+  }
+
+  .ab-account-menu__group {
+    padding: $spacing-05;
+  }
+
+  .ab-account-menu__group + .ab-account-menu__group,
+  .ab-account-menu__item-group {
+    border-block-start: 1px solid $border-subtle;
+  }
+
+  .ab-account-menu__label {
+    @include type-style('label-01');
+
+    color: $text-secondary;
+  }
+
+  // Wraps rather than truncating: the address is what tells the reader WHICH
+  // account they are about to sign out of.
+  .ab-account-menu__email {
+    @include type-style('body-compact-01');
+
+    color: $text-primary;
+    margin-block-start: $spacing-02;
+    overflow-wrap: anywhere;
+  }
+
+  .ab-theme-switch {
+    display: flex;
+    margin-block-start: $spacing-03;
+  }
+
+  .ab-theme-switch button {
+    @include type-style('body-compact-01');
+
+    flex: 1;
+    border: 1px solid $border-strong;
+    block-size: 2.75rem;
+    color: $text-secondary;
+    cursor: pointer;
+    outline-offset: -2px;
+  }
+
+  .ab-theme-switch button + button {
+    border-inline-start: 0;
+  }
+
+  .ab-theme-switch button:hover {
+    background-color: $layer-hover;
+    color: $text-primary;
+  }
+
+  .ab-theme-switch button[aria-pressed='true'] {
+    border-color: $layer-selected-inverse;
+    background-color: $layer-selected-inverse;
+    color: $text-inverse;
+  }
+
+  .ab-theme-switch button:focus-visible {
+    box-shadow: inset 0 0 0 3px $focus-inset;
+  }
+
+  // ---- Buttons ------------------------------------------------------------
+
+  .ab-btn--full.cds--btn {
+    inline-size: 100%;
+    max-inline-size: none;
+  }
+
+  // Drawn by CSS, not as a child element: the sign-in scripts swap a busy or
+  // cooling-down button's label through `textContent`, which would delete it.
+  .ab-btn--arrow.cds--btn::after,
+  .ab-btn--launch.cds--btn::after {
+    position: absolute;
+    inset-block-start: calc(50% - 0.5rem);
+    inset-inline-end: $spacing-05;
+  }
+
+  .ab-btn--arrow.cds--btn::after {
+    @include mask-icon(32, 'M18 6 16.57 7.393 24.15 15H4v2h20.15l-7.58 7.573L18 26l10-10z');
+  }
+
+  .ab-btn--launch.cds--btn::after {
+    @include mask-icon(
+      32,
+      'M26 28H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10v2H6v20h20V16h2v10a2 2 0 0 1-2 2zM20 2v2h6.586L18 12.586 19.414 14 28 5.414V12h2V2z'
+    );
+  }
+
+  // Text that acts: a link's look on a control that submits. Standing alone it
+  // takes a full touch target; inside a sentence it must not.
+  .ab-action.cds--link {
+    align-items: center;
+    background-color: transparent;
+    cursor: pointer;
+    gap: $spacing-03;
+    min-block-size: 2.75rem;
+  }
+
+  // ---- Fields and messages --------------------------------------------------
+
+  // Carbon caps these for a wide form grid; here the column is the limit.
+  .ab-notification.cds--inline-notification {
+    max-inline-size: none;
+    min-inline-size: 0;
+  }
+
+  .ab-notification .cds--inline-notification__details {
+    margin-inline-end: $spacing-05;
+  }
+
+  .ab-field__label-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: $spacing-03;
+    inline-size: 100%;
+  }
+
+  .ab-field .cds--text-input::placeholder {
+    color: $text-placeholder;
+    opacity: 1;
+  }
+
+  // Below 16px iOS zooms the page when a field takes focus.
+  @media (pointer: coarse) {
+    .ab-field .cds--select-input,
+    .ab-field .cds--number input[type='number'],
+    .ab-field .cds--text-input {
+      font-size: 1rem;
+    }
+  }
+
+  .ab-field .cds--text-input:disabled {
+    border-block-end-color: transparent;
+  }
+
+  // A field takes the shade that is not its surface's, which Carbon calls the
+  // next layer.
+  .ab-plan,
+  .ab-modal {
+    --cds-field: var(--cds-field-02);
+    --cds-field-hover: var(--cds-field-hover-02);
+    --cds-border-strong: var(--cds-border-strong-02);
+    --cds-border-subtle: var(--cds-border-subtle-02);
+  }
+
+  .ab-field .cds--number {
+    inline-size: 100%;
+  }
+
+  .ab-field__problem {
+    @include type-style('helper-text-01');
+
+    display: none;
+    color: $text-error;
+    margin-block-start: $spacing-02;
+  }
+
+  .ab-field .cds--select__invalid-icon {
+    display: none;
+    fill: $support-error;
+  }
+
+  .ab-field:has(select[aria-invalid='true']) {
+    .cds--select__invalid-icon {
+      display: block;
+    }
+
+    .cds--select-input {
+      outline: 2px solid $support-error;
+      outline-offset: -2px;
+      padding-inline-end: $spacing-10;
+    }
+
+    .cds--select-input:focus {
+      outline-color: $focus;
+    }
+
+    .cds--form__helper-text {
+      display: none;
+    }
+
+    .ab-field__problem {
+      display: block;
+    }
+  }
+
+  // Carbon lays the close button over the end of the text.
+  .ab-notification:has(.cds--inline-notification__close-button) .cds--inline-notification__text-wrapper {
+    padding-inline-end: $spacing-08;
+  }
+
+  // ---- Single-column pages ---------------------------------------------------
+
+  .ab-door {
+    margin-inline: auto;
+    max-inline-size: 64rem;
+    padding: $spacing-06;
+  }
+
+  .ab-column {
+    inline-size: 100%;
+    margin-inline: auto;
+    max-inline-size: 25rem;
+    padding-block: $spacing-03 4.5rem;
+
+    @include breakpoint('md') {
+      padding-block: $spacing-08;
+    }
+  }
+
+  .ab-column--wide {
+    max-inline-size: 36rem;
+  }
+
+  .ab-column__title {
+    @include type-style('heading-04');
+
+    text-align: center;
+  }
+
+  .ab-column__lead {
+    @include type-style('body-01');
+
+    color: $text-secondary;
+    margin-block-start: $spacing-03;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
+  .ab-column__body {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+    margin-block-start: $spacing-07;
+  }
+
+  .ab-form {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+  }
+
+  .ab-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: $spacing-05;
+  }
+
+  .ab-checkbox.cds--form-item {
+    flex: none;
+    justify-content: center;
+    min-block-size: 2.75rem;
+  }
+
+  // Carbon's label is 20px high. This stretches what a thumb can hit, still inside
+  // the label, without moving the box or its tick.
+  .ab-checkbox .cds--checkbox-label-text::before {
+    position: absolute;
+    content: '';
+    inset: -0.75rem 0;
+  }
+
+  .ab-column__subtitle {
+    @include type-style('heading-03');
+
+    text-align: center;
+  }
+
+  .ab-column__subtitle + .ab-column__lead {
+    margin-block-start: -$spacing-03;
+  }
+
+  .ab-column__body > .ab-action,
+  .ab-form > .ab-action {
+    align-self: center;
+  }
+
+  .ab-note {
+    @include type-style('helper-text-01');
+
+    color: $text-secondary;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
+  .ab-divider {
+    @include type-style('label-01');
+
+    display: flex;
+    align-items: center;
+    color: $text-secondary;
+    gap: $spacing-05;
+  }
+
+  .ab-divider::before,
+  .ab-divider::after {
+    flex: 1;
+    background-color: $border-subtle-01;
+    block-size: 1px;
+    content: '';
+  }
+
+  // ---- Label and value rows ---------------------------------------------------
+
+  .ab-facts {
+    background-color: $layer;
+  }
+
+  .ab-facts > div {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    justify-content: space-between;
+    padding: $spacing-04 $spacing-05;
+    gap: $spacing-05;
+  }
+
+  .ab-facts > div + div {
+    border-block-start: 1px solid $border-subtle-01;
+  }
+
+  .ab-facts dt {
+    flex: none;
+    color: $text-secondary;
+  }
+
+  .ab-facts dd {
+    overflow-wrap: anywhere;
+    text-align: end;
+  }
+
+  // ---- Sign-in providers --------------------------------------------------------
+
+  .ab-providers {
+    display: flex;
+  }
+
+  .ab-provider {
+    @include type-style('body-compact-01');
+
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid $border-inverse;
+    block-size: 3rem;
+    color: $text-primary;
+    gap: $spacing-03;
+    min-inline-size: 0;
+    outline-offset: -4px;
+    transition:
+      background-color $duration-fast-02,
+      color $duration-fast-02;
+  }
+
+  .ab-provider + .ab-provider {
+    margin-inline-start: -1px;
+  }
+
+  .ab-provider svg {
+    flex: none;
+    block-size: 1rem;
+    inline-size: 1rem;
+  }
+
+  .ab-provider:hover {
+    background-color: $background-inverse;
+    color: $text-inverse;
+  }
+
+  .ab-provider .cds--tag {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 0;
+    inset-inline-end: $spacing-03;
+    transform: translateY(-50%);
+    white-space: nowrap;
+  }
+
+  // ---- Signed-in pages --------------------------------------------------------
+
+  .ab-page {
+    inline-size: 100%;
+    margin-inline: auto;
+    max-inline-size: 82rem;
+    // The last stretch keeps the support button off the page's final controls.
+    padding: $spacing-06 $spacing-05 6rem;
+
+    @include breakpoint('md') {
+      padding: $spacing-08 $spacing-07 5rem;
+    }
+  }
+
+  // Operator tables run to seventeen columns.
+  .ab-page--wide {
+    max-inline-size: 100rem;
+  }
+
+  // A label and its value drift too far apart to pair up at the full width.
+  .ab-page--wide .ab-facts {
+    max-inline-size: 48rem;
+  }
+
+  .ab-page > * + * {
+    margin-block-start: $spacing-07;
+  }
+
+  .ab-page > .ab-section {
+    @include breakpoint('md') {
+      margin-block-start: $spacing-09;
+    }
+  }
+
+  .ab-page-head__title {
+    @include type-style('heading-04');
+
+    @include breakpoint('md') {
+      @include type-style('heading-05');
+    }
+  }
+
+  .ab-page-head__lead,
+  .ab-section__lead {
+    @include type-style('body-01');
+
+    color: $text-secondary;
+    margin-block-start: $spacing-03;
+    max-inline-size: 40rem;
+    overflow-wrap: anywhere;
+  }
+
+  .ab-section__title {
+    @include type-style('heading-03');
+  }
+
+  .ab-section__lead {
+    margin-block-start: $spacing-02;
+  }
+
+  .ab-section__body {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+    margin-block-start: $spacing-05;
+  }
+
+  // Fields and messages stop at a readable measure; tables take the page.
+  .ab-section .ab-form,
+  .ab-section .ab-notification.cds--inline-notification,
+  .ab-page > .ab-notification.cds--inline-notification {
+    max-inline-size: 40rem;
+  }
+
+  // Links inside a sentence, told apart by more than colour.
+  .ab-note .cds--link,
+  .ab-column__lead .cds--link,
+  .ab-page-head__lead .cds--link,
+  .ab-section__lead .cds--link,
+  .ab-panel .cds--link,
+  .ab-notification .cds--link {
+    display: inline;
+    font-size: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+    text-decoration: underline;
+  }
+
+  .ab-notification .cds--link {
+    color: inherit;
+  }
+
+  // Fields on a page of their own sit further apart than on the sign-in card.
+  .ab-section .ab-form {
+    gap: $spacing-07;
+  }
+
+  // One word goes in it.
+  #confirm-input {
+    max-inline-size: 15rem;
+  }
+
+  .ab-button-row {
+    display: grid;
+    align-self: flex-start;
+    gap: $spacing-05;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+
+    @include breakpoint('md') {
+      grid-auto-columns: 1fr;
+      grid-auto-flow: column;
+    }
+  }
+
+  .ab-button-row > .cds--btn {
+    inline-size: 100%;
+    max-inline-size: none;
+  }
+
+  .ab-fieldset {
+    min-inline-size: 0;
+  }
+
+  // One field and its button on a line, stacked where they do not fit.
+  .ab-field-action {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: $spacing-05;
+
+    @include breakpoint('md') {
+      flex-direction: row;
+      align-items: flex-end;
+      gap: 0;
+    }
+  }
+
+  // The error's own line hangs below the field, so the button stays beside it.
+  .ab-field-action .cds--form-requirement {
+    @include breakpoint('md') {
+      margin-block-end: -1.25rem;
+    }
+  }
+
+  .ab-field-action .ab-field {
+    flex: 1;
+    inline-size: 100%;
+  }
+
+  // ---- Panels and figures -------------------------------------------------------
+
+  .ab-panel {
+    @include type-style('body-01');
+
+    background-color: $layer;
+    color: $text-secondary;
+    overflow-wrap: anywhere;
+    padding: $spacing-05;
+  }
+
+  .ab-panel:has(> .ab-metrics) {
+    @include breakpoint('md') {
+      padding-block: $spacing-06;
+    }
+  }
+
+  .ab-metrics {
+    display: grid;
+    gap: $spacing-06 $spacing-07;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    @include breakpoint('md') {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  // A paid plan adds its dates, and five in a row of four would strand one.
+  .ab-metrics:has(> :nth-child(5):last-child) {
+    @include breakpoint('lg') {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+  }
+
+  .ab-metric__label {
+    @include type-style('label-01');
+
+    color: $text-secondary;
+  }
+
+  .ab-metric__value {
+    @include type-style('heading-04');
+
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    color: $text-primary;
+    column-gap: $spacing-03;
+    margin-block-start: $spacing-02;
+  }
+
+  .ab-metric--minor .ab-metric__value {
+    @include type-style('heading-03');
+
+    white-space: nowrap;
+  }
+
+  .ab-metric__label + .cds--tag {
+    margin: $spacing-03 0 0;
+  }
+
+  .ab-metric__over {
+    color: $text-error;
+  }
+
+  .ab-metric__limit {
+    color: $text-secondary;
+    margin-inline-start: -$spacing-01;
+  }
+
+  .ab-meter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-02;
+    margin-block-start: $spacing-03;
+  }
+
+  .ab-meter__cell {
+    border: 1px solid $border-strong;
+    block-size: 0.625rem;
+    inline-size: 0.625rem;
+  }
+
+  .ab-meter__cell--used {
+    border-color: $border-interactive;
+    background-color: $border-interactive;
+  }
+
+  .ab-meter__cell--over {
+    border-color: $support-error;
+    background-color: $support-error;
+  }
+
+  .ab-meter--bar {
+    background-color: $border-subtle-01;
+    block-size: 0.5rem;
+    max-inline-size: 10rem;
+  }
+
+  .ab-meter__fill {
+    background-color: $border-interactive;
+    block-size: 100%;
+  }
+
+  .ab-meter__fill--over {
+    background-color: $support-error;
+  }
+
+  // Colours a screen reader never sees still have to survive a forced palette.
+  @media (forced-colors: active) {
+    .ab-meter__cell--used,
+    .ab-meter__cell--over,
+    .ab-meter__fill {
+      background-color: CanvasText;
+      forced-color-adjust: none;
+    }
+
+    .ab-meter--bar {
+      outline: 1px solid CanvasText;
+    }
+  }
+
+  .ab-panel-action {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    border-block-start: 1px solid $border-subtle-01;
+    gap: $spacing-05;
+    margin-block-start: $spacing-06;
+    padding-block-start: $spacing-05;
+  }
+
+  .ab-panel-action > p {
+    flex: 1 1 16rem;
+    max-inline-size: 40rem;
+  }
+
+  // ---- Tables -----------------------------------------------------------------
+
+  // Carbon's large data table. Its own module also brings sorting, selection,
+  // expansion and radio buttons, several times the size of everything used here.
+  .ab-table {
+    @include type-style('body-compact-01');
+
+    inline-size: 100%;
+  }
+
+  .ab-table th,
+  .ab-table td {
+    block-size: 3rem;
+    overflow-wrap: anywhere;
+    padding-block: 0;
+    padding-inline: $spacing-05;
+    text-align: start;
+    vertical-align: middle;
+  }
+
+  .ab-table thead th {
+    @include type-style('heading-compact-01');
+
+    background-color: $layer-accent;
+    color: $text-primary;
+  }
+
+  .ab-table tbody tr {
+    background-color: $layer;
+    border-block-end: 1px solid $border-subtle-01;
+  }
+
+  .ab-table tbody tr:hover {
+    background-color: $layer-hover;
+  }
+
+  .ab-table tbody th {
+    color: $text-primary;
+    font-weight: 400;
+  }
+
+  .ab-table tbody td {
+    color: $text-secondary;
+  }
+
+  .ab-table .ab-table__actions {
+    inline-size: 1%;
+    padding: 0;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .ab-table__actions > form {
+    display: inline-block;
+  }
+
+  @include breakpoint-down('md') {
+    // Off screen rather than gone, so a cell still announces its column.
+    .ab-table--stack thead {
+      position: absolute;
+      overflow: hidden;
+      block-size: 1px;
+      clip-path: inset(50%);
+      inline-size: 1px;
+    }
+
+    .ab-table--stack,
+    .ab-table--stack tbody,
+    .ab-table--stack tbody tr {
+      display: block;
+    }
+
+    .ab-table--stack tbody tr {
+      padding-block: $spacing-05;
+    }
+
+    .ab-table--stack tbody th,
+    .ab-table--stack tbody td {
+      display: flex;
+      justify-content: space-between;
+      block-size: auto;
+      gap: $spacing-05;
+    }
+
+    .ab-table--stack tbody td {
+      margin-block-start: $spacing-03;
+    }
+
+    .ab-table--stack td[data-column]::before {
+      flex: none;
+      content: attr(data-column);
+      // The visible header is gone here, but its text is still announced.
+      content: attr(data-column) / '';
+    }
+
+    .ab-table--stack tbody .ab-table__actions {
+      justify-content: flex-start;
+      gap: 0;
+      inline-size: auto;
+      margin-block-end: -$spacing-05;
+    }
+
+    .ab-table--stack .ab-table__actions:empty {
+      display: none;
+    }
+  }
+
+  .ab-table-scroll {
+    overflow-x: auto;
+  }
+
+  // `anywhere` would let the browser squeeze a column to one letter instead of
+  // scrolling, so only identifiers break that way here.
+  .ab-table--wide th,
+  .ab-table--wide td {
+    overflow-wrap: normal;
+    padding-block: $spacing-04;
+    vertical-align: top;
+  }
+
+  .ab-table--wide thead th {
+    vertical-align: bottom;
+  }
+
+  .ab-table--wide .ab-table__number {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
+  .ab-table__prose {
+    min-inline-size: 18rem;
+  }
+
+  .ab-table--wide .ab-code {
+    display: inline-block;
+    min-inline-size: 10rem;
+  }
+
+  // ---- Reference data --------------------------------------------------------
+
+  // Hung out by a tab's own padding, so the first label lines up with the page.
+  .ab-tabs {
+    display: flex;
+    margin-inline-start: -$spacing-05;
+    overflow-x: auto;
+    border-block-end: 1px solid $border-subtle;
+  }
+
+  .ab-tabs__item {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    flex: none;
+    align-items: center;
+    block-size: 3rem;
+    border-block-end: 2px solid transparent;
+    color: $text-secondary;
+    outline-offset: -2px;
+    padding-inline: $spacing-05;
+  }
+
+  .ab-tabs__item:hover {
+    border-block-end-color: $border-strong;
+    color: $text-primary;
+  }
+
+  .ab-tabs__item[aria-current] {
+    @include type-style('heading-compact-01');
+
+    border-block-end-color: $border-interactive;
+    color: $text-primary;
+  }
+
+  .ab-disclosure {
+    @include type-style('body-01');
+
+    color: $text-secondary;
+  }
+
+  .ab-disclosure > summary {
+    display: flex;
+    align-items: center;
+    color: $link-primary;
+    cursor: pointer;
+    gap: $spacing-03;
+    inline-size: fit-content;
+    list-style: none;
+    min-block-size: 2.75rem;
+  }
+
+  .ab-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .ab-disclosure > summary::after {
+    @include mask-icon(16, 'M8 11 3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z');
+  }
+
+  .ab-disclosure[open] > summary::after {
+    transform: rotate(180deg);
+  }
+
+  .ab-disclosure__body {
+    max-inline-size: 48rem;
+  }
+
+  .ab-disclosure__body > p + p {
+    margin-block-start: $spacing-03;
+  }
+
+  // Forced colours paint every border, the transparent ones too, and a masked
+  // icon in the page's own colour.
+  @media (forced-colors: active) {
+    .ab-tabs__item:not([aria-current]) {
+      border-block-end-color: Canvas;
+    }
+
+    .ab-tabs__item[aria-current] {
+      border-block-end-color: Highlight;
+    }
+
+    .ab-disclosure > summary::after {
+      background-color: CanvasText;
+      forced-color-adjust: none;
+    }
+  }
+
+  .ab-stack {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: $spacing-02;
+  }
+
+  .ab-stack .cds--tag {
+    white-space: nowrap;
+  }
+
+  // Two links one under the other: 24px each is the least a finger can tell apart.
+  .ab-stack a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 1.5rem;
+  }
+
+  .ab-facts .ab-stack {
+    align-items: flex-end;
+  }
+
+  .ab-muted {
+    color: $text-secondary;
+  }
+
+  .ab-code {
+    @include type-style('code-01');
+
+    overflow-wrap: anywhere;
+  }
+
+  .ab-time {
+    display: inline-flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .ab-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-02;
+  }
+
+  .ab-metric__note {
+    @include type-style('helper-text-01');
+
+    color: $text-secondary;
+    margin-block-start: $spacing-02;
+  }
+
+  // A filter line: fields keep a readable width and wrap as they run out of room.
+  .ab-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: $spacing-05;
+  }
+
+  .ab-filters > .ab-field {
+    flex: 1 1 11rem;
+    max-inline-size: 20rem;
+  }
+
+  // Level with the fields beside it rather than with their labels.
+  .ab-filters > .ab-checkbox.cds--form-item {
+    margin: 0;
+    min-block-size: 3rem;
+  }
+
+  @include breakpoint-down('md') {
+    .ab-filters > .ab-field {
+      flex-basis: 100%;
+      max-inline-size: none;
+    }
+  }
+
+  .ab-pagination {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    color: $text-secondary;
+    column-gap: $spacing-06;
+  }
+
+  .ab-pagination > div {
+    display: flex;
+    gap: $spacing-06;
+  }
+
+  .ab-pagination a {
+    justify-content: center;
+    min-inline-size: 2.75rem;
+  }
+
+  // One person's records, ruled off from the next.
+  .ab-record {
+    display: flex;
+    flex-direction: column;
+    border-block-start: 1px solid $border-strong;
+    gap: $spacing-05;
+    padding-block-start: $spacing-05;
+  }
+
+  .ab-record + .ab-record {
+    margin-block-start: $spacing-07;
+  }
+
+  .ab-record__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: $spacing-05;
+  }
+
+  .ab-record__facts {
+    @include type-style('body-compact-01');
+
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-05 $spacing-08;
+  }
+
+  // ---- Plans ----------------------------------------------------------------------
+
+  .ab-plans {
+    display: grid;
+    gap: $spacing-05;
+
+    @include breakpoint('md') {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .ab-plan {
+    @include type-style('body-01');
+
+    display: flex;
+    flex-direction: column;
+    background-color: $layer;
+    color: $text-primary;
+    gap: $spacing-06;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    padding: $spacing-05;
+
+    @include breakpoint('lg') {
+      padding: $spacing-06;
+    }
+  }
+
+  .ab-plan--full {
+    grid-column: 1 / -1;
+  }
+
+  .ab-plan__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: $spacing-03;
+  }
+
+  .ab-plan__title {
+    @include type-style('heading-03');
+  }
+
+  .ab-plan__lead {
+    color: $text-secondary;
+    max-inline-size: 40rem;
+  }
+
+  .ab-plan__price {
+    color: $text-secondary;
+  }
+
+  .ab-plan__price strong {
+    @include type-style('heading-06');
+
+    color: $text-primary;
+  }
+
+  .ab-plan__note {
+    @include type-style('label-01');
+
+    color: $text-secondary;
+  }
+
+  // Cards side by side put what to do next on the same line.
+  .ab-plan__action {
+    margin-block-start: auto;
+  }
+
+  [data-waitlist-status] {
+    margin-block-start: $spacing-05;
+    min-block-size: 2lh;
+  }
+
+  [data-waitlist-status][data-tone='ok'] {
+    color: $text-primary;
+  }
+
+  [data-waitlist-status][data-tone='error'] {
+    color: $text-error;
+  }
+
+  .ab-checks {
+    display: flex;
+    flex-direction: column;
+    color: $text-secondary;
+    gap: $spacing-03;
+  }
+
+  .ab-checks > li {
+    position: relative;
+    padding-inline-start: $spacing-06;
+  }
+
+  .ab-checks > li::before {
+    @include mask-icon(32, 'M13 24 4 15l1.414-1.414L13 21.171 26.586 7.586 28 9z', $icon-interactive);
+
+    position: absolute;
+    inset-block-start: calc((1lh - 1rem) / 2);
+    inset-inline-start: 0;
+  }
+
+  @media (forced-colors: active) {
+    .ab-checks > li::before {
+      background-color: CanvasText;
+      forced-color-adjust: none;
+    }
+  }
+
+  // ---- Dialogs ------------------------------------------------------------------
+
+  .ab-modal {
+    border: 0;
+    background-color: $layer;
+    color: $text-primary;
+    inline-size: 100%;
+    margin: auto;
+    max-block-size: 100%;
+    max-inline-size: none;
+    // Drawn only where the system replaces our colours.
+    outline: 3px solid transparent;
+    outline-offset: -3px;
+    padding: 0;
+
+    @include breakpoint('md') {
+      inline-size: 30rem;
+    }
+  }
+
+  // Phones get the dialog where a thumb is.
+  @include breakpoint-down('md') {
+    .ab-modal {
+      margin-block-end: 0;
+    }
+  }
+
+  .ab-modal::backdrop {
+    background-color: $overlay;
+  }
+
+  html:has(.ab-modal[open]) {
+    overflow: hidden;
+  }
+
+  // Always reserved, so locking the scroll under a dialog cannot move the page.
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  // Only the body scrolls: the title and the choice stay on screen.
+  .ab-modal[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ab-modal__body {
+    @include type-style('body-01');
+
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+    min-block-size: 0;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    padding: $spacing-05 $spacing-05 $spacing-09;
+  }
+
+  .ab-modal__title {
+    @include type-style('heading-03');
+
+    flex: none;
+    overflow-wrap: anywhere;
+    padding: $spacing-05 $spacing-10 0 $spacing-05;
+  }
+
+  .ab-modal__meta {
+    @include type-style('helper-text-01');
+
+    color: $text-secondary;
+  }
+
+  .ab-modal__close {
+    position: absolute;
+    display: grid;
+    background-color: transparent;
+    block-size: 3rem;
+    color: $icon-primary;
+    cursor: pointer;
+    inline-size: 3rem;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    outline-offset: -2px;
+    place-items: center;
+  }
+
+  .ab-modal__close:hover {
+    background-color: $layer-hover;
+  }
+
+  .ab-modal__footer {
+    display: flex;
+    flex: none;
+  }
+
+  .ab-modal__footer > * + * {
+    box-shadow: -1px 0 0 0 var(--cds-button-separator);
+  }
+
+  .ab-modal__footer > * {
+    flex: 1 1 50%;
+    min-inline-size: 0;
+  }
+
+  .ab-modal__footer .cds--btn {
+    align-items: flex-start;
+    block-size: 4rem;
+    inline-size: 100%;
+    max-inline-size: none;
+    padding-block-start: $spacing-05;
+  }
+
+  .ab-modal__footer .ab-btn--arrow.cds--btn::after {
+    inset-block-start: calc(#{$spacing-05} + 0.0625rem);
+  }
+
+  // A dialog that is the page. It arrives open, so until a script makes it modal
+  // it has to hold the screen, and dim it, on its own.
+  .ab-modal--page {
+    position: fixed;
+    z-index: 9000;
+    block-size: 100%;
+    inset: 0;
+
+    @include breakpoint('md') {
+      block-size: fit-content;
+      inline-size: min(60rem, calc(100% - 4rem));
+      max-block-size: calc(100% - 4rem);
+    }
+  }
+
+  .ab-modal--page:not(:modal) {
+    box-shadow: 0 0 0 100vmax $overlay;
+  }
+
+  .ab-modal--page .ab-modal__body {
+    flex: 1;
+    gap: $spacing-06;
+    padding-block-end: $spacing-07;
+  }
+
+  .ab-modal__columns {
+    display: grid;
+    gap: $spacing-07;
+
+    @include breakpoint('md') {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .ab-modal__group {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-05;
+    min-inline-size: 0;
+  }
+
+  .ab-modal__group .ab-facts > div {
+    padding-inline: 0;
+  }
+
+  .ab-modal__notes > * + * {
+    margin-block-start: $spacing-03;
+  }
+
+  .ab-modal__heading {
+    @include type-style('heading-02');
+  }
+
+  // A figure standing where the other half of the footer's buttons would.
+  .ab-modal__total {
+    @include type-style('label-01');
+
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    border-block-start: 1px solid $border-subtle-01;
+    color: $text-secondary;
+    padding-inline: $spacing-05;
+  }
+
+  .ab-modal__total strong {
+    @include type-style('heading-03');
+
+    color: $text-primary;
+  }
+
+  // ---- Busy mark ------------------------------------------------------------------
+
+  .ab-spinner {
+    display: inline-block;
+    border: 2px solid $border-subtle;
+    border-block-start-color: $border-interactive;
+    animation: ab-spin 690ms linear infinite;
+    block-size: 1rem;
+    border-radius: 50%;
+    inline-size: 1rem;
+    margin-inline-end: $spacing-03;
+    vertical-align: text-bottom;
+  }
+
+  @keyframes ab-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ab-spinner {
+      animation-duration: 3s;
+    }
+  }
+
+  // ---- Support launcher ------------------------------------------------------------
+
+  .support-launcher {
+    position: fixed;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: $spacing-03;
+    inset-block-end: max(#{$spacing-05}, env(safe-area-inset-bottom));
+    inset-inline-end: max(#{$spacing-05}, env(safe-area-inset-right));
+  }
+
+  .support-launcher-button {
+    display: grid;
+    background-color: var(--cds-button-primary);
+    block-size: 3rem;
+    color: $text-on-color;
+    cursor: pointer;
+    inline-size: 3rem;
+    outline-offset: 2px;
+    place-items: center;
+    transition: background-color $duration-fast-02;
+  }
+
+  .support-launcher-button:hover {
+    background-color: var(--cds-button-primary-hover);
+  }
+
+  .support-launcher-button:disabled {
+    background-color: var(--cds-button-disabled);
+    color: $text-on-color-disabled;
+    cursor: wait;
+  }
+
+  .support-launcher-icon-close,
+  body:has(#zsiq_chat_wrap.chat-iframe-open) .support-launcher-icon-chat {
+    display: none;
+  }
+
+  body:has(#zsiq_chat_wrap.chat-iframe-open) .support-launcher-icon-close {
+    display: block;
+  }
+
+  .support-launcher-status {
+    @include type-style('body-compact-01');
+
+    border: 1px solid $border-subtle;
+    background-color: $layer;
+    color: $text-primary;
+    max-inline-size: min(20rem, calc(100vw - 2rem));
+    padding: $spacing-03 $spacing-05;
+  }
+
+  .support-launcher-status:empty {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0s !important;
+    }
+  }
+}
