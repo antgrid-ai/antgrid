@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { z } from "zod";
-import { ActionLink, Button, ButtonLink, Column, InlineNotification } from "./carbon.js";
+import { ActionLink, Button, ButtonLink, Column, InlineNotification, busyOnSubmit } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { pricingHidden } from "./pricing-visibility.js";
 
@@ -102,7 +102,7 @@ export function InvitePage(p: InvitePageProps) {
             method="post"
             action="/ui/team/invite/accept"
             class="ab-form"
-            onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Joining…';"
+            onsubmit={busyOnSubmit("Joining…")}
           >
             <input type="hidden" name="id" value={p.inviteId} />
             <input type="hidden" name="token" value={p.token} />

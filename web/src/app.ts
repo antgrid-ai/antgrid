@@ -120,7 +120,9 @@ export function buildApp(deps: AppDeps) {
       c.header("Cache-Control", "public, max-age=31536000, immutable");
     }
   });
-  app.use("/build/*", serveStatic({ root: "./public" }));
+  // `precompressed` serves the .br/.gz copies vite.config.ts writes: nothing in
+  // front of this service compresses, and Carbon's stylesheet needs it.
+  app.use("/build/*", serveStatic({ root: "./public", precompressed: true }));
 
   // Brand/logo assets (favicons, app icons). Served from public/logo at the
   // /logo/* path — referenced by the favicon <link> tags in ui/layout.tsx.

@@ -25,12 +25,24 @@ const MAX_CELLS = 12;
 export type CellMeterProps = {
   label: string;
   used: number;
-  limit: number;
+  /** Null when there is no cap to measure against, which draws no meter. */
+  limit: number | null;
   /** Plural noun for the screen-reader label — "machines", "seats". */
   unit: string;
 };
 
+function Usage({ used, limit, over = false }: { used: number; limit: number | string; over?: boolean }) {
+  return (
+    <span>
+      <span class={over ? "ab-metric__over" : undefined}>{used}</span>
+      <span class="ab-metric__limit"> / {limit}</span>
+    </span>
+  );
+}
+
 export function CellMeter({ label, used, limit, unit }: CellMeterProps) {
+  if (limit === null) return <Metric label={label} value={<Usage used={used} limit="—" />} />;
+
   // A plan downgrade can leave an account above its own cap, so `used > limit`
   // is a real state and not a bug to clamp away. It reads as red overflow
   // cells rather than a silently truncated row.
@@ -40,12 +52,7 @@ export function CellMeter({ label, used, limit, unit }: CellMeterProps) {
   return (
     <Metric
       label={label}
-      value={
-        <span>
-          <span class={over > 0 ? "ab-metric__over" : undefined}>{used}</span>
-          <span class="ab-metric__limit"> / {limit}</span>
-        </span>
-      }
+      value={<Usage used={used} limit={limit} over={over > 0} />}
     >
       <div
         role="img"

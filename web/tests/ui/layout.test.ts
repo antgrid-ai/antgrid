@@ -9,6 +9,7 @@ import { contextStorage } from "hono/context-storage";
 import { Layout, type LayoutUser } from "../../src/ui/layout.js";
 import { setPublicOrigin } from "../../src/ui/origin.js";
 import { setSalesIqWidgetUrl } from "../../src/ui/salesiq.js";
+import { carbon } from "../helpers/carbon-palette.js";
 
 /** Renders Layout inside a request, the way a route does, so `currentTheme()`
  *  has a context to read the cookie from. */
@@ -65,20 +66,15 @@ describe("Layout colour scheme", () => {
 });
 
 describe("Layout", () => {
-  test("theme-color metas are the two halves of --color-page", () => {
+  test("theme-color metas are Carbon's page background", () => {
     // Literals in the markup: the browser paints them before any CSS lands,
     // so they cannot read the token and only this keeps them equal to it.
-    const css = readFileSync(resolve(import.meta.dir, "../../src/ui/styles.css"), "utf8");
-    const pair = css.match(
-      /--color-page:\s*light-dark\(\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)\s*;/,
-    );
-    expect(pair).not.toBeNull();
     const html = Layout({ title: "Test", children: "x" }).toString();
     const light = html.indexOf(
-      `<meta name="theme-color" media="(prefers-color-scheme: light)" content="${pair![1]}" data-scheme="light"`,
+      `<meta name="theme-color" media="(prefers-color-scheme: light)" content="${carbon("light", "background")}" data-scheme="light"`,
     );
     const dark = html.indexOf(
-      `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="${pair![2]}" data-scheme="dark"`,
+      `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="${carbon("dark", "background")}" data-scheme="dark"`,
     );
     expect(light).toBeGreaterThan(-1);
     expect(dark).toBeGreaterThan(-1);

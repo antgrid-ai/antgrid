@@ -3,6 +3,7 @@
 
 import { Button, Column, Note, TextLink } from "./carbon.js";
 import { Layout } from "./layout.js";
+import { PageScript } from "./page-script.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
 import { AUTH_WAKE_SCRIPT } from "./auth-signal.js";
 import { PENDING_TTL_SECONDS } from "../models/pending-sign-in.js";
@@ -100,6 +101,7 @@ export function PendingPage({ email, pendingId }: PendingPageProps) {
       </Column>
       <script dangerouslySetInnerHTML={{ __html: AUTH_MEMORY_SCRIPT }} />
       <script dangerouslySetInnerHTML={{ __html: AUTH_WAKE_SCRIPT }} />
+      <PageScript name="htmx" />
     </Layout>
   );
 }

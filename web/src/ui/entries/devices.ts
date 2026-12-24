@@ -18,10 +18,9 @@
 
 import { bindDialog } from "../dialog.js";
 
-type PendingRevoke = { url: string; target: string; name: string };
+type PendingRevoke = { url: string; row: Element | null; name: string };
 
 let pending: PendingRevoke | null = null;
-let inFlight = false;
 let dialog: HTMLDialogElement | null = null;
 
 /** By device, not by object: closing and reopening the same row's dialog while
@@ -44,11 +43,10 @@ function setError(message: string) {
 
 function open(button: HTMLElement) {
   const url = button.dataset.revokeUrl;
-  const target = button.dataset.revokeTarget;
-  if (!url || !target || !dialog) return;
+  if (!url || !dialog) return;
 
   const label = button.dataset.revokeName || "This device";
-  pending = { url, target, name: label };
+  pending = { url, row: button.closest("tr"), name: label };
   setError("");
   const name = byId("revoke-device-name");
   // textContent, never innerHTML — displayName is user-supplied.
@@ -60,7 +58,6 @@ function open(button: HTMLElement) {
 }
 
 function setBusy(busy: boolean) {
-  inFlight = busy;
   const confirm = byId("revoke-device-confirm") as HTMLButtonElement | null;
   if (!confirm) return;
   confirm.disabled = busy;
@@ -81,9 +78,9 @@ function announceRevoked(name: string, next: HTMLElement | null) {
 
 async function confirmRevoke() {
   const target = pending;
-  // The row is removed on success, so a double-click must not fire a second
-  // DELETE against an id that is already gone.
-  if (!target || inFlight) return;
+  if (!target) return;
+  // Shuts the button too: the row is removed on success, so a double-click must
+  // not fire a second DELETE against an id that is already gone.
   setBusy(true);
   setError("");
 
@@ -107,7 +104,7 @@ async function confirmRevoke() {
       }
       return;
     }
-    const row = document.querySelector(target.target);
+    const { row } = target;
     const beside = row?.nextElementSibling ?? row?.previousElementSibling;
     row?.remove();
     if (!document.querySelector("[data-revoke-url]")) {
@@ -131,7 +128,7 @@ async function confirmRevoke() {
 }
 
 function init() {
-  dialog = bindDialog("revoke-device-modal", "[data-revoke-dismiss]");
+  dialog = bindDialog("revoke-device-modal");
   // Escape, the close button and Cancel all end here, so none can leave a target
   // behind.
   dialog?.addEventListener("close", () => {

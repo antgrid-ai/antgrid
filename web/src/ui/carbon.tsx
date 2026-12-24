@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import type { Child, JSX } from "hono/jsx";
+import { formatCount } from "./format.js";
 
 // Carbon's markup for the parts these pages use, so a page names a component
 // and never a `cds--` class. The rules behind them are in carbon.scss.
@@ -11,13 +12,13 @@ type ButtonLook = {
    *  action that a dialog confirms, or that repeats down a table. */
   kind?: "primary" | "secondary" | "tertiary" | "ghost" | "danger" | "danger--tertiary" | "danger--ghost";
   full?: boolean;
-  /** For the action that carries the reader to the next step. */
-  arrow?: boolean;
-  /** For a link that opens a new tab. */
-  launch?: boolean;
 };
+/** For the action that carries the reader to the next step. */
+type Arrow = { arrow?: boolean };
+/** For a link that opens a new tab. */
+type Launch = { launch?: boolean };
 
-function buttonClass({ kind = "primary", full, arrow, launch }: ButtonLook): string {
+function buttonClass({ kind = "primary", full, arrow, launch }: ButtonLook & Arrow & Launch): string {
   return [
     "cds--btn cds--btn--lg",
     kind.startsWith("danger--") && "cds--btn--danger",
@@ -34,7 +35,7 @@ type Attrs<Tag extends keyof JSX.IntrinsicElements> = Omit<JSX.IntrinsicElements
 
 /** `children` is the label alone: the sign-in scripts read and replace it
  *  through `textContent`. */
-export function Button({ kind, full, arrow, children, ...rest }: ButtonLook & Attrs<"button">) {
+export function Button({ kind, full, arrow, children, ...rest }: ButtonLook & Arrow & Attrs<"button">) {
   return (
     <button type="submit" {...rest} class={buttonClass({ kind, full, arrow })}>
       {children}
@@ -42,12 +43,18 @@ export function Button({ kind, full, arrow, children, ...rest }: ButtonLook & At
   );
 }
 
-export function ButtonLink({ kind, full, arrow, launch, children, ...rest }: ButtonLook & Attrs<"a">) {
+export function ButtonLink({ kind, full, launch, children, ...rest }: ButtonLook & Launch & Attrs<"a">) {
   return (
-    <a {...rest} class={buttonClass({ kind, full, arrow, launch })}>
+    <a {...rest} class={buttonClass({ kind, full, launch })}>
       {children}
     </a>
   );
+}
+
+/** For a form's `onsubmit`: shuts its button and says what is happening. */
+export function busyOnSubmit(label: string): string {
+  const button = "this.querySelector('button[type=submit]')";
+  return `${button}.disabled=true;${button}.textContent='${label}';`;
 }
 
 export function TextLink({ children, ...rest }: Attrs<"a">) {
@@ -403,9 +410,27 @@ export function Panel({ children }: { children?: Child }) {
   return <div class="ab-panel">{children}</div>;
 }
 
+/** Stands in for content that is empty. */
+export function Notice({ text }: { text: string }) {
+  return (
+    <Panel>
+      <p>{text}</p>
+    </Panel>
+  );
+}
+
 /** A row of figures inside a `Panel`; its children are `Metric`s. */
 export function Metrics({ children }: { children?: Child }) {
   return <div class="ab-metrics">{children}</div>;
+}
+
+/** A panel that holds nothing but figures. */
+export function MetricsPanel({ children }: { children?: Child }) {
+  return (
+    <Panel>
+      <Metrics>{children}</Metrics>
+    </Panel>
+  );
 }
 
 /** `minor` is for a fact that sits beside the figures without being one. */
@@ -413,24 +438,28 @@ export function Metric({
   label,
   value,
   minor,
+  note,
   children,
 }: {
   label: string;
   value?: Child;
   minor?: boolean;
+  /** Small print under the figure. */
+  note?: Child;
   children?: Child;
 }) {
   return (
     <div class={minor ? "ab-metric ab-metric--minor" : "ab-metric"}>
       <div class="ab-metric__label">{label}</div>
       {value !== undefined && <div class="ab-metric__value">{value}</div>}
+      {note && <p class="ab-metric__note">{note}</p>}
       {children}
     </div>
   );
 }
 
 /** A sentence and the button it explains, closing off a `Panel`. */
-export function PanelAction({ text, children }: { text: Child; children: Child }) {
+export function PanelAction({ text, children }: { text: Child; children?: Child }) {
   return (
     <div class="ab-panel-action">
       <p>{text}</p>
@@ -452,13 +481,11 @@ export function ButtonRow({ children }: { children: Child }) {
 export function DataTable({
   label,
   columns,
-  bodyId,
   children,
 }: {
   label: string;
   /** An empty string heads the column of row actions. */
   columns: string[];
-  bodyId?: string;
   children: Child;
 }) {
   return (
@@ -467,24 +494,20 @@ export function DataTable({
         <tr role="row">
           {columns.map((column) => (
             <th role="columnheader" scope="col">
-              {column || <span class="ab-visually-hidden">Actions</span>}
+              {column || <span class="cds--visually-hidden">Actions</span>}
             </th>
           ))}
         </tr>
       </thead>
-      <tbody role="rowgroup" id={bodyId}>
+      <tbody role="rowgroup">
         {children}
       </tbody>
     </table>
   );
 }
 
-export function TableRow({ id, children }: { id?: string; children: Child }) {
-  return (
-    <tr role="row" id={id}>
-      {children}
-    </tr>
-  );
+export function TableRow({ children }: { children: Child }) {
+  return <tr role="row">{children}</tr>;
 }
 
 /** What the row is about. */
@@ -530,15 +553,9 @@ export function WideTable({
   /** Said in place of the table when it has no rows. */
   empty: string;
 }) {
-  if (rows.length === 0) {
-    return (
-      <Panel>
-        <p>{empty}</p>
-      </Panel>
-    );
-  }
+  if (rows.length === 0) return <Notice text={empty} />;
   const numeric = columns.map((_, i) => rows.some((row) => typeof row[i] === "number"));
-  const cell = (value: Child) => (typeof value === "number" ? value.toLocaleString("en-US") : value);
+  const cell = (value: Child) => (typeof value === "number" ? formatCount(value) : value);
   const align = (i: number) => (numeric[i] ? "ab-table__number" : undefined);
   return (
     <div class="ab-table-scroll" role="region" aria-label={label} tabindex={0}>

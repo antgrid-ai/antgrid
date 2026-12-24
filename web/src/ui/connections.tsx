@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-import { Code, Metric, Metrics, Muted, PageHead, Panel, Section, WideTable } from "./carbon.js";
+import { Code, Metric, MetricsPanel, Muted, Notice, PageHead, Section, WideTable } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import type { ConnectionSummary } from "../relay/push.js";
-import { fmtAge } from "./format.js";
-import { Notice, RelayUnreachable } from "./notice.js";
+import { fmtAge, formatCount } from "./format.js";
+import { RelayUnreachable } from "./notice.js";
 import { OperatorNav } from "./operator-nav.js";
 import { baseSlotDeviceId } from "antgrid-wire";
 
@@ -27,7 +27,7 @@ export function ConnectionsPage(props: {
   const { user, connections, now } = props;
   const devices = new Map(connections?.map((connection) => [baseSlotDeviceId(connection.deviceId), connection.deviceType]));
   const count = (type: ConnectionSummary["deviceType"]) =>
-    [...devices.values()].filter((deviceType) => deviceType === type).length.toLocaleString("en-US");
+    formatCount([...devices.values()].filter((deviceType) => deviceType === type).length);
   return (
     <Layout title="Relay connections" user={user} analytics={false} contentWidth="wide">
       <OperatorNav section="connections" />
@@ -39,14 +39,12 @@ export function ConnectionsPage(props: {
         <RelayUnreachable />
       ) : (
         <>
-          <Panel>
-            <Metrics>
-              <Metric label="Live connection slots" value={connections.length.toLocaleString("en-US")} />
-              <Metric label="Unique devices" value={devices.size.toLocaleString("en-US")} />
-              <Metric label="Machines" value={count("agent")} />
-              <Metric label="App devices" value={count("app")} />
-            </Metrics>
-          </Panel>
+          <MetricsPanel>
+            <Metric label="Live connection slots" value={formatCount(connections.length)} />
+            <Metric label="Unique devices" value={formatCount(devices.size)} />
+            <Metric label="Machines" value={count("agent")} />
+            <Metric label="App devices" value={count("app")} />
+          </MetricsPanel>
           {connections.length === 0 ? (
             <Notice text="No live connections." />
           ) : (

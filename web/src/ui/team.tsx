@@ -8,19 +8,21 @@ import {
   DataTable,
   InlineNotification,
   Metric,
-  Metrics,
+  MetricsPanel,
   Modal,
+  Notice,
   PageHead,
-  Panel,
   RowActions,
   RowHead,
   Section,
   TableRow,
   Tag,
   TextField,
+  busyOnSubmit,
 } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
-import { asset } from "./asset.js";
+import { PageScript } from "./page-script.js";
+import { formatDate } from "./format.js";
 import { CellMeter } from "./cell-meter.js";
 import type { AccountMemberRole } from "../models/account-member.js";
 import type { TeamNotice } from "./team-notice.js";
@@ -151,10 +153,6 @@ const NOTICE: Record<
   failed: { tone: "error", text: "That did not work. Try again." },
 };
 
-function formatDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 function plural(n: number, word: string): string {
   return n === 1 ? word : `${word}s`;
 }
@@ -188,7 +186,7 @@ export function TeamPage(props: TeamPageProps) {
       ) : (
         <MemberView view={props.view} />
       )}
-      <script type="module" src={asset("team")} />
+      <PageScript name="team" />
     </Layout>
   );
 }
@@ -212,7 +210,7 @@ function ConfirmModal({
       title={title}
       actions={
         <>
-          <Button type="button" kind="secondary" data-confirm-dismiss autofocus>
+          <Button type="button" kind="secondary" data-dialog-close autofocus>
             Cancel
           </Button>
           <Button type="button" kind="danger" data-confirm-accept>
@@ -298,31 +296,12 @@ function OwnerView({
             : "A seat is a person on this account's bill. Removing someone frees their seat; it never lowers the invoice."
         }
       >
-        <Panel>
-          <Metrics>
-            {/* No contract, no seat count to meter — the invite form below says
-                so in words rather than implying a ceiling of zero. */}
-            {seatsPurchased === null ? (
-              <Metric
-                label="Seats used"
-                value={
-                  <span>
-                    <span>{seatsUsed}</span>
-                    <span class="ab-metric__limit"> / —</span>
-                  </span>
-                }
-              />
-            ) : (
-              <CellMeter
-                label="Seats used"
-                used={seatsUsed}
-                limit={seatsPurchased}
-                unit="seats"
-              />
-            )}
-            <Metric label="Pending invites" value={invites.length} />
-          </Metrics>
-        </Panel>
+        <MetricsPanel>
+          {/* No contract, no seat count to meter — the invite form below says
+              so in words rather than implying a ceiling of zero. */}
+          <CellMeter label="Seats used" used={seatsUsed} limit={seatsPurchased} unit="seats" />
+          <Metric label="Pending invites" value={invites.length} />
+        </MetricsPanel>
       </Section>
 
       <Section
@@ -354,7 +333,7 @@ function OwnerView({
           method="post"
           action="/ui/team/invite"
           class="ab-form"
-          onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Sending…';"
+          onsubmit={busyOnSubmit("Sending…")}
         >
           {/* No role field: everyone is invited as a member. The route accepts
               one, but a second owner can cancel the contract, and there is no
@@ -421,12 +400,7 @@ function OwnerView({
 
       <Section title="Pending invitations">
         {invites.length === 0 ? (
-          <Panel>
-            <p>
-              Nobody is waiting on an invitation. A pending one holds a seat
-              until it is accepted, withdrawn, or expires.
-            </p>
-          </Panel>
+          <Notice text="Nobody is waiting on an invitation. A pending one holds a seat until it is accepted, withdrawn, or expires." />
         ) : (
           <DataTable label="Pending invitations" columns={["Invited", "Role", "Expires", "Delivery", ""]}>
             {invites.map((i) => (
@@ -473,11 +447,9 @@ function MemberView({ view }: { view: Extract<TeamView, { kind: "member" }> }) {
           </>
         }
       >
-        <Panel>
-          <Metrics>
-            <Metric label="Your role" value={view.role ?? "unknown"} />
-          </Metrics>
-        </Panel>
+        <MetricsPanel>
+          <Metric label="Your role" value={view.role ?? "unknown"} />
+        </MetricsPanel>
         <p class="ab-section__lead">
           {pricingHidden()
             ? "Only the owner can change the subscription or invite people."

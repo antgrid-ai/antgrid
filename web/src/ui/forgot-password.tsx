@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-import { ActionLink, Button, Column, InlineNotification, TextField } from "./carbon.js";
+import { ActionLink, Button, Column, InlineNotification, TextField, busyOnSubmit } from "./carbon.js";
 import { Layout } from "./layout.js";
 
 export type ForgotPasswordPageProps = {
@@ -24,7 +24,7 @@ export function ForgotPasswordPage({ error, email }: ForgotPasswordPageProps) {
           method="post"
           action="/ui/forgot-password"
           class="ab-form"
-          onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Sending…';"
+          onsubmit={busyOnSubmit("Sending…")}
         >
           <TextField
             id="forgot-email"

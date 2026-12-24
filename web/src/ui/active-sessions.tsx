@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-import { InlineNotification, Cell, DataTable, Panel, RowHead, Section, TableRow } from "./carbon.js";
+import { InlineNotification, Cell, DataTable, Notice, RowHead, Section, TableRow } from "./carbon.js";
 import type { UserSession } from "../services/sessions.js";
 import { fmtAge } from "./format.js";
 
@@ -22,9 +22,7 @@ export function ActiveSessionsCard(props: {
       {sessions === null ? (
         <InlineNotification kind="error">Couldn't reach the relay.</InlineNotification>
       ) : sessions.length === 0 ? (
-        <Panel>
-          <p>No agents running remotely.</p>
-        </Panel>
+        <Notice text="No agents running remotely." />
       ) : (
         <DataTable label="Active sessions" columns={["Device", "Connected"]}>
           {sessions.map((s) => (

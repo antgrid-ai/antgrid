@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { describe, test, expect } from "bun:test";
-import { realpathSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { compileString } from "sass";
+import { HEX, carbon, type Scheme } from "../helpers/carbon-palette.js";
 import { SITE_REPO, siteFile } from "../helpers/site-checkout.js";
 
 // Parsed out of the shipped stylesheets rather than restated here: a test
@@ -15,20 +13,7 @@ import { SITE_REPO, siteFile } from "../helpers/site-checkout.js";
 // separate on purpose: the site is the brand's, this service is the app's Carbon.
 const siteCss = SITE_REPO ? siteFile("src/styles/global.css") : "";
 
-/** Carbon's two themes, compiled the way _carbon-components.scss emits them. */
-const styles = resolve(import.meta.dir, "../../node_modules/@carbon/styles");
-const carbonCss = compileString(
-  `@use '@carbon/styles/scss/theme'; @use '@carbon/styles/scss/themes';
-   @use '@carbon/styles/scss/components/button/tokens' as button;
-   @include theme.add-component-tokens(button.$button-tokens);
-   light { @include theme.theme(themes.$white); } dark { @include theme.theme(themes.$g100); }`,
-  { loadPaths: [resolve(styles, "../.."), dirname(dirname(realpathSync(styles)))] },
-).css;
-
 const SCHEMES = ["light", "dark"] as const;
-type Scheme = (typeof SCHEMES)[number];
-
-const HEX = "#[0-9a-fA-F]{6}";
 
 /** A site token is either a `light-dark(#hex, #hex)` pair or one hex for both. */
 function token(name: string): Record<Scheme, string> {
@@ -41,13 +26,6 @@ function token(name: string): Record<Scheme, string> {
     throw new Error(`site: --color-${name} is missing, or not a hex / light-dark(hex, hex) pair`);
   }
   return m[3] ? { light: m[3], dark: m[3] } : { light: m[1], dark: m[2] };
-}
-
-function carbon(scheme: Scheme, name: string): string {
-  const block = carbonCss.slice(carbonCss.indexOf(`${scheme} {`));
-  const m = block.slice(0, block.indexOf("}")).match(new RegExp(`--cds-${name}:\\s*(${HEX})\\s*;`));
-  if (!m) throw new Error(`carbon: --cds-${name} is missing, or not a hex`);
-  return m[1];
 }
 
 /** WCAG 2.x relative luminance of a #rrggbb literal. */

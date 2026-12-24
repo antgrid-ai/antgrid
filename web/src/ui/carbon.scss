@@ -19,6 +19,16 @@
 
 @layer base, carbon;
 
+// A 1rem Carbon icon drawn in CSS, in the text's own colour unless told another.
+@mixin mask-icon($box, $path, $color: currentColor) {
+  background-color: $color;
+  block-size: 1rem;
+  content: '';
+  inline-size: 1rem;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 #{$box} #{$box}'%3E%3Cpath d='#{$path}'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
 @layer carbon {
   @include meta.load-css('carbon-components');
 
@@ -57,10 +67,6 @@
   .ab-wordmark {
     block-size: 1.75rem;
     inline-size: auto;
-  }
-
-  .ab-header__home:focus-visible {
-    outline: 2px solid $focus;
   }
 
   .ab-skip-link {
@@ -122,6 +128,7 @@
     inline-size: $header-height;
     list-style: none;
     outline-offset: -2px;
+    position: relative;
     transition: background-color $duration-fast-02;
   }
 
@@ -131,14 +138,6 @@
 
   .ab-menu > summary:hover {
     background-color: $background-hover;
-  }
-
-  .ab-menu > summary:focus-visible {
-    outline: 2px solid $focus;
-  }
-
-  .ab-menu > summary {
-    position: relative;
   }
 
   .ab-menu:not([open]) > summary:is(:hover, :focus-visible)::after {
@@ -185,10 +184,6 @@
   .ab-menu__item:hover {
     background-color: $layer-hover;
     color: $text-primary;
-  }
-
-  .ab-menu__item:focus-visible {
-    outline: 2px solid $focus;
   }
 
   // ---- Phone navigation ---------------------------------------------------
@@ -327,7 +322,6 @@
 
   .ab-theme-switch button:focus-visible {
     box-shadow: inset 0 0 0 3px $focus-inset;
-    outline: 2px solid $focus;
   }
 
   // ---- Buttons ------------------------------------------------------------
@@ -339,28 +333,22 @@
 
   // Drawn by CSS, not as a child element: the sign-in scripts swap a busy or
   // cooling-down button's label through `textContent`, which would delete it.
-  .ab-btn--arrow.cds--btn::after {
+  .ab-btn--arrow.cds--btn::after,
+  .ab-btn--launch.cds--btn::after {
     position: absolute;
-    background-color: currentColor;
-    block-size: 1rem;
-    content: '';
-    inline-size: 1rem;
     inset-block-start: calc(50% - 0.5rem);
     inset-inline-end: $spacing-05;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M18 6 16.57 7.393 24.15 15H4v2h20.15l-7.58 7.573L18 26l10-10z'/%3E%3C/svg%3E")
-      center / contain no-repeat;
+  }
+
+  .ab-btn--arrow.cds--btn::after {
+    @include mask-icon(32, 'M18 6 16.57 7.393 24.15 15H4v2h20.15l-7.58 7.573L18 26l10-10z');
   }
 
   .ab-btn--launch.cds--btn::after {
-    position: absolute;
-    background-color: currentColor;
-    block-size: 1rem;
-    content: '';
-    inline-size: 1rem;
-    inset-block-start: calc(50% - 0.5rem);
-    inset-inline-end: $spacing-05;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M26 28H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10v2H6v20h20V16h2v10a2 2 0 0 1-2 2zM20 2v2h6.586L18 12.586 19.414 14 28 5.414V12h2V2z'/%3E%3C/svg%3E")
-      center / contain no-repeat;
+    @include mask-icon(
+      32,
+      'M26 28H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10v2H6v20h20V16h2v10a2 2 0 0 1-2 2zM20 2v2h6.586L18 12.586 19.414 14 28 5.414V12h2V2z'
+    );
   }
 
   // Text that acts: a link's look on a control that submits. Standing alone it
@@ -467,12 +455,6 @@
     padding-inline-end: $spacing-08;
   }
 
-  // Preflight hides `[hidden]` from `base`, but an unlayered or later `display`
-  // on the same element would show it again.
-  .cds--tag[hidden] {
-    display: none;
-  }
-
   // ---- Single-column pages ---------------------------------------------------
 
   .ab-door {
@@ -569,16 +551,6 @@
     text-align: center;
   }
 
-  // Inline links are told apart from the words around them by more than colour.
-  .ab-note .cds--link,
-  .ab-column__lead .cds--link {
-    display: inline;
-    font-size: inherit;
-    letter-spacing: inherit;
-    line-height: inherit;
-    text-decoration: underline;
-  }
-
   .ab-divider {
     @include type-style('label-01');
 
@@ -665,10 +637,6 @@
     color: $text-inverse;
   }
 
-  .ab-provider:focus-visible {
-    outline: 2px solid $focus;
-  }
-
   .ab-provider .cds--tag {
     position: absolute;
     z-index: 1;
@@ -753,6 +721,8 @@
   }
 
   // Links inside a sentence, told apart by more than colour.
+  .ab-note .cds--link,
+  .ab-column__lead .cds--link,
   .ab-page-head__lead .cds--link,
   .ab-section__lead .cds--link,
   .ab-panel .cds--link,
@@ -797,10 +767,7 @@
   }
 
   .ab-fieldset {
-    border: 0;
-    margin: 0;
     min-inline-size: 0;
-    padding: 0;
   }
 
   // One field and its button on a line, stacked where they do not fit.
@@ -967,15 +934,6 @@
     max-inline-size: 40rem;
   }
 
-  .ab-visually-hidden {
-    position: absolute;
-    overflow: hidden;
-    block-size: 1px;
-    clip-path: inset(50%);
-    inline-size: 1px;
-    white-space: nowrap;
-  }
-
   // ---- Tables -----------------------------------------------------------------
 
   // Carbon's large data table. Its own module also brings sorting, selection,
@@ -983,7 +941,6 @@
   .ab-table {
     @include type-style('body-compact-01');
 
-    border-collapse: collapse;
     inline-size: 100%;
   }
 
@@ -1020,10 +977,6 @@
 
   .ab-table tbody td {
     color: $text-secondary;
-  }
-
-  .ab-table .cds--tag {
-    margin: 0;
   }
 
   .ab-table .ab-table__actions {
@@ -1092,11 +1045,6 @@
     overflow-x: auto;
   }
 
-  .ab-table-scroll:focus-visible {
-    outline: 2px solid $focus;
-    outline-offset: 2px;
-  }
-
   // `anywhere` would let the browser squeeze a column to one letter instead of
   // scrolling, so only identifiers break that way here.
   .ab-table--wide th,
@@ -1159,10 +1107,6 @@
     color: $text-primary;
   }
 
-  .ab-tabs__item:focus-visible {
-    outline: 2px solid $focus;
-  }
-
   .ab-disclosure {
     @include type-style('body-01');
 
@@ -1185,20 +1129,11 @@
   }
 
   .ab-disclosure > summary::after {
-    background-color: currentColor;
-    block-size: 1rem;
-    content: '';
-    inline-size: 1rem;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 11 3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z'/%3E%3C/svg%3E")
-      center / contain no-repeat;
+    @include mask-icon(16, 'M8 11 3 6 3.7 5.3 8 9.6 12.3 5.3 13 6z');
   }
 
   .ab-disclosure[open] > summary::after {
     transform: rotate(180deg);
-  }
-
-  .ab-disclosure > summary:focus-visible {
-    outline: 2px solid $focus;
   }
 
   .ab-disclosure__body {
@@ -1236,7 +1171,6 @@
   }
 
   .ab-stack .cds--tag {
-    margin: 0;
     white-space: nowrap;
   }
 
@@ -1300,7 +1234,7 @@
     min-block-size: 3rem;
   }
 
-  @media (max-width: 41.98rem) {
+  @include breakpoint-down('md') {
     .ab-filters > .ab-field {
       flex-basis: 100%;
       max-inline-size: none;
@@ -1452,15 +1386,11 @@
   }
 
   .ab-checks > li::before {
+    @include mask-icon(32, 'M13 24 4 15l1.414-1.414L13 21.171 26.586 7.586 28 9z', $icon-interactive);
+
     position: absolute;
-    background-color: $icon-interactive;
-    block-size: 1rem;
-    content: '';
-    inline-size: 1rem;
     inset-block-start: calc((1lh - 1rem) / 2);
     inset-inline-start: 0;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M13 24 4 15l1.414-1.414L13 21.171 26.586 7.586 28 9z'/%3E%3C/svg%3E")
-      center / contain no-repeat;
   }
 
   @media (forced-colors: active) {
@@ -1558,10 +1488,6 @@
 
   .ab-modal__close:hover {
     background-color: $layer-hover;
-  }
-
-  .ab-modal__close:focus-visible {
-    outline: 2px solid $focus;
   }
 
   .ab-modal__footer {
@@ -1675,11 +1601,6 @@
     vertical-align: text-bottom;
   }
 
-  .ab-spinner[hidden],
-  .ab-notification[hidden] {
-    display: none;
-  }
-
   @keyframes ab-spin {
     to {
       transform: rotate(360deg);
@@ -1719,10 +1640,6 @@
 
   .support-launcher-button:hover {
     background-color: var(--cds-button-primary-hover);
-  }
-
-  .support-launcher-button:focus-visible {
-    outline: 2px solid $focus;
   }
 
   .support-launcher-button:disabled {

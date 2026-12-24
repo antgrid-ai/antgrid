@@ -11,10 +11,10 @@ import {
   Disclosure,
   Facts,
   Metric,
-  Metrics,
+  MetricsPanel,
   Muted,
+  Notice,
   PageHead,
-  Panel,
   Section as PageSection,
   Select,
   Stack,
@@ -25,7 +25,7 @@ import {
 } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { OperatorNav } from "./operator-nav.js";
-import { Notice } from "./notice.js";
+import { formatCount } from "./format.js";
 import { Origin, Timestamp } from "./operator-values.js";
 import { CellMeter } from "./cell-meter.js";
 import type { ConnectionSummary } from "../relay/push.js";
@@ -61,10 +61,13 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   );
 }
 
+const userHref = (id: string) => `/internal/users/${encodeURIComponent(id)}`;
+const accountHref = (id: string) => `/internal/accounts/${encodeURIComponent(id)}`;
+
 function UserLink({ user }: { user: { id: string; name: string; email: string } }) {
   return (
     <Stack>
-      <TextLink href={`/internal/users/${encodeURIComponent(user.id)}`}>{user.name || user.email}</TextLink>
+      <TextLink href={userHref(user.id)}>{user.name || user.email}</TextLink>
       {user.name && <Muted>{user.email}</Muted>}
     </Stack>
   );
@@ -73,7 +76,7 @@ function UserLink({ user }: { user: { id: string; name: string; email: string } 
 function AccountLink({ id }: { id: string | null | undefined }) {
   if (!id) return <Muted>None</Muted>;
   return (
-    <TextLink href={`/internal/accounts/${encodeURIComponent(id)}`}>
+    <TextLink href={accountHref(id)}>
       <Code>{id}</Code>
     </TextLink>
   );
@@ -154,12 +157,11 @@ function pageHref(path: string, query: UsersQuery | AccountsQuery, page: number)
 
 function Pagination({ path, query, total }: { path: string; query: UsersQuery | AccountsQuery; total: number }) {
   if (total === 0) return null;
-  const n = (value: number) => value.toLocaleString("en-US");
   const first = (query.page - 1) * 50 + 1;
-  const shown = first > total ? "None" : `${n(first)}–${n(Math.min(query.page * 50, total))}`;
+  const shown = first > total ? "None" : `${formatCount(first)}–${formatCount(Math.min(query.page * 50, total))}`;
   return (
     <nav aria-label="Pagination" class="ab-pagination">
-      <span>{shown} of {n(total)} records · Page {n(query.page)} of {n(Math.ceil(total / 50))}</span>
+      <span>{shown} of {formatCount(total)} records · Page {formatCount(query.page)} of {formatCount(Math.ceil(total / 50))}</span>
       <div>
         {query.page > 1 && <ActionLink href={pageHref(path, query, query.page - 1)}>Previous</ActionLink>}
         {query.page * 50 < total && <ActionLink href={pageHref(path, query, query.page + 1)}>Next</ActionLink>}
@@ -204,7 +206,7 @@ export function OperatorUsersPage({ user, data, query }: {
   return (
     <Layout title="Operator users" user={user} analytics={false} contentWidth="wide">
       <OperatorNav section="users" />
-      <PageHead title="Users">{data.total.toLocaleString("en-US")} matching users</PageHead>
+      <PageHead title="Users">{formatCount(data.total)} matching users</PageHead>
       <Filters query={query} />
       <Disclosure summary="Definitions and limits">
         <p>{ACTIVITY_NOTE} Active sign-in sessions are unexpired Better-Auth sessions. Active devices are unrevoked registrations.</p>
@@ -229,7 +231,7 @@ export function OperatorUsersPage({ user, data, query }: {
           <Stack>
             <Plan subscription={row.subscription} />
             {row.billingAccountId && (
-              <TextLink href={`/internal/accounts/${encodeURIComponent(row.billingAccountId)}`}>Billing account</TextLink>
+              <TextLink href={accountHref(row.billingAccountId)}>Billing account</TextLink>
             )}
           </Stack>,
           <DeviceCounts row={row} />,
@@ -250,7 +252,7 @@ export function OperatorAccountsPage({ user, data, query }: {
     <Layout title="Operator accounts" user={user} analytics={false} contentWidth="wide">
       <OperatorNav section="accounts" />
       <PageHead title="Accounts">
-        {data.total.toLocaleString("en-US")} matching accounts. Device totals cover current billers. Limits apply per user.
+        {formatCount(data.total)} matching accounts. Device totals cover current billers. Limits apply per user.
       </PageHead>
       <Filters query={query} accounts />
       <Disclosure summary="Definitions and limits">
@@ -262,8 +264,8 @@ export function OperatorAccountsPage({ user, data, query }: {
         columns={["Account / owner", "Subscription / billing", "Account seats", "Active machines", "Sessions / activity", "Created"]}
         rows={data.rows.map((row) => [
           <Stack>
-            <TextLink href={`/internal/accounts/${encodeURIComponent(row.id)}`}>{row.owner.name || row.owner.email}</TextLink>
-            <TextLink href={`/internal/users/${encodeURIComponent(row.owner.id)}`}>{row.owner.email}</TextLink>
+            <TextLink href={accountHref(row.id)}>{row.owner.name || row.owner.email}</TextLink>
+            <TextLink href={userHref(row.owner.id)}>{row.owner.email}</TextLink>
             {row.deletedAt && <DeletedTag />}
           </Stack>,
           <Stack>
@@ -298,12 +300,10 @@ export function OperatorAccountsPage({ user, data, query }: {
 function Usage({ data }: { data: OperatorUserRow }) {
   if (!data.subscription) return <Notice text="No active subscription. No entitlement limits are available." />;
   return (
-    <Panel>
-      <Metrics>
-        <CellMeter label="Active machines · per user" used={data.machines} limit={data.subscription.workerLimit} unit="machines" />
-        <CellMeter label="Active app devices · per user" used={data.phones + data.desktopControllers} limit={data.subscription.appDeviceLimit} unit="app devices" />
-      </Metrics>
-    </Panel>
+    <MetricsPanel>
+      <CellMeter label="Active machines · per user" used={data.machines} limit={data.subscription.workerLimit} unit="machines" />
+      <CellMeter label="Active app devices · per user" used={data.phones + data.desktopControllers} limit={data.subscription.appDeviceLimit} unit="app devices" />
+    </MetricsPanel>
   );
 }
 
@@ -360,14 +360,12 @@ export function OperatorUserPage({ user, data, connections, now = new Date() }: 
       <OperatorNav section="users" />
       <BackLink href="/internal/users">All users</BackLink>
       <PageHead title={data.name || data.email}>{data.email}</PageHead>
-      <Panel>
-        <Metrics>
-          <Metric label="Active machines" value={data.machines} />
-          <Metric label="Phones" value={data.phones} />
-          <Metric label="Desktop controllers" value={data.desktopControllers} />
-          <Metric label="Active sign-in sessions" value={data.activeSessions} />
-        </Metrics>
-      </Panel>
+      <MetricsPanel>
+        <Metric label="Active machines" value={data.machines} />
+        <Metric label="Phones" value={data.phones} />
+        <Metric label="Desktop controllers" value={data.desktopControllers} />
+        <Metric label="Active sign-in sessions" value={data.activeSessions} />
+      </MetricsPanel>
       <Section title="Identity">
         <Facts
           rows={[
@@ -518,7 +516,7 @@ function Members({ members, former = false }: { members: OperatorAccountDetail["
           <div class="ab-record__head">
             <Stack>
               <h3>
-                <TextLink href={`/internal/users/${encodeURIComponent(member.user.id)}`}>{member.user.name || member.user.email}</TextLink>
+                <TextLink href={userHref(member.user.id)}>{member.user.name || member.user.email}</TextLink>
               </h3>
               {member.user.name && <Muted>{member.user.email}</Muted>}
             </Stack>
@@ -576,23 +574,19 @@ export function OperatorAccountPage({ user, data, now = new Date() }: { user: La
           <Plan subscription={data.subscription} />
           <Source subscription={data.subscription} />
         </Stack>
-        <Panel>
-          <Metrics>
-            {data.subscription ? (
-              <CellMeter label="Occupied seats" used={data.occupiedSeats} limit={data.subscription.seats} unit="seats" />
-            ) : (
-              <Metric label="Occupied seats" value={data.occupiedSeats}>
-                <p class="ab-metric__note">Purchased seats: Unknown</p>
-              </Metric>
-            )}
-            <Metric label="Outstanding unexpired invitations" value={data.pendingInvites} />
-            <Metric label="Active machines · informational total" value={data.machines} />
-            <Metric label="Phones" value={data.phones} />
-            <Metric label="Desktop controllers" value={data.desktopControllers} />
-            <Metric label="Active sign-in sessions" value={data.activeSessions} />
-            <Metric label="Last observed activity" minor value={<Timestamp value={data.lastObservedActivityIso} />} />
-          </Metrics>
-        </Panel>
+        <MetricsPanel>
+          {data.subscription ? (
+            <CellMeter label="Occupied seats" used={data.occupiedSeats} limit={data.subscription.seats} unit="seats" />
+          ) : (
+            <Metric label="Occupied seats" value={data.occupiedSeats} note="Purchased seats: Unknown" />
+          )}
+          <Metric label="Outstanding unexpired invitations" value={data.pendingInvites} />
+          <Metric label="Active machines · informational total" value={data.machines} />
+          <Metric label="Phones" value={data.phones} />
+          <Metric label="Desktop controllers" value={data.desktopControllers} />
+          <Metric label="Active sign-in sessions" value={data.activeSessions} />
+          <Metric label="Last observed activity" minor value={<Timestamp value={data.lastObservedActivityIso} />} />
+        </MetricsPanel>
       </Section>
       <Section title="Current billing members" note={`Only these users contribute to the account's device, session and activity totals. ${ACTIVITY_NOTE}`}>
         <Members members={current} />

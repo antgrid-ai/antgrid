@@ -16,7 +16,8 @@ import {
   Tag,
 } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
-import { asset } from "./asset.js";
+import { PageData, PageScript } from "./page-script.js";
+import { formatDate } from "./format.js";
 import { CellMeter } from "./cell-meter.js";
 import { ActiveSessionsCard } from "./active-sessions.js";
 import { DownloadCard } from "./download-card.js";
@@ -43,10 +44,6 @@ export type DashboardPageProps = {
   resumeNotice?: "success" | "failed" | null;
 };
 
-function formatDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 const STATUS_TONE: Record<SubscriptionRow["status"], "green" | "red" | "gray"> = {
   active: "green",
   past_due: "red",
@@ -57,7 +54,7 @@ const STATUS_TONE: Record<SubscriptionRow["status"], "green" | "red" | "gray"> =
 const FREE_LABEL = FREE_TIER.charAt(0).toUpperCase() + FREE_TIER.slice(1);
 
 export function DashboardPage(props: DashboardPageProps) {
-  const pageData = JSON.stringify({
+  const pageData = {
     // Rendering this page means the session gate passed, so it is the honest
     // place to announce a sign-in to any tab still waiting on one — see
     // auth-signal.ts for why the address travels with it.
@@ -66,7 +63,7 @@ export function DashboardPage(props: DashboardPageProps) {
     purchaseSuccess: props.purchaseSuccess === true,
     cancelNotice: props.cancelNotice ?? null,
     resumeNotice: props.resumeNotice ?? null,
-  });
+  };
 
   return (
     <Layout title="Dashboard" user={props.user} section="dashboard" contentWidth="page">
@@ -143,13 +140,8 @@ export function DashboardPage(props: DashboardPageProps) {
       {props.activeWorkers === 0 ? <DownloadCard /> : null}
       <ActiveSessionsCard sessions={props.sessions} now={props.now} />
 
-      <script
-        type="application/json"
-        id="dashboard-data"
-        dangerouslySetInnerHTML={{ __html: pageData }}
-      />
-      {/* A module, because the bundle imports the chunk it shares with other pages. */}
-      <script type="module" src={asset("dashboard")} />
+      <PageData id="dashboard-data" value={pageData} />
+      <PageScript name="dashboard" />
     </Layout>
   );
 }
@@ -221,54 +213,36 @@ function SubscriptionCard({
     ? subscription.cancelledAt
     : subscription.currentPeriodEnd;
 
+  const usage = { activeWorkers, workerLimit, activeAppDevices, appDeviceLimit };
+
   // TEMP-PROMO: a temporary, unpurchased grant — surface it as the free tier
   // (no plan name, no cancel/resume, no pricing CTA) even though entitlement
   // matches pro under the hood (see ensureDefaultSubscription in
   // web/src/models/subscription.ts — grep "TEMP-PROMO" repo-wide for every
-  // related spot). Delete this branch once payment integration ships and
-  // `promotional` rows are reconciled.
-  if (subscription.promotional) {
+  // related spot). Delete both `promotional` checks once payment integration
+  // ships and those rows are reconciled.
+  if (subscription.promotional || tier === FREE_TIER) {
     return (
       <Panel>
-        <CapacityRow
-          plan={<FreePlan />}
-          activeWorkers={activeWorkers}
-          workerLimit={workerLimit}
-          activeAppDevices={activeAppDevices}
-          appDeviceLimit={appDeviceLimit}
-        />
-      </Panel>
-    );
-  }
-
-  if (tier === FREE_TIER) {
-    return (
-      <Panel>
-        <CapacityRow
-          plan={<FreePlan />}
-          activeWorkers={activeWorkers}
-          workerLimit={workerLimit}
-          activeAppDevices={activeAppDevices}
-          appDeviceLimit={appDeviceLimit}
-        />
-        <PanelAction
-          text={
-            <>
-              Remote control is included, capped at {workerLimit} worker
-              {workerLimit === 1 ? " machine" : " machines"}.
-              {!pricingHidden() &&
-                " Pro raises the cap and is billed per seat, so you can bring your team along."}
-            </>
-          }
-        >
-          {!pricingHidden() ? (
-            <ButtonLink kind="tertiary" href="/pricing">
-              View pricing
-            </ButtonLink>
-          ) : (
-            <></>
-          )}
-        </PanelAction>
+        <CapacityRow plan={<FreePlan />} {...usage} />
+        {!subscription.promotional && (
+          <PanelAction
+            text={
+              <>
+                Remote control is included, capped at {workerLimit} worker
+                {workerLimit === 1 ? " machine" : " machines"}.
+                {!pricingHidden() &&
+                  " Pro raises the cap and is billed per seat, so you can bring your team along."}
+              </>
+            }
+          >
+            {!pricingHidden() && (
+              <ButtonLink kind="tertiary" href="/pricing">
+                View pricing
+              </ButtonLink>
+            )}
+          </PanelAction>
+        )}
       </Panel>
     );
   }
@@ -291,10 +265,7 @@ function SubscriptionCard({
               }
             />
           }
-          activeWorkers={activeWorkers}
-          workerLimit={workerLimit}
-          activeAppDevices={activeAppDevices}
-          appDeviceLimit={appDeviceLimit}
+          {...usage}
         >
           <Metric
             minor
@@ -348,7 +319,7 @@ function SubscriptionCard({
           title="Resume subscription?"
           actions={
             <>
-              <Button type="button" kind="secondary" data-resume-dismiss>
+              <Button type="button" kind="secondary" data-dialog-close>
                 Keep cancellation
               </Button>
               <form method="post" action="/ui/subscription/resume">
@@ -369,7 +340,7 @@ function SubscriptionCard({
           title="Cancel subscription?"
           actions={
             <>
-              <Button type="button" kind="secondary" data-cancel-dismiss autofocus>
+              <Button type="button" kind="secondary" data-dialog-close autofocus>
                 Keep subscription
               </Button>
               <form method="post" action="/ui/subscription/cancel">

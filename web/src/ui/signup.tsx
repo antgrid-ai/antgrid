@@ -3,9 +3,10 @@
 
 import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
-import { ProviderIcon } from "./login.js";
+import { ProviderLink } from "./login.js";
 import { Button, Column, InlineNotification, Note, TextField, TextLink } from "./carbon.js";
 import { PASSWORDS_DIFFER } from "./password-errors.js";
+import { NewPasswordFields } from "./new-password-fields.js";
 
 export type SignUpPageProps = {
   /** Carried in from step 2's "create one" link, so deciding to sign up never
@@ -58,34 +59,15 @@ export function SignUpPage({
             value={email ?? ""}
             placeholder="you@example.com"
           />
-          <TextField
-            type="password"
+          {/* Asked twice: a typo here would otherwise only surface at the first
+              sign-in, by which point the reset flow is the only way back in. */}
+          <NewPasswordFields
             id="signup-password"
-            name="password"
+            confirmId="signup-confirm"
             label="Password"
-            helper={
-              <>
-                Between {minPasswordLength} and {maxPasswordLength} characters.
-              </>
-            }
-            required
-            minlength={minPasswordLength}
-            maxlength={maxPasswordLength}
-            autocomplete="new-password"
-          />
-          {/* A typo here would otherwise only surface at the first sign-in,
-              by which point the reset flow is the only way back in. */}
-          <TextField
-            type="password"
-            id="signup-confirm"
-            name="confirmPassword"
-            label="Confirm password"
-            required
-            minlength={minPasswordLength}
-            maxlength={maxPasswordLength}
-            autocomplete="new-password"
-            error={error === PASSWORDS_DIFFER ? error : null}
-            autofocus={error === PASSWORDS_DIFFER}
+            error={error}
+            minPasswordLength={minPasswordLength}
+            maxPasswordLength={maxPasswordLength}
           />
           {/* No `data-ab-remember`: this is a submit-time INTENT and would
               outlive a password the server rejects. The hint is written by
@@ -100,14 +82,9 @@ export function SignUpPage({
             sent to has to be on this page. */}
         <div class="ab-divider">or</div>
         <div class="ab-providers">
-          <a
-            href="/oauth/start?provider=google&callbackURL=/dashboard"
-            class="ab-provider"
-            data-ab-remember="google"
-          >
-            <ProviderIcon provider="google" />
+          <ProviderLink provider="google">
             <span>Continue with Google</span>
-          </a>
+          </ProviderLink>
         </div>
 
         <Note>

@@ -84,7 +84,6 @@ const RAZORPAY_CARD_ONLY_CONFIG = {
 };
 
 let paddleInstance: Paddle | undefined;
-let razorpayScriptLoaded = false;
 
 function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -102,12 +101,6 @@ function loadScript(src: string): Promise<void> {
     };
     document.head.appendChild(s);
   });
-}
-
-async function loadRazorpayCheckoutSdk(): Promise<void> {
-  if (razorpayScriptLoaded && window.Razorpay) return;
-  await loadScript(RAZORPAY_CHECKOUT_SDK);
-  razorpayScriptLoaded = true;
 }
 
 function readJson<T>(id: string): T | null {
@@ -136,7 +129,6 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   const seatForm = document.getElementById("seat-form") as HTMLFormElement;
   const seatCountry = document.getElementById("seat-country") as HTMLInputElement;
   const countrySelect = document.getElementById("billing-country") as HTMLSelectElement;
-  const gatewayLabel = document.getElementById("gateway-label")!;
   const summaryDue = document.getElementById("summary-due")!;
   const footerDue = document.getElementById("footer-due")!;
   const totalNote = document.getElementById("summary-total-note")!;
@@ -160,11 +152,6 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   const checkoutAvailable = Object.values(data.readiness).some((byPlan) =>
     Object.values(byPlan).some((ready) => ready)
   );
-
-  function setGatewayLabel(provider: "paddle" | "razorpay") {
-    gateway = provider;
-    gatewayLabel.textContent = provider === "razorpay" ? "Razorpay" : "Paddle";
-  }
 
   function clampSeats(value: number): number {
     if (!Number.isFinite(value)) return 1;
@@ -211,7 +198,7 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
       .then((res) => res.json())
       .then((body: { provider?: string }) => {
         if (body.provider === "paddle" || body.provider === "razorpay") {
-          setGatewayLabel(body.provider);
+          gateway = body.provider;
         }
       })
       .catch(() => {});
@@ -329,7 +316,7 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   }
 
   async function openRazorpaySession(rzpSession: RazorpaySession) {
-    await loadRazorpayCheckoutSdk();
+    if (!window.Razorpay) await loadScript(RAZORPAY_CHECKOUT_SDK);
     if (!window.Razorpay) throw new Error("Razorpay checkout SDK failed to load");
     let failure: string | null = null;
 
@@ -408,7 +395,7 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
     setPayBusy(true);
     hideStatus();
     try {
-      setGatewayLabel(session.provider);
+      gateway = session.provider;
       if (session.provider === "razorpay") await openRazorpaySession(session);
       else await openPaddleSession(session);
     } catch (e) {

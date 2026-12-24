@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-import { Button, ButtonLink, Column, InlineNotification, TextField } from "./carbon.js";
-import { PASSWORDS_DIFFER } from "./password-errors.js";
+import { Button, ButtonLink, Column, InlineNotification, busyOnSubmit } from "./carbon.js";
+import { NewPasswordFields } from "./new-password-fields.js";
 import { Layout } from "./layout.js";
 
 export type ResetPasswordPageProps = {
@@ -35,36 +35,17 @@ export function ResetPasswordPage({
           // hand the token back or the user loses a still-valid link.
           action={`/ui/reset-password?token=${encodeURIComponent(token)}`}
           class="ab-form"
-          onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Saving…';"
+          onsubmit={busyOnSubmit("Saving…")}
         >
           <input type="hidden" name="token" value={token} />
-          <TextField
+          <NewPasswordFields
             id="reset-password"
+            confirmId="reset-confirm"
             label="New password"
-            type="password"
-            name="password"
-            required
-            minlength={minPasswordLength}
-            maxlength={maxPasswordLength}
-            autocomplete="new-password"
-            autofocus={error !== PASSWORDS_DIFFER}
-            helper={
-              <>
-                Between {minPasswordLength} and {maxPasswordLength} characters.
-              </>
-            }
-          />
-          <TextField
-            id="reset-confirm"
-            label="Confirm password"
-            type="password"
-            name="confirmPassword"
-            required
-            minlength={minPasswordLength}
-            maxlength={maxPasswordLength}
-            autocomplete="new-password"
-            error={error === PASSWORDS_DIFFER ? error : null}
-            autofocus={error === PASSWORDS_DIFFER}
+            error={error}
+            autofocus
+            minPasswordLength={minPasswordLength}
+            maxPasswordLength={maxPasswordLength}
           />
           <Button full>Save password</Button>
         </form>

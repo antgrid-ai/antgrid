@@ -5,9 +5,8 @@ import type { Child } from "hono/jsx";
 import {
   Disclosure,
   Metric,
-  Metrics,
+  MetricsPanel,
   PageHead,
-  Panel,
   Section as PageSection,
   TextLink,
   WideTable,
@@ -15,24 +14,11 @@ import {
 import { Layout, type LayoutUser } from "./layout.js";
 import type { LiveRelaySummary, UsageStats } from "../usage/stats.js";
 import { RelayUnreachable } from "./notice.js";
+import { formatCount } from "./format.js";
 import { OperatorNav } from "./operator-nav.js";
 
-const n = (v: number) => v.toLocaleString("en-US");
-
 function Kpi({ label, value, sub }: { label: string; value: number; sub?: string }) {
-  return (
-    <Metric label={label} value={n(value)}>
-      {sub && <p class="ab-metric__note">{sub}</p>}
-    </Metric>
-  );
-}
-
-function KpiRow({ children }: { children: Child }) {
-  return (
-    <Panel>
-      <Metrics>{children}</Metrics>
-    </Panel>
-  );
+  return <Metric label={label} value={formatCount(value)} note={sub} />;
 }
 
 function Section({ title, note, definition, children }: { title: string; note?: string; definition?: string; children: Child }) {
@@ -62,22 +48,22 @@ export function StatsPage(props: { user: LayoutUser; stats: UsageStats; live: Li
         {live === null ? (
           <RelayUnreachable />
         ) : (
-          <KpiRow>
+          <MetricsPanel>
             <Kpi label="Machines" value={live.machines} />
             <Kpi label="Phones" value={live.phones} />
             <Kpi label="Desktop controllers" value={live.controllers} />
             <Kpi
               label="Sockets"
               value={live.sockets}
-              sub={live.unknown ? `${n(live.unknown)} unregistered or revoked devices` : undefined}
+              sub={live.unknown ? `${formatCount(live.unknown)} unregistered or revoked devices` : undefined}
             />
-          </KpiRow>
+          </MetricsPanel>
         )}
       </Section>
 
       <Section title="User accounts" note="Signup totals and registered device reach.">
-        <KpiRow>
-          <Kpi label="Users" value={stats.users.total} sub={`${n(stats.waitlist)} on waitlist`} />
+        <MetricsPanel>
+          <Kpi label="Users" value={stats.users.total} sub={`${formatCount(stats.waitlist)} on waitlist`} />
           <Kpi label="New · 24h" value={stats.users.new1d} />
           <Kpi label="New · 7d" value={stats.users.new7d} />
           <Kpi label="New · 30d" value={stats.users.new30d} />
@@ -85,7 +71,7 @@ export function StatsPage(props: { user: LayoutUser; stats: UsageStats; live: Li
           <Kpi label="With a machine" value={stats.reach.machine} />
           <Kpi label="Machine + phone" value={stats.reach.machineAndPhone} />
           <Kpi label="With a desktop controller" value={stats.reach.controller} />
-        </KpiRow>
+        </MetricsPanel>
       </Section>
 
       <Section

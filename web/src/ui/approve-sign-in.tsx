@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-import { Button, Column, Facts, InlineNotification, Note } from "./carbon.js";
+import { Button, Column, Facts, InlineNotification, Note, busyOnSubmit } from "./carbon.js";
+import { formatMinute } from "./format.js";
 import { Layout } from "./layout.js";
 
 export type ApproveSignInProps = {
@@ -37,13 +38,13 @@ export function ApproveSignInPage(p: ApproveSignInProps) {
           rows={[
             ["Device", shortUa(p.requesterUa)],
             ["IP", p.requesterIp ?? "hidden"],
-            ["Requested", `${p.requestedAt.toISOString().slice(0, 16).replace("T", " ")}Z`],
+            ["Requested", `${formatMinute(p.requestedAt)}Z`],
           ]}
         />
         <form
           method="post"
           action="/ui/login/approve"
-          onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Approving…';"
+          onsubmit={busyOnSubmit("Approving…")}
         >
           <input type="hidden" name="csrf" value={p.csrf} />
           <input type="hidden" name="id" value={p.pendingId} />

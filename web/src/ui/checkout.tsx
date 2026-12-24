@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { Layout, type LayoutUser } from "./layout.js";
-import { asset } from "./asset.js";
+import { PageData, PageScript } from "./page-script.js";
+import { formatDate } from "./format.js";
 import {
   Button,
   Code,
   Facts,
   InlineNotification,
   Metric,
-  Metrics,
+  MetricsPanel,
   Modal,
   NumberField,
   PageHead,
-  Panel,
   Section,
   Select,
   TextLink,
@@ -100,10 +100,6 @@ const BILLING_COUNTRIES: { code: string; name: string }[] = [
  *  amount: a placeholder that reads as money is a number the buyer will believe. */
 const NO_TOTAL = "—";
 
-function formatDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 function trialFirstChargeDate(): string {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + TRIAL_DAYS);
@@ -155,13 +151,6 @@ function totalNote(props: CheckoutPageProps): string {
   return `Quoted by ${gatewayLabel(props.order.session.provider)} for ${seats} seat${seats === 1 ? "" : "s"}.`;
 }
 
-/** Inline JSON for a `<script type="application/json">` block. `<` is escaped
- *  because the HTML parser ends that block at the first `</script`, wherever it
- *  appears — including inside a string the gateway chose. */
-function jsonScript(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, "\\u003c");
-}
-
 /** What shows behind the dialog, and alone while the gateway's own overlay is up. */
 function SelectedPlan({ plan }: { plan: CheckoutPlan }) {
   return (
@@ -171,13 +160,11 @@ function SelectedPlan({ plan }: { plan: CheckoutPlan }) {
         {plan.workerLimit} machines of their own.
       </PageHead>
       <Section title="Selected plan" lead={billingCadence(plan)}>
-        <Panel>
-          <Metrics>
-            <Metric label="Plan" value={plan.label} minor />
-            <Metric label="Machines per seat" value={`up to ${plan.workerLimit}`} minor />
-            <Metric label="Per seat" value={formatUsd(plan.chargePrice)} minor />
-          </Metrics>
-        </Panel>
+        <MetricsPanel>
+          <Metric label="Plan" value={plan.label} minor />
+          <Metric label="Machines per seat" value={`up to ${plan.workerLimit}`} minor />
+          <Metric label="Per seat" value={formatUsd(plan.chargePrice)} minor />
+        </MetricsPanel>
       </Section>
     </>
   );
@@ -187,7 +174,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
   const plan = props.plan;
   const due = totalLabel(props.order);
   const ceiling = seatCeiling(props.maxSeats);
-  const wizardData = jsonScript({
+  const wizardData = {
     email: props.user.email ?? "",
     plan,
     detectedCountry: props.detectedCountry,
@@ -198,7 +185,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
     /** Null until an order exists; a stepper away from it means the total on
      *  screen belongs to a transaction the buyer no longer wants. */
     orderSeats: props.order?.seats ?? null,
-  });
+  };
 
   return (
     <Layout title="Subscription" user={props.user} contentWidth="page">
@@ -272,9 +259,6 @@ export function CheckoutPage(props: CheckoutPageProps) {
                 })),
               ]}
             />
-            <span id="gateway-label" hidden>
-              {gatewayLabel(props.order?.session.provider ?? props.gateway)}
-            </span>
           </section>
 
           <section class="ab-modal__group" aria-labelledby="checkout-order">
@@ -359,19 +343,9 @@ export function CheckoutPage(props: CheckoutPageProps) {
         </Button>
       </Modal>
 
-      <script
-        type="application/json"
-        id="checkout-wizard-data"
-        dangerouslySetInnerHTML={{ __html: wizardData }}
-      />
-      {props.order && (
-        <script
-          type="application/json"
-          id="checkout-session-data"
-          dangerouslySetInnerHTML={{ __html: jsonScript(props.order.session) }}
-        />
-      )}
-      <script src={asset("checkout")} defer />
+      <PageData id="checkout-wizard-data" value={wizardData} />
+      {props.order && <PageData id="checkout-session-data" value={props.order.session} />}
+      <PageScript name="checkout" />
     </Layout>
   );
 }

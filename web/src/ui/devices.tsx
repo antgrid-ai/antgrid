@@ -14,7 +14,8 @@ import {
   Tag,
 } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
-import { asset } from "./asset.js";
+import { PageScript } from "./page-script.js";
+import { formatMinute } from "./format.js";
 import { DownloadCard } from "./download-card.js";
 import type { DeviceRow } from "../models/device.js";
 
@@ -38,8 +39,7 @@ export function DevicesPage(props: {
       </InlineNotification>
       <DevicesTable devices={props.devices} />
       {props.devices.length > 0 && <RevokeDeviceModal />}
-      {/* A module, because the bundle imports the chunk it shares with other pages. */}
-      <script type="module" src={asset("devices")} />
+      <PageScript name="devices" />
     </Layout>
   );
 }
@@ -54,7 +54,7 @@ function RevokeDeviceModal() {
       title="Revoke device?"
       actions={
         <>
-          <Button type="button" kind="secondary" data-revoke-dismiss autofocus>
+          <Button type="button" kind="secondary" data-dialog-close autofocus>
             Cancel
           </Button>
           <Button type="button" kind="danger" id="revoke-device-confirm">
@@ -89,7 +89,6 @@ export function DevicesTable({ devices }: { devices: DeviceRow[] }) {
     <DataTable
       label="Devices"
       columns={["Name", "Kind", "Platform", "Last seen", ""]}
-      bodyId="devices-tbody"
     >
       {devices.map((d) => (
         <DeviceRowView device={d} />
@@ -102,13 +101,12 @@ export function DevicesTable({ devices }: { devices: DeviceRow[] }) {
  *  (routes/agents.ts), so `lastSeenAt` applies uniformly — "—" just means this
  *  device hasn't checked in yet. */
 function lastSeenLabel(device: DeviceRow): string {
-  if (!device.lastSeenAt) return "—";
-  return new Date(device.lastSeenAt).toISOString().slice(0, 16).replace("T", " ");
+  return device.lastSeenAt ? formatMinute(new Date(device.lastSeenAt)) : "—";
 }
 
 export function DeviceRowView({ device }: { device: DeviceRow }) {
   return (
-    <TableRow id={`device-${device.id}`}>
+    <TableRow>
       <RowHead>{device.displayName}</RowHead>
       <Cell column="Kind">
         {/* The one distinction in this table that costs money: an `agent` row is
@@ -124,7 +122,6 @@ export function DeviceRowView({ device }: { device: DeviceRow }) {
           kind="danger--ghost"
           aria-label={`Revoke ${device.displayName}`}
           data-revoke-url={`/ui/devices/${device.id}`}
-          data-revoke-target={`#device-${device.id}`}
           data-revoke-name={device.displayName}
           data-revoke-meta={`${device.kind} · ${device.platform} · last seen ${lastSeenLabel(device)}`}
         >

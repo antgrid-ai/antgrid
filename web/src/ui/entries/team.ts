@@ -15,7 +15,7 @@ const DIALOGS = ["leave-team-modal", "remove-member-modal"];
 let asking: HTMLFormElement | null = null;
 
 for (const id of DIALOGS) {
-  const dialog = bindDialog(id, "[data-confirm-dismiss]");
+  const dialog = bindDialog(id);
   dialog?.querySelector("[data-confirm-accept]")?.addEventListener("click", (ev) => {
     if (!asking) return;
     // The reply is a new page, so nothing re-enables this.

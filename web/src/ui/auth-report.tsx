@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Radha AI Products
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
-import { ActionLink, Button, InlineNotification, Metric, Metrics, PageHead, Panel, Section, Select, TextField, WideTable } from "./carbon.js";
+import { ActionLink, Button, InlineNotification, Metric, MetricsPanel, PageHead, Section, Select, TextField, WideTable } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { Origin, Timestamp } from "./operator-values.js";
+import { formatCount } from "./format.js";
 import { OperatorNav } from "./operator-nav.js";
 import {
   AUTH_PLATFORMS,
@@ -35,21 +36,18 @@ function funnel(row: Awaited<ReturnType<typeof loadAuthReport>>["rows"][number])
 export function AuthReportPage({ user, filter, data }: { user: LayoutUser; filter: AuthReportFilter; data: Awaited<ReturnType<typeof loadAuthReport>> }) {
   const defaults = Object.entries(AuthReportQuery.parse({}));
   const filtered = defaults.some(([name, value]) => filter[name as keyof AuthReportFilter] !== value);
-  const n = (value: number) => value.toLocaleString("en-US");
   return (
     <Layout title="Authentication funnels" user={user} analytics={false} contentWidth="wide">
       <OperatorNav section="auth" />
       <PageHead title="Authentication funnels">
         Server-confirmed requests. Completion means first authenticated client use within 24 hours. Screen views and email previews are excluded.
       </PageHead>
-      <Panel>
-        <Metrics>
-          <Metric label="Verified users" value={n(data.verifiedUsers)} />
-          <Metric label="Pending registrations" value={n(data.pendingUsers)} />
-          <Metric label="Stale unverified" value={n(data.staleUsers)} />
-          <Metric label="Unknown registration origin" value={n(data.unknownUsers)} />
-        </Metrics>
-      </Panel>
+      <MetricsPanel>
+        <Metric label="Verified users" value={formatCount(data.verifiedUsers)} />
+        <Metric label="Pending registrations" value={formatCount(data.pendingUsers)} />
+        <Metric label="Stale unverified" value={formatCount(data.staleUsers)} />
+        <Metric label="Unknown registration origin" value={formatCount(data.unknownUsers)} />
+      </MetricsPanel>
       <Section title="Email execution">
         {data.sendingPaused && (
           <InlineNotification kind="warning" standing>

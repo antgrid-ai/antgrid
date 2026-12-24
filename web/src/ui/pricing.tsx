@@ -3,7 +3,7 @@
 
 import type { Child } from "hono/jsx";
 import { Layout, type LayoutUser } from "./layout.js";
-import { asset } from "./asset.js";
+import { PageScript } from "./page-script.js";
 import { Button, ButtonLink, PageHead, Tag, TextField } from "./carbon.js";
 import { FREE_WORKER_LIMIT } from "../billing/plans.js";
 import type { PlanRow } from "../models/plan.js";
@@ -170,7 +170,7 @@ export function PricingPage(props: PricingPageProps) {
         {yearlyPlan && <ProYearlyCard plan={yearlyPlan} email={props.user.email} />}
         {enterprisePlan && <EnterpriseCard plan={enterprisePlan} />}
       </div>
-      <script src={asset("waitlist")} defer />
+      <PageScript name="waitlist" />
     </Layout>
   );
 }

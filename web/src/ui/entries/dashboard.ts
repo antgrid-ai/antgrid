@@ -74,8 +74,8 @@ async function pollUntilNotFree(): Promise<boolean> {
   return false;
 }
 
-function bindModal(openId: string, modalId: string, dismissAttr: string) {
-  const dialog = bindDialog(modalId, `[${dismissAttr}]`);
+function bindModal(openId: string, modalId: string) {
+  const dialog = bindDialog(modalId);
   document.getElementById(openId)?.addEventListener("click", () => dialog?.showModal());
 }
 
@@ -138,8 +138,8 @@ function announceSignedIn(email: string | null) {
 }
 
 function init() {
-  bindModal("cancel-subscription-btn", "cancel-subscription-modal", "data-cancel-dismiss");
-  bindModal("resume-subscription-btn", "resume-subscription-modal", "data-resume-dismiss");
+  bindModal("cancel-subscription-btn", "cancel-subscription-modal");
+  bindModal("resume-subscription-btn", "resume-subscription-modal");
 
   const data = readData();
   if (!data) return;

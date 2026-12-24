@@ -12,6 +12,7 @@ import { SALESIQ_CONTROLLER_SCRIPT, salesIqSupportLauncher } from "./salesiq.js"
 import { Analytics } from "./analytics.js";
 import { pricingHidden } from "./pricing-visibility.js";
 import {
+  PAGE_COLOR,
   THEME_CHOICES,
   THEME_TOGGLE_SCRIPT,
   currentTheme,
@@ -71,13 +72,12 @@ export function Layout({ title, user, section, children, analytics = true, conte
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        {/* The two halves of --color-page in styles.css; tests/ui/layout.test.ts
-            holds them together. The browser paints this around and behind the
-            document before any CSS lands, so a value that is not the page's
-            own is a visible band on mobile. Light FIRST: Chrome takes the first
-            meta whose `media` matches. */}
-        <meta name="theme-color" media={themeColorMedia("light", theme)} content="#ffffff" data-scheme="light" />
-        <meta name="theme-color" media={themeColorMedia("dark", theme)} content="#161616" data-scheme="dark" />
+        {/* The browser paints this around and behind the document before any
+            CSS lands, so a value that is not the page's own is a visible band on
+            mobile. Light FIRST: Chrome takes the first meta whose `media`
+            matches. */}
+        <meta name="theme-color" media={themeColorMedia("light", theme)} content={PAGE_COLOR.light} data-scheme="light" />
+        <meta name="theme-color" media={themeColorMedia("dark", theme)} content={PAGE_COLOR.dark} data-scheme="dark" />
         <title>{title} · Antgrid</title>
         <link rel="icon" href="/logo/favicon.ico" sizes="any" />
         <link rel="icon" type="image/svg+xml" href="/logo/antgrid-favicon.svg" />
@@ -106,7 +106,6 @@ export function Layout({ title, user, section, children, analytics = true, conte
         {/* In this order: the Carbon sheet declares the cascade layers both use. */}
         <link href={asset("carbon")} rel="stylesheet" />
         <link href={asset("styles")} rel="stylesheet" />
-        <script src={asset("htmx")} defer></script>
       </head>
       <body>
         <a href="#main-content" class="ab-skip-link">

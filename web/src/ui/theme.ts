@@ -23,6 +23,10 @@ export function currentTheme(): Theme | undefined {
   return v === "light" || v === "dark" ? v : undefined;
 }
 
+/** Carbon's `background` in each scheme, as literals because a theme-color meta
+ *  cannot read a custom property. tests/ui/layout.test.ts holds them to Carbon. */
+export const PAGE_COLOR: Record<Theme, string> = { light: "#ffffff", dark: "#161616" };
+
 export const THEME_CHOICES = [
   ["system", "System"],
   ["light", "Light"],

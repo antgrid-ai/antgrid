@@ -10,8 +10,10 @@ import {
   Section,
   TextField,
   TextLink,
+  busyOnSubmit,
 } from "./carbon.js";
-import { CURRENT_PASSWORD_WRONG, PASSWORDS_DIFFER } from "./password-errors.js";
+import { CURRENT_PASSWORD_WRONG } from "./password-errors.js";
+import { NewPasswordFields } from "./new-password-fields.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
 import { TEAM_HAS_MEMBERS_MESSAGE } from "../services/account.js";
@@ -127,7 +129,7 @@ function PasswordSection(props: AccountPageProps) {
         method="post"
         action="/ui/account/password"
         class="ab-form"
-        onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='Saving…';"
+        onsubmit={busyOnSubmit("Saving…")}
       >
         {/* Password managers key a change on an accompanying username field
             and will not update an existing entry without one — they'd save a
@@ -156,32 +158,13 @@ function PasswordSection(props: AccountPageProps) {
             autofocus={passwordError === CURRENT_PASSWORD_WRONG}
           />
         )}
-        <TextField
-          type="password"
+        <NewPasswordFields
           id="account-new-password"
+          confirmId="account-confirm-password"
           label={hasPassword ? "New password" : "Password"}
-          name="password"
-          required
-          minlength={minPasswordLength}
-          maxlength={maxPasswordLength}
-          autocomplete="new-password"
-          helper={
-            <>
-              Between {minPasswordLength} and {maxPasswordLength} characters.
-            </>
-          }
-        />
-        <TextField
-          type="password"
-          id="account-confirm-password"
-          label="Confirm password"
-          name="confirmPassword"
-          required
-          minlength={minPasswordLength}
-          maxlength={maxPasswordLength}
-          autocomplete="new-password"
-          error={passwordError === PASSWORDS_DIFFER ? passwordError : null}
-          autofocus={passwordError === PASSWORDS_DIFFER}
+          error={passwordError}
+          minPasswordLength={minPasswordLength}
+          maxPasswordLength={maxPasswordLength}
         />
         <ButtonRow>
           <Button>{hasPassword ? "Change password" : "Set password"}</Button>
