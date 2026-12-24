@@ -289,6 +289,6 @@ describe("lead mcp advertised schemas", () => {
   });
 
   test("the tool list stays within its context budget", async () => {
-    expect(JSON.stringify(await listed()).length).toBeLessThan(35_500);
+    expect(JSON.stringify(await listed()).length).toBeLessThan(33_300);
   });
 });

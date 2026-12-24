@@ -320,6 +320,17 @@ test("a plain wording sheds its option details before the agent's own options", 
   expect(w.needsYou.find((n) => n.since === 3)!.plain!.options.every((o) => o.detail !== undefined)).toBe(true);
 });
 
+test("a frame still over the limit sheds the oldest no-proof blocker and keeps every card", () => {
+  const rows = [1, 2, 3].map((since) => needsYou({ kind: "no_proof", since, detail: { blocker: "B".repeat(300) } }));
+  const w = overflowing((pad) => store({ tasks: [...padTasks(pad)], needsYou: rows }), 200);
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  const bySince = Object.fromEntries(w.needsYou.map((n) => [n.since, n.detail]));
+  expect(bySince[1]).toBeUndefined();
+  expect(bySince[2]).toEqual({ blocker: "B".repeat(300) });
+  expect(bySince[3]).toEqual({ blocker: "B".repeat(300) });
+  expect(w.needsYou).toHaveLength(3);
+});
+
 test("a hundred to-do items with the longest links still fit the frame", () => {
   const items = Array.from({ length: 100 }, (_, i) => task({
     id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, order: i + 1, state: "draft",

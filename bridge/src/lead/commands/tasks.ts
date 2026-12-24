@@ -170,6 +170,11 @@ export function resolveNeedsYou(state: LeadStoreState, at: number, pred: (n: Lea
   for (const n of state.needsYou) if (n.resolvedAt === undefined && pred(n)) n.resolvedAt = at;
 }
 
+/** A proven, dropped or replaced goal no longer needs the user to accept it without proof. */
+function resolveNoProof(state: LeadStoreState, at: number, goalId: string): void {
+  resolveNeedsYou(state, at, (n) => n.kind === "no_proof" && n.goalId === goalId);
+}
+
 export function openNeedsYou(state: LeadStoreState, pred: (n: LeadNeedsYou) => boolean): LeadNeedsYou | undefined {
   return state.needsYou.find((n) => n.resolvedAt === undefined && pred(n));
 }
@@ -1054,6 +1059,7 @@ export async function replaceGoal(
       ...(input.needsEvidence ? { needsEvidence: true as const } : {}),
     };
     old.state = "dropped";
+    resolveNoProof(d, at, old.id);
     clearPrFor(task, old.id);
     old.replacedBy = goal.id;
     task.goals.push(goal);
@@ -1222,6 +1228,7 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "A goal that is done cannot be dropped.");
     const at = ctx.now();
     goal.state = "dropped";
+    resolveNoProof(d, at, goal.id);
     clearPrFor(task, goal.id);
     hist(task, at, "goal_dropped", `Goal dropped: ${goal.title}`, goal.id);
     // Dropping the last open goal leaves nothing to wait for, so the task is done.
@@ -1397,17 +1404,23 @@ function closestReportLine(citation: string, reports: readonly string[]): string
   return best?.line.slice(0, 300);
 }
 
+function goalUnsettled(goal: LeadGoal): void {
+  if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "This goal is already done.");
+  if (goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "This goal was dropped.");
+}
+
+const CITATION_NEXT = "If a report gives the confirmation, quote it verbatim; if none does, ask the agent for the missing part.";
+
 export async function markGoalDone(
   ctx: LeadCtx,
   actor: Actor,
-  input: { goalId: string; summary: string; citation?: string; evidence?: string[]; askUser?: boolean },
+  input: { goalId: string; summary: string; citation?: string; evidence?: string[]; askUser?: boolean; blocker?: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator marks goals done.");
   const { task, goal } = findGoal(ctx.read(), input.goalId);
   unfinished(task);
   notBusy(task);
-  if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "This goal is already done.");
-  if (goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "This goal was dropped.");
+  goalUnsettled(goal);
   const proof = goal.proof;
 
   // Every row the task ever had counts: a replacement agent continues in its
@@ -1421,9 +1434,12 @@ export async function markGoalDone(
   // The Lead decides when the user is asked; the card only waits for the user's choice.
   if (input.askUser === true) {
     await ctx.mutate((d) => {
-      if (!openNeedsYou(d, (n) => n.kind === "no_proof" && n.goalId === goal.id)) {
-        raiseNeedsYou(d, ctx.now(), { taskId: task.id, goalId: goal.id, kind: "no_proof" });
-      }
+      // Re-read under the lock: accepting a card on a goal settled meanwhile would bring that goal back.
+      goalUnsettled(findGoal(d, goal.id).goal);
+      const detail = input.blocker !== undefined ? { blocker: input.blocker } : undefined;
+      const card = openNeedsYou(d, (n) => n.kind === "no_proof" && n.goalId === goal.id);
+      if (!card) raiseNeedsYou(d, ctx.now(), { taskId: task.id, goalId: goal.id, kind: "no_proof", ...(detail ? { detail } : {}) });
+      else if (detail) card.detail = detail;
     });
     return { asked: true };
   }
@@ -1435,10 +1451,10 @@ export async function markGoalDone(
     const facts = ` Misses on this goal since the agent's last report: ${misses}.${closest ? ` Closest line in the reports: "${closest}"` : ""}`;
     throw new LeadRefusal(code, `${message}${facts}`, { misses, ...(closest ? { closestLine: closest } : {}) });
   };
-  if (!input.citation) return missing("Quote the agent's own report in `citation`.");
+  if (!input.citation) return missing(`Quote the agent's own report in \`citation\`. ${CITATION_NEXT}`);
   const prUrl = proof.kind === "pull_request" ? pullRequestUrl(input.citation) : undefined;
   if (!checkCitation(input.citation, hay)) {
-    return missing("The citation is not in any agent's report on this task. Quote it verbatim.");
+    return missing(`The citation is not in any agent's report on this task. ${CITATION_NEXT}`);
   }
   const citation = input.citation;
 
@@ -1452,7 +1468,7 @@ export async function markGoalDone(
   for (const path of cited) {
     // Raw substring, no normalising: a path that differs by case or a slash is a different file.
     if (!hay.some((h) => h.includes(path))) {
-      return missing("That path is not in any agent's report on this task. Pass it exactly as the report wrote it.", "EVIDENCE_NOT_IN_REPORT");
+      return missing("That path is not in any agent's report on this task. Pass it exactly as the report wrote it, or ask the agent to report the path if none does.", "EVIDENCE_NOT_IN_REPORT");
     }
   }
   // Copies are made off the store lock; the commit below re-reads the goal and
@@ -1492,6 +1508,7 @@ export async function markGoalDone(
     const at = ctx.now();
     found.goal.state = "done";
     found.goal.doneAt = at;
+    resolveNoProof(d, at, goal.id);
     found.goal.proofLine = input.summary.slice(0, 120);
     found.goal.citation = citation;
     if (copied.length > 0) found.goal.evidence = copied;

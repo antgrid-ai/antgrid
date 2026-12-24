@@ -289,6 +289,13 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
       needsYou[i] = next;
       size -= before - byteSize(next);
     }
+    // The question on a goal with no proof stands without the line saying why.
+    for (const { n, i } of oldestFirst((x) => x.kind === "no_proof" && x.detail !== undefined)) {
+      if (size <= LEAD_STATE_MAX_BYTES) break;
+      const { detail: _d, ...next } = n;
+      needsYou[i] = next;
+      size -= byteSize(n) - byteSize(next);
+    }
   }
   return { ...f, needsYou };
 }

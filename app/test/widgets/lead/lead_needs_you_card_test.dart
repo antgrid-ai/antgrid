@@ -13,9 +13,11 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/carbon_fonts.dart';
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
 
@@ -146,11 +148,46 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(_buttons(tester), ['Ask for proof', 'Accept without proof', 'Open its terminal']);
+    expect(find.textContaining('What is in the way'), findsNothing);
+    expect(_buttons(tester), ['Keep waiting for proof', 'Accept without proof', 'Open its terminal']);
     expect(
       tester.widgetList<CarbonButton>(find.byType(CarbonButton)).map((b) => b.kind),
       [CarbonButtonKind.primary, CarbonButtonKind.secondary, CarbonButtonKind.ghost],
     );
+  });
+
+  testWidgets('no_proof shows what is in the way between the goal and the note', (tester) async {
+    await _card(tester, _ny('no_proof', detail: {'blocker': 'The agent has no staging login.'}));
+    final body = find.textContaining('is not backed up by');
+    final blocker = find.text('What is in the way: The agent has no staging login.');
+    final note = find.text(kLeadNoProofNote);
+    expect(blocker, findsOneWidget);
+    expect(tester.getTopLeft(blocker).dy, greaterThanOrEqualTo(tester.getBottomLeft(body).dy));
+    expect(tester.getTopLeft(note).dy, greaterThanOrEqualTo(tester.getBottomLeft(blocker).dy));
+    expect(_buttons(tester), ['Keep waiting for proof', 'Accept without proof', 'Open its terminal']);
+  });
+
+  for (final blocker in <Object>['', '  ', 7]) {
+    testWidgets('no_proof with the unusable blocker "$blocker" shows no blocker line', (tester) async {
+      await _card(tester, _ny('no_proof', detail: {'blocker': blocker}));
+      expect(find.text('No proof for this goal'), findsOneWidget);
+      expect(find.textContaining('What is in the way'), findsNothing);
+    });
+  }
+
+  testWidgets('no_proof shows the longest blocker the bridge sends in full, and cuts a longer one', (tester) async {
+    await _card(tester, _ny('no_proof', detail: {'blocker': 'x' * 300}));
+    expect(find.text('What is in the way: ${'x' * 300}'), findsOneWidget);
+    await _card(tester, _ny('no_proof', detail: {'blocker': 'x' * 301}));
+    expect(find.text('What is in the way: ${'x' * 300}…'), findsOneWidget);
+  });
+
+  testWidgets('no_proof Keep waiting for proof answers ask_for_proof', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _card(tester, _ny('no_proof'), sent: sent);
+    await tester.tap(find.text('Keep waiting for proof'));
+    await tester.pump();
+    expect(sent.single['choice'], 'ask_for_proof');
   });
 
   testWidgets('lead_stopped card', (tester) async {
@@ -1331,5 +1368,43 @@ void main() {
         expect(size.width, greaterThan(300));
       }
     });
+  });
+
+  // Last in the file: a loaded font stays loaded for every test after it.
+  group('with the real font', () {
+    setUpAll(loadCarbonFonts);
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('no_proof fits a narrow phone at text scale $scale', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await _card(
+          tester,
+          _ny('no_proof', detail: {'blocker': 'No staging login. ' * 20}),
+          size: const Size(320, 844),
+        );
+        expect(tester.takeException(), isNull);
+        final card = tester.getRect(find.byType(LeadNeedsYouCard));
+        var above = 0.0;
+        for (final label in ['Keep waiting for proof', 'Accept without proof', 'Open its terminal']) {
+          final text = find.text(label);
+          final button = tester.getRect(find.ancestor(of: text, matching: find.byType(CarbonButton)));
+          final ink = tester.getRect(text);
+          expect(button.height, greaterThanOrEqualTo(44));
+          expect(button.left, greaterThanOrEqualTo(card.left));
+          expect(button.right, lessThanOrEqualTo(card.right));
+          expect(button.top, greaterThanOrEqualTo(above));
+          above = button.bottom;
+          expect(ink.left, greaterThanOrEqualTo(button.left));
+          expect(ink.right, lessThanOrEqualTo(button.right));
+          expect(ink.top, greaterThanOrEqualTo(button.top));
+          expect(ink.bottom, lessThanOrEqualTo(button.bottom));
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: text, matching: find.byType(RichText)),
+          );
+          expect(paragraph.didExceedMaxLines, isFalse, reason: '$label is cut');
+        }
+      });
+    }
   });
 }

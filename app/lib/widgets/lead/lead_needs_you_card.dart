@@ -33,6 +33,9 @@ const String _kWakeLead = 'wake_lead';
 /// The cut applied to a bridge-supplied reason before it is shown.
 const int _kReasonMax = 200;
 
+// The bridge caps a blocker at this length (mark_goal_done), so none is cut here.
+const int _kBlockerMax = 300;
+
 class _Btn {
   const _Btn(this.label, this.onPressed);
 
@@ -235,13 +238,17 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         );
       case LeadNeedsYouKind.noProof:
         title = kLeadNoProofTitle;
+        final blocker = _detailString('blocker')?.trim() ?? '';
         body.add(line(leadNoProofBody(goal?.title, goal?.expects)));
+        if (blocker.isNotEmpty) {
+          body.add(line(leadNoProofBlocker(leadCut(blocker, _kBlockerMax))));
+        }
         body.add(line(kLeadNoProofNote));
         // The two answers to this card read as a pair, the terminal link as
         // only a way to look.
         buttons = [
           (
-            btn: _Btn(kLeadAskForProof, _act(_kAskForProof)),
+            btn: _Btn(kLeadKeepWaitingForProof, _act(_kAskForProof)),
             kind: CarbonButtonKind.primary,
             flush: false,
           ),

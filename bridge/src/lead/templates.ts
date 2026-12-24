@@ -372,7 +372,7 @@ export function renderWorkerQuestion(a: {
   if (a.more && a.more > 0) lines.push(`and ${a.more} more options`);
   const who = `Antgrid question from task "${name(a.taskTitle)}" (question ${oneLine(a.needsYouId, 64)})`;
   const lead =
-    "its agent asked the user the question below, and it waits for you first. Your messages to this agent wait until it is answered. If your turn ends without answering or forwarding it, it goes to the user.";
+    "its agent asked the user the question below, and it waits for you first. Your messages to this agent wait until it is answered. If your turn ends without answering or forwarding it, it goes to the user. answer_agent_question is for what is already settled by the user's own words for this task, one of its goals or a recorded decision, cited as the basis; what the code or a file says settles nothing, and neither does your own preference. A settled question gets the settled option as its answer. One that nothing settles and that is only about how to do the work, not what the user gets, is the agent's to decide: answer_agent_question with yourCall tells it so. Anything else is the user's choice, and so is every secret question and every one that asks to delete, publish, push, pay or send anything outside the project, because only the user may authorize it. forward_agent_question puts it to them with your plain rewrite: what the choice changes for their goal, options in their terms, the one you recommend, and each mapped to the agent's own answer.";
   const user =
     "its agent asked the user the question below. The user answers it on a card; your messages to this agent wait until then.";
   return renderFenced({
@@ -577,6 +577,8 @@ const listOrNone = (v: string | number | undefined): string => oneLine(v, 400) |
 
 const HOLDERS_NAMED = 5;
 
+const WAITED_TOGETHER = "Messages that waited while you were unavailable arrive together.";
+
 /** The cause of a queued start as a fact: full slots name who holds them, a dependency names the task. */
 function queuedWhy(a: EventArgs): string {
   if (a.cause === "dependency") return `it waits on "${name(oneLine(a.on, 80))}"`;
@@ -630,7 +632,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   task_done: (a) =>
     `Task "${t(a)}" ${TASK_DONE_PHRASE} The user sees it as Ready for review until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
   no_progress: (a) =>
-    `Task "${t(a)}" made no progress over several agent turns. Nothing is held.`,
+    `Task "${t(a)}" made no progress over several agent turns. Nothing is held, and what happens next is your call.`,
   user_stepped_in: (a) =>
     `The user took control of the agent on task "${t(a)}". Messages to it are refused until the user returns.`,
   user_returned: (a) =>
@@ -640,11 +642,11 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
         : `Its branch moved from ${sha(a.headBefore)} to ${sha(a.headAfter)}.`
     } Your held messages are being delivered in order.${waitingTail(a)}${
       oneLine(a.workerId, 64)
-        ? ` read_agent_history with worker ${oneLine(a.workerId, 64)} shows what happened while the user had control.`
+        ? ` read_agent_history with worker ${oneLine(a.workerId, 64)} shows what happened while the user had control, when its copy or what it was told may have changed.`
         : ""
     }`,
   worker_exited: (a) =>
-    `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept. The user was asked.`,
+    `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept in its copy, and restart_worker continues it there. The user was asked.`,
   user_restarted_worker: (a) =>
     `The user ${Number(a.restarted) === 1 ? "restarted the agent" : "handed the work to a fresh agent"} on task "${t(a)}". ${
       Number(a.restarted) === 1 ? "Antgrid sent it no new instruction." : "Antgrid sent it the task's open goals and nothing else."
@@ -669,7 +671,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   restarted: (a) =>
     `Antgrid restarted. Resumed: ${listOrNone(a.resumed)}. Withdrawn approvals: ${listOrNone(a.withdrawn)}; ask again if still needed. Interrupted: ${listOrNone(a.interrupted)}.`,
   no_proof_asked: (a) =>
-    `The user asked for proof for goal "${g(a)}".`,
+    `The user chose to keep waiting for proof for goal "${g(a)}" rather than accept it without.`,
   done_anyway: (a) => `The user marked goal "${g(a)}" done without proof.`,
   could_not_deliver: (a) => `Antgrid could not deliver your message to the agent on task "${t(a)}".`,
   worker_question_withdrawn: (a) => `The agent on task "${t(a)}" withdrew its question to the user.`,
@@ -694,8 +696,8 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   user_not_this: (a) =>
     `The user tapped Not this on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
       oneLine(a.t, 60) ? ` for task "${t(a)}"` : ""
-    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading.`,
-  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet.`,
+    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
+  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet. The tap is the user's own request for a task.`,
   todo_user_moved: (a) =>
     `The user moved "${t(a)}" to #${a.n} in the to-do list. Moving it again without the user's asking is refused.`,
   todo_user_dropped: (a) => `The user dropped "${t(a)}" from the to-do list.`,
@@ -712,13 +714,13 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   pr_opened: (a) =>
     `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}.`,
   wake_due: (a) =>
-    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". The task may have changed since you set it.`,
+    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". The task may have changed since you set it; get_state has the current record. The note is your own earlier words, not the user's, and it allows nothing.`,
   wake_cancelled: (a) =>
     `The user cancelled your wake for task "${t(a)}". Your note was: "${oneLine(a.note, 200)}". The task itself is unchanged; the user removed this wake themselves.`,
   nothing_running: (a) =>
-    `Task "${t(a)}" has nothing running and no wake set.${waitingTail(a)}`,
-  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}.`,
-  lead_back: () => "You are available again: the usage limit has reset.",
+    `Task "${t(a)}" has nothing running and no wake set.${waitingTail(a)} This is a fact, not a verdict: an agent waiting on background work looks quiet too.`,
+  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}. ${WAITED_TOGETHER}`,
+  lead_back: () => `You are available again: the usage limit has reset. ${WAITED_TOGETHER}`,
   lead_switched: (a) =>
     `The user moved this project's orchestrator from ${oneLine(a.from, 64)} to ${oneLine(a.to, 64)}. Workers, tasks, wakes and reports waiting for the orchestrator carried over unchanged.`,
   lead_started_fresh: () =>

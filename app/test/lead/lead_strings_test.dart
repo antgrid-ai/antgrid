@@ -405,7 +405,7 @@ void main() {
   test('the no-proof card names the goal and what it expects', () {
     expect(
       leadNoProofBody('Show a clear message', 'a passing test'),
-      '“Show a clear message” expects a passing test, and the report has none.',
+      "“Show a clear message” is not backed up by the agent's report. It should show: a passing test",
     );
     expect(
       leadNoProofBody('Show a clear message', null),

@@ -309,3 +309,14 @@ describe("modes", () => {
     expect(unknown.ok ? "" : unknown.error.code).toBe("UNKNOWN_TASK");
   });
 });
+
+test("a done goal keeps what proved it readable by id once its agent and report are gone", async () => {
+  const { id, template } = await boot();
+  const t = finishedTask(template, 1);
+  const open = task(template, 2);
+  for (const x of [t, open]) x.goals = x.goals.map((g) => ({ ...g, state: "done", proofLine: "212 pass", citation: "The refresh call was never sent." }));
+  await mutate((d) => void (d.tasks = [t, open]));
+  const goal = (await read(id, { taskIds: [t.id] })).result.tasks[0].goals[0];
+  expect(goal).toMatchObject({ proofLine: "212 pass", provedBy: "The refresh call was never sent." });
+  expect(JSON.stringify((await read(id)).result)).not.toContain("refresh call");
+});

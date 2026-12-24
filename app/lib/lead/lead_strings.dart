@@ -253,7 +253,7 @@ const String kLeadNoProofTitle = 'No proof for this goal';
 const String kLeadNoProofNote =
     "Accept without proof counts the goal as done. The task's summary will say so.";
 const String kLeadAcceptWithoutProof = 'Accept without proof';
-const String kLeadAskForProof = 'Ask for proof';
+const String kLeadKeepWaitingForProof = 'Keep waiting for proof';
 
 /// Either half is null when the frame left the goal out to stay in its size.
 String leadNoProofBody(String? goalTitle, String? expects) {
@@ -262,8 +262,10 @@ String leadNoProofBody(String? goalTitle, String? expects) {
       : leadQuoted(goalTitle);
   return expects == null || expects.isEmpty
       ? "$goal is not backed up by the agent's report."
-      : '$goal expects $expects, and the report has none.';
+      : "$goal is not backed up by the agent's report. It should show: $expects";
 }
+
+String leadNoProofBlocker(String blocker) => 'What is in the way: $blocker';
 
 const String kLeadNeedsYouLead = 'Needs you · the orchestrator';
 const String kLeadStoppedTitle = 'The orchestrator stopped';

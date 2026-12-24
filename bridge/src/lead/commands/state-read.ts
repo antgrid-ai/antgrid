@@ -120,6 +120,9 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
       proof: g.proof,
       expects: g.expects,
       dependsOn: g.dependsOn,
+      ...(g.state === "done" && g.proofLine !== undefined ? { proofLine: g.proofLine } : {}),
+      // The report itself goes with its agent, so this can be the only record of what was found.
+      ...(g.state === "done" && g.citation !== undefined ? { provedBy: g.citation } : {}),
       ...(g.needsEvidence ? { needsEvidence: true } : {}),
       ...(g.evidence && g.evidence.length > 0 ? { evidence: g.evidence.map((e) => ({ name: e.name, bytes: e.bytes })) } : {}),
     })),
@@ -316,6 +319,7 @@ async function overview(ctx: LeadCtx): Promise<Result> {
       const report = w.lastReport as { at: number } | undefined;
       if (report) w.lastReport = { at: report.at };
     }
+    for (const g of record.goals) delete g.provedBy;
     tasks.push(record);
   }
 
