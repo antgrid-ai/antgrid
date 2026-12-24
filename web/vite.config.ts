@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { defineConfig } from "vite";
-import tailwindcss from "@tailwindcss/vite";
 import { realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
@@ -18,7 +17,6 @@ const carbonSiblings = dirname(
 // build when `outDir` overlaps `publicDir`; `publicDir: false` disables
 // the copy-through behavior we don't need.
 export default defineConfig({
-  plugins: [tailwindcss()],
   publicDir: false,
   // Only affects URLs Vite writes INTO the bundles — the `url()` a stylesheet
   // uses to reach a font it pulled in. Those resolve against the site root, not

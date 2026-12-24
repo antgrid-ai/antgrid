@@ -87,7 +87,7 @@ a pointer to upstream is the whole obligation.
 |---|---|---|---|
 | `gtk` | 2.2.0 | `app_links` → `app_links_linux` → `gtk` | Yes, in Linux desktop builds |
 | `dbus` | 0.7.14 | `flutter_local_notifications` → `flutter_local_notifications_linux` → `dbus` | Yes, in Linux desktop builds |
-| `lightningcss` | 1.32.0 | `@tailwindcss/vite` → `@tailwindcss/node` → `lightningcss`, in `web/` | No. Build-time CSS compiler; its output carries no MPL obligation. |
+| `lightningcss` | 1.32.0 | optional peer of `vite`, in `web/` | No. Build-time CSS compiler, installed but not switched on; its output carries no MPL obligation. |
 
 ### Proprietary — one package, and it is redistributed
 
@@ -570,11 +570,9 @@ None of this is distributed in an Antgrid artefact.
 `packages/antgrid-wire`.
 
 - `bridge/` — `pino-pretty` 13.1.3 (MIT, Copyright (c) 2019 the Pino team)
-- `web/` — `@better-auth/cli` 1.4.21 (MIT), `@tailwindcss/vite` 4.2.4 (MIT,
-  Copyright (c) Tailwind Labs, Inc.), `@types/pg` 8.20.0 (MIT), `concurrently` 9.2.1
-  (MIT, Copyright (c) 2015 Kimmo Brunfeldt), `daisyui` 5.5.19 (MIT, Copyright (c)
-  2020 Pouya Saadeghi), `prisma` 6.19.3 (Apache-2.0), `sass` 1.109.0 (MIT),
-  `tailwindcss` 4.2.4 (MIT),
+- `web/` — `@better-auth/cli` 1.4.21 (MIT), `@types/pg` 8.20.0 (MIT), `concurrently` 9.2.1
+  (MIT, Copyright (c) 2015 Kimmo Brunfeldt), `prisma` 6.19.3 (Apache-2.0),
+  `sass` 1.109.0 (MIT),
   `typed-htmx` 0.3.1 (ISC, Copyright (c) 2023 Viet Dinh), `vite` 6.4.2 (MIT,
   Copyright (c) 2019-present, VoidZero Inc. and Vite contributors)
 - repository root — `jscpd` 5.0.9 (MIT, declared in `package.json`; no licence file

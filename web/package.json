@@ -47,15 +47,12 @@
   "devDependencies": {
     "@better-auth/cli": "^1.4.21",
     "@carbon/styles": "^1.121.0",
-    "@tailwindcss/vite": "^4.2.4",
     "@types/bun": "^1.2.4",
     "@types/pg": "^8.20.0",
     "concurrently": "^9.2.1",
-    "daisyui": "^5.5.19",
     "htmx.org": "2.0.4",
     "prisma": "^6",
     "sass": "^1.109.0",
-    "tailwindcss": "^4.2.4",
     "typed-htmx": "^0.3.1",
     "typescript": "^5.7.3",
     "vite": "^6"

@@ -54,7 +54,7 @@ const NAV: { section: NavSection; href: string; label: string }[] = [
 
 const MAIN_CLASS = {
   page: "ab-page",
-  standard: "max-w-5xl p-6 mx-auto",
+  standard: "ab-door",
   wide: "ab-page ab-page--wide",
 } as const;
 
@@ -108,7 +108,7 @@ export function Layout({ title, user, section, children, analytics = true, conte
         <link href={asset("styles")} rel="stylesheet" />
         <script src={asset("htmx")} defer></script>
       </head>
-      <body class="min-h-screen bg-page font-sans text-ink">
+      <body>
         <a href="#main-content" class="ab-skip-link">
           Skip to main content
         </a>

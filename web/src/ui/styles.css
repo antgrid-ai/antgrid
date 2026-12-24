@@ -1,19 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 Radha AI Products
  * SPDX-License-Identifier: LicenseRef-Elastic-2.0 */
 
-@import "tailwindcss";
-@source "./**/*.tsx";
-@source "../**/*.tsx";
-
-/* One daisyUI theme, whichever the scheme. Light and dark are both carried by
-   the `light-dark()` pairs in the token block below, so a second daisyUI theme
-   would only ship a second copy of every component rule for nobody. `dark` is
-   kept (over `themes: false`) because it is what emits the `--size-*`,
-   `--depth` and `--noise` variables every `btn` and `input` reads; its colours
-   are overridden on `:root` further down. */
-@plugin "daisyui" {
-  themes: dark --default;
-}
+/* What sits under every page: the faces, the browser reset and the colour
+   scheme. Everything with a class on it is in carbon.scss. */
 
 /* ---- Faces -------------------------------------------------------------
    IBM Plex, latin subset only, under the plain family names Carbon's own rules
@@ -58,105 +47,127 @@
   font-style: normal;
 }
 
-/* ---- Tokens ------------------------------------------------------------
-   Carbon's palette under the names the daisyUI-era pages use: White in light,
-   Gray 100 in dark. Pages built from carbon.tsx read Carbon's own `--cds-*`
-   properties instead; these exist so a page not yet rebuilt sits in the same
-   shell without looking like another product.
+/* ---- Scheme ------------------------------------------------------------
+   The scheme follows the OS unless the attribute layout.tsx renders from the
+   `antgrid-theme` cookie pins it. Carbon's own `--cds-*` colours switch on the
+   same two conditions in _carbon-components.scss; `color-scheme` is what the
+   browser's own parts (scrollbars, select popups) and `light-dark()` follow.
+   Floor: `light-dark()` needs Chrome/Edge 123, Firefox 120, Safari 17.5.
 
-   Every colour token is a `light-dark(<light>, <dark>)` pair and `html` sets
-   `color-scheme: light dark`, so the OS preference picks the half and the
-   `data-theme` attribute layout.tsx renders from the `antgrid-theme` cookie
-   pins it. Never nest `@theme` inside `@media (prefers-color-scheme)`:
-   Tailwind lifts the block out and drops the condition silently, so the pair
-   is the ONLY place a scheme-specific value may live. Floor: `light-dark()`
-   needs Chrome/Edge 123, Firefox 120, Safari 17.5; below that every token is
-   invalid and the page renders unstyled. Accepted, same as the site. */
-@theme {
+   The ground is repeated from Carbon's `background` as one pair so
+   tests/ui/layout.test.ts can hold the theme-color metas to it. */
+:root {
   --color-page: light-dark(#ffffff, #161616);
-  --color-panel: light-dark(#f4f4f4, #262626);
-  --color-chrome: light-dark(#e8e8e8, #333333);
-
-  --color-edge: light-dark(#c6c6c6, #525252);
-  --color-edge-emph: light-dark(#8d8d8d, #6f6f6f);
-
-  /* Carbon has three text tiers, so the two in-between names repeat their
-     neighbour. The quietest is one step darker than Carbon's helper grey in
-     light, because it also lands on `chrome`, where helper is under 4.5:1. */
-  --color-ink: light-dark(#161616, #f4f4f4);
-  --color-ink2: light-dark(#525252, #c6c6c6);
-  --color-muted: light-dark(#525252, #c6c6c6);
-  --color-muted2: light-dark(#5e5e5e, #a8a8a8);
-  --color-faint: light-dark(#5e5e5e, #a8a8a8);
-
-  /* The interactive accent. `signal` is the TEXT tier (Carbon's link colour);
-     `signalbtn` is a FILL only and its label is `signalink`, white in both
-     halves because Carbon's primary button is the same blue in both. */
-  --color-signal: light-dark(#0f62fe, #78a9ff);
-  --color-signal2: light-dark(#0043ce, #a6c8ff);
-  --color-signalbtn: light-dark(#0f62fe, #0f62fe);
-  --color-signaldeep: light-dark(#edf5ff, #001d6c);
-  --color-signalink: light-dark(#ffffff, #ffffff);
-  /* Ink on every OTHER saturated fill. Those hues lighten in dark, where white
-     no longer reads on them. */
-  --color-statusink: light-dark(#ffffff, #161616);
-
-  --color-amber: light-dark(#8e6a00, #f1c21b);
-  --color-ok: light-dark(#198038, #42be65);
-  --color-danger: light-dark(#da1e28, #ff8389);
 
   --font-sans: "IBM Plex Sans", "Plex fallback: Segoe UI", "Plex fallback: Arial",
     system-ui, sans-serif;
-  --font-display: var(--font-sans);
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
     "Liberation Mono", "DejaVu Sans Mono", monospace;
 }
-
-/* daisyUI reads these, so every `btn-primary`, `alert-error`, `badge-success`
-   and `bg-base-*` already in the markup lands on a Carbon value without
-   being rewritten. The names are daisyUI's; the values are ours.
-
-   base-100 is the CARD surface and base-200 the page, which is the inverse of
-   daisyUI's own ramp — the markup was written that way (`body` is base-200,
-   every card is base-100) and following it is what keeps cards raised.
-
-   On `:root`, not `[data-theme="dark"]`: the attribute is only present when a
-   reader pinned a scheme, so a block keyed on it is dead under the system
-   default and daisyUI's own indigo shows through. Unlayered, this outranks the
-   `@layer base` rules daisyUI emits for every selector it uses. */
-:root {
-  --color-base-100: var(--color-panel);
-  --color-base-200: var(--color-page);
-  --color-base-300: var(--color-edge);
-  --color-base-content: var(--color-ink);
-
-  --color-primary: var(--color-signalbtn);
-  --color-primary-content: var(--color-signalink);
-  --color-secondary: var(--color-signaldeep);
-  --color-secondary-content: var(--color-signal2);
-  --color-accent: var(--color-signal);
-  --color-accent-content: var(--color-statusink);
-  --color-neutral: var(--color-chrome);
-  --color-neutral-content: var(--color-muted);
-
-  --color-info: var(--color-signal);
-  --color-info-content: var(--color-statusink);
-  --color-success: var(--color-ok);
-  --color-success-content: var(--color-statusink);
-  --color-warning: var(--color-amber);
-  --color-warning-content: var(--color-statusink);
-  --color-error: var(--color-danger);
-  --color-error-content: var(--color-statusink);
-
-  --radius-selector: 0;
-  --radius-field: 0;
-  --radius-box: 0;
-  --border: 1px;
-  --depth: 0;
+html {
+  color-scheme: light dark;
+  background-color: var(--color-page);
+}
+html[data-theme="light"] {
+  color-scheme: light;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
 }
 
-.btn {
-  font-weight: 400;
+/* ---- Reset -------------------------------------------------------------
+   Carbon ships one too, but it resets by element name at a specificity its own
+   components then rely on beating. Here it is a layer below them instead, so
+   nothing in it can undo a component whatever the selectors. */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    box-sizing: border-box;
+    padding: 0;
+    border: 0 solid;
+    margin: 0;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    font-family: var(--font-sans);
+    line-height: 1.5;
+  }
+
+  body {
+    -webkit-font-smoothing: antialiased;
+    background-color: var(--cds-background);
+    color: var(--cds-text-primary);
+    min-block-size: 100vh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+
+  b,
+  strong {
+    font-weight: bolder;
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 1em;
+  }
+
+  ol,
+  ul {
+    list-style: none;
+  }
+
+  table {
+    border-collapse: collapse;
+  }
+
+  svg {
+    display: block;
+  }
+
+  button,
+  input,
+  select {
+    background-color: transparent;
+    border-radius: 0;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+  }
+
+  /* Safari indents a search field's text to make room for an icon. */
+  ::-webkit-search-decoration {
+    -webkit-appearance: none;
+  }
+
+  /* Several components set `display`, which would otherwise show an element
+     its script or markup has hidden. */
+  [hidden] {
+    display: none !important;
+  }
+
+  /* One global ring rather than per-component ones, so nothing keyboard-reachable
+     can be added later without a visible focus state. Carbon's components draw
+     their own and, a layer up, still win. */
+  :focus-visible {
+    outline: 2px solid light-dark(#0f62fe, #ffffff);
+    outline-offset: 2px;
+  }
 }
 
 /* Zoho re-shows its own float button as a close X every time the chat window
@@ -169,60 +180,4 @@
    Zoho draws its own X inside the iframe, so nothing traps the visitor. */
 #zsiq_float {
   display: none !important;
-}
-
-/* The scheme follows the OS unless the override attribute pins it. This is
-   what resolves every light-dark() pair above; unlayered so it outranks the
-   `color-scheme: dark` daisyUI puts on :root in @layer base. */
-html {
-  color-scheme: light dark;
-  background-color: var(--color-page);
-}
-html[data-theme="light"] {
-  color-scheme: light;
-}
-html[data-theme="dark"] {
-  color-scheme: dark;
-}
-body {
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-}
-
-/* One global ring rather than per-component ones, so nothing keyboard-reachable
-   can be added later without a visible focus state. In `base` so Carbon's
-   components, which draw their own, still win. */
-@layer base {
-  :focus-visible {
-    outline: 2px solid light-dark(#0f62fe, #ffffff);
-    outline-offset: 2px;
-  }
-}
-
-/* The secondary button. daisyUI's uncolored `btn-outline` takes its border from
-   base-content, so it draws near-white on these surfaces and fills solid white
-   on hover, louder than the primary action beside it.
-   Colored variants (`btn-outline btn-error`) are correct as they are and keep
-   using daisyUI's. */
-.btn.btn-quiet {
-  background-color: transparent;
-  border-color: var(--color-edge);
-  color: var(--color-ink);
-}
-.btn.btn-quiet:hover {
-  background-color: var(--color-chrome);
-  border-color: var(--color-edge-emph);
-  color: var(--color-ink);
-}
-
-/* daisyUI draws a field's focus ring in `currentColor`, which reads as text
-   colour rather than as focus. */
-.input:focus,
-.input:focus-within,
-.textarea:focus,
-.textarea:focus-within,
-.select:focus,
-.select:focus-within {
-  outline: 2px solid var(--color-signal2);
-  outline-offset: 2px;
 }

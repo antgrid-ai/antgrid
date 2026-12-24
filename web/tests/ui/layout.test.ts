@@ -90,7 +90,7 @@ describe("Layout", () => {
     const html = Layout({ title: "Test", children: "x" }).toString();
     // The brand must be surfaced visibly in the header, not only as a
     // <link rel="icon"> in <head> — that's what brands the visible page.
-    // Inline, not an <img>: an <img> sized `h-7 w-auto` reserves no width until
+    // Inline, not an <img>: an <img> sized by height alone reserves no width until
     // the file loads, and the nav is the only item in that row that gives up
     // width — so the lockup landing late scrolls Devices out of a phone header.
     expect(html).not.toContain("<img");
@@ -158,13 +158,15 @@ describe("Layout brand mark", () => {
   });
 
   test("sets the mark at the size four agents need to separate", () => {
-    // h-9 is both the kit's lockup proportion against an h-7 wordmark and the
+    // 36px is both the kit's lockup proportion against a 28px wordmark and the
     // measured floor for the full tier — the reduction cut exists for chrome
-    // that cannot afford this, and a header that quietly shrank back to h-7
+    // that cannot afford this, and a header that quietly shrank back to 28px
     // would put four thin chevrons on top of the target.
     const markup = html();
     const svg = markup.slice(markup.indexOf("<svg"));
-    expect(svg.slice(0, svg.indexOf(">"))).toContain("h-9");
+    expect(svg.slice(0, svg.indexOf(">"))).toContain('class="ab-mark"');
+    const css = readFileSync(resolve(import.meta.dir, "../../src/ui/carbon.scss"), "utf8");
+    expect(css).toMatch(/\.ab-mark \{\s*block-size: 2\.25rem;/);
   });
 
   test("shows the mark at every width", () => {
@@ -285,10 +287,9 @@ describe("Layout account menu", () => {
     expect(markup.match(/aria-current="page"/g)).toHaveLength(2);
   });
 
-  test("opens as a disclosure rather than daisyUI's focus-within dropdown", () => {
-    // `.dropdown` opens on :focus-within, so clicking an open trigger re-focuses
-    // instead of closing it, and its `.menu` list centres a <button> child while
-    // left-aligning an <a> — the sign-out row never lined up with Account.
+  test("opens as a disclosure rather than a focus-within dropdown", () => {
+    // A panel opened by :focus-within cannot be closed by clicking its trigger,
+    // which only focuses it again.
     const markup = html();
     expect(markup).toContain("<details");
     expect(markup).toContain("<summary");

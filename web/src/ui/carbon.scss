@@ -7,10 +7,9 @@
 // page layout Carbon leaves to the product (`ab-` classes). Markup reaches both
 // through carbon.tsx and layout.tsx.
 //
-// The layer sits above Tailwind's `base` so preflight cannot undo a component,
-// and below `utilities` so a utility can still adjust one. The first `@layer`
-// statement a page meets fixes that order, which is why layout.tsx links this
-// sheet before styles.css.
+// The layer sits above styles.css's `base` so the reset there cannot undo a
+// component. The first `@layer` statement a page meets fixes that order, which
+// is why layout.tsx links this sheet before styles.css.
 @use 'sass:meta';
 @use '@carbon/styles/scss/breakpoint' as *;
 @use '@carbon/styles/scss/motion' as *;
@@ -18,7 +17,7 @@
 @use '@carbon/styles/scss/theme' as *;
 @use '@carbon/styles/scss/type' as *;
 
-@layer theme, base, carbon, components, utilities;
+@layer base, carbon;
 
 @layer carbon {
   @include meta.load-css('carbon-components');
@@ -35,7 +34,7 @@
   // pad itself clear of it.
   .ab-header.cds--header {
     position: sticky;
-    // Under daisyUI's dialogs (999), over everything a page draws.
+    // Over everything a page draws.
     z-index: 100;
     padding-inline: $spacing-05;
   }
@@ -48,6 +47,16 @@
     color: $text-primary;
     gap: $spacing-03;
     outline-offset: -2px;
+  }
+
+  .ab-mark {
+    block-size: 2.25rem;
+    inline-size: auto;
+  }
+
+  .ab-wordmark {
+    block-size: 1.75rem;
+    inline-size: auto;
   }
 
   .ab-header__home:focus-visible {
@@ -465,6 +474,12 @@
   }
 
   // ---- Single-column pages ---------------------------------------------------
+
+  .ab-door {
+    margin-inline: auto;
+    max-inline-size: 64rem;
+    padding: $spacing-06;
+  }
 
   .ab-column {
     inline-size: 100%;

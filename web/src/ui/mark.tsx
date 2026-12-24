@@ -12,7 +12,7 @@ import mark from "../../public/logo/antgrid-mark-full.svg" with { type: "text" }
 // override when one is set -- an inlined copy would flip the wrong way for a
 // reader who pinned the other.
 //
-// h-9 against the wordmark's h-7 is the kit's lockup proportion -- the mark box
+// Its 36px (carbon.scss) against the wordmark's 28px is the kit's lockup proportion -- the mark box
 // runs 4/3 of the type size -- and it is also the size the four agents need
 // before they separate: measured against the two-chevron reduction on this
 // header's own ground, 28px leaves them thin and crowding the target, 36px
@@ -23,7 +23,7 @@ import mark from "../../public/logo/antgrid-mark-full.svg" with { type: "text" }
 // makes the home link announce "Antgrid Antgrid".
 const SIZED = mark.replace(
   "<svg",
-  '<svg aria-hidden="true" class="h-9 w-auto"',
+  '<svg aria-hidden="true" class="ab-mark"',
 );
 
 export function Mark() {
