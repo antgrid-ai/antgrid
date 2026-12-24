@@ -5,6 +5,7 @@
  * Post-checkout UX — single status banner (grisb-style), poll until webhook provisions.
  */
 import { AUTH_CHANNEL, SIGNED_IN_EVENT } from "../auth-signal.js";
+import { bindDialog } from "../dialog.js";
 
 type DashboardData = {
   email: string | null;
@@ -36,13 +37,15 @@ function setBannerMessage(msg: string, showSpinner: boolean) {
   const message = document.getElementById("purchase-status-message");
   const spinner = document.getElementById("purchase-status-spinner");
   if (message) message.textContent = msg;
-  if (spinner) spinner.classList.toggle("hidden", !showSpinner);
+  if (spinner) spinner.hidden = !showSpinner;
 }
 
 function bindDismiss() {
   const btn = document.getElementById("purchase-status-dismiss");
   const banner = document.getElementById("purchase-status-banner");
-  btn?.addEventListener("click", () => banner?.classList.add("hidden"));
+  btn?.addEventListener("click", () => {
+    if (banner) banner.hidden = true;
+  });
 }
 
 async function pollUntilTier(targetTier: string): Promise<boolean> {
@@ -72,15 +75,8 @@ async function pollUntilNotFree(): Promise<boolean> {
 }
 
 function bindModal(openId: string, modalId: string, dismissAttr: string) {
-  const modal = document.getElementById(modalId);
-  const openBtn = document.getElementById(openId);
-  if (!modal || !openBtn) return;
-
-  const dismiss = () => modal.classList.remove("modal-open");
-  openBtn.addEventListener("click", () => modal.classList.add("modal-open"));
-  modal.querySelectorAll(`[${dismissAttr}]`).forEach((el) => {
-    el.addEventListener("click", dismiss);
-  });
+  const dialog = bindDialog(modalId, `[${dismissAttr}]`);
+  document.getElementById(openId)?.addEventListener("click", () => dialog?.showModal());
 }
 
 function initNoticeStrip(data: DashboardData) {
@@ -113,9 +109,6 @@ function initPurchaseBanner(data: DashboardData) {
 
   if (data.tier !== FREE_TIER) {
     setBannerMessage("Payment successful — your subscription is active.", false);
-    window.setTimeout(() => {
-      document.getElementById("purchase-status-banner")?.classList.add("hidden");
-    }, 12_000);
     return;
   }
 

@@ -32,6 +32,7 @@ export function ForgotPasswordPage({ error, email }: ForgotPasswordPageProps) {
             type="email"
             name="email"
             required
+            autofocus
             autocomplete="email"
             value={email ?? ""}
             placeholder="you@example.com"

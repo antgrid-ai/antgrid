@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { Button, ButtonLink, Column, InlineNotification, TextField } from "./carbon.js";
+import { PASSWORDS_DIFFER } from "./password-errors.js";
 import { Layout } from "./layout.js";
 
 export type ResetPasswordPageProps = {
@@ -46,6 +47,7 @@ export function ResetPasswordPage({
             minlength={minPasswordLength}
             maxlength={maxPasswordLength}
             autocomplete="new-password"
+            autofocus={error !== PASSWORDS_DIFFER}
             helper={
               <>
                 Between {minPasswordLength} and {maxPasswordLength} characters.
@@ -61,6 +63,8 @@ export function ResetPasswordPage({
             minlength={minPasswordLength}
             maxlength={maxPasswordLength}
             autocomplete="new-password"
+            error={error === PASSWORDS_DIFFER ? error : null}
+            autofocus={error === PASSWORDS_DIFFER}
           />
           <Button full>Save password</Button>
         </form>

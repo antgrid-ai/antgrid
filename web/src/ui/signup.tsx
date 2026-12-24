@@ -5,6 +5,7 @@ import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
 import { ProviderIcon } from "./login.js";
 import { Button, Column, InlineNotification, Note, TextField, TextLink } from "./carbon.js";
+import { PASSWORDS_DIFFER } from "./password-errors.js";
 
 export type SignUpPageProps = {
   /** Carried in from step 2's "create one" link, so deciding to sign up never
@@ -52,7 +53,7 @@ export function SignUpPage({
             name="email"
             label="Email"
             required
-            autofocus
+            autofocus={error !== PASSWORDS_DIFFER}
             autocomplete="email"
             value={email ?? ""}
             placeholder="you@example.com"
@@ -83,6 +84,8 @@ export function SignUpPage({
             minlength={minPasswordLength}
             maxlength={maxPasswordLength}
             autocomplete="new-password"
+            error={error === PASSWORDS_DIFFER ? error : null}
+            autofocus={error === PASSWORDS_DIFFER}
           />
           {/* No `data-ab-remember`: this is a submit-time INTENT and would
               outlive a password the server rejects. The hint is written by

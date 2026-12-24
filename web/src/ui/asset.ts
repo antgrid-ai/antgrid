@@ -19,6 +19,7 @@ const ENTRIES = {
   checkout: "src/ui/entries/checkout.ts",
   dashboard: "src/ui/entries/dashboard.ts",
   devices: "src/ui/entries/devices.ts",
+  team: "src/ui/entries/team.ts",
   waitlist: "src/ui/entries/waitlist.ts",
 } as const;
 

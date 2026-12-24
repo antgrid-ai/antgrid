@@ -90,6 +90,7 @@ import { fetchConnections, fetchUserConnections } from "../relay/push.js";
 import { loadUsageStats, summarizeLiveRelay } from "../usage/stats.js";
 import { listUserSessions, type UserSession } from "../services/sessions.js";
 import { AccountPage, AccountDeletedPage } from "../ui/account.js";
+import { CURRENT_PASSWORD_WRONG, PASSWORDS_DIFFER } from "../ui/password-errors.js";
 import {
   deleteUserAccount,
   hasRenewingPaidSubscription,
@@ -656,7 +657,7 @@ export function uiRoutes(deps: {
       redirectWith(c, "/signup", { ...(email ? { email } : {}), error: message });
 
     if (!email) return fail("Email required");
-    if (password !== confirm) return fail("Passwords do not match");
+    if (password !== confirm) return fail(PASSWORDS_DIFFER);
     const lengthError = passwordLengthError(password);
     if (lengthError) return fail(lengthError);
     // Charged only now, so the expensive budget is spent by requests that
@@ -858,7 +859,7 @@ export function uiRoutes(deps: {
     const fail = (message: string) =>
       redirectWith(c, "/reset-password", { token, error: message });
 
-    if (password !== confirm) return fail("Passwords do not match");
+    if (password !== confirm) return fail(PASSWORDS_DIFFER);
     const lengthError = passwordLengthError(password);
     if (lengthError) return fail(lengthError);
 
@@ -1925,7 +1926,7 @@ export function uiRoutes(deps: {
     const confirm = String(form.get("confirmPassword") ?? "");
     const currentPassword = String(form.get("currentPassword") ?? "");
 
-    if (password !== confirm) return fail("Passwords do not match");
+    if (password !== confirm) return fail(PASSWORDS_DIFFER);
     const lengthError = passwordLengthError(password);
     if (lengthError) return fail(lengthError);
 
@@ -1951,7 +1952,7 @@ export function uiRoutes(deps: {
     if (res.headers.get("retry-after")) c.header("Retry-After", res.headers.get("retry-after")!);
     if (!res.ok) {
       const code = await authErrorCode(res);
-      if (code === "INVALID_PASSWORD") return fail("Current password is incorrect");
+      if (code === "INVALID_PASSWORD") return fail(CURRENT_PASSWORD_WRONG);
       return fail("Could not update your password");
     }
     // revokeOtherSessions kills EVERY session for the user and issues a fresh

@@ -7,19 +7,24 @@ import type { Child, JSX } from "hono/jsx";
 // and never a `cds--` class. The rules behind them are in carbon.scss.
 
 type ButtonLook = {
-  /** Carbon allows one `primary` per page. */
-  kind?: "primary" | "secondary" | "tertiary" | "ghost" | "danger";
+  /** Carbon allows one `primary` per page. The two quieter dangers are for an
+   *  action that a dialog confirms, or that repeats down a table. */
+  kind?: "primary" | "secondary" | "tertiary" | "ghost" | "danger" | "danger--tertiary" | "danger--ghost";
   full?: boolean;
   /** For the action that carries the reader to the next step. */
   arrow?: boolean;
+  /** For a link that opens a new tab. */
+  launch?: boolean;
 };
 
-function buttonClass({ kind = "primary", full, arrow }: ButtonLook): string {
+function buttonClass({ kind = "primary", full, arrow, launch }: ButtonLook): string {
   return [
     "cds--btn cds--btn--lg",
+    kind.startsWith("danger--") && "cds--btn--danger",
     `cds--btn--${kind}`,
     full && "ab-btn--full",
     arrow && "ab-btn--arrow",
+    launch && "ab-btn--launch",
   ]
     .filter(Boolean)
     .join(" ");
@@ -37,9 +42,9 @@ export function Button({ kind, full, arrow, children, ...rest }: ButtonLook & At
   );
 }
 
-export function ButtonLink({ kind, full, arrow, children, ...rest }: ButtonLook & Attrs<"a">) {
+export function ButtonLink({ kind, full, arrow, launch, children, ...rest }: ButtonLook & Attrs<"a">) {
   return (
-    <a {...rest} class={buttonClass({ kind, full, arrow })}>
+    <a {...rest} class={buttonClass({ kind, full, arrow, launch })}>
       {children}
     </a>
   );
@@ -77,14 +82,18 @@ export function TextField({
   label,
   helper,
   aside,
+  error,
   ...rest
 }: {
   id: string;
-  label: string;
+  label: Child;
   helper?: Child;
   /** Sits opposite the label, for something said about the field. */
   aside?: Child;
+  /** What is wrong with this one field. Takes the helper's place. */
+  error?: string | null;
 } & Omit<Attrs<"input">, "id">) {
+  const describedBy = error ? `${id}-error` : helper ? `${id}-helper` : undefined;
   return (
     <div class="cds--form-item ab-field">
       <div class="ab-field__label-row">
@@ -93,13 +102,33 @@ export function TextField({
         </label>
         {aside}
       </div>
-      <input
-        {...rest}
-        id={id}
-        aria-describedby={helper ? `${id}-helper` : undefined}
-        class="cds--text-input cds--text-input--lg cds--layout--size-lg"
-      />
-      {helper && (
+      <div class="cds--text-input__field-wrapper" data-invalid={error ? "true" : undefined}>
+        <input
+          {...rest}
+          id={id}
+          aria-describedby={describedBy}
+          aria-invalid={error ? "true" : undefined}
+          class={`cds--text-input cds--text-input--lg cds--layout--size-lg${error ? " cds--text-input--invalid" : ""}`}
+        />
+        {error && (
+          <svg
+            class="cds--text-input__invalid-icon"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M8,1C4.2,1,1,4.2,1,8s3.2,7,7,7s7-3.1,7-7S11.9,1,8,1z M7.5,4h1v5h-1C7.5,9,7.5,4,7.5,4z M8,12.2c-0.4,0-0.8-0.4-0.8-0.8s0.3-0.8,0.8-0.8c0.4,0,0.8,0.4,0.8,0.8S8.4,12.2,8,12.2z" />
+          </svg>
+        )}
+      </div>
+      {error && (
+        <div id={`${id}-error`} class="cds--form-requirement">
+          {error}
+        </div>
+      )}
+      {helper && !error && (
         <div id={`${id}-helper`} class="cds--form__helper-text">
           {helper}
         </div>
@@ -133,15 +162,23 @@ const NOTIFICATION_ICONS = {
 /** Errors interrupt a screen reader; everything else waits its turn. */
 export function InlineNotification({
   kind,
+  action,
+  standing = false,
   children,
+  ...rest
 }: {
   kind: keyof typeof NOTIFICATION_ICONS;
+  /** Sits at the far end, for a dismiss button. */
+  action?: Child;
+  /** Part of the page rather than news, so it is not announced on its own. */
+  standing?: boolean;
   children: Child;
-}) {
+} & Omit<Attrs<"div">, "role" | "children">) {
   return (
     <div
+      {...rest}
       class={`cds--inline-notification cds--inline-notification--low-contrast cds--inline-notification--${kind} ab-notification`}
-      role={kind === "error" ? "alert" : "status"}
+      role={standing ? undefined : kind === "error" ? "alert" : "status"}
     >
       <div class="cds--inline-notification__details">
         <svg
@@ -158,13 +195,18 @@ export function InlineNotification({
           <div class="cds--inline-notification__subtitle">{children}</div>
         </div>
       </div>
+      {action}
     </div>
   );
 }
 
-export function Tag({ children, ...rest }: Attrs<"span">) {
+export function Tag({
+  tone = "gray",
+  children,
+  ...rest
+}: { tone?: "gray" | "blue" | "green" | "red" } & Attrs<"span">) {
   return (
-    <span {...rest} class="cds--tag cds--tag--gray cds--layout--size-md">
+    <span {...rest} class={`cds--tag cds--tag--${tone} cds--layout--size-md`}>
       {children}
     </span>
   );
@@ -207,6 +249,181 @@ export function Facts({ rows }: { rows: [label: string, value: Child][] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/** Title plus its one-line answer to "what is this page for". */
+export function PageHead({ title, children }: { title: string; children?: Child }) {
+  return (
+    <div class="ab-page-head">
+      <h1 class="ab-page-head__title">{title}</h1>
+      {children && <p class="ab-page-head__lead">{children}</p>}
+    </div>
+  );
+}
+
+/** A titled part of a page, set straight on the background. */
+export function Section({ title, lead, children }: { title: string; lead?: Child; children?: Child }) {
+  return (
+    <section class="ab-section">
+      <h2 class="ab-section__title">{title}</h2>
+      {lead && <p class="ab-section__lead">{lead}</p>}
+      {children && <div class="ab-section__body">{children}</div>}
+    </section>
+  );
+}
+
+/** A raised surface, for figures and for words standing in for missing content.
+ *  Never around a form: Carbon's fields are this same colour. */
+export function Panel({ children }: { children?: Child }) {
+  return <div class="ab-panel">{children}</div>;
+}
+
+/** A row of figures inside a `Panel`; its children are `Metric`s. */
+export function Metrics({ children }: { children?: Child }) {
+  return <div class="ab-metrics">{children}</div>;
+}
+
+/** `minor` is for a fact that sits beside the figures without being one. */
+export function Metric({
+  label,
+  value,
+  minor,
+  children,
+}: {
+  label: string;
+  value?: Child;
+  minor?: boolean;
+  children?: Child;
+}) {
+  return (
+    <div class={minor ? "ab-metric ab-metric--minor" : "ab-metric"}>
+      <div class="ab-metric__label">{label}</div>
+      {value !== undefined && <div class="ab-metric__value">{value}</div>}
+      {children}
+    </div>
+  );
+}
+
+/** A sentence and the button it explains, closing off a `Panel`. */
+export function PanelAction({ text, children }: { text: Child; children: Child }) {
+  return (
+    <div class="ab-panel-action">
+      <p>{text}</p>
+      {children}
+    </div>
+  );
+}
+
+/** Buttons side by side, the main one first. */
+export function ButtonRow({ children }: { children: Child }) {
+  return <div class="ab-button-row">{children}</div>;
+}
+
+/**
+ * On a phone each row stacks into a block, with every cell after the first
+ * naming its own column. Restyling a table's `display` drops its semantics in
+ * some browsers, which is why the roles it already has are spelled out.
+ */
+export function DataTable({
+  label,
+  columns,
+  bodyId,
+  children,
+}: {
+  label: string;
+  /** An empty string heads the column of row actions. */
+  columns: string[];
+  bodyId?: string;
+  children: Child;
+}) {
+  return (
+    <table class="ab-table" role="table" aria-label={label}>
+      <thead role="rowgroup">
+        <tr role="row">
+          {columns.map((column) => (
+            <th role="columnheader" scope="col">
+              {column || <span class="ab-visually-hidden">Actions</span>}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody role="rowgroup" id={bodyId}>
+        {children}
+      </tbody>
+    </table>
+  );
+}
+
+export function TableRow({ id, children }: { id?: string; children: Child }) {
+  return (
+    <tr role="row" id={id}>
+      {children}
+    </tr>
+  );
+}
+
+/** What the row is about. */
+export function RowHead({ children }: { children: Child }) {
+  return (
+    <th role="rowheader" scope="row">
+      {children}
+    </th>
+  );
+}
+
+export function Cell({ column, children }: { column: string; children: Child }) {
+  return (
+    <td role="cell" data-column={column}>
+      {children}
+    </td>
+  );
+}
+
+export function RowActions({ children }: { children?: Child }) {
+  return (
+    <td role="cell" class="ab-table__actions">
+      {children}
+    </td>
+  );
+}
+
+/**
+ * A native `<dialog>`: `showModal()` brings the focus trap, Escape, the inert
+ * page behind and focus back on the opener. Scripts open and close it through
+ * `ui/dialog.ts`. `actions` are full-width halves, the safe one first. Put
+ * `autofocus` on the one to start from: the safe one when the other destroys
+ * something, so a stray Enter cannot.
+ */
+export function Modal({
+  id,
+  title,
+  children,
+  actions,
+}: {
+  id: string;
+  title: string;
+  children: Child;
+  actions: Child;
+}) {
+  return (
+    <dialog
+      id={id}
+      class="ab-modal"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-body`}
+    >
+      <h2 id={`${id}-title`} class="ab-modal__title">
+        {title}
+      </h2>
+      <div id={`${id}-body`} class="ab-modal__body">
+        {children}
+      </div>
+      <div class="ab-modal__footer">{actions}</div>
+      <button type="button" class="ab-modal__close" data-dialog-close aria-label="Close">
+        <Icon name="close" />
+      </button>
+    </dialog>
   );
 }
 

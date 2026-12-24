@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { z } from "zod";
-import { ActionButton, ActionLink, Button, ButtonLink, Column, InlineNotification } from "./carbon.js";
+import { ActionLink, Button, ButtonLink, Column, InlineNotification } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { pricingHidden } from "./pricing-visibility.js";
 
@@ -60,7 +60,7 @@ export type InvitePageProps = {
  *  lose is usually one nobody charged them for. */
 function CostWarning() {
   return (
-    <InlineNotification kind="warning">
+    <InlineNotification kind="warning" standing>
       Accepting moves your account onto this team's subscription and cancels
       the subscription you hold today — including a free Pro grant you were
       never charged for. Leaving the team later does not bring it back.
@@ -110,7 +110,7 @@ export function InvitePage(p: InvitePageProps) {
           </form>
         ) : p.state === "signed-out" ? (
           <>
-            <InlineNotification kind="info">
+            <InlineNotification kind="info" standing>
               Sign in as {p.invitedEmail}, then open this link again. Accepting
               an invitation never signs you in and never confirms an address on
               its own.
@@ -121,9 +121,9 @@ export function InvitePage(p: InvitePageProps) {
           </>
         ) : (
           <form method="post" action="/logout" class="ab-form">
-            <ActionButton>
+            <Button full kind="tertiary">
               Sign out
-            </ActionButton>
+            </Button>
           </form>
         )}
       </Column>

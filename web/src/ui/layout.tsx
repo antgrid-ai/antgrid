@@ -33,7 +33,9 @@ export type LayoutProps = {
   user?: LayoutUser | null;
   section?: NavSection;
   analytics?: boolean;
-  contentWidth?: "standard" | "wide";
+  /** `page` is the frame for everything built from carbon.tsx; the other two
+   *  serve pages not yet rebuilt, and `standard` the single-column ones too. */
+  contentWidth?: keyof typeof MAIN_CLASS;
   children: Child;
 };
 
@@ -49,6 +51,12 @@ const NAV: { section: NavSection; href: string; label: string }[] = [
   { section: "team", href: "/team", label: "Team" },
   { section: "pricing", href: "/pricing", label: "Pricing" },
 ];
+
+const MAIN_CLASS = {
+  page: "ab-page",
+  standard: "max-w-5xl p-6 mx-auto",
+  wide: "operator-page max-w-[1600px] p-4 sm:p-6 mx-auto",
+} as const;
 
 export function Layout({ title, user, section, children, analytics = true, contentWidth = "standard" }: LayoutProps) {
   // Rendered into the markup rather than applied by a script: the first frame
@@ -101,6 +109,9 @@ export function Layout({ title, user, section, children, analytics = true, conte
         <script src={asset("htmx")} defer></script>
       </head>
       <body class="min-h-screen bg-page font-sans text-ink">
+        <a href="#main-content" class="ab-skip-link">
+          Skip to main content
+        </a>
         <header class="cds--header ab-header">
           {user && <NavMenu section={section} />}
           <a href="/" class="ab-header__home">
@@ -136,7 +147,7 @@ export function Layout({ title, user, section, children, analytics = true, conte
             </ButtonLink>
           ) : null}
         </header>
-        <main class={`${contentWidth === "wide" ? "operator-page max-w-[1600px] p-4 sm:p-6" : "max-w-5xl p-6"} mx-auto`}>{children}</main>
+        <main id="main-content" tabindex={-1} class={MAIN_CLASS[contentWidth]}>{children}</main>
         {salesIqSupportLauncher(user ?? undefined)}
         <script dangerouslySetInnerHTML={{ __html: SALESIQ_CONTROLLER_SCRIPT }} />
         {user && (
@@ -160,7 +171,7 @@ function navItems() {
 function NavMenu({ section }: { section?: NavSection }) {
   return (
     <details class="ab-menu ab-nav-menu" data-shell-menu>
-      <summary aria-label="Menu">
+      <summary aria-label="Menu" data-tooltip="Menu">
         <Icon name="menu" />
       </summary>
       <nav class="ab-nav-menu__panel" aria-label="Main">
@@ -184,7 +195,7 @@ function NavMenu({ section }: { section?: NavSection }) {
 function AccountMenu({ user, theme }: { user: LayoutUser; theme: Theme | undefined }) {
   return (
     <details class="ab-menu ab-account-menu" data-shell-menu>
-      <summary aria-label="Account menu">
+      <summary aria-label="Account menu" data-tooltip="Account menu">
         <Icon name="user" />
       </summary>
       <div class="ab-account-menu__panel">
@@ -254,15 +265,3 @@ document.addEventListener("keydown", function (e) {
   });
 });
 `;
-
-/**
- * Page title plus its one-line answer to "what is this page for".
- */
-export function PageHead({ title, children }: { title: string; children?: Child }) {
-  return (
-    <div class="mb-8">
-      <h1 class="text-3xl font-normal">{title}</h1>
-      {children && <p class="mt-1.5 text-sm text-muted">{children}</p>}
-    </div>
-  );
-}

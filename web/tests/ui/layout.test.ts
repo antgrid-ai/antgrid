@@ -179,7 +179,8 @@ describe("Layout brand mark", () => {
     // Both cuts ship role="img" aria-label="Antgrid" for standalone use, so the
     // decorative one must be hidden or the link reads as "Antgrid Antgrid".
     const markup = html();
-    const link = markup.slice(markup.indexOf('<a href="/"'), markup.indexOf("</a>"));
+    const start = markup.indexOf('<a href="/"');
+    const link = markup.slice(start, markup.indexOf("</a>", start));
     const labels = link.split('aria-label="Antgrid"').length - 1;
     const hidden = link.split('aria-hidden="true"').length - 1;
     expect(labels - hidden).toBe(1);
@@ -279,7 +280,7 @@ describe("Layout account menu", () => {
       section: "devices",
       children: "x",
     }).toString();
-    expect(markup).toContain('<summary aria-label="Menu">');
+    expect(markup).toContain('<summary aria-label="Menu"');
     expect(markup.match(/href="\/devices" aria-current="page"/g)).toHaveLength(2);
     expect(markup.match(/aria-current="page"/g)).toHaveLength(2);
   });
