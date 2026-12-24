@@ -5,6 +5,7 @@ import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/open_lead.dart' show OpenLeadSession;
 import 'package:antgrid/providers/open_target_session.dart'
     show OpenSessionOutcome;
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/widgets/lead/lead_status_bar.dart'
     show leadTasksRequestProvider;
 import 'package:antgrid/models/lead_advert.dart';
@@ -270,6 +271,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened, ['p1/lead-row']);
     expect(container.read(leadTasksRequestProvider), 'lead-row');
+    expect(container.read(pendingAgentPageProvider)?.value, isTrue);
     // The link is not the row's own target: it does not expand.
     expect(find.text('First task'), findsNothing);
   });

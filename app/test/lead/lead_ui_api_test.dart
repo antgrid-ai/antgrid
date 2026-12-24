@@ -1,3 +1,9 @@
+import 'package:antgrid/lead/lead_open_task.dart';
+import 'package:antgrid/lead/lead_tasks_tab.dart';
+import 'package:antgrid/models/lead_tasks_view.dart';
+import 'package:antgrid/models/workspace_view.dart';
+import 'package:antgrid/providers/agent_transport.dart' show selectedTargetProvider;
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
@@ -708,36 +714,93 @@ void main() {
     ]);
   });
 
-  testWidgets('opening the to-do list panel closes the task panel and back', (
-    tester,
-  ) async {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    container.read(leadPanelTaskProvider.notifier).set((
-      sessionId: 's1',
-      taskId: 't1',
-    ));
-    container.read(leadTodosPanelProvider.notifier).set('s1');
-    expect(container.read(leadPanelTaskProvider), isNull);
-    expect(container.read(leadTodosPanelProvider), 's1');
-    container.read(leadPanelTaskProvider.notifier).set((
-      sessionId: 's1',
-      taskId: 't2',
-    ));
-    expect(container.read(leadTodosPanelProvider), isNull);
-    container.read(leadPanelTaskProvider.notifier).set(null);
-    expect(container.read(leadPanelTaskProvider), isNull);
-  });
+  group('opening the Tasks tab', () {
+    Future<(ProviderContainer, WidgetRef, BuildContext)> pumpRef(
+      WidgetTester tester,
+    ) async {
+      late WidgetRef ref;
+      late BuildContext context;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Consumer(
+              builder: (c, r, _) {
+                context = c;
+                ref = r;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      return (ProviderScope.containerOf(context), ref, context);
+    }
 
-  test('a task opens over the Tasks panel, and the Tasks panel replaces a task', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    const list = (sessionId: 's1', tab: LeadTasksTab.tasks);
-    container.read(leadTasksPanelProvider.notifier).set(list);
-    container.read(leadPanelTaskProvider.notifier).set((sessionId: 's1', taskId: 't1'));
-    expect(container.read(leadTasksPanelProvider), list);
-    container.read(leadTasksPanelProvider.notifier).set(list);
-    expect(container.read(leadPanelTaskProvider), isNull);
+    // With no shell mounted a reveal is handed over as a pending view.
+    WorkspaceView? revealed(ProviderContainer c) =>
+        c.read(pendingWorkspaceViewProvider)?.value;
+
+    testWidgets('a task opens over the list, a list request closes it', (
+      tester,
+    ) async {
+      final (c, ref, context) = await pumpRef(tester);
+      final tab = leadTasksTabProvider('s1');
+      c.read(pendingAgentPageProvider.notifier).set((
+        target: c.read(selectedTargetProvider),
+        value: true,
+      ));
+
+      openLeadTask(context, ref, sessionId: 's1', taskId: 't1');
+      expect(c.read(tab), const LeadTasksTabState(taskId: 't1', takeFocus: true));
+      expect(revealed(c), WorkspaceView.tasks);
+      // Left pending, it would swipe a phone back off the tab.
+      expect(c.read(pendingAgentPageProvider), isNull);
+
+      openLeadTasks(context, ref, 's1', group: LeadTaskGroup.upNext);
+      expect(c.read(tab).taskId, isNull);
+      expect(c.read(tab).side, LeadTasksSide.tasks);
+      expect(c.read(tab).jumpTo, LeadTaskGroup.upNext);
+    });
+
+    testWidgets('decisions open the tab on its Decisions side, and a task '
+        'opened there goes back to it', (tester) async {
+      final (c, ref, context) = await pumpRef(tester);
+      final tab = leadTasksTabProvider('s1');
+
+      openLeadDecisions(context, ref, 's1');
+      expect(c.read(tab).side, LeadTasksSide.decisions);
+      expect(revealed(c), WorkspaceView.tasks);
+
+      openLeadTask(context, ref, sessionId: 's1', taskId: 't1');
+      c.read(tab.notifier).closeTask();
+      expect(c.read(tab), const LeadTasksTabState(side: LeadTasksSide.decisions));
+    });
+
+    testWidgets("a worker's session is opened on its transcript", (
+      tester,
+    ) async {
+      final (c, ref, _) = await pumpRef(tester);
+      openLeadWorkerSession(ref, 'w1');
+      expect(c.read(activeSessionIdProvider), 'w1');
+      expect(c.read(pendingAgentPageProvider)?.value, isTrue);
+    });
+
+    testWidgets("the diff hands Git over for the worker's session", (
+      tester,
+    ) async {
+      final (c, ref, _) = await pumpRef(tester);
+      openLeadTaskDiff(
+        ref,
+        leadStateFixture(
+          workers: [leadWorkerJson(sessionId: 'w1', taskId: 't1')],
+        ),
+        't1',
+      );
+      expect(c.read(activeSessionIdProvider), 'w1');
+      expect(revealed(c), WorkspaceView.git);
+      // The transcript must not be asked for, or a phone lands off Git.
+      expect(c.read(pendingAgentPageProvider), isNull);
+    });
   });
 
   testWidgets('confirmPlan leaves an empty answer list off', (tester) async {

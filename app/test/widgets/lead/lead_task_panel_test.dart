@@ -1,11 +1,11 @@
-import 'dart:async';
-
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
-import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/lead/lead_tasks_tab.dart';
 import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/lead/lead_decision_list.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
@@ -39,7 +39,7 @@ Future<void> _pump(
   Map<String, Object?>? detailPatch,
   List<Map<String, Object?>>? decisions,
   List<Override> extraOverrides = const [],
-  bool pushed = false,
+  VoidCallback? onBack,
 }) async {
   tester.view.physicalSize = phone
       ? const Size(390, 900)
@@ -76,7 +76,12 @@ Future<void> _pump(
     // The error override replaces the helper's detail override (its third).
     overrides.removeAt(2);
   }
-  Widget content() => Scaffold(
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: overrides,
+      child: MaterialApp(
+        theme: buildAbTheme(),
+        home: Scaffold(
           body: AbCarbonScope(
             density: phone ? CarbonDensity.touch : CarbonDensity.compact,
             child: Align(
@@ -84,38 +89,20 @@ Future<void> _pump(
               child: SizedBox(
                 width: phone ? 390 : 400,
                 height: 880,
-                child: Builder(
-                  builder: (context) => LeadTaskPanel(
-                    taskId: 't1',
-                    sheet: phone,
-                    onClose: () {
-                      if (pushed) Navigator.of(context).pop();
-                    },
-                    onAnswer: (_) {},
-                    onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
-                  ),
+                child: LeadTaskPanel(
+                  sessionId: 's-lead',
+                  taskId: 't1',
+                  onBack: onBack ?? () {},
+                  onAnswer: (_) {},
+                  onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
                 ),
               ),
             ),
           ),
-        );
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: overrides,
-      child: MaterialApp(
-        theme: buildAbTheme(),
-        home: pushed ? const SizedBox() : content(),
+        ),
       ),
     ),
   );
-  if (pushed) {
-    unawaited(
-      tester
-          .state<NavigatorState>(find.byType(Navigator))
-          .push(MaterialPageRoute<void>(builder: (_) => content())),
-    );
-    await tester.pumpAndSettle();
-  }
   await tester.pump();
 }
 
@@ -335,26 +322,43 @@ void main() {
     expect(got, 'w1');
   });
 
-  testWidgets('phone sheet controls are at least 44 tall', (tester) async {
+  testWidgets('phone page controls are at least 44 tall', (tester) async {
     await _pump(tester, phone: true);
-    for (final label in ['Pause', 'Close, back to the orchestrator\'s chat']) {
-      final f = label == 'Pause'
-          ? find.text('Pause')
-          : find.bySemanticsLabel(label);
-      expect(f, findsWidgets);
-    }
     final pause = tester.getRect(
       find.ancestor(of: find.text('Pause'), matching: find.byType(CarbonButton)),
     );
     expect(pause.height, greaterThanOrEqualTo(44));
-    final close = tester.getRect(
+    final back = tester.getRect(
       find.byWidgetPredicate(
-        (w) => w is CarbonButton && w.semanticLabel != null &&
-            w.semanticLabel!.startsWith('Close'),
+        (w) => w is CarbonButton && w.semanticLabel == 'Back to tasks',
       ),
     );
-    expect(close.height, greaterThanOrEqualTo(44));
+    expect(back.height, greaterThanOrEqualTo(44));
+    expect(back.width, greaterThanOrEqualTo(44));
   });
+
+  for (final phone in [false, true]) {
+    testWidgets('${phone ? 'phone' : 'desktop'}: Back leads the header and '
+        'there is no close button', (tester) async {
+      var backs = 0;
+      await _pump(tester, phone: phone, onBack: () => backs++);
+      final back = find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.semanticLabel == 'Back to tasks',
+      );
+      expect(
+        tester.getRect(back).right,
+        lessThan(tester.getRect(find.text('Rate limit on relay hello')).left),
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is CarbonIcon && w.icon == CarbonIcons.close,
+        ),
+        findsNothing,
+      );
+      await tester.tap(back);
+      expect(backs, 1);
+    });
+  }
 
   List<Map<String, Object?>> t1With(Map<String, Object?> patch) {
     final all = leadStoryTasks();
@@ -538,7 +542,7 @@ void main() {
     expect(button('Earlier \u00b7 1'), findsOneWidget);
   });
 
-  testWidgets('project decisions add a link that opens the to-do list', (
+  testWidgets('project decisions add a link that opens Decisions', (
     tester,
   ) async {
     await _pump(
@@ -549,16 +553,8 @@ void main() {
         leadDecisionJson('p2', scope: 'project', taskId: null, text: 'Two'),
       ],
       extraOverrides: [
-        activeSessionProvider.overrideWithValue(
-          const SessionEntry(
-            id: 's-lead',
-            name: 's-lead',
-            createdAt: 0,
-            lastUsedAt: 0,
-            archived: false,
-            running: false,
-            role: 'lead',
-          ),
+        activeSessionIdProvider.overrideWith(
+          () => ValueController<String?>('s-lead'),
         ),
       ],
     );
@@ -572,7 +568,10 @@ void main() {
     final container = ProviderScope.containerOf(
       tester.element(find.byType(LeadTaskPanel)),
     );
-    expect(container.read(leadTodosPanelProvider), 's-lead');
+    expect(
+      container.read(leadTasksTabProvider('s-lead')).side,
+      LeadTasksSide.decisions,
+    );
   });
 
   testWidgets('only project decisions show just the link', (tester) async {
@@ -674,17 +673,24 @@ void main() {
     expect(open(), findsNothing);
   });
 
-  testWidgets('Open session closes the phone sheet first', (tester) async {
-    await _pump(tester, phone: true, pushed: true);
-    final nav = find.byType(Navigator);
-    expect(tester.state<NavigatorState>(nav).canPop(), isTrue);
+  testWidgets('Open session goes to the agent and leaves the page', (
+    tester,
+  ) async {
+    var backs = 0;
+    await _pump(tester, phone: true, onBack: () => backs++);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(LeadTaskPanel)),
+    );
     await tester.tap(
       find.byWidgetPredicate(
         (w) => w is CarbonLink && w.label == 'Open session',
       ),
     );
-    await tester.pumpAndSettle();
-    expect(tester.state<NavigatorState>(nav).canPop(), isFalse);
+    await tester.pump();
+    expect(container.read(activeSessionIdProvider), 'w1');
+    expect(container.read(pendingAgentPageProvider)?.value, isTrue);
+    expect(backs, 0);
+    expect(find.byType(LeadTaskPanel), findsOneWidget);
   });
 
   testWidgets('a paused task names the task it waits on', (tester) async {

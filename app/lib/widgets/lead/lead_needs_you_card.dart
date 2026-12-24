@@ -880,7 +880,6 @@ class _StackEntry {
   final Widget Function() build;
 }
 
-const String _kApprovalPrefix = 'approval:';
 
 /// Every open approval and needs-you card, oldest first, as ONE card with a
 /// stepper. Every card stays mounted while another is shown, and while the
@@ -923,6 +922,19 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
 
   bool get _sheet => widget.onCloseSheet != null;
 
+  @override
+  void initState() {
+    super.initState();
+    // A reveal set while no stack was mounted never reaches the listener in
+    // [build]: the phone opens its sheet for one, and an expanded context panel
+    // unmounts the chat.
+    final asked = ref.read(leadRevealApprovalProvider);
+    if (asked == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reveal(leadApprovalCardId(asked));
+    });
+  }
+
   void _fold() => leadFold(ref.container, widget.state);
 
   void _unfold() => leadUnfold(ref.container, widget.state);
@@ -937,7 +949,7 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
       final task = taskOf(a.taskId);
       entries.add(
         _StackEntry(
-          id: '$_kApprovalPrefix${a.id}',
+          id: leadApprovalCardId(a.id),
           at: a.createdAt,
           label: task?.title ?? kLeadNeedsYouLead,
           build: () => LeadApprovalCard(approval: a, task: task),
@@ -990,10 +1002,9 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
     }
   }
 
-  /// Selects the named card and unfolds the stack, then scrolls it into view and gives
-  /// it focus so a keyboard user lands on its buttons. A card that is not here
-  /// (a cancel confirmation is a chat row) is ignored. Clearing waits for the
-  /// frame so the chat frame's own listener sees the request too.
+  /// Selects the named card and unfolds the stack, then scrolls it into view and
+  /// gives it focus so a keyboard user lands on its buttons. A card that is not
+  /// here (a cancel confirmation is a chat row) is ignored.
   void _reveal(String id) {
     if (_ids.contains(id)) {
       setState(() => _selected = id);
@@ -1015,7 +1026,7 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
   @override
   Widget build(BuildContext context) {
     ref.listen(leadRevealApprovalProvider, (_, next) {
-      if (next != null) _reveal('$_kApprovalPrefix$next');
+      if (next != null) _reveal(leadApprovalCardId(next));
     });
 
     final entries = _entries();

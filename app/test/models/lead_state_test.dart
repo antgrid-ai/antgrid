@@ -439,7 +439,6 @@ void main() {
     expect(s.leadAnswers, isEmpty);
     expect(s.todos.items, isEmpty);
     expect(s.todos.keepGoing, isFalse);
-    expect(s.todos.waitingPlan, isNull);
   });
 
   test('a held worker question and the plain-terms rewrite parse', () {
@@ -687,7 +686,6 @@ void main() {
     expect(b.upNext.first.waitsOn, 'Dark mode');
     expect(b.upNext[1].afterTaskIds, ['b1']);
     expect(b.upNext.last.needsOkReason, 'moves the scope');
-    expect(b.waitingPlan!.id, 'p3');
     expect(b.plans.length, 3);
     expect(b.plans.first.itemTitles, ['First item', 'Second item']);
     expect(b.plans.first.itemCount, 2);

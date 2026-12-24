@@ -15,13 +15,13 @@ import 'lead_decisions_panel.dart' show leadPanelDecisionCount;
 
 const Key kLeadStatusAccentKey = ValueKey('lead-status-accent');
 
-/// A Lead chat whose Tasks panel was asked for from outside it. The chat's bar
-/// opens it, because only there is the context the phone's sheet needs.
+/// A Lead chat whose Tasks tab was asked for from outside it. The chat's bar
+/// opens it, because the tab is offered only once that chat is on screen.
 final leadTasksRequestProvider =
     NotifierProvider<LeadTasksRequest, String?>(LeadTasksRequest.new);
 
 /// Forgets a request once the user moves to another session, so it cannot open
-/// the panel by itself on a later visit to the chat.
+/// the tab by itself on a later visit to the chat.
 class LeadTasksRequest extends ValueController<String?> {
   LeadTasksRequest() : super(null);
 
@@ -53,8 +53,8 @@ class LeadTasksRequest extends ValueController<String?> {
 }
 
 /// The bar under the chat that counts open work and what waits for review, and
-/// opens the Tasks panel. Hidden when there is neither, so a quiet project has
-/// no chrome.
+/// opens the Tasks tab. Hidden when it has nothing to count, so a quiet project
+/// has no chrome.
 class LeadStatusBar extends ConsumerWidget {
   const LeadStatusBar({
     super.key,
@@ -92,12 +92,16 @@ class LeadStatusBar extends ConsumerWidget {
       });
     }
     final view = leadTasksView(state);
-    final todos = state.todos;
-    final upNext = todos.upNext.length;
-    final hasTodos =
-        upNext > 0 || todos.suggestions.isNotEmpty || todos.waitingPlan != null;
+    // A waiting plan gets no chip: its card is in the chat.
+    final upNext = view.count(LeadTaskGroup.upNext);
+    final suggested = view.count(LeadTaskGroup.suggested);
+    final (String, LeadTaskGroup)? todoChip = upNext > 0
+        ? (leadStatusUpNext(upNext), LeadTaskGroup.upNext)
+        : suggested > 0
+        ? (leadStatusSuggested(suggested), LeadTaskGroup.suggested)
+        : null;
     final liveDecisions = leadPanelDecisionCount(state);
-    // Null hides the chip: the panel would have nothing to list, ended included.
+    // Null hides the chip: the tab would have nothing to list, ended included.
     final decisions =
         liveDecisions > 0 ||
             state.projectEnded.isNotEmpty ||
@@ -109,9 +113,8 @@ class LeadStatusBar extends ConsumerWidget {
     // A card held for the Lead is in the stack but not in the bridge's count;
     // folded away, the bar is still its only way back.
     final open = view.hasOpenWork || view.toReview > 0 || aside;
-    // The chips are the chat's only way to to-dos and decisions, so they keep
-    // the bar up even when no task is listed.
-    if (!open && !hasTodos && decisions == null) {
+    // The chips keep the bar up for to-dos and decisions when no task is listed.
+    if (!open && todoChip == null && decisions == null) {
       return const SizedBox.shrink();
     }
 
@@ -234,10 +237,10 @@ class LeadStatusBar extends ConsumerWidget {
       ],
     );
     final chips = [
-      if (hasTodos)
+      if (todoChip case (final label, final group))
         chip(
-          leadStatusTodos(upNext),
-          () => openLeadTodos(context, ref, sessionId),
+          label,
+          () => openLeadTasks(context, ref, sessionId, group: group),
         ),
       if (decisions != null)
         chip(

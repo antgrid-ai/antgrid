@@ -1813,16 +1813,6 @@ class LeadTodosModel {
       if (i.suggested) i,
   ];
 
-  /// The newest plan still waiting for the owner's OK.
-  LeadPlanHeaderModel? get waitingPlan {
-    LeadPlanHeaderModel? newest;
-    for (final p in plans) {
-      if (p.status != LeadPlanStatus.waiting) continue;
-      if (newest == null || p.at >= newest.at) newest = p;
-    }
-    return newest;
-  }
-
   static LeadTodosModel? fromJson(Map<String, dynamic> json) {
     return LeadTodosModel(
       keepGoing: _bool(json['keepGoing']),

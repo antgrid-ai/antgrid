@@ -18,6 +18,9 @@ void main() {
     expect(leadGroupHeader(LeadTaskGroup.needsYou, 2), 'Needs you · 2');
     expect(leadGroupHeader(LeadTaskGroup.ready, 3), 'Ready for review · 3');
     expect(leadGroupHeader(LeadTaskGroup.closed, 1), 'Done and cancelled · 1');
+    expect(leadGroupHeader(LeadTaskGroup.upNext, 2), 'Up next · 2');
+    expect(leadGroupHeader(LeadTaskGroup.suggested, 1), 'Suggested · 1');
+    expect(leadGroupHeader(LeadTaskGroup.dropped, 2), 'Dropped · 2');
   });
 
   test('leadErrorText maps the codes the app shows', () {
@@ -111,7 +114,6 @@ void main() {
 
 
   test('toggles, counts and summaries read as the canvas does', () {
-    expect(leadDroppedToggle(2), 'Dropped · 2');
     expect(leadDecisionsCount(1), '1 decision');
     expect(leadDecisionsCount(2), '2 decisions');
     expect(leadPlanConfirmed('10:30', 1), 'You confirmed it at 10:30 · 1 question answered');
@@ -130,8 +132,6 @@ void main() {
     );
     expect(leadTodosSub(file: 'plan.md', time: 'today', phone: true), 'From plan.md');
     expect(leadTodosSub(), isNull);
-    expect(leadUpNextHeading(2), 'Up next · 2');
-    expect(leadSuggestsHeading(1), 'Orchestrator suggests · 1');
   });
 
   test('control labels carry no typed disclosure glyphs', () {
@@ -145,9 +145,8 @@ void main() {
       kLeadHowItsDoneHidden,
       leadRoutineToggle(1),
       leadDecisionsLink(here: 1, project: 2),
-      kLeadOpen,
-      leadDroppedToggle(2),
-      kLeadOpenTodos,
+      for (final g in LeadTaskGroup.values) leadGroupHeader(g, 2),
+      kLeadOpenTasks,
       kLeadTurnOnKeepGoing,
     ];
     for (final l in labels) {

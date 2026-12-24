@@ -2,7 +2,10 @@
 // the requests they send.
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/lead/lead_tasks_tab.dart';
+import 'package:antgrid/models/lead_tasks_view.dart';
+import 'package:antgrid/models/workspace_view.dart';
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/widgets/lead/lead_todo_changes_card.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -173,7 +176,14 @@ void main() {
 
     await tester.tap(find.text('Review'));
     await tester.pump();
-    expect(rig.container.read(leadTodosPanelProvider), 's-lead');
+    final tab = rig.container.read(leadTasksTabProvider('s-lead'));
+    expect(tab.side, LeadTasksSide.tasks);
+    expect(tab.jumpTo, LeadTaskGroup.upNext);
+    expect(tab.taskId, isNull);
+    expect(
+      rig.container.read(pendingWorkspaceViewProvider)?.value,
+      WorkspaceView.tasks,
+    );
   });
 
   testWidgets('a proposal the owner already answered offers no Review', (

@@ -564,6 +564,29 @@ void main() {
       expect(container(tester).read(leadRevealApprovalProvider), isNull);
     });
 
+    // An expanded context panel unmounts the chat, so the request is already
+    // set by the time the stack is back.
+    testWidgets('a reveal made before the stack mounted selects that approval', (tester) async {
+      final shown = ValueNotifier(false);
+      addTearDown(shown.dispose);
+      await _mount(
+        tester,
+        three(),
+        (s) => ValueListenableBuilder<bool>(
+          valueListenable: shown,
+          builder: (context, on, _) => on ? stack(s) : const SizedBox.shrink(),
+        ),
+      );
+      final c = ProviderScope.containerOf(
+        tester.element(find.byType(AbCarbonScope)),
+      );
+      c.read(leadRevealApprovalProvider.notifier).set('a1');
+      shown.value = true;
+      await tester.pumpAndSettle();
+      expect(find.text('2 of 3'), findsOneWidget);
+      expect(c.read(leadRevealApprovalProvider), isNull);
+    });
+
     testWidgets('a reveal for a card that is not pinned changes nothing and is cleared', (tester) async {
       await _mount(tester, three(), stack);
       container(tester).read(leadRevealApprovalProvider.notifier).set('gone');
@@ -636,6 +659,7 @@ void main() {
         List<Map<String, Object?>>? sent,
         VoidCallback? onCloseLead,
         PageStorageBucket? drafts,
+        String? reveal,
       }) async {
         useInMemoryPrefs();
         final prefs = await openAppSettingsPrefs();
@@ -670,6 +694,7 @@ void main() {
           ),
         );
         final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold)));
+        container.read(leadRevealApprovalProvider.notifier).set(reveal);
         unawaited(
           showLeadNeedsYouSheet(
             tester.element(find.byType(Scaffold)),
@@ -728,6 +753,13 @@ void main() {
           expect(size.height, greaterThanOrEqualTo(44));
           expect(size.width, greaterThanOrEqualTo(44));
         }
+      });
+
+      testWidgets('opens on the card it is asked for', (tester) async {
+        final container = await openSheet(tester, three(), reveal: 'a1');
+        expect(container.read(leadRevealApprovalProvider), isNull);
+        expect(find.text('2 of 3'), findsOneWidget);
+        expect(find.text(kLeadApprovalDefaultQuestion), findsOneWidget);
       });
 
       testWidgets('a single card says how many in its header, with no arrows', (tester) async {

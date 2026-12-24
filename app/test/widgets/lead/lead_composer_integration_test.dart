@@ -186,15 +186,15 @@ void main() {
     final count = find.byKey(const ValueKey('lead-concurrency'));
     final cleanup = find.byKey(const ValueKey('lead-cleanup-after'));
 
-    // The settings live in the Tasks tab, which the status bar opens as a sheet on the phone.
+    // The settings live in the workspace's Tasks tab.
     Future<LeadChatRig> pumpWithTasksOpen(WidgetTester tester, LeadStateModel state) async {
       final rig = await pumpLeadChat(
         tester,
         transcript: harnessTranscript(1),
         state: state,
         phone: true,
+        tasksTab: true,
       );
-      await tester.tap(find.textContaining("working"));
       await tester.pumpAndSettle();
       return rig;
     }

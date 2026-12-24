@@ -1,10 +1,21 @@
 import 'lead_open_cards.dart';
 import 'lead_state.dart';
 
-/// Where a task sits in the Tasks tab. Drafts and unknown states have no group:
-/// a draft is a card in the chat, not work yet. [closed] holds the frame's
-/// cancelled tasks; the rest of that section comes from the done record.
-enum LeadTaskGroup { needsYou, working, waiting, ready, closed }
+/// The sections of the Tasks tab, in the order it lists them.
+///
+/// [upNext], [suggested] and [dropped] hold to-dos, which are not tasks yet and
+/// come from the frame's to-do list. [closed] holds the frame's cancelled
+/// tasks; the rest of that section comes from the done record.
+enum LeadTaskGroup {
+  needsYou,
+  working,
+  waiting,
+  upNext,
+  ready,
+  suggested,
+  closed,
+  dropped,
+}
 
 /// Why a waiting task is not running, as a fact the row can state.
 sealed class LeadWaitReason {
@@ -49,7 +60,8 @@ final class LeadWaitPaused extends LeadWaitReason {
   const LeadWaitPaused();
 }
 
-/// The group a task belongs to, or null when it has none. A finished task the
+/// The group a task belongs to, or null when it has none: a draft is a to-do,
+/// listed from the to-do list, and an unknown state is not shown. A finished task the
 /// user still has to answer something on is theirs to answer first.
 LeadTaskGroup? leadTaskGroupOf(LeadTaskModel t) => switch (t.state) {
   LeadTaskState.needsYou => LeadTaskGroup.needsYou,
@@ -127,17 +139,36 @@ LeadWaitReason? _waitTarget(LeadStateModel s, String id) {
 
 /// The Tasks tab's grouping and the counts the status bar shows.
 class LeadTasksView {
-  const LeadTasksView({required this.groups, required this.needsYouCards});
+  const LeadTasksView({
+    required this.groups,
+    required this.needsYouCards,
+    required this.closedCount,
+    required this.todos,
+  });
 
-  /// Every group is present, possibly empty. Each list is in task order; the
-  /// finished ones are newest-finished first.
+  /// The tasks of every group, possibly none. Each list is in task order; the
+  /// finished ones are newest-finished first. The to-do groups are always empty
+  /// here: their rows are in [todos].
   final Map<LeadTaskGroup, List<LeadTaskModel>> groups;
 
   /// Cards waiting on the user, counted as the bridge counts them. Not the
   /// number of tasks in the needs-you group: one task can hold several cards.
   final int needsYouCards;
 
-  int count(LeadTaskGroup g) => groups[g]?.length ?? 0;
+  /// How many rows "Done and cancelled" holds: the frame's cancelled tasks and
+  /// every row of the bridge's record, loaded or not.
+  final int closedCount;
+
+  final LeadTodosModel todos;
+
+  /// How many rows the tab lists under [g].
+  int count(LeadTaskGroup g) => switch (g) {
+    LeadTaskGroup.upNext => todos.upNext.length,
+    LeadTaskGroup.suggested => todos.suggestions.length,
+    LeadTaskGroup.dropped => todos.droppedCount + todos.leftOut.length,
+    LeadTaskGroup.closed => closedCount,
+    _ => groups[g]!.length,
+  };
 
   int get working => count(LeadTaskGroup.working);
   int get waiting => count(LeadTaskGroup.waiting);
@@ -165,13 +196,11 @@ LeadTasksView leadTasksView(LeadStateModel s) {
   return LeadTasksView(
     groups: groups,
     needsYouCards: leadOpenCardCount(s),
+    closedCount:
+        groups[LeadTaskGroup.closed]!.length + (s.doneCount ?? 0),
+    todos: s.todos,
   );
 }
-
-/// How many rows "Done and cancelled" holds: the frame's cancelled tasks and
-/// every row of the bridge's record, loaded or not.
-int leadClosedCount(LeadStateModel s, LeadTasksView view) =>
-    view.count(LeadTaskGroup.closed) + (s.doneCount ?? 0);
 
 /// [rows] without any task the frame still carries. A page can land before the
 /// frame that drops a task it lists, and one task must not show twice.

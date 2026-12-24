@@ -17,6 +17,7 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
+import 'package:antgrid/widgets/lead/lead_tasks_tab_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -92,6 +93,7 @@ Future<LeadChatRig> pumpLeadChat(
   String? forkedFrom,
   LeadOutcome Function(Map<String, Object?> action)? reply,
   List<AgentDescriptor> agents = const [],
+  bool tasksTab = false,
 }) async {
   final prefs = await openAppSettingsPrefs();
   tester.view.physicalSize = phone ? const Size(390, 1000) : const Size(1280, 1000);
@@ -138,6 +140,9 @@ Future<LeadChatRig> pumpLeadChat(
   );
   addTearDown(container.dispose);
   await container.read(projectSessionProvider('p').future);
+  if (tasksTab) {
+    container.read(activeSessionIdProvider.notifier).set(sessionId);
+  }
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -145,7 +150,14 @@ Future<LeadChatRig> pumpLeadChat(
         theme: buildAbTheme(),
         builder: appToastHostBuilder,
         home: Scaffold(
-          body: AbCarbonScope(child: AgentTranscriptView(sessionId: sessionId)),
+          body: AbCarbonScope(
+            child: Column(
+              children: [
+                Expanded(child: AgentTranscriptView(sessionId: sessionId)),
+                if (tasksTab) const Expanded(child: LeadTasksTabView()),
+              ],
+            ),
+          ),
         ),
       ),
     ),

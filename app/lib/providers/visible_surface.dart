@@ -1,9 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../lead/lead_ui_api.dart'
+    show
+        LeadChatMode,
+        focusedLeadStateProvider,
+        focusedLeadSupportedProvider,
+        leadChatModeProvider;
 import '../models/pending_nav.dart';
 import '../models/workspace_view.dart';
 import 'agent_transport.dart' show selectedTargetProvider;
 import 'providers.dart';
+import 'sessions.dart' show activeSessionIdProvider, freshSessionsStateProvider;
 import 'value_controller.dart';
 
 /// Which workspace tab is actually ON SCREEN, or null when none is.
@@ -67,6 +74,13 @@ final pendingAgentPageProvider =
       () => ValueController(null),
     );
 
+/// Asks for the agent transcript of the focused project's session.
+void requestAgentPage(ProviderContainer ref) =>
+    ref.read(pendingAgentPageProvider.notifier).set((
+      target: ref.read(selectedTargetProvider),
+      value: true,
+    ));
+
 /// A file a navigation named, waiting for the file explorer to open it.
 ///
 /// Grouped with [pendingWorkspaceViewProvider] because a file is only reachable
@@ -95,8 +109,8 @@ final pendingFilePathProvider =
 /// the phone and nowhere else would ship green, because nothing iterating that
 /// enum is under test.
 ///
-/// Every view is offered today; the provider stays the single list all three
-/// surfaces read.
+/// [WorkspaceView.tasks] is offered only in the project's current Orchestrator
+/// chat; every other view always is.
 final visibleWorkspaceViewsProvider =
     NotifierProvider<_VisibleWorkspaceViews, List<WorkspaceView>>(
       _VisibleWorkspaceViews.new,
@@ -104,8 +118,32 @@ final visibleWorkspaceViewsProvider =
     );
 
 class _VisibleWorkspaceViews extends Notifier<List<WorkspaceView>> {
+  static final List<WorkspaceView> _withoutTasks = [
+    for (final v in WorkspaceView.values)
+      if (v != WorkspaceView.tasks) v,
+  ];
+
+  String? _sessionId;
+  List<WorkspaceView> _last = _withoutTasks;
+
   @override
-  List<WorkspaceView> build() => WorkspaceView.values;
+  List<WorkspaceView> build() => _last = _offered();
+
+  List<WorkspaceView> _offered() {
+    final sessionId = ref.watch(activeSessionIdProvider);
+    final sameSession = sessionId == _sessionId;
+    _sessionId = sessionId;
+    if (sessionId == null) return _withoutTasks;
+    final mode = ref.watch(leadChatModeProvider(sessionId));
+    // A reconnect briefly yields no state, which reads as a past chat; taking
+    // the tab away then would throw a reader onto Files and back.
+    final unknown =
+        ref.watch(focusedLeadSupportedProvider) &&
+        (ref.watch(focusedLeadStateProvider.select((s) => s == null)) ||
+            ref.watch(freshSessionsStateProvider.select((s) => s == null)));
+    if (unknown && sameSession) return _last;
+    return mode == LeadChatMode.current ? WorkspaceView.values : _withoutTasks;
+  }
 }
 
 /// Counts the workspace views advertise on their tab: unstaged git files.

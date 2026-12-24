@@ -8,9 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/lead/lead_open_task.dart';
-import 'package:antgrid/widgets/lead/lead_task_panel.dart';
-import 'package:antgrid/widgets/lead/lead_workspace_cover.dart';
+import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/providers/sessions.dart' show activeSessionIdProvider;
+import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/providers/visible_surface.dart';
+import 'package:antgrid/widgets/lead/lead_tasks_tab_view.dart';
 import 'package:antgrid/widgets/workspace_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
 
@@ -48,7 +50,7 @@ void main() {
 
   Future<void> pumpPanel(
     WidgetTester tester, {
-    required bool leadPanel,
+    required WorkspaceView selected,
   }) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
@@ -57,8 +59,9 @@ void main() {
       ProviderScope(
         overrides: [
           ...leadTestOverrides(state: leadStateFixture()),
-          leadTaskPanelShownProvider.overrideWithValue(
-            leadPanel ? (sessionId: 's-lead', taskId: 't1') : null,
+          activeSessionIdProvider.overrideWith(() => ValueController('s-lead')),
+          visibleWorkspaceViewsProvider.overrideWithBuild(
+            (_, _) => WorkspaceView.values,
           ),
         ],
         child: MaterialApp(
@@ -66,7 +69,7 @@ void main() {
           home: Scaffold(
             body: AbCarbonScope(
               child: WorkspacePanel(
-                selectedView: WorkspaceView.files,
+                selectedView: selected,
                 onViewSelected: (_) {},
               ),
             ),
@@ -77,41 +80,26 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('orchestrator task panel covers the tabs and keeps them mounted', (
+  testWidgets('the Tasks view fills the panel under the tab strip', (
     tester,
   ) async {
-    await pumpPanel(tester, leadPanel: true);
-    expect(find.byType(WorkspaceTabBar), findsNothing);
-    expect(find.byType(WorkspaceTabBar, skipOffstage: false), findsOneWidget);
-    expect(find.byType(IndexedStack), findsNothing);
-    expect(find.byType(IndexedStack, skipOffstage: false), findsOneWidget);
-    expect(
-      tester.getRect(find.byType(LeadTaskPanel)),
-      tester.getRect(find.byType(LeadWorkspaceCover)),
-    );
+    await pumpPanel(tester, selected: WorkspaceView.tasks);
+    expect(find.text(kLeadDecisionsTitle), findsOneWidget);
+    final strip = tester.getRect(find.byType(WorkspaceTabBar));
+    final tab = tester.getRect(find.byType(LeadTasksTabView));
+    expect(tab.top, strip.bottom);
+    expect(tab.width, strip.width);
+    expect(tab.bottom, tester.getRect(find.byType(WorkspacePanel)).bottom);
   });
 
-  testWidgets('covered tabs are out of the focus order', (tester) async {
-    await pumpPanel(tester, leadPanel: true);
-    final covered = tester.element(
-      find.byType(WorkspaceTabBar, skipOffstage: false),
-    );
-    final excluded = covered
-        .findAncestorWidgetOfExactType<ExcludeFocus>()
-        ?.excluding;
-    expect(excluded, isTrue);
-  });
-
-  testWidgets('without an orchestrator task panel the panel is unchanged', (
+  testWidgets('another view leaves the Tasks view mounted and unseen', (
     tester,
   ) async {
-    await pumpPanel(tester, leadPanel: false);
-    expect(find.byType(LeadTaskPanel), findsNothing);
-    expect(find.byType(WorkspaceTabBar), findsOneWidget);
-    expect(find.byType(IndexedStack), findsOneWidget);
+    await pumpPanel(tester, selected: WorkspaceView.files);
+    expect(find.text(kLeadDecisionsTitle), findsNothing);
     expect(
-      tester.getTopLeft(find.byType(WorkspaceTabBar)),
-      tester.getTopLeft(find.byType(LeadWorkspaceCover)),
+      find.byType(LeadTasksTabView, skipOffstage: false),
+      findsOneWidget,
     );
   });
 }

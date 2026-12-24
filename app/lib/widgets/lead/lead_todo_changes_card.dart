@@ -4,13 +4,14 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_open_task.dart' show openLeadTodos;
+import '../../lead/lead_open_task.dart' show openLeadTasks;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart';
 import '../../util/relative_time.dart';
-import 'lead_todos_panel.dart' show LeadNeedsOkStatus;
+import 'lead_todo_rows.dart' show LeadNeedsOkStatus;
 
 /// What finishing a task changed in the to-do list, and why, with the next item
 /// offered to start.
@@ -201,8 +202,12 @@ class _LeadTodosChangesCardState
                           label: kLeadReview,
                           size: CarbonLinkSize.small,
                           button: true,
-                          onPressed: () =>
-                              openLeadTodos(context, ref, sessionId),
+                          onPressed: () => openLeadTasks(
+                            context,
+                            ref,
+                            sessionId,
+                            group: LeadTaskGroup.upNext,
+                          ),
                         ),
                     ],
                   ),

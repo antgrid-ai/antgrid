@@ -15,6 +15,7 @@ import '../../providers/lead_sidebar.dart';
 import '../../providers/open_target_session.dart'
     show openTargetAndFocusSession;
 import '../../providers/providers.dart' show warmServiceFor;
+import '../../providers/visible_surface.dart' show requestAgentPage;
 import '../../services/app_settings_service.dart' show sidebarGroupByProvider, SidebarGroupBy;
 import '../../services/lead_service.dart';
 import '../../util/detached.dart';
@@ -181,6 +182,8 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
                 lead.status == LeadRunStatus.closed))) {
       return;
     }
+    // Only the mounted chat answers the request.
+    requestAgentPage(container);
     container.read(leadTasksRequestProvider.notifier).set(sessionId);
   }
 

@@ -172,7 +172,6 @@ const String kLeadGoalsAria = 'Goals';
 const String kLeadMoreAria = 'More';
 const String kLeadTaskMenuAria =
     "Task menu: Rename, Move up, Cancel task, Show how it's done";
-const String kLeadClosePanelAria = 'Close task panel';
 const String kLeadBackToTasks = 'Back to tasks';
 const String kLeadAnswerIt = 'Answer it';
 const String kLeadAddToTask = 'Add to this task…';
@@ -516,7 +515,6 @@ String leadCut(String s, int max) =>
 
 // ---- Task panel and ledger -------------------------------------------------
 
-const String kLeadClosePanelAriaPhone = "Close, back to the orchestrator's chat";
 const String kLeadTaskMenuAriaPhone =
     "Task menu: rename, move up, cancel task, show how it's done";
 const String kLeadAddToTaskAria = 'Add to this task';
@@ -811,8 +809,6 @@ String leadReplacedBy(String t) => 'Replaced by $t';
 
 // ---- To-do ---------------------------------------------------------------
 
-const String kLeadTodosTitle = 'To-do';
-
 /// Null with no [file]: the section headings already carry the counts. The
 /// phone also drops the import time.
 String? leadTodosSub({String? file, String? time, bool phone = false}) {
@@ -821,16 +817,11 @@ String? leadTodosSub({String? file, String? time, bool phone = false}) {
   return 'From $file, imported $time';
 }
 
-const String kLeadCloseTodosAria = 'Close to-do list';
 const String kLeadKeepGoing = 'Keep going';
 const String kLeadKeepGoingHelp =
     'Start confirmed items in order. Stops when something needs you.';
 const String kLeadKeepGoingHelpPhone = 'Start confirmed items in order';
 const String kLeadKeepGoingWaits = 'Keep going waits for you';
-String leadTodosRunning(int n) => 'Running · $n';
-String leadRunningPhone(String now) => 'Running · $now';
-const String kLeadOpen = 'Open';
-String leadUpNextHeading(int n) => 'Up next · $n';
 const String kLeadSourceAgentFound = 'Agent found';
 const String kLeadSourceLeadSuggested = 'Orchestrator suggested';
 const String kLeadSourceNeedsOk = 'Needs your OK';
@@ -844,10 +835,8 @@ String leadMoreFor(String t) => 'More for $t';
 const String kLeadMoveToTop = 'Move to top';
 const String kLeadMoveDown = 'Move down';
 const String kLeadDrop = 'Drop';
-String leadSuggestsHeading(int n) => 'Orchestrator suggests · $n';
 const String kLeadAdd = 'Add';
 const String kLeadDismiss = 'Dismiss';
-String leadDroppedToggle(int n) => 'Dropped · $n';
 String leadDroppedRow(
   String title,
   String time, {
@@ -886,7 +875,7 @@ String leadPlanConfirmedHeading(String? file, int n) =>
     : 'To-do from $file · $n items';
 String leadPlanConfirmed(String time, int q) =>
     'You confirmed it at $time · $q ${q == 1 ? 'question' : 'questions'} answered';
-const String kLeadOpenTodos = 'Open to-do list';
+const String kLeadOpenTasks = 'Open Tasks';
 String leadPlanNewBranchNote(int item, String name, String from) =>
     'Item #$item is worked on a new branch, $name, made from $from when its agent starts.';
 

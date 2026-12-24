@@ -2,6 +2,9 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_stepper_strings.dart';
 import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/lead_tasks_tab.dart';
+import 'package:antgrid/models/workspace_view.dart';
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/lead/lead_transcript_overlay.dart' show kLeadTakeoverPrefix;
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/services/agent_session_service.dart' show AgentSessionState, AgentSessionService, AgentTurn;
@@ -29,7 +32,7 @@ import 'package:antgrid/widgets/transcript/composer_override.dart';
 import 'package:antgrid/widgets/transcript/transcript_composer.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show MaterialApp, Scaffold;
-import 'package:flutter/widgets.dart' show Size, Text;
+import 'package:flutter/widgets.dart' show Size, SizedBox, Text;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/prefs_test_mock.dart';
@@ -563,7 +566,9 @@ void main() {
     await unmountLeadChat(tester);
   });
 
-  testWidgets('a pending push task opens its panel once', (tester) async {
+  testWidgets('a pending push task opens in the Tasks tab once', (
+    tester,
+  ) async {
     final rig = await pumpLeadChat(
       tester,
       transcript: harnessTranscript(1),
@@ -577,17 +582,132 @@ void main() {
     rig.container.read(pendingLeadTaskProvider.notifier).set(pending);
     await tester.pump();
     await tester.pump();
+    final tab = leadTasksTabProvider(kHarnessLeadSession);
     expect(rig.container.read(pendingLeadTaskProvider), isNull);
+    expect(rig.container.read(tab).taskId, 't2');
     expect(
-      rig.container.read(leadPanelTaskProvider),
-      (sessionId: kHarnessLeadSession, taskId: 't2'),
+      rig.container.read(pendingWorkspaceViewProvider)?.value,
+      WorkspaceView.tasks,
     );
 
-    rig.container.read(leadPanelTaskProvider.notifier).set(null);
+    // Back to the list: the spent request must not reopen the task.
+    rig.container.read(tab.notifier).closeTask();
     await tester.pump();
     await tester.pump();
-    expect(rig.container.read(leadPanelTaskProvider), isNull);
+    expect(rig.container.read(tab).taskId, isNull);
     await unmountLeadChat(tester);
+  });
+
+  group('Answer it', () {
+    /// Two open approvals, so the sheet landing on the asked one and on the
+    /// first one look different.
+    LeadStateModel two() => leadStateFixture(
+      tasks: _tasks(),
+      approvals: [
+        leadApprovalJson(goalId: null, command: 'first command'),
+        leadApprovalJson(id: 'a2', goalId: null, command: 'second command'),
+      ],
+      needsYou: [
+        leadNeedsYouJson(approvalId: 'a1'),
+        leadNeedsYouJson(id: 'ny2', approvalId: 'a2', since: leadAt(11, 25)),
+      ],
+    );
+
+    Finder sheet() => find.byType(LeadPinnedStack);
+
+    /// As a phone does: the chat page is disposed while the workspace page
+    /// shows, the request is made there, and the chat mounts with it set.
+    Future<LeadChatRig> answerFromElsewhere(
+      WidgetTester tester, {
+      required bool phone,
+      required String approvalId,
+    }) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        state: two(),
+        phone: phone,
+      );
+      final chat = tester.widget(find.byType(UncontrolledProviderScope));
+      await tester.pumpWidget(const SizedBox());
+      rig.container.read(leadRevealApprovalProvider.notifier).set(approvalId);
+      await tester.pumpWidget(chat);
+      await tester.pumpAndSettle();
+      return rig;
+    }
+
+    testWidgets('a phone chat mounted after the tap opens the sheet on that '
+        'card', (tester) async {
+      final rig = await answerFromElsewhere(
+        tester,
+        phone: true,
+        approvalId: 'a2',
+      );
+      expect(sheet(), findsOneWidget);
+      expect(
+        find.textContaining('second command', findRichText: true),
+        findsWidgets,
+      );
+      expect(
+        find.textContaining('first command', findRichText: true),
+        findsNothing,
+      );
+      expect(rig.container.read(leadRevealApprovalProvider), isNull);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a mounted phone chat opens one sheet, which answers a second '
+        'request itself', (tester) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        state: two(),
+        phone: true,
+      );
+      expect(sheet(), findsNothing);
+      rig.container.read(leadRevealApprovalProvider.notifier).set('a2');
+      await tester.pumpAndSettle();
+      expect(sheet(), findsOneWidget);
+      expect(rig.container.read(leadRevealApprovalProvider), isNull);
+
+      rig.container.read(leadRevealApprovalProvider.notifier).set('a1');
+      await tester.pumpAndSettle();
+      expect(sheet(), findsOneWidget);
+      expect(
+        find.textContaining('first command', findRichText: true),
+        findsWidgets,
+      );
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a card that is no longer pinned opens nothing and is '
+        'forgotten', (tester) async {
+      final rig = await answerFromElsewhere(
+        tester,
+        phone: true,
+        approvalId: 'gone',
+      );
+      expect(sheet(), findsNothing);
+      expect(rig.container.read(leadRevealApprovalProvider), isNull);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a desktop chat shows the card in place, with no sheet', (
+      tester,
+    ) async {
+      final rig = await answerFromElsewhere(
+        tester,
+        phone: false,
+        approvalId: 'a2',
+      );
+      expect(sheet(), findsOneWidget);
+      expect(
+        find.textContaining('second command', findRichText: true),
+        findsWidgets,
+      );
+      expect(rig.container.read(leadRevealApprovalProvider), isNull);
+      await unmountLeadChat(tester);
+    });
   });
 
   group('marks the chat cannot show itself', () {

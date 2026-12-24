@@ -925,71 +925,6 @@ Future<LeadOutcome> _quietly(
 
 // ---- UI selection state ----------------------------------------------------
 
-typedef LeadPanelTarget = ({String sessionId, String taskId});
-
-/// Which task the desktop panel shows, for which Lead chat.
-///
-/// Opening one leaves the Tasks panel set: the slot shows a task over it, and
-/// the task panel's Back returns to that list.
-final NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>
-leadPanelTaskProvider =
-    NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>(
-      () => _ExclusivePanel<LeadPanelTarget>(
-        (ref) => [ref.read(leadTodosPanelProvider.notifier)],
-      ),
-    );
-
-/// A panel selection that closes the other desktop panels when it opens, since
-/// they share one slot.
-class _ExclusivePanel<T> extends ValueController<T?> {
-  _ExclusivePanel(this._others) : super(null);
-  final List<ValueController<Object?>> Function(Ref ref) _others;
-
-  @override
-  void set(T? value) {
-    super.set(value);
-    if (value == null) return;
-    for (final other in _others(ref)) {
-      other.set(null);
-    }
-  }
-}
-
-/// The Lead chat whose to-do panel is open on the desktop.
-final NotifierProvider<ValueController<String?>, String?>
-leadTodosPanelProvider =
-    NotifierProvider<ValueController<String?>, String?>(
-      () => _ExclusivePanel<String>(
-        (ref) => [
-          ref.read(leadPanelTaskProvider.notifier),
-          ref.read(leadTasksPanelProvider.notifier),
-        ],
-      ),
-    );
-
-/// The tabs of the Tasks panel.
-enum LeadTasksTab { tasks, decisions }
-
-typedef LeadTasksPanelTarget = ({String sessionId, LeadTasksTab tab});
-
-/// The Lead chat whose desktop Tasks panel is open, and on which tab.
-final NotifierProvider<
-  ValueController<LeadTasksPanelTarget?>,
-  LeadTasksPanelTarget?
->
-leadTasksPanelProvider =
-    NotifierProvider<
-      ValueController<LeadTasksPanelTarget?>,
-      LeadTasksPanelTarget?
-    >(
-      () => _ExclusivePanel<LeadTasksPanelTarget>(
-        (ref) => [
-          ref.read(leadPanelTaskProvider.notifier),
-          ref.read(leadTodosPanelProvider.notifier),
-        ],
-      ),
-    );
-
 /// A plan card's items (`get_plan`, which answers `{plan}`). Plans never change
 /// once written, so a plan that loaded is kept; a failed read is not, so the
 /// card asks again the next time it shows.
@@ -1017,6 +952,9 @@ final leadRevealApprovalProvider =
       () => ValueController(null),
     );
 
+/// An approval's card in the pinned stack.
+String leadApprovalCardId(String approvalId) => 'approval:$approvalId';
+
 /// Entry ids of the pinned cards the stack held when the user folded it (the
 /// stack's own ids: `approval:<id>`, `needs_you:<id>`). The stack is folded
 /// while any of them is still pinned, so once every one has resolved the next
@@ -1033,7 +971,7 @@ final leadNeedsYouFoldedProvider =
 /// Entry ids of the cards the pinned stack shows for [s].
 Set<String> leadPinnedIds(LeadStateModel s) => {
   for (final a in s.approvals)
-    if (leadApprovalPinned(s, a)) 'approval:${a.id}',
+    if (leadApprovalPinned(s, a)) leadApprovalCardId(a.id),
   for (final n in s.needsYou)
     if (leadNeedsYouPinned(n)) 'needs_you:${n.id}',
 };
@@ -1066,10 +1004,15 @@ final leadComposerTargetProvider =
       (sessionId) => ValueController<String?>(null),
     );
 
-/// Client-only navigation to a worker session.
-void openLeadWorkerSession(WidgetRef ref, String sessionId) {
+/// Client-only navigation to a worker session: its transcript, or [view] when
+/// one is named. False when the session cannot be focused.
+bool openLeadWorkerSession(
+  WidgetRef ref,
+  String sessionId, {
+  WorkspaceView? view,
+}) {
   final container = ref.container;
-  if (!focusSessionInFocusedProject(container, sessionId)) return;
+  if (!focusSessionInFocusedProject(container, sessionId)) return false;
   container
       .read(workbenchSurfaceProvider.notifier)
       .set(WorkbenchSurface.workspace);
@@ -1082,14 +1025,30 @@ void openLeadWorkerSession(WidgetRef ref, String sessionId) {
           sessionId: sessionId,
         ),
       );
+  if (view == null) {
+    // A phone on the Tasks tab has the transcript a page away.
+    requestAgentPage(container);
+  } else {
+    container.read(pendingAgentPageProvider.notifier).set(null);
+    // Handed over rather than revealed: until the shell rebuilds, a reveal
+    // would still select the tab on the session being left.
+    container.read(pendingWorkspaceViewProvider.notifier).set((
+      target: container.read(selectedTargetProvider),
+      value: view,
+    ));
+  }
+  return true;
 }
 
 /// "Open the diff": the task's most recent worker (running first, else the
-/// latest in state order), then the Git tab. With no worker, the Git tab only.
+/// latest in state order), then the Git tab. With no worker to open, the Git
+/// tab only.
 void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
   final pick = leadWorkerForTask(s, taskId);
-  if (pick != null) openLeadWorkerSession(ref, pick.sessionId);
-  revealWorkspaceView(ref, WorkspaceView.git);
+  if (pick == null ||
+      !openLeadWorkerSession(ref, pick.sessionId, view: WorkspaceView.git)) {
+    revealWorkspaceView(ref, WorkspaceView.git);
+  }
 }
 
 // ---- View lease ------------------------------------------------------------
@@ -1097,7 +1056,10 @@ void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
 /// Tells the bridge a Lead view is on screen so pushes stay quiet. The 60 s
 /// refresh lives in the service; this only signals.
 class LeadViewLease extends ConsumerStatefulWidget {
-  const LeadViewLease({super.key, required this.child});
+  const LeadViewLease({super.key, this.view, required this.child});
+
+  /// The workspace tab [child] is on, or null for the chat.
+  final WorkspaceView? view;
 
   final Widget child;
 
@@ -1119,9 +1081,11 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
   /// Holds the lease on [service] while [visible]; moving to another service
   /// (a session replaced under a steady focus) releases the old one first.
   void _apply(LeadService? service, {required bool visible}) {
-    if (!identical(service, _service)) _service?.setViewVisible(false);
+    if (!identical(service, _service)) {
+      _service?.setViewVisible(false, holder: this);
+    }
     _service = service;
-    service?.setViewVisible(visible);
+    service?.setViewVisible(visible, holder: this);
   }
 
   @override
@@ -1132,7 +1096,7 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
         setState(() {});
       case AppLifecycleState.paused || AppLifecycleState.hidden:
         _resumed = false;
-        _service?.setViewVisible(false);
+        _service?.setViewVisible(false, holder: this);
       case AppLifecycleState.inactive || AppLifecycleState.detached:
         break;
     }
@@ -1143,7 +1107,7 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
     WidgetsBinding.instance.removeObserver(this);
     // The service captured while visible, not a fresh lookup: focus may have
     // moved to another project since, and its lease is not ours to drop.
-    _service?.setViewVisible(false);
+    _service?.setViewVisible(false, holder: this);
     super.dispose();
   }
 
@@ -1157,7 +1121,10 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
     final service = id == null
         ? null
         : ref.watch(projectSessionProvider(id)).value?.leadService;
-    final shown = ref.watch(agentSurfaceVisibleProvider);
+    final view = widget.view;
+    final shown = view == null
+        ? ref.watch(agentSurfaceVisibleProvider)
+        : ref.watch(visibleWorkspaceViewProvider) == view;
     final visible = _resumed && shown;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _apply(service, visible: visible);

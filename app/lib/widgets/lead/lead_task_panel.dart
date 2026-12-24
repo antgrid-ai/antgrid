@@ -6,7 +6,8 @@ import 'package:flutter/services.dart'
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_open_task.dart' show openLeadTodos;
+import '../../lead/lead_drafts.dart';
+import '../../lead/lead_open_task.dart' show openLeadDecisions;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_tasks_strings.dart';
 import '../../lead/lead_time.dart';
@@ -15,9 +16,7 @@ import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
 import '../../providers/lead_done.dart';
 import '../../providers/now_ticker.dart';
-import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/relative_time.dart';
-import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import '../carbon_disclosure_button.dart';
 import '../composer/composer_summary.dart' show measureTextWidth;
@@ -28,7 +27,6 @@ import 'lead_evidence_rows.dart';
 import 'lead_glyph.dart';
 import 'lead_issue_link.dart';
 import 'lead_mark_done_dialog.dart';
-import 'lead_panel_focus.dart';
 import 'lead_pause_task_dialog.dart';
 import 'lead_selectable.dart';
 import 'lead_task_ledger.dart' show showLeadHowItsDone;
@@ -40,42 +38,44 @@ TextStyle _mono(CarbonThemeData t, {Color? color}) =>
     t.typography.code.copyWith(color: color ?? t.colors.textSecondary);
 
 /// One task in full: its goals, what it is doing now, and the controls for it;
-/// or, once it is closed, what the done record keeps of it.
-/// Desktop shows it beside the chat; the phone presents it as a sheet.
+/// or, once it is closed, what the done record keeps of it. It shows in the
+/// Tasks tab, over the list.
 class LeadTaskPanel extends ConsumerStatefulWidget {
   const LeadTaskPanel({
     super.key,
+    required this.sessionId,
     required this.taskId,
-    required this.onClose,
+    required this.onBack,
     required this.onAnswer,
-    required this.sheet,
     this.onStepIn,
-    this.onBack,
+    this.focusNode,
   });
 
+  /// The Lead chat whose Tasks tab this is in.
+  final String sessionId;
   final String taskId;
-  final VoidCallback onClose;
 
-  /// Set when the Tasks list is under this panel: returns to it. Escape and a
-  /// task that leaves the state go back too, rather than closing both.
-  final VoidCallback? onBack;
+  /// Returns to the list; Escape and a task that leaves the state do too.
+  final VoidCallback onBack;
 
-  /// Called with the approval id. The desktop reveals the pinned card; the
-  /// phone sheet closes itself first because that card is behind it.
+  /// Called with the approval id; the card to answer is in the chat.
   final void Function(String approvalId) onAnswer;
-
-  /// Presented as the phone's sheet rather than filling a desktop column.
-  final bool sheet;
 
   /// Null hides every Step in control.
   final void Function(String workerSessionId)? onStepIn;
+
+  /// Lets the tab move keyboard focus onto the page.
+  final FocusNode? focusNode;
 
   @override
   ConsumerState<LeadTaskPanel> createState() => _LeadTaskPanelState();
 }
 
 class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
-  final TextEditingController _add = TextEditingController();
+  late final LeadDrafts _drafts = ref.read(leadDraftsProvider);
+  late final TextEditingController _add = TextEditingController(
+    text: _drafts.messageFor(widget.sessionId, widget.taskId),
+  );
   final TextEditingController _rename = TextEditingController();
   final GlobalKey _reopenKey = GlobalKey();
   bool _renaming = false;
@@ -83,7 +83,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   bool _closing = false;
   bool _doneOpen = false;
   bool _decisionsOpen = false;
-  bool _closeScheduled = false;
+  bool _backScheduled = false;
 
   /// The task's title while it was still in the state, so its page keeps a
   /// heading while the record of its close loads.
@@ -94,24 +94,16 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   ({String taskId, LeadClosePreviewView view})? _lastPreview;
   final Map<String, GlobalKey> _goalKeys = {};
 
-  final FocusNode _panelFocus = FocusNode(
-    debugLabel: 'lead task panel',
-    skipTraversal: true,
-  );
   final FocusNode _renameFocus = FocusNode();
   bool _renameHadFocus = false;
-  late final LeadPanelFocusHandoff _handoff = LeadPanelFocusHandoff(
-    _panelFocus,
-  );
 
   @override
   void initState() {
     super.initState();
+    _add.addListener(
+      () => _drafts.setMessage(widget.sessionId, widget.taskId, _add.text),
+    );
     _renameFocus.addListener(_onRenameFocus);
-    if (widget.sheet) return;
-    // A keyboard user opened this from a card or chip in the other pane, so
-    // focus moves in, and goes back to where it came from on close.
-    _handoff.enter(isMounted: () => mounted);
   }
 
   void _onRenameFocus() {
@@ -129,10 +121,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
 
   @override
   void dispose() {
-    _handoff.leave();
     _renameFocus.removeListener(_onRenameFocus);
     _renameFocus.dispose();
-    _panelFocus.dispose();
     _add.dispose();
     _rename.dispose();
     super.dispose();
@@ -145,11 +135,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     if (target != null) Scrollable.ensureVisible(target);
   }
 
-  void _scheduleClose() {
-    if (_closeScheduled) return;
-    _closeScheduled = true;
+  void _scheduleBack() {
+    if (_backScheduled) return;
+    _backScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) (widget.onBack ?? widget.onClose)();
+      if (mounted) widget.onBack();
     });
   }
 
@@ -205,6 +195,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     final actions = LeadActions.of(context, ref);
     setState(() => _adding = true);
     final outcome = await actions.messageTask(task, text);
+    // The page may have gone while it sent, and its draft must go with it.
+    if (outcome is LeadOk &&
+        _drafts.messageFor(widget.sessionId, task.id).trim() == text) {
+      _drafts.setMessage(widget.sessionId, task.id, '');
+    }
     if (!mounted) return;
     setState(() => _adding = false);
     if (outcome is LeadOk) _add.clear();
@@ -267,8 +262,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   Widget build(BuildContext context) {
     final state = ref.watch(focusedLeadStateProvider);
     final task = state?.taskById(widget.taskId);
-    // A reconnect briefly yields no state at all; closing then would drop the
-    // panel under a user who is reading or typing in it.
+    // A reconnect briefly yields no state at all; going back then would drop
+    // the page under a user who is reading or typing in it.
     if (state == null) {
       return const Center(
         child: CarbonLoading(size: CarbonLoadingSize.small),
@@ -278,7 +273,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     _lastTitle = (taskId: task.id, title: task.title);
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    final phone = widget.sheet;
+    final phone = leadIsPhone(context);
     final detailAsync = ref.watch(focusedLeadTaskDetailProvider(task.id));
     final detail = detailAsync.value;
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
@@ -329,7 +324,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         showLeadHowItsDone(context, taskIds: [task.id]),
       ),
       onCancel: () => unawaited(_cancelTask(task)),
-      onClose: widget.onClose,
       onBack: widget.onBack,
     );
 
@@ -558,11 +552,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             label: kLeadOpenSession,
             size: phone ? CarbonLinkSize.medium : CarbonLinkSize.small,
             button: true,
-            onPressed: () {
-              // Closed first: the sheet covers the session it opens.
-              if (widget.sheet) widget.onClose();
-              openLeadWorkerSession(ref, sessionWorker.sessionId);
-            },
+            onPressed: () =>
+                openLeadWorkerSession(ref, sessionWorker.sessionId),
           );
 
     final askedLabel = task.asked == 0
@@ -765,12 +756,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                         label: leadDecisionsFromProject(projectLive.length),
                         size: CarbonLinkSize.small,
                         button: true,
-                        onPressed: () {
-                          final session = ref.read(activeSessionProvider);
-                          if (session != null) {
-                            openLeadTodos(context, ref, session.id);
-                          }
-                        },
+                        onPressed: () =>
+                            openLeadDecisions(context, ref, widget.sessionId),
                       ),
                     ),
                 ],
@@ -860,8 +847,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     final record = ref.watch(leadDoneRecordProvider(widget.taskId));
     final found = record.value;
     if (found == null && !record.isLoading && !record.hasError) {
-      _scheduleClose();
-      return const SizedBox.shrink();
+      _scheduleBack();
+      // Still focusable, so the tab can tell the focus was on this page.
+      return _focusable(const SizedBox.shrink());
     }
     final last = _lastTitle;
     final title =
@@ -869,9 +857,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     return _shell(
       title: title,
       bar: _PanelBar(
-        phone: widget.sheet,
         onBack: widget.onBack,
-        onClose: widget.onClose,
         title: _PanelTitle(title),
       ),
       body: found != null
@@ -898,33 +884,30 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     required String title,
     required Widget bar,
     required Widget body,
-  }) {
-    final panel = Semantics(
+  }) => _focusable(
+    Semantics(
       container: true,
       label: leadTaskAria(title),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
         children: [
           bar,
-          Flexible(child: SingleChildScrollView(child: body)),
+          Expanded(child: SingleChildScrollView(child: body)),
         ],
       ),
-    );
-    if (widget.sheet) {
-      return ColoredBox(
-        color: CarbonTheme.of(context).colors.layer01,
-        child: panel,
-      );
-    }
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape):
-            widget.onBack ?? widget.onClose,
-      },
-      child: Focus(focusNode: _panelFocus, child: panel),
-    );
-  }
+    ),
+  );
+
+  Widget _focusable(Widget child) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
+    },
+    child: Focus(
+      focusNode: widget.focusNode,
+      skipTraversal: true,
+      child: child,
+    ),
+  );
 
   static List<String> _branchNames(Object? raw) => switch (raw) {
     final List<Object?> l => [
@@ -1095,20 +1078,15 @@ class _CloseActions extends StatelessWidget {
   }
 }
 
-/// The panel's header row: the way back, the title, the task's own controls
-/// and the close button.
+/// The page's header row: the way back, the title and the task's own controls.
 class _PanelBar extends StatelessWidget {
   const _PanelBar({
-    required this.phone,
     required this.onBack,
-    required this.onClose,
     required this.title,
     this.actions = const [],
   });
 
-  final bool phone;
-  final VoidCallback? onBack;
-  final VoidCallback onClose;
+  final VoidCallback onBack;
   final Widget title;
   final List<Widget> actions;
 
@@ -1121,23 +1099,15 @@ class _PanelBar extends StatelessWidget {
     ),
     child: Row(
       children: [
-        if (onBack != null) ...[
-          CarbonButton.iconOnly(
-            icon: const CarbonIcon(CarbonIcons.arrowLeft),
-            semanticLabel: kLeadBackToTasks,
-            kind: CarbonButtonKind.ghost,
-            onPressed: onBack,
-          ),
-          const SizedBox(width: CarbonSpacing.spacing02),
-        ],
+        CarbonButton.iconOnly(
+          icon: const CarbonIcon(CarbonIcons.arrowLeft),
+          semanticLabel: kLeadBackToTasks,
+          kind: CarbonButtonKind.ghost,
+          onPressed: onBack,
+        ),
+        const SizedBox(width: CarbonSpacing.spacing02),
         Expanded(child: title),
         ...actions,
-        CarbonButton.iconOnly(
-          icon: const CarbonIcon(CarbonIcons.close),
-          semanticLabel: phone ? kLeadClosePanelAriaPhone : kLeadClosePanelAria,
-          kind: CarbonButtonKind.ghost,
-          onPressed: onClose,
-        ),
       ],
     ),
   );
@@ -1176,7 +1146,6 @@ class _TopBar extends StatelessWidget {
     required this.onMoveUp,
     required this.onHowItsDone,
     required this.onCancel,
-    required this.onClose,
     required this.onBack,
   });
 
@@ -1194,8 +1163,7 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onMoveUp;
   final VoidCallback onHowItsDone;
   final VoidCallback onCancel;
-  final VoidCallback onClose;
-  final VoidCallback? onBack;
+  final VoidCallback onBack;
 
   bool get _first {
     for (final other in state.tasks) {
@@ -1212,9 +1180,7 @@ class _TopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final paused = task.state == LeadTaskState.paused;
     return _PanelBar(
-      phone: phone,
       onBack: onBack,
-      onClose: onClose,
       title: renaming
           ? CallbackShortcuts(
               bindings: {
@@ -1264,18 +1230,3 @@ class _TopBar extends StatelessWidget {
     );
   }
 }
-
-/// Presents the task panel as the phone's sheet.
-Future<void> showLeadTaskSheet(
-  BuildContext context, {
-  required String taskId,
-}) => showCarbonModal<void>(
-  context,
-  presentation: const CarbonBottomSheetPresentation(),
-  builder: (sheetContext) => LeadTaskPanel(
-    taskId: taskId,
-    sheet: true,
-    onClose: () => Navigator.of(sheetContext).pop(),
-    onAnswer: (_) => Navigator.of(sheetContext).pop(),
-  ),
-);

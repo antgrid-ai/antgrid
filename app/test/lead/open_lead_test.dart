@@ -16,6 +16,7 @@ import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/services/lead_service.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -113,6 +114,7 @@ void main() {
       h.container.read(pendingLeadTaskProvider),
       const PendingLeadTask(entryId: 'p', sessionId: 's-lead', taskId: 't1'),
     );
+    expect(h.container.read(pendingAgentPageProvider)?.value, isTrue);
   });
 
   testWidgets('openLeadChat returns false without an orchestrator', (tester) async {

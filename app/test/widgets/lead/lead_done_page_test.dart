@@ -1,15 +1,11 @@
 import 'dart:async';
 
-import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/lead/lead_open_task.dart';
+import 'package:antgrid/lead/lead_tasks_tab.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
-import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/lead/lead_done_page.dart';
 import 'package:antgrid/widgets/lead/lead_done_rows.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
-import 'package:antgrid/widgets/lead/lead_workspace_cover.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../lead/lead_fixtures.dart';
 import '../../helpers/carbon_fonts.dart';
+import 'lead_tasks_tab_harness.dart';
 
 /// A bridge that answers `list_done` from [record], newest first.
 class _Bridge {
@@ -71,8 +68,7 @@ typedef _Rig = ({
   void Function(LeadStateModel?) frame,
 });
 
-/// Desktop hosts the panels in the workspace cover, as the app does; the phone
-/// opens the real sheet.
+/// The real Tasks tab, at either form's width and density.
 Future<_Rig> _pump(
   WidgetTester tester, {
   required LeadStateModel state,
@@ -80,79 +76,26 @@ Future<_Rig> _pump(
   bool phone = false,
   bool fail = false,
 }) async {
-  tester.view.physicalSize = phone
-      ? const Size(390, 844)
-      : const Size(1000, 900);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
   final bridge = _Bridge(record)..fail = fail;
-  final frame = NotifierProvider<LeadTestFrame, LeadStateModel?>(
-    () => LeadTestFrame(state),
-  );
-  final container = ProviderContainer(
-    overrides: [
-      focusedLeadSupportedProvider.overrideWithValue(true),
-      focusedLeadStateProvider.overrideWith((ref) => ref.watch(frame)),
-      focusedLeadTaskDetailProvider.overrideWith(
-        (ref, id) => const AsyncData(null),
-      ),
-      leadRequestFnProvider.overrideWithValue(bridge.call),
-      nowMinuteProvider.overrideWith(
-        (ref) => Stream.value(DateTime(2026, 12, 12, 11)),
-      ),
-      // Which chat is on screen is not what these tests are about.
-      leadTaskPanelShownProvider.overrideWith(
-        (ref) => ref.watch(leadPanelTaskProvider),
-      ),
-      leadTodosPanelShownProvider.overrideWith((ref) => null),
-      leadTasksPanelShownProvider.overrideWith(
-        (ref) => ref.watch(leadTasksPanelProvider),
-      ),
-    ],
-  );
-  addTearDown(container.dispose);
-  await tester.pumpWidget(
-    UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
-        theme: buildAbTheme(),
-        home: AbCarbonScope(
-          density: phone ? CarbonDensity.touch : CarbonDensity.compact,
-          child: const Scaffold(
-            body: LeadWorkspaceCover(child: SizedBox.expand()),
-          ),
-        ),
-      ),
-    ),
+  final rig = await pumpLeadTasksTab(
+    tester,
+    state: state,
+    size: phone ? const Size(390, 844) : const Size(1000, 900),
+    now: DateTime(2026, 12, 12, 11),
+    request: bridge.call,
   );
   await tester.pumpAndSettle();
-  return (
-    container: container,
-    bridge: bridge,
-    frame: container.read(frame.notifier).set,
-  );
+  return (container: rig.container, bridge: bridge, frame: rig.frame);
 }
 
 Future<void> _open(WidgetTester tester, _Rig rig, String taskId) async {
-  if (tester.view.physicalSize.width < 600) {
-    unawaited(
-      showLeadTaskSheet(
-        tester.element(find.byType(LeadWorkspaceCover)),
-        taskId: taskId,
-      ),
-    );
-  } else {
-    rig.container.read(leadPanelTaskProvider.notifier).set((
-      sessionId: 's1',
-      taskId: taskId,
-    ));
-  }
+  rig.container.read(leadTasksTabProvider('s1').notifier).openTask(taskId);
   await tester.pumpAndSettle();
 }
 
-Finder _button(String label) => find.byWidgetPredicate(
-  (w) => w is CarbonButton && (w.label ?? w.semanticLabel) == label,
-);
+String? _openTask(_Rig rig) =>
+    rig.container.read(leadTasksTabProvider('s1')).taskId;
+
 Finder _link(String label) => find.widgetWithText(CarbonLink, label);
 Finder _group(String label) => find.byWidgetPredicate(
   (w) => w is CarbonInteraction && w.label == label,
@@ -224,13 +167,10 @@ void main() {
   ) async {
     final rig = await _pump(tester, state: _state(tasks: [_ready()]));
     final preview = rig.bridge.preview = Completer();
-    rig.container.read(leadPanelTaskProvider.notifier).set((
-      sessionId: 's1',
-      taskId: 't1',
-    ));
+    rig.container.read(leadTasksTabProvider('s1').notifier).openTask('t1');
     await tester.pump();
     await tester.pump();
-    await tester.tap(_button('Mark done'));
+    await tester.tap(leadButton('Mark done'));
     await tester.pump();
     Iterable<Object?> kinds() => rig.bridge.sent.map((a) => a['kind']);
     expect(kinds(), isNot(contains('close_task')));
@@ -292,7 +232,7 @@ void main() {
   });
 
   for (final (name, count) in [('an unknown task', 1), ('an old bridge', null)]) {
-    testWidgets('$name still closes the panel', (tester) async {
+    testWidgets('$name goes back to the list', (tester) async {
       final rig = await _pump(
         tester,
         state: _state(doneCount: count),
@@ -300,7 +240,8 @@ void main() {
       );
       await _open(tester, rig, 'nobody');
       expect(find.byType(LeadTaskPanel), findsNothing);
-      expect(rig.container.read(leadPanelTaskProvider), isNull);
+      expect(_openTask(rig), isNull);
+      expect(find.text('Tasks'), findsOneWidget);
     });
   }
 
@@ -316,7 +257,7 @@ void main() {
     await _open(tester, rig, 'x');
     expect(find.text("Couldn't reach your computer."), findsOneWidget);
     rig.bridge.fail = false;
-    await tester.tap(_button('Retry'));
+    await tester.tap(leadButton('Retry'));
     await tester.pumpAndSettle();
     expect(find.text('Old one'), findsOneWidget);
     expect(find.byType(LeadDoneTaskBody), findsOneWidget);
@@ -328,15 +269,7 @@ void main() {
       required LeadStateModel state,
       List<Map<String, Object?>> record = const [],
       bool fail = false,
-    }) async {
-      final rig = await _pump(tester, state: state, record: record, fail: fail);
-      rig.container.read(leadTasksPanelProvider.notifier).set((
-        sessionId: 's1',
-        tab: LeadTasksTab.tasks,
-      ));
-      await tester.pumpAndSettle();
-      return rig;
-    }
+    }) => _pump(tester, state: state, record: record, fail: fail);
 
     Map<String, Object?> cancelled() => leadTaskJson(
       'tc',
@@ -418,9 +351,10 @@ void main() {
       expect(find.byType(LeadDoneTaskBody), findsOneWidget);
       expect(find.text('Old 1'), findsOneWidget);
 
-      await tester.tap(_button('Back to tasks'));
+      await tester.tap(leadButton('Back to tasks'));
       await tester.pumpAndSettle();
       expect(find.byType(LeadClosedRow), findsNWidgets(25));
+      expect(find.text('Old 1').hitTestable(), findsOneWidget);
       expect(rig.bridge.reads, hasLength(2));
     });
 
@@ -439,7 +373,7 @@ void main() {
       rig.frame(_state(doneCount: 2));
       await tester.pumpAndSettle();
       expect(find.byType(LeadDoneTaskBody), findsOneWidget);
-      expect(rig.container.read(leadPanelTaskProvider), isNotNull);
+      expect(_openTask(rig), 't1');
     });
 
     testWidgets('a failed read offers Retry', (tester) async {
@@ -453,7 +387,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text("Couldn't load the older tasks."), findsOneWidget);
       rig.bridge.fail = false;
-      await tester.tap(_button('Retry'));
+      await tester.tap(leadButton('Retry'));
       await tester.pumpAndSettle();
       expect(find.text('Old one'), findsOneWidget);
     });

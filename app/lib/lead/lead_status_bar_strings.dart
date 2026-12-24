@@ -16,5 +16,6 @@ const String kLeadStatusPaused = 'Orchestrator paused';
 
 const String kLeadStatusSeparator = ' · ';
 
-String leadStatusTodos(int upNext) => '$upNext up next';
+String leadStatusUpNext(int n) => '$n up next';
+String leadStatusSuggested(int n) => '$n suggested';
 String leadStatusDecisions(int n) => '$kLeadDecisionsTitle · $n';

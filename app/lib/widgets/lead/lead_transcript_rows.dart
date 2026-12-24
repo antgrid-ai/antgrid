@@ -4,6 +4,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_drafts.dart';
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_transcript_overlay.dart';
@@ -427,20 +428,10 @@ TranscriptSessionExtras? _extras(
   if (phone) {
     // The cards live in a sheet the user opens from the bar, never in the
     // chat, so the composer keeps the screen.
-    cardsAndBar = Builder(
-      builder: (context) => LeadStatusBar(
-        state: state,
-        sessionId: sessionId,
-        phone: true,
-        needsYouAside: true,
-        onShowNeedsYou: () => unawaited(
-          showLeadNeedsYouSheet(
-            context,
-            onCloseLead: closeLeadFor(context),
-            drafts: _LeadDrafts.of(context),
-          ),
-        ),
-      ),
+    cardsAndBar = _PhoneNeedsYouBar(
+      state: state,
+      sessionId: sessionId,
+      closeLeadFor: closeLeadFor,
     );
   } else {
     final folded = leadNeedsYouFolded(
@@ -498,6 +489,74 @@ TranscriptSessionExtras? _extras(
     showPermissionPrompts: false,
     wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
   );
+}
+
+/// The phone's status bar, which also owns the way into the needs-you sheet.
+class _PhoneNeedsYouBar extends ConsumerStatefulWidget {
+  const _PhoneNeedsYouBar({
+    required this.state,
+    required this.sessionId,
+    required this.closeLeadFor,
+  });
+
+  final LeadStateModel state;
+  final String sessionId;
+  final VoidCallback? Function(BuildContext context) closeLeadFor;
+
+  @override
+  ConsumerState<_PhoneNeedsYouBar> createState() => _PhoneNeedsYouBarState();
+}
+
+class _PhoneNeedsYouBarState extends ConsumerState<_PhoneNeedsYouBar> {
+  bool _sheetOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // "Answer it" is tapped on the workspace page, where this chat is not
+    // mounted to hear the request being made.
+    _answer(ref.read(leadRevealApprovalProvider));
+  }
+
+  /// The user tapped "Answer it", so the sheet may open. Its stack reads the
+  /// request and clears it.
+  void _answer(String? approvalId) {
+    if (approvalId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (leadPinnedIds(
+        widget.state,
+      ).contains(leadApprovalCardId(approvalId))) {
+        unawaited(_show());
+      } else {
+        ref.read(leadRevealApprovalProvider.notifier).set(null);
+      }
+    });
+  }
+
+  Future<void> _show() async {
+    // An open sheet answers a reveal itself.
+    if (_sheetOpen) return;
+    _sheetOpen = true;
+    await showLeadNeedsYouSheet(
+      context,
+      onCloseLead: widget.closeLeadFor(context),
+      drafts: _LeadDrafts.of(context),
+    );
+    _sheetOpen = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(leadRevealApprovalProvider, (_, next) => _answer(next));
+    return LeadStatusBar(
+      state: widget.state,
+      sessionId: widget.sessionId,
+      phone: true,
+      needsYouAside: true,
+      onShowNeedsYou: () => unawaited(_show()),
+    );
+  }
 }
 
 class _OnYourComputerLine extends StatelessWidget {
@@ -566,8 +625,7 @@ class _ClosedChatLine extends ConsumerWidget {
 }
 
 /// Half-made answers to the pinned cards, shared by the inline stack and the
-/// phone's sheet. It lives as long as the chat, so a closed sheet does not
-/// lose them.
+/// phone's sheet, so a closed sheet does not lose them.
 class _LeadDrafts extends InheritedWidget {
   const _LeadDrafts({required this.drafts, required super.child});
 
@@ -580,8 +638,8 @@ class _LeadDrafts extends InheritedWidget {
   bool updateShouldNotify(_LeadDrafts old) => !identical(drafts, old.drafts);
 }
 
-/// The Lead chat's frame: tells the bridge the view is on screen, retires a
-/// reveal request and opens a task a notification named.
+/// The Lead chat's frame: tells the bridge the view is on screen and opens a
+/// task a notification named.
 class LeadChatFrame extends ConsumerStatefulWidget {
   const LeadChatFrame({
     super.key,
@@ -597,8 +655,6 @@ class LeadChatFrame extends ConsumerStatefulWidget {
 }
 
 class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
-  final PageStorageBucket _drafts = PageStorageBucket();
-
   @override
   void initState() {
     super.initState();
@@ -614,24 +670,16 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     openLeadTask(context, ref, sessionId: p.sessionId, taskId: p.taskId);
   }
 
-  /// The pinned stack answers a reveal; this clears it even when no stack is
-  /// mounted (the phone's sheet is closed), so the next request for the same
-  /// card still notifies. After the frame, so the stack sees it first.
-  void _retireReveal(String? id) {
-    if (id == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(leadRevealApprovalProvider.notifier).set(null);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    ref.listen(leadRevealApprovalProvider, (_, next) => _retireReveal(next));
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });
     return LeadViewLease(
-      child: _LeadDrafts(drafts: _drafts, child: widget.child),
+      child: _LeadDrafts(
+        drafts: ref.watch(leadDraftsProvider).answersFor(widget.sessionId),
+        child: widget.child,
+      ),
     );
   }
 }

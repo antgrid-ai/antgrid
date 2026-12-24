@@ -224,13 +224,40 @@ void main() {
         doneCount: count,
         tasks: [leadTaskJson('c', state: 'cancelled')],
       );
-      expect(leadClosedCount(s(null), leadTasksView(s(null))), 1);
-      expect(leadClosedCount(s(12), leadTasksView(s(12))), 13);
+      expect(leadTasksView(s(null)).count(LeadTaskGroup.closed), 1);
+      expect(leadTasksView(s(12)).count(LeadTaskGroup.closed), 13);
       final rows = [
         for (final id in ['c', 'old'])
           LeadDoneRecord.fromJson(leadDoneRecordJson(id))!,
       ];
       expect([for (final r in leadDoneRowsToShow(s(2), rows)) r.id], ['old']);
+    });
+
+    test('the to-do groups count from the to-do list', () {
+      final v = leadTasksView(
+        leadStateFixture(
+          tasks: const [],
+          todos: leadTodosJson(
+            items: [
+              leadTodoItemJson('a', position: 1),
+              leadTodoItemJson('b', position: 2),
+              leadTodoItemJson('s', suggested: true),
+            ],
+            dropped: [
+              {'id': 'x', 'title': 'Old', 'at': 1, 'by': 'user'},
+            ],
+            droppedCount: 7,
+            leftOut: [
+              {'id': 'l', 'text': 'logo', 'why': 'vague', 'at': 1},
+            ],
+          ),
+        ),
+      );
+      expect(v.count(LeadTaskGroup.upNext), 2);
+      expect(v.count(LeadTaskGroup.suggested), 1);
+      expect(v.count(LeadTaskGroup.dropped), 8);
+      expect(v.groups[LeadTaskGroup.upNext], isEmpty);
+      expect(v.hasOpenWork, isFalse, reason: 'a to-do is not open work');
     });
 
     test('needs-you counts cards, not tasks, and waiting is never added', () {

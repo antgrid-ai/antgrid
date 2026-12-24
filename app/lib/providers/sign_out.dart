@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../analytics/crash_reporting.dart';
 import '../connection/connection_supervisor.dart';
 import '../connection/peer_runtime_owner.dart';
+import '../lead/lead_drafts.dart';
 import '../project/project_session.dart';
 import '../project/project_session_registry.dart';
 import '../services/devices_api.dart';
@@ -141,6 +142,7 @@ Future<void> _performHardSignOut(ProviderContainer ref) async {
   await ref.read(signOutServiceProvider).hardSignOut();
   ref.read(signOutCleanupErrorProvider.notifier).set(null);
   ref.read(chatComposerDraftsProvider).clear();
+  ref.read(leadDraftsProvider).clear();
   ref.read(terminalComposeDraftsProvider).clear();
   ref.read(terminalAttachBoardProvider).clearAllPending();
   ref.invalidate(peerRuntimeProvider);
