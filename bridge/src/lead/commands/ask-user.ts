@@ -51,9 +51,9 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
       }
     }
     if (taskId !== null) {
-      // A done task may be asked how it ends; a cancelled or closed one has nothing left to decide.
+      // A done task may be asked how it ends; a cancelled one has nothing left to decide, and findTask refuses a closed one.
       const task = findTask(d, taskId);
-      if (task.state === "cancelled" || task.closedAt !== undefined) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
+      if (task.state === "cancelled") throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
     }
 
     // Cards are matched to answers by their own id, so several open cards about one

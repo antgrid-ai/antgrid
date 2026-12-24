@@ -36,7 +36,24 @@ void main() {
   test('leadCloseDay names the day, and an overdue close reads as today', () {
     final today = DateTime(2026, 12, 21, 11);
     expect(leadCloseDay(DateTime(2026, 12, 28, 10), today), 'Dec 28');
-    expect(leadCloseDay(DateTime(2026, 12, 20, 10), today), 'Dec 21');
+    expect(leadCloseDay(DateTime(2026, 12, 20, 10), today), 'today');
+    expect(leadCloseDay(DateTime(2026, 12, 21, 23), today), 'today');
+  });
+
+  test('closes today covers the rest of the day and overdue, not tomorrow', () {
+    final at = DateTime(2026, 12, 21, 11);
+    expect(leadClosesToday(DateTime(2026, 12, 21, 23, 59), at), isTrue);
+    expect(leadClosesToday(DateTime(2026, 12, 19), at), isTrue);
+    expect(leadClosesToday(DateTime(2026, 12, 22, 0, 1), at), isFalse);
+  });
+
+  test('day labels name today, the day, and the year when it is another', () {
+    final at = DateTime(2026, 12, 24, 11);
+    expect(leadDayLabel(DateTime(2026, 12, 24, 9), at), 'Today');
+    expect(leadDayLabel(DateTime(2026, 12, 22), at), 'Dec 22');
+    expect(leadDayLabel(DateTime(2025, 12, 24), at), 'Dec 24, 2025');
+    expect(leadDayAt(DateTime(2026, 12, 24, 9, 12), at), 'today at 09:12');
+    expect(leadDayAt(DateTime(2026, 12, 21, 9, 12), at), 'Dec 21 at 09:12');
   });
 
   test('leadTime reads epoch milliseconds', () {

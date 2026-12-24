@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_ui_api.dart';
+import 'lead_tasks_body.dart' show leadTasksFoldedProvider;
 import 'lead_tasks_panel.dart';
 import 'lead_todos_panel.dart';
 import 'lead_task_panel.dart';
@@ -27,6 +28,10 @@ class LeadWorkspaceCover extends ConsumerWidget {
         slot is LeadSlotTask &&
         todosShown == null &&
         tasksShown?.sessionId == slot.target.sessionId;
+    if (tasksShown != null) {
+      // Holds the list's folds while a task covers it.
+      ref.listen(leadTasksFoldedProvider(tasksShown.sessionId), (_, _) {});
+    }
     // One stable shape either way: a different tree for the covered state would
     // re-parent the tabs and drop their state.
     return Stack(
@@ -45,6 +50,9 @@ class LeadWorkspaceCover extends ConsumerWidget {
           Positioned.fill(
             child: switch (slot) {
               LeadSlotTask(:final target) => LeadTaskPanel(
+                // One task's unsent message or open rename must never act on
+                // the next task shown here.
+                key: ValueKey(target),
                 taskId: target.taskId,
                 sheet: false,
                 // A task opened over the Tasks list steps back to it; the

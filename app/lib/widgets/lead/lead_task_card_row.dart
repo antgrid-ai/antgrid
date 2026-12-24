@@ -12,16 +12,17 @@ import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
+import 'lead_done_rows.dart' show LeadClosedRow;
 import 'lead_glyph.dart';
 
 /// "Lead · HH:mm": the byline of a row the lead writes into its own chat.
 String leadByline(int? at) =>
     at == null ? 'Orchestrator' : 'Orchestrator · ${clockTime(leadTime(at))}';
 
-enum LeadTaskRowKind { card, folded }
+enum LeadTaskRowKind { card, ready, cancelled }
 
-/// A task in the lead's chat: a tile while it is live, one line once it is
-/// done or cancelled.
+/// A task in the Tasks tab: a tile while it is live, a row once it is ready for
+/// review or cancelled.
 class LeadTaskCardRow extends ConsumerWidget {
   const LeadTaskCardRow({
     super.key,
@@ -43,14 +44,30 @@ class LeadTaskCardRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return kind == LeadTaskRowKind.folded
-        ? _FoldedRow(task: task, onOpenTask: onOpenTask)
-        : _CardTile(
-            task: task,
-            state: state,
-            onOpenTask: onOpenTask,
-            onReply: onReply,
-          );
+    return switch (kind) {
+      LeadTaskRowKind.card => _CardTile(
+        task: task,
+        state: state,
+        onOpenTask: onOpenTask,
+        onReply: onReply,
+      ),
+      LeadTaskRowKind.ready => _ReadyRow(task: task, onOpenTask: onOpenTask),
+      LeadTaskRowKind.cancelled => _cancelled(ref),
+    };
+  }
+
+  Widget _cancelled(WidgetRef ref) {
+    final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
+    final at = task.finishedAt == null ? null : leadTime(task.finishedAt!);
+    return LeadClosedRow(
+      title: task.title,
+      cancelled: true,
+      label: at == null
+          ? kLeadStateCancelled
+          : leadCancelledOn(leadInlineDay(at, now)),
+      day: at == null ? '' : leadDayLabel(at, now),
+      onPressed: () => onOpenTask(task.id),
+    );
   }
 }
 
@@ -59,41 +76,6 @@ TextStyle _body(CarbonThemeData t, {Color? color}) =>
 
 TextStyle _mono(CarbonThemeData t, {Color? color}) =>
     t.typography.code.copyWith(color: color ?? t.colors.textSecondary);
-
-/// The needs-you item's card title, for the status line of a task that has no
-/// open approval to quote.
-String _needsYouTitle(LeadNeedsYouModel n, LeadTaskModel task) {
-  final goalTitle = task.goals
-      .where((g) => g.id == n.goalId)
-      .map((g) => g.title)
-      .firstOrNull;
-  return switch (n.kind) {
-    LeadNeedsYouKind.workerExited => leadWorkerStoppedTitle(
-      goalTitle ?? task.title,
-    ),
-    LeadNeedsYouKind.noProof => kLeadNoProofTitle,
-    LeadNeedsYouKind.leadStopped => kLeadStoppedTitle,
-    LeadNeedsYouKind.cancelConfirm => leadCancelConfirmTitle(task.title),
-    LeadNeedsYouKind.cleanupHeld => leadCleanupHeldTitle(task.title),
-    LeadNeedsYouKind.approval ||
-    LeadNeedsYouKind.unknown => kLeadApprovalDefaultQuestion,
-    LeadNeedsYouKind.workerQuestion =>
-      n.plain != null ? kLeadPlainQuestionRowTitle : kLeadQuestionRowTitle,
-    LeadNeedsYouKind.leadQuestion => kLeadAskRowTitle,
-    // A lead outage has no task, so no task row ever shows it.
-    LeadNeedsYouKind.leadUnavailable => leadUnavailableTitle(null),
-    LeadNeedsYouKind.workerFailed => leadWorkerFailedTitle(
-      switch (n.detail['agent']) {
-        final String a when a.isNotEmpty => a,
-        _ => kLeadAnAgent,
-      },
-      switch (n.detail['reason']) {
-        final String r => r,
-        _ => null,
-      },
-    ),
-  };
-}
 
 /// What a task that needs you needs: the oldest open approval's question, else
 /// the oldest needs-you item's title.
@@ -112,7 +94,7 @@ String _needsYouLine(LeadTaskModel task, LeadStateModel state) {
     if (item == null || n.since < item.since) item = n;
   }
   return leadNeedsYouCard(
-    item == null ? kLeadApprovalDefaultQuestion : _needsYouTitle(item, task),
+    item == null ? kLeadApprovalDefaultQuestion : leadNeedsYouTitle(item, task),
   );
 }
 
@@ -121,7 +103,9 @@ String _statusLine(
   LeadStateModel state,
   DateTime now,
 ) => switch (task.state) {
-  LeadTaskState.needsYou => _needsYouLine(task, state),
+  // A finished task draws as a card only while something on it needs the user.
+  LeadTaskState.needsYou ||
+  LeadTaskState.done => _needsYouLine(task, state),
   LeadTaskState.queued || LeadTaskState.paused => leadWaitLine(
     leadWaitReason(state, task)!,
   ),
@@ -311,24 +295,45 @@ class _CardTile extends ConsumerWidget {
   }
 }
 
-class _FoldedRow extends StatelessWidget {
-  const _FoldedRow({required this.task, required this.onOpenTask});
+class _ReadyRow extends ConsumerWidget {
+  const _ReadyRow({required this.task, required this.onOpenTask});
 
   final LeadTaskModel task;
   final void Function(String taskId) onOpenTask;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    final at = task.finishedAt ?? task.lastActivityAt;
-    final label = task.state == LeadTaskState.cancelled
-        ? '${task.title} · $kLeadStateCancelled'
-        : leadFoldedDone(task.title, task.doneSummary);
+    final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
+    final finished = task.finishedAt;
+    final closes = task.closesAt;
+    final day = finished == null ? null : leadDayLabel(leadTime(finished), now);
+    final line = leadReadyRowLine(
+      n: task.n,
+      m: task.m,
+      prOpened: task.pr != null,
+      closesToday: closes != null && leadClosesToday(leadTime(closes), now),
+    );
+    void open() => onOpenTask(task.id);
 
+    final dayText = day == null
+        ? null
+        : Text(
+            day,
+            maxLines: 1,
+            textAlign: TextAlign.end,
+            style: t.typography.helper.copyWith(color: c.textSecondary),
+          );
     return CarbonInteraction(
-      onPressed: () => onOpenTask(task.id),
-      label: label,
+      onPressed: open,
+      label: [
+        task.title,
+        kLeadStateReady,
+        if (line.isNotEmpty) line,
+        ?day,
+      ].join(', '),
+      excludeChildSemantics: true,
       builder: (context, interaction, child) => CarbonFocusRing(
         visible: interaction.focusVisible,
         child: DecoratedBox(
@@ -336,39 +341,69 @@ class _FoldedRow extends StatelessWidget {
             color: interaction.hovered
                 ? t.layerHover(CarbonLayer.of(context))
                 : null,
+            border: Border(
+              bottom: BorderSide(color: t.borderSubtle(CarbonLayer.of(context))),
+            ),
           ),
           child: child,
         ),
       ),
-      child: SizedBox(
-        height: t.controlHeight,
-        child: Row(
-          children: [
-            LeadGlyph(state: task.state),
-            const SizedBox(width: CarbonSpacing.spacing03),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _body(t, color: c.textSecondary),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: t.controlHeight),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            vertical: t.isTouch
+                ? CarbonSpacing.spacing04
+                : CarbonSpacing.spacing03,
+          ),
+          child: Row(
+            // The phone's second line can wrap, so its marks stay by the title.
+            crossAxisAlignment: t.isTouch
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.center,
+            children: [
+              LeadGlyph(state: task.state),
+              const SizedBox(width: CarbonSpacing.spacing03),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      task.title,
+                      maxLines: t.isTouch ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _body(t),
+                    ),
+                    if (line.isNotEmpty)
+                      Text(
+                        line,
+                        style: t.typography.helper.copyWith(
+                          color: c.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: CarbonSpacing.spacing03),
-            CarbonLink(
-              label: kLeadReview,
-              size: CarbonLinkSize.small,
-              onPressed: () => onOpenTask(task.id),
-            ),
-            if (at != null) ...[
-              const SizedBox(width: CarbonSpacing.spacing04),
-              Text(
-                clockTime(leadTime(at)),
-                maxLines: 1,
-                style: t.typography.helper.copyWith(color: c.textHelper),
-              ),
+              if (!t.isTouch) ...[
+                const SizedBox(width: CarbonSpacing.spacing04),
+                CarbonLink(label: kLeadReview, onPressed: open),
+              ],
+              if (dayText != null) ...[
+                const SizedBox(width: CarbonSpacing.spacing04),
+                if (t.isTouch)
+                  dayText
+                else
+                  // A fixed column keeps the Review links under each other.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: CarbonSpacing.spacing10,
+                    ),
+                    child: dayText,
+                  ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

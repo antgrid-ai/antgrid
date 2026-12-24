@@ -135,13 +135,22 @@ void main() {
 
   testWidgets('no_proof card', (tester) async {
     await _card(tester, _ny('no_proof'));
-    expect(find.text('Marked done without proof'), findsOneWidget);
+    expect(find.text('No proof for this goal'), findsOneWidget);
     expect(
-      find.text("The orchestrator says the toggle is done, but the agent's report doesn't back it up."),
+      find.text("“Toggle in app settings” is not backed up by the agent's report."),
       findsOneWidget,
     );
-    expect(find.text('The toggle stays open.'), findsOneWidget);
-    expect(_buttons(tester), ['Ask for proof', 'Mark done anyway', 'Open its terminal']);
+    expect(
+      find.text(
+        "Accept without proof counts the goal as done. The task's summary will say so.",
+      ),
+      findsOneWidget,
+    );
+    expect(_buttons(tester), ['Ask for proof', 'Accept without proof', 'Open its terminal']);
+    expect(
+      tester.widgetList<CarbonButton>(find.byType(CarbonButton)).map((b) => b.kind),
+      [CarbonButtonKind.primary, CarbonButtonKind.secondary, CarbonButtonKind.ghost],
+    );
   });
 
   testWidgets('lead_stopped card', (tester) async {

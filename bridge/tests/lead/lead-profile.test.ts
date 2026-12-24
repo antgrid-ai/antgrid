@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { z } from "zod";
-import { LEAD_TOOL_SPECS } from "../../src/lead/contracts";
-import { createLeadMcpServer, postLeadTool } from "../../src/mcp/lead-profile";
+import { LEAD_TOOL_SPECS, ToolProof } from "../../src/lead/contracts";
+import { advertisedInputSchema, createLeadMcpServer, postLeadTool } from "../../src/mcp/lead-profile";
 
 const ENV = { ANTGRID_API_PORT: "4321", ANTGRID_TERMINAL_ID: "lead-1", ANTGRID_LEAD_SECRET: "sec", ANTGRID_MCP_PROFILE: "lead" };
 
@@ -21,7 +21,7 @@ describe("lead mcp profile", () => {
     const { tools } = await h.list();
     expect(tools.map((t: { name: string }) => t.name)).toEqual(LEAD_TOOL_SPECS.map((s) => s.name));
     for (const [i, t] of tools.entries()) {
-      expect(t.inputSchema).toEqual({ type: "object", ...(z.toJSONSchema(LEAD_TOOL_SPECS[i]!.input) as object) });
+      expect(t.inputSchema).toEqual(advertisedInputSchema(LEAD_TOOL_SPECS[i]!.input));
       expect(t.inputSchema.type).toBe("object");
     }
   });
@@ -111,7 +111,7 @@ describe("lead mcp limits and failures", () => {
     const byName = (n: string) => tools.find((t: { name: string }) => t.name === n).description as string;
     expect(byName("mark_goal_done")).toContain("summary at most 60 characters");
     expect(byName("start_worker")).toContain("name at most 40 characters");
-    expect(byName("create_task")).toMatch(/goals\[\]\.\w+ at most \d+ characters/);
+    expect(byName("create_task")).toContain("quote, fromQuote at most 500 characters");
     for (const t of tools) {
       expect(t.description.split(" Limits: ").length).toBeLessThanOrEqual(2);
       expect(t.description.endsWith(".")).toBe(true);
@@ -120,7 +120,7 @@ describe("lead mcp limits and failures", () => {
 
   test("a tool with only id fields gets no Limits sentence", async () => {
     const { tools } = await (await handlers(ENV, fetch)).list();
-    for (const name of ["stop_worker", "get_state"]) {
+    for (const name of ["stop_worker", "withdraw_question"]) {
       expect(tools.find((t: { name: string }) => t.name === name).description).not.toContain("Limits:");
     }
   });
@@ -176,5 +176,119 @@ describe("lead mcp limits and failures", () => {
     const r = await postLeadTool(ENV, "get_state", {}, fake);
     expect(calls).toBe(1);
     expect(r.ok).toBe(false);
+  });
+});
+
+type Schema = Record<string, any>;
+const DROPPED = ["minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum", "additionalProperties", "$schema"];
+
+/** Every schema node, never the name map under `properties`, whose keys are field names. */
+function nodes(node: Schema): Schema[] {
+  const children = [
+    ...Object.values<Schema>(node.properties ?? {}),
+    ...(node.items ? [node.items] : []),
+    ...(node.anyOf ?? []),
+    ...(node.oneOf ?? []),
+    ...(node.allOf ?? []),
+  ];
+  return [node, ...children.flatMap(nodes)];
+}
+
+describe("lead mcp advertised schemas", () => {
+  const listed = async () => (await (await handlers(ENV, fetch)).list()).tools as Array<{ name: string; description: string; inputSchema: Schema }>;
+  const tool = async (name: string) => (await listed()).find((t) => t.name === name)!;
+  const ops = (schema: Schema): string[] => schema.oneOf.map((b: Schema) => b.properties.op.const);
+
+  test("advertises no bound the description states and every tool stays an object schema", async () => {
+    for (const t of await listed()) {
+      expect(t.inputSchema.type).toBe("object");
+      for (const node of nodes(t.inputSchema)) expect(Object.keys(node).filter((k) => DROPPED.includes(k))).toEqual([]);
+    }
+  });
+
+  test("a field that is named like a keyword survives", () => {
+    const schema = advertisedInputSchema(
+      z.strictObject({ maximum: z.string().max(3), minItems: z.number().max(2), additionalProperties: z.strictObject({ $schema: z.string() }) }),
+    ) as Schema;
+    expect(Object.keys(schema.properties)).toEqual(["maximum", "minItems", "additionalProperties"]);
+    expect(schema.properties.maximum).toEqual({ type: "string" });
+    expect(schema.properties.minItems).toEqual({ type: "number" });
+    expect(Object.keys(schema.properties.additionalProperties.properties)).toEqual(["$schema"]);
+    expect(schema.required).toEqual(["maximum", "minItems", "additionalProperties"]);
+  });
+
+  test("keeps required lists and the operation unions, and requires no field that has a default", async () => {
+    expect(ops((await tool("change_task")).inputSchema)).toEqual(["move", "pause", "resume", "cancel", "rename", "drop_goal"]);
+    expect(ops((await tool("wake_me")).inputSchema)).toEqual(["set", "clear"]);
+    const update = (await tool("update_todos")).inputSchema;
+    const changes = update.properties.changes.items as Schema;
+    expect(ops(changes)).toEqual(["move", "add_dep", "remove_dep", "reword", "change_scope", "split", "merge", "drop", "add", "suggest"]);
+    expect(changes.oneOf[0].required).toEqual(["op", "taskId", "toPosition", "why"]);
+    expect(update.required).toBeUndefined();
+    expect((await tool("create_task")).inputSchema.required).toEqual(["title", "short", "areas", "userMessageIds", "goals"]);
+  });
+
+  test("advertises every goal proof as one object", async () => {
+    const proofs = (await listed()).flatMap((t) => nodes(t.inputSchema)).flatMap((n) => (n.properties?.proof ? [n.properties.proof as Schema] : []));
+    expect(proofs.length).toBeGreaterThan(5);
+    for (const proof of proofs) {
+      expect(proof.oneOf).toBeUndefined();
+      expect(proof.required).toEqual(["kind"]);
+      expect(proof.properties.kind.enum).toEqual(ToolProof.options.map((o) => o.shape.kind.value));
+      expect(proof.properties.into.description).toContain("merge");
+    }
+  });
+
+  test("states the limits of update_todos as its input schema enforces them", async () => {
+    const { description } = await tool("update_todos");
+    const input = LEAD_TOOL_SPECS.find((s) => s.name === "update_todos")!.input;
+    const accepts = (change: object) => input.safeParse({ changes: [change] }).success;
+    const list = <T>(n: number, value: T): T[] => Array.from({ length: n }, () => value);
+    const why = (n: number) => "w".repeat(n);
+    const goal = { title: "t", quote: "q", proof: { kind: "report" }, expects: "e" };
+    const item = { title: "t", short: "s", goals: [goal] };
+    const add = (goals: number) => ({ op: "add", ...item, goals: list(goals, goal), why: "w" });
+    const suggest = (goals: number) => ({ op: "suggest", title: "t", short: "s", why: "w", goals: list(goals, { title: "t", text: "x" }) });
+    const split = (n: number) => ({ op: "split", taskId: "a", into: list(n, item), why: "w" });
+    const merge = (n: number) => ({ op: "merge", taskIds: list(n, "a"), into: item, why: "w" });
+
+    expect(description).toContain("changes[].why at most 200 characters (drop: at most 120 characters)");
+    expect(accepts({ op: "move", taskId: "a", toPosition: 1, why: why(200) })).toBe(true);
+    expect(accepts({ op: "move", taskId: "a", toPosition: 1, why: why(201) })).toBe(false);
+    expect(accepts({ op: "drop", taskId: "a", why: why(120) })).toBe(true);
+    expect(accepts({ op: "drop", taskId: "a", why: why(121) })).toBe(false);
+
+    expect(description).toContain("changes[].goals at most 10 items (suggest: at most 3 items)");
+    expect([accepts(add(10)), accepts(add(11)), accepts(suggest(3)), accepts(suggest(4))]).toEqual([true, false, true, false]);
+
+    expect(description).toContain("changes[].into 2 to 4 items (merge: one object)");
+    expect(description).toContain("taskIds 2 to 4 items");
+    expect([1, 2, 4, 5].map((n) => accepts(split(n)))).toEqual([false, true, true, false]);
+    expect([1, 2, 4, 5].map((n) => accepts(merge(n)))).toEqual([false, true, true, false]);
+  });
+
+  test("states long strings, option counts and numeric bounds, and no id length", async () => {
+    const text = async (name: string) => (await tool(name)).description;
+    expect(await text("send_to_worker")).toContain("text at most 4096 characters");
+    expect(await text("mark_goal_done")).toContain("citation at most 2000 characters");
+    expect(await text("ask_user")).toContain("options 2 to 4 items");
+    expect(await text("wake_me")).toContain("afterMinutes 5 to 10080");
+    expect(await text("read_agent_history")).toContain("turns at most 10");
+    for (const t of await listed()) expect(t.description).not.toContain("at most 64 characters");
+  });
+
+  test("states the shortest quote the bridge takes", async () => {
+    const input = LEAD_TOOL_SPECS.find((s) => s.name === "start_task")!.input;
+    const start = (quote: string) => input.safeParse({ taskId: "a", userMessageId: "m", quote }).success;
+    expect([start("go"), start("yes")]).toEqual([false, true]);
+    for (const name of ["start_task", "start_items", "update_todos"]) {
+      expect((await tool(name)).description).toContain("quote 3 to 500 characters");
+    }
+    expect((await tool("propose_todos")).description).toContain("askedQuote 3 to 300 characters");
+    expect((await tool("answer_agent_question")).description).toContain("quote 3 to 400 characters");
+  });
+
+  test("the tool list stays within its context budget", async () => {
+    expect(JSON.stringify(await listed()).length).toBeLessThan(35_500);
   });
 });

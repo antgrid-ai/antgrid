@@ -90,7 +90,7 @@ void main() {
       ),
     );
     addTearDown(container.dispose);
-    const key = (taskId: 't1', workerSig: '');
+    const key = (taskId: 't1', sig: '');
     final sub = container.listen(leadClosePreviewProvider(key), (_, _) {});
     addTearDown(sub.close);
     final p = (await container.read(leadClosePreviewProvider(key).future))!;
@@ -111,7 +111,7 @@ void main() {
       ),
     );
     addTearDown(container.dispose);
-    const key = (taskId: 't1', workerSig: '');
+    const key = (taskId: 't1', sig: '');
     final sub = container.listen(leadClosePreviewProvider(key), (_, _) {});
     addTearDown(sub.close);
     final p = (await container.read(leadClosePreviewProvider(key).future))!;
@@ -302,7 +302,249 @@ void main() {
     expect(leadTaskActive(s.taskById('t1')!), isTrue);
     expect(leadCurrentGoal(s.taskById('t1')!)!.id, 't1-g2');
     expect(leadCurrentGoal(s.taskById('t4')!)!.id, 't4-g1');
-    expect(leadWorkerSig(s, 't1'), '');
+    expect(leadTaskTakesMessages(s.taskById('t5')!), isTrue);
+  });
+
+  test('message targets are open tasks, then finished ones', () {
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson('ready', state: 'done', order: 1),
+        leadTaskJson('gone', state: 'cancelled', order: 2),
+        leadDraftJson(id: 'draft'),
+        leadTaskJson('open', order: 4),
+      ],
+    );
+    expect([for (final t in leadMessageTargets(s)) t.id], ['open', 'ready']);
+  });
+
+  testWidgets('messageTask says it on a finished task, adds it to an open one', (
+    tester,
+  ) async {
+    final s = leadStateFixture(
+      tasks: [leadTaskJson('a'), leadTaskJson('b', state: 'done', order: 2)],
+    );
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.messageTask(s.taskById('a')!, 'more');
+      await a.messageTask(s.taskById('b')!, 'merge it');
+    });
+    expect([for (final m in sent) m['kind']], ['add_to_task', 'say']);
+    expect(sent.last['targetTaskId'], 'b');
+    expect(sent.last['text'], 'merge it');
+  });
+
+  group('closing a finished task', () {
+    final open = leadStateFixture(
+      tasks: [leadTaskJson('t1', state: 'done', title: 'Fix login')],
+      approvals: [
+        leadApprovalJson(command: 'git push\n  origin'),
+        leadApprovalJson(id: 'a2', state: 'answered'),
+        leadApprovalJson(id: 'a3', taskId: 't2'),
+      ],
+      needsYou: [
+        leadNeedsYouJson(
+          id: 'q',
+          kind: 'lead_question',
+          ask: leadMultiQuestionAskJson(),
+        ),
+        leadNeedsYouJson(id: 'h', kind: 'cleanup_held'),
+      ],
+    );
+
+    Future<List<LeadCloseAsk>> asks(
+      LeadOutcome Function(Map<String, Object?>) reply,
+    ) async {
+      final c = ProviderContainer(overrides: leadTestOverrides(reply: reply));
+      addTearDown(c.dispose);
+      return (await leadCloseAsks(c, open, 't1')).asks;
+    }
+
+    test('the bridge says what is open, and an empty list means nothing is', () async {
+      expect(
+        await asks(
+          (_) => const LeadOk({
+            'removable': 1,
+            'asks': [
+              {'kind': 'message', 'text': 'also do x'},
+              {'kind': 'approval', 'text': 'git push'},
+              {'kind': 'question'},
+            ],
+          }),
+        ),
+        [
+          (kind: LeadCloseAskKind.message, text: 'also do x'),
+          (kind: LeadCloseAskKind.approval, text: 'git push'),
+        ],
+      );
+      expect(await asks((_) => const LeadOk({'removable': 1, 'asks': []})), isEmpty);
+    });
+
+    test('an older bridge falls back to what the frame shows open', () async {
+      final got = await asks((_) => const LeadOk({'removable': 1}));
+      expect(got, hasLength(4));
+      expect(
+        {for (final a in got) a.kind},
+        {LeadCloseAskKind.question, LeadCloseAskKind.approval},
+      );
+      expect(got.last.text, 'git push origin');
+    });
+
+    test('a failed preview is asked once more before the close decides', () async {
+      var calls = 0;
+      final got = await asks((_) {
+        calls++;
+        return calls == 1
+            ? const LeadUnreachable()
+            : const LeadOk({'removable': 1, 'asks': []});
+      });
+      expect(calls, 2);
+      expect(got, isEmpty);
+    });
+
+    test('a question arriving changes the preview key', () {
+      final before = leadStateFixture(
+        tasks: [leadTaskJson('t1', state: 'done')],
+        approvals: const [],
+        needsYou: const [],
+      );
+      expect(
+        leadClosePreviewKey(before, 't1'),
+        isNot(leadClosePreviewKey(open, 't1')),
+      );
+      expect(
+        leadClosePreviewKey(open, 't1'),
+        leadClosePreviewKey(open, 't1'),
+      );
+    });
+
+    test('the dialog lists each kind with its quotes', () {
+      final groups = leadCloseAskGroups('Fix login', [
+        (kind: LeadCloseAskKind.message, text: 'm'),
+        (kind: LeadCloseAskKind.question, text: 'q1'),
+        (kind: LeadCloseAskKind.approval, text: 'a'),
+        (kind: LeadCloseAskKind.question, text: 'q2'),
+      ]);
+      expect([for (final g in groups) g.intro], [
+        'Fix login still has 2 open questions:',
+        'Fix login is waiting for your approval:',
+        'Fix login has a message the orchestrator has not handled:',
+      ]);
+      expect(groups.first.quotes, ['“q1”', '“q2”']);
+    });
+
+    for (final (kind, detail, text) in [
+      ('worker_exited', const <String, Object?>{}, 'Fix login stopped unexpectedly'),
+      ('no_proof', const <String, Object?>{}, 'No proof for this goal'),
+      ('cancel_confirm', const <String, Object?>{}, 'Cancel Fix login?'),
+      (
+        'worker_failed',
+        const <String, Object?>{'agent': 'Codex', 'reason': 'sign_in'},
+        "Codex can't sign in",
+      ),
+      ('from_a_newer_bridge', const <String, Object?>{}, 'An agent is asking to go ahead.'),
+      ('worker_question', const <String, Object?>{}, 'Question from the agent'),
+      ('lead_question', const <String, Object?>{}, 'Question from the orchestrator'),
+      ('cleanup_held', const <String, Object?>{}, ''),
+      ('approval', const <String, Object?>{}, ''),
+    ]) {
+      test('an older bridge: an open $kind row '
+          '${text == '' ? 'is not asked about' : 'asks first'}', () {
+        final got = leadCloseAsksFromState(
+          leadStateFixture(
+            tasks: [leadTaskJson('t1', state: 'done', title: 'Fix login')],
+            approvals: const [],
+            needsYou: [leadNeedsYouJson(kind: kind, detail: detail)],
+          ),
+          't1',
+        );
+        if (text == '') {
+          expect(got, isEmpty);
+          return;
+        }
+        expect(got.single.kind, LeadCloseAskKind.question);
+        expect(got.single.text, text);
+      });
+    }
+
+    test('the branch line needs a branch, and says not merged only when '
+        'nothing else could have kept it', () {
+      String? line(
+        LeadClosePreviewView? p, {
+        Map<String, Object?> patch = const {},
+        List<Map<String, Object?>> others = const [],
+      }) {
+        final s = leadStateFixture(
+          tasks: [
+            {...leadTaskJson('t', state: 'done'), ...patch},
+            ...others,
+          ],
+        );
+        return leadCloseAskBranchLine(s, s.taskById('t')!, p);
+      }
+
+      const gone = LeadClosePreviewView(removable: 1, branchesKept: ['fix/a']);
+      expect(line(null), isNull);
+      expect(line(const LeadClosePreviewView(removable: 1)), isNull);
+      expect(line(gone), 'The branch fix/a stays as it is, not merged.');
+      const plain = 'The branch fix/a stays as it is.';
+      expect(line(gone, patch: {'newBranch': 'fix/a'}), plain);
+      expect(
+        line(
+          gone,
+          patch: {
+            'pr': {'url': 'https://example.com/pull/1', 'at': 1},
+          },
+        ),
+        plain,
+      );
+      // The bridge keeps a branch another task builds on without checking
+      // whether it is merged, and the frame does not name a task's base.
+      expect(line(gone, others: [leadTaskJson('b', order: 2)]), plain);
+      expect(
+        line(
+          const LeadClosePreviewView(
+            removable: 0,
+            kept: [(branch: 'fix/a', reason: LeadCopyKeptReason.uncommitted)],
+          ),
+        ),
+        plain,
+      );
+    });
+
+    test('the button and its lines fit a done and a cancelled task', () {
+      final now = DateTime(2026, 12, 24, 11);
+      final closes = DateTime(2026, 12, 29, 9).millisecondsSinceEpoch;
+      final s = leadStateFixture(
+        tasks: [
+          {...leadTaskJson('d', state: 'done'), 'closesAt': closes},
+          {
+            ...leadTaskJson('c', state: 'cancelled', order: 2),
+            'closesAt': closes,
+          },
+          leadTaskJson('n', state: 'done', order: 3),
+        ],
+      );
+      final d = s.taskById('d')!;
+      final c = s.taskById('c')!;
+      const copy = LeadClosePreviewView(removable: 1, branchesKept: ['b']);
+      const none = LeadClosePreviewView(removable: 0);
+      expect(leadCloseLabel(d, none), 'Mark done');
+      expect(leadCloseLabel(c, copy), 'Remove copy');
+      expect(leadCloseLabel(c, none), 'Remove from list');
+      expect(leadClosePreviewText(d, copy), startsWith('Mark done deletes'));
+      expect(leadClosePreviewText(c, copy), startsWith('Remove copy deletes'));
+      expect(leadClosePreviewText(d, none), isNull);
+      expect(
+        leadClosesLine(d, null, now),
+        'Marked done automatically after Dec 29',
+      );
+      expect(leadClosesLine(s.taskById('n')!, null, now), isNull);
+      expect(
+        leadClosesLine(c, copy, now),
+        'Its copy is removed automatically after Dec 29',
+      );
+      expect(leadClosesLine(c, none, now), isNull);
+    });
   });
 
   testWidgets('answerQuestion encodes the answer choice and leaves empties off',

@@ -27,6 +27,7 @@ import '../services/lead_service.dart';
 import '../services/pending_reply.dart' show SessionDownException;
 import '../util/device_id.dart';
 import 'lead_strings.dart';
+import 'lead_time.dart';
 
 // The enums are the models' own; re-exported so widgets import one file.
 export '../models/lead_state.dart'
@@ -53,6 +54,20 @@ bool leadTaskFinished(LeadTaskModel t) =>
 /// a frame, so they need no check.
 bool leadTaskActive(LeadTaskModel t) =>
     t.state != LeadTaskState.draft && !leadTaskFinished(t);
+
+/// A task a message can be aimed at. A finished one still takes a change, a
+/// merge or a pull request until it is marked done.
+bool leadTaskTakesMessages(LeadTaskModel t) =>
+    t.state != LeadTaskState.draft && t.state != LeadTaskState.cancelled;
+
+/// The tasks a message can be aimed at: open ones in the bridge's order, then
+/// the finished ones.
+List<LeadTaskModel> leadMessageTargets(LeadStateModel s) => [
+  for (final t in s.tasks)
+    if (leadTaskActive(t)) t,
+  for (final t in s.tasks)
+    if (t.state == LeadTaskState.done) t,
+];
 
 /// Whether any task got past its draft: until one has, the workers' settings
 /// sit on the draft cards, and after, at the top of the Tasks tab.
@@ -355,6 +370,13 @@ class LeadActions {
     'text': text,
   });
 
+  /// The user's words on [task]. A finished task goes through `say`: the
+  /// bridge refuses `add_to_task` on it, while a message can reopen it.
+  Future<LeadOutcome> messageTask(LeadTaskModel task, String text) =>
+      leadTaskFinished(task)
+      ? say(text, targetTaskId: task.id)
+      : addToTask(task.id, text);
+
   Future<LeadOutcome> renameTask(String taskId, String title) => send({
     'kind': LeadActionKind.renameTask,
     'taskId': taskId,
@@ -612,11 +634,25 @@ enum LeadCopyKeptReason {
   };
 }
 
+enum LeadCloseAskKind {
+  question,
+  approval,
+  message;
+
+  /// An unknown kind reads as a question: whatever it is, closing drops it.
+  static LeadCloseAskKind fromWire(Object? s) =>
+      values.firstWhereOrNull((v) => v.name == s) ?? question;
+}
+
+/// Something open on a task that closing it would drop unanswered.
+typedef LeadCloseAsk = ({LeadCloseAskKind kind, String text});
+
 class LeadClosePreviewView {
   const LeadClosePreviewView({
     required this.removable,
     this.branchesKept = const [],
     this.kept = const [],
+    this.asks,
   });
 
   /// Copies whose folders go.
@@ -628,24 +664,210 @@ class LeadClosePreviewView {
   /// Copies left whole.
   final List<({String branch, LeadCopyKeptReason reason})> kept;
 
+  /// Null when the bridge is too old to say; see [leadCloseAsksFromState].
+  final List<LeadCloseAsk>? asks;
+
   int keptFor(LeadCopyKeptReason reason) =>
       kept.where((k) => k.reason == reason).length;
 }
 
-/// The sorted session ids of a task's workers, so a change in who works on it
-/// forces the close preview to be asked again.
-String leadWorkerSig(LeadStateModel s, String taskId) {
-  final ids = [
+typedef LeadClosePreviewKey = ({String taskId, String sig});
+
+/// The key [leadClosePreviewProvider] is asked under. It holds what the answer
+/// depends on, so a new agent, question, approval or message asks again: a
+/// preview read before a question arrived would close the task over it.
+LeadClosePreviewKey leadClosePreviewKey(LeadStateModel s, String taskId) {
+  final parts = [
     for (final w in s.workers)
-      if (w.taskId == taskId) w.sessionId,
+      if (w.taskId == taskId) 'w:${w.sessionId}',
+    for (final a in s.approvals)
+      if (a.taskId == taskId && a.state == LeadApprovalState.open) 'a:${a.id}',
+    for (final n in s.needsYou)
+      if (n.taskId == taskId && n.resolvedAt == null) 'n:${n.id}',
+    for (final m in s.userMessages)
+      if (m.taskId == taskId || m.alsoTaskIds.contains(taskId))
+        'm:${m.id}:${m.triage != null}',
   ]..sort();
-  return ids.join(',');
+  return (taskId: taskId, sig: parts.join(','));
 }
 
-/// `close_preview`. The [workerSig] key re-requests it when the task's workers
-/// change.
+/// The needs-you item's card title, for a line that has no question or command
+/// to quote.
+String leadNeedsYouTitle(LeadNeedsYouModel n, LeadTaskModel task) {
+  final goalTitle = task.goals
+      .where((g) => g.id == n.goalId)
+      .map((g) => g.title)
+      .firstOrNull;
+  return switch (n.kind) {
+    LeadNeedsYouKind.workerExited => leadWorkerStoppedTitle(
+      goalTitle ?? task.title,
+    ),
+    LeadNeedsYouKind.noProof => kLeadNoProofTitle,
+    LeadNeedsYouKind.leadStopped => kLeadStoppedTitle,
+    LeadNeedsYouKind.cancelConfirm => leadCancelConfirmTitle(task.title),
+    LeadNeedsYouKind.cleanupHeld => leadCleanupHeldTitle(task.title),
+    LeadNeedsYouKind.approval ||
+    LeadNeedsYouKind.unknown => kLeadApprovalDefaultQuestion,
+    LeadNeedsYouKind.workerQuestion =>
+      n.plain != null ? kLeadPlainQuestionRowTitle : kLeadQuestionRowTitle,
+    LeadNeedsYouKind.leadQuestion => kLeadAskRowTitle,
+    // A lead outage has no task, so no task row ever shows it.
+    LeadNeedsYouKind.leadUnavailable => leadUnavailableTitle(null),
+    LeadNeedsYouKind.workerFailed => leadWorkerFailedTitle(
+      switch (n.detail['agent']) {
+        final String a when a.isNotEmpty => a,
+        _ => kLeadAnAgent,
+      },
+      switch (n.detail['reason']) {
+        final String r => r,
+        _ => null,
+      },
+    ),
+  };
+}
+
+/// What is open on [taskId] as the state frame shows it, for a bridge whose
+/// preview does not say. A held cleanup is left out because closing is what
+/// finishes it, and an approval row because the approval itself is listed.
+List<LeadCloseAsk> leadCloseAsksFromState(LeadStateModel s, String taskId) => [
+  for (final n in s.needsYou)
+    if (n.taskId == taskId &&
+        n.resolvedAt == null &&
+        n.kind != LeadNeedsYouKind.cleanupHeld &&
+        n.kind != LeadNeedsYouKind.approval)
+      for (final text in _askTexts(s, n))
+        (kind: LeadCloseAskKind.question, text: _oneLine(text)),
+  for (final a in s.approvals)
+    if (a.taskId == taskId && a.state == LeadApprovalState.open)
+      (kind: LeadCloseAskKind.approval, text: _oneLine(a.command)),
+];
+
+List<String> _askTexts(LeadStateModel s, LeadNeedsYouModel n) {
+  final prompt = n.plain?.prompt ?? n.question?.prompt;
+  if (prompt != null) return [prompt];
+  final asked = n.ask?.questions ?? const [];
+  if (asked.isNotEmpty) return [for (final q in asked) q.text];
+  final task = s.taskById(n.taskId!);
+  return [if (task != null) leadNeedsYouTitle(n, task)];
+}
+
+String _oneLine(String text) =>
+    leadCut(text.replaceAll(RegExp(r'\s+'), ' ').trim(), 200);
+
+/// What closing [taskId] would drop, asked at the moment the user presses the
+/// button: a preview still loading is waited for, and one that failed is asked
+/// once more before the frame's own view stands in for it. `preview` is null
+/// when both failed.
+Future<({List<LeadCloseAsk> asks, LeadClosePreviewView? preview})>
+leadCloseAsks(
+  ProviderContainer c,
+  LeadStateModel s,
+  String taskId,
+) async {
+  final provider = leadClosePreviewProvider(leadClosePreviewKey(s, taskId));
+  // Held so an auto-disposed preview survives the wait when no widget shows it.
+  final hold = c.listen(provider, (_, _) {});
+  try {
+    var preview = await c.read(provider.future);
+    if (preview == null) {
+      c.invalidate(provider);
+      preview = await c.read(provider.future);
+    }
+    return (
+      asks: preview?.asks ?? leadCloseAsksFromState(s, taskId),
+      preview: preview,
+    );
+  } finally {
+    hold.close();
+  }
+}
+
+/// [asks] as the dialog lists them: one sentence per kind, then its quotes.
+List<({String intro, List<String> quotes})> leadCloseAskGroups(
+  String title,
+  List<LeadCloseAsk> asks,
+) {
+  final out = <({String intro, List<String> quotes})>[];
+  for (final kind in LeadCloseAskKind.values) {
+    final quotes = [
+      for (final a in asks)
+        if (a.kind == kind) leadQuoted(a.text),
+    ];
+    if (quotes.isEmpty) continue;
+    out.add((
+      intro: switch (kind) {
+        LeadCloseAskKind.question => leadAskQuestions(title, quotes.length),
+        LeadCloseAskKind.approval => leadAskApprovals(title),
+        LeadCloseAskKind.message => leadAskMessages(title, quotes.length),
+      },
+      quotes: quotes,
+    ));
+  }
+  return out;
+}
+
+/// The dialog's line on where the work stays; null when no branch does.
+String? leadCloseAskBranchLine(
+  LeadStateModel s,
+  LeadTaskModel task,
+  LeadClosePreviewView? p,
+) {
+  final branches = {
+    ...?p?.branchesKept,
+    for (final k in p?.kept ?? const <({String branch, LeadCopyKeptReason reason})>[])
+      k.branch,
+  }.where((b) => b.isNotEmpty).toList();
+  if (branches.isEmpty) return null;
+  // The bridge also keeps a branch without checking whether it is merged: one
+  // the user asked for, one whose copy stays, and one that another task builds
+  // on. The frame does not say what a started task is based on, so any other
+  // task may be that one.
+  final unmerged =
+      p!.kept.isEmpty &&
+      task.newBranch == null &&
+      task.pr == null &&
+      !task.goals.any((g) => g.isMerge && g.state == LeadGoalState.done) &&
+      s.todos.items.isEmpty &&
+      s.tasks.every((t) => t.id == task.id);
+  return leadBranchStays(branches, unmerged: unmerged);
+}
+
+/// The label of the button that closes a finished task. A cancelled one has
+/// nothing to mark done, so it says what the press does; until the preview
+/// answers, that is the more serious of the two.
+String leadCloseLabel(LeadTaskModel task, LeadClosePreviewView? preview) {
+  if (task.state != LeadTaskState.cancelled) return kLeadMarkDone;
+  final removes = preview == null ? !task.noBranch : preview.removable > 0;
+  return removes ? kLeadRemoveCopy : kLeadRemoveFromList;
+}
+
+/// The text over that button; null when closing deletes nothing.
+String? leadClosePreviewText(LeadTaskModel task, LeadClosePreviewView p) =>
+    leadDeletionText(
+      action: leadCloseLabel(task, p),
+      removable: p.removable,
+      branchesKept: p.branchesKept.length,
+      uncommitted: p.keptFor(LeadCopyKeptReason.uncommitted),
+      notOnBranch: p.keptFor(LeadCopyKeptReason.noBranch),
+    );
+
+/// The line on when the bridge closes [task] by itself; null when it will not,
+/// or when that would change nothing the user can see.
+String? leadClosesLine(
+  LeadTaskModel task,
+  LeadClosePreviewView? preview,
+  DateTime now,
+) {
+  final at = task.closesAt;
+  if (at == null) return null;
+  final day = leadCloseDay(leadTime(at), now);
+  if (task.state != LeadTaskState.cancelled) return leadMarkedDoneAfter(day);
+  return (preview?.removable ?? 0) > 0 ? leadCopyRemovedAfter(day) : null;
+}
+
+/// `close_preview`, keyed by [leadClosePreviewKey].
 final leadClosePreviewProvider = FutureProvider.autoDispose
-    .family<LeadClosePreviewView?, ({String taskId, String workerSig})>((
+    .family<LeadClosePreviewView?, LeadClosePreviewKey>((
       ref,
       key,
     ) async {
@@ -659,6 +881,7 @@ final leadClosePreviewProvider = FutureProvider.autoDispose
       final removable = outcome.result['removable'];
       final kept = outcome.result['kept'];
       final branchesKept = outcome.result['branchesKept'];
+      final asks = outcome.result['asks'];
       if (removable is! num) return null;
       return LeadClosePreviewView(
         removable: removable.toInt(),
@@ -676,6 +899,16 @@ final leadClosePreviewProvider = FutureProvider.autoDispose
                   reason: LeadCopyKeptReason.fromWire(k['reason']),
                 ),
         ],
+        asks: asks is! List
+            ? null
+            : [
+                for (final a in asks)
+                  if (a is Map && a['text'] is String)
+                    (
+                      kind: LeadCloseAskKind.fromWire(a['kind']),
+                      text: a['text'] as String,
+                    ),
+              ],
       );
     });
 

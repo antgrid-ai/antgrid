@@ -236,7 +236,7 @@ describe("lead: to-do list", () => {
       {
         on: "Task \"Export logs\" is done\\.",
         calls: [
-          { tool: "get_state", args: {}, save: { finishedId: "tasks.0.id" } },
+          { tool: "get_state", args: {}, save: { finishedId: "finishedTasks.0.id" } },
           { tool: "update_todos", args: { finishedTaskId: "${finishedId}" } },
         ],
         reply: "The to-do list still fits.",
@@ -290,8 +290,9 @@ describe("lead: to-do list", () => {
     expect(made.some((c) => c.tool === "start_items")).toBe(false);
     // Ordering: while the Lead read the list in its turn on the finished task, the next item had not started.
     const read = made.find((c) => c.tool === "get_state")!;
+    const finished = (read.result?.result?.finishedTasks ?? []) as Array<{ title: string }>;
+    expect(finished.map((t) => t.title)).toContain("Export logs");
     const seen = (read.result?.result?.tasks ?? []) as Array<{ title: string; state: string }>;
-    expect(seen.find((t) => t.title === "Export logs")?.state).toBe("done");
     expect(seen.find((t) => t.title === "Dark theme")?.state).not.toBe("working");
   }, 180_000);
 

@@ -58,6 +58,7 @@ import { createLeadOutbox, leadLineNeedsYouIds, leadLineTaskIds, type LeadQueued
 import { withoutQuestionReports } from "./withdrawn-reports";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
+import { LeadDoneLog } from "./done-log";
 import { restartedTaskIds, withStateBlock } from "./state-header";
 import { workerModeFor } from "./worker-mode";
 import { LEAD_EVENT, isTaskDoneLine, renderLeadEvent, type EventTaskIds, type LeadEventName } from "./templates";
@@ -118,6 +119,7 @@ import {
   resumeTask,
   say,
   autoCloseFinished,
+  finishInterruptedCloses,
   setCleanupAfter,
   setQuietPushes,
   setWorkerMode,
@@ -336,6 +338,7 @@ export class LeadService implements LeadServiceHost {
   readonly projectId: string;
   private readonly deps: ResolvedDeps;
   private readonly store: LeadStore;
+  private readonly doneLog: LeadDoneLog;
   private readonly withLock = createKeyedLock();
   private readonly listeners = new Set<() => void>();
   private readonly noticeListeners = new Set<(n: LeadNotice) => void>();
@@ -371,7 +374,8 @@ export class LeadService implements LeadServiceHost {
       leadToolStatus: deps.leadToolStatus ?? staticLeadToolStatus,
     };
     const now = deps.now ?? Date.now;
-    this.store = new LeadStore(deps.abDir, deps.projectId, deps.storeIo);
+    this.doneLog = new LeadDoneLog(deps.abDir, deps.projectId);
+    this.store = new LeadStore(deps.abDir, deps.projectId, deps.storeIo, (d, t) => this.doneLog.holds(d, t));
     const ledger =
       deps.ledger ??
       new SnapshotLedger({ abDir: deps.abDir, projectId: deps.projectId, namespace: LEAD_SNAPSHOT_NAMESPACE, now });
@@ -522,12 +526,21 @@ export class LeadService implements LeadServiceHost {
         return r;
       }, opts.durable ? { durable: true } : {});
     });
+    // Before the frame below, which carries the count.
+    this.recordClosed();
     this.armTimers();
     this.requeueEndedWaits();
     const failing = this.store.writeFailing;
     if (!opts.silent || failing !== this.lastWriteFailing) this.notify();
     this.lastWriteFailing = failing;
     return out;
+  }
+
+  /** Every write passes here, so a row whose append failed, or that a crash kept from being written, is caught up by the next one. */
+  private recordClosed(): void {
+    // A close that is not on disk yet could be undone by a restart.
+    if (this.store.unreadable || this.store.writeFailing) return;
+    this.doneLog.reconcile(this.store.state());
   }
 
   /** A declared wait whose task finished while the waiter was busy is skipped by assignSlots, and
@@ -606,6 +619,7 @@ export class LeadService implements LeadServiceHost {
       quiet,
       running: (id) => this.deps.sessions.isRunning(id),
       compacting: this.compactionTimer !== undefined,
+      doneCount: this.doneLog.count,
     });
   }
 
@@ -764,6 +778,7 @@ export class LeadService implements LeadServiceHost {
       case "list_branches": return listBranches(c);
       case "view": return this.view(a.visible, client);
       case "get_task": return getTaskAction(c, a);
+      case "list_done": return { ...this.doneLog.page(a.offset, a.limit) };
       case "get_evidence": return getEvidenceAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
@@ -1209,6 +1224,8 @@ export class LeadService implements LeadServiceHost {
         this.deps.reportError(err, `lead:${name}`);
       }
     };
+    // First, so the count the app gets includes a close that a crash kept from being recorded.
+    await step("recordClosed", () => this.recordClosed());
     await step("toolAvailability", () => this.deps.refreshToolAvailability?.());
     await step("checkLeadTool", () => this.checkLeadTool());
     await step("recover", () => this.recover());
@@ -1472,6 +1489,11 @@ export class LeadService implements LeadServiceHost {
           for (const o of orphans) {
             const t = d.tasks.find((x) => x.id === o.row.leadTaskId);
             if (!t || d.workers.some((w) => w.sessionId === o.row.id)) continue;
+            // A refusal drops the whole write, and with it the agents that did fit.
+            if (!ring.workerFits(d)) {
+              log.warn({ workerId: o.row.id }, "lead_adopt_no_room");
+              continue;
+            }
             ring.worker(d, {
               sessionId: o.row.id, taskId: t.id, tool: o.row.tool ?? "unknown", name: (o.row.name ?? "Agent").slice(0, 60),
               branch: o.branch, checkoutKind: o.kind, startedAt: at, stoppedAt: at, wantRunning: false,
@@ -1490,7 +1512,12 @@ export class LeadService implements LeadServiceHost {
       const rowIds = new Set(this.deps.sessions.list().map((r) => r.id));
       for (const w of d.workers) if (!w.gone && !rowIds.has(w.sessionId)) w.gone = true;
 
-      for (const t of d.tasks) delete t.busy;
+      const closing: string[] = [];
+      for (const t of d.tasks) {
+        // A close the timer began simply comes due again; the user will not press the button twice.
+        if (t.closedAt === undefined && t.busy?.op === "close_task" && t.busy.by === "user") closing.push(t.id);
+        delete t.busy;
+      }
 
       const withdrawn = d.approvals.filter((a) => a.kind === "worker_prompt" && a.state === "open");
       const withdrawnQuestions: string[] = [];
@@ -1514,8 +1541,10 @@ export class LeadService implements LeadServiceHost {
         if (!w.wantRunning || w.gone || !t || t.state !== "working" || t.hold) continue;
         toResume.push({ id: w.sessionId, name: w.name });
       }
-      return { toResume, questionIds, withdrawn: [...withdrawn.map((a) => a.command), ...withdrawnQuestions] };
+      return { toResume, questionIds, closing, withdrawn: [...withdrawn.map((a) => a.command), ...withdrawnQuestions] };
     });
+    // Not awaited: it spawns git and deletes folders, and no request should wait on that.
+    void finishInterruptedCloses(this.ctx, summary.closing);
     this.dropWithdrawnReports(summary.questionIds);
 
     const resumed: { id: string; name: string }[] = [];

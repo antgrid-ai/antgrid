@@ -3,10 +3,12 @@
 // call sites authorization-feed.test.ts scans.
 
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import { reportForCitation } from "../report-clip";
 import {
+  isFinished,
   CLEANUP_HELD_CARD_MS,
   EVIDENCE_TASK_MAX_BYTES,
   LeadRefusal,
@@ -21,7 +23,7 @@ import {
   uncite,
   type ClosePreview,
   type CopyKeptReason,
-  type LeadCleanupAfterDays,
+  type LeadMarkDoneAfterDays,
   type HistoryEvent,
   type LeadApproval,
   type LeadEvidence,
@@ -37,7 +39,7 @@ import {
   type UserMessage,
 } from "../contracts";
 import { draftDigest } from "../draft-digest";
-import { checkDeclaredWait, declaredWaitEnded, declaredWaitFact, depBlocked, holdsSlot, lastReportAt, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
+import { checkDeclaredWait, declaredWaitEnded, declaredWaitFact, deadDep, depBlocked, holdsSlot, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
 import {
   copyCitedEvidence,
   evidenceInboxRoot,
@@ -48,13 +50,14 @@ import {
   removeEvidenceInbox,
   sweepEvidence,
 } from "../evidence";
-import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingCandidates, keepGoingWaits, openTodoItems, positionOf } from "../todo-order";
-import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
-import { openUserWaits } from "../lead-advert";
+import { firstUnfinishedDep, isOpenItem, keepGoingCandidates } from "../todo-order";
+import { workersToSync } from "../decisions";
+import { needsYouQuestion } from "../lead-advert";
 import { leadBranchStem, taskSlug } from "../branch-names";
-import { ring } from "../store";
+import { branchTexts, timerCloseText } from "../done-log";
+import { makeTaskRoom, ring } from "../store";
 import { workerModeFor } from "../worker-mode";
-import { autoCloseDueAt, cleanupPeriodDays, copyDirty, copyState } from "../cleanup-rules";
+import { autoCloseDueAt, cleanupPeriodDays, copyDirty, copyState, notePassStart, setCleanupPeriod, unseenSince } from "../cleanup-rules";
 import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser } from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
@@ -90,25 +93,28 @@ export function requireUser(actor: Actor, what: string): void {
   if (actor !== "user") throw new LeadRefusal("NOT_THE_LEAD", `Only the user can ${what}.`);
 }
 
-export const isFinished = (t: Pick<LeadTask, "state">): boolean => t.state === "done" || t.state === "cancelled";
+/** Why a closed task takes nothing more, with the branch its agent worked on. Whether that branch is still there is not known here. */
+function closedTaskText(state: LeadStoreState, t: LeadTask): string {
+  const last = state.workers.filter((w) => w.taskId === t.id && w.branch).sort((a, b) => b.startedAt - a.startedAt)[0];
+  const was = t.state === "done" ? "marked Done" : "cancelled and removed from the list";
+  return last
+    ? `Task "${t.title}" was ${was}, so it takes no more changes. Its agent worked on the branch ${last.branch}, which is deleted only if its work was already merged. More work needs a new task.`
+    : `Task "${t.title}" was ${was}, so it takes no more changes. More work needs a new task.`;
+}
 
 export function findTask(state: LeadStoreState, taskId: string): LeadTask {
   const t = state.tasks.find((x) => x.id === taskId);
-  if (t?.closedAt !== undefined) {
-    throw new LeadRefusal(
-      "UNKNOWN_TASK",
-      `Task "${t.title}" is closed. Its unmerged branch is kept; a closed task cannot take new goals.`,
-    );
-  }
+  if (t?.closedAt !== undefined) throw new LeadRefusal("UNKNOWN_TASK", closedTaskText(state, t));
   if (!t) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}. Call get_state to see the current ids.`);
   return t;
 }
 
 export function findGoal(state: LeadStoreState, goalId: string): { task: LeadTask; goal: LeadGoal } {
   for (const task of state.tasks) {
-    if (task.closedAt !== undefined) continue;
     const goal = task.goals.find((g) => g.id === goalId);
-    if (goal) return { task, goal };
+    if (!goal) continue;
+    if (task.closedAt !== undefined) throw new LeadRefusal("UNKNOWN_GOAL", closedTaskText(state, task));
+    return { task, goal };
   }
   throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${goalId}. Call get_state to see the current ids.`);
 }
@@ -322,7 +328,7 @@ export function refuseNoBranchEnding(task: Pick<LeadTask, "noBranch">, goals: re
 }
 
 /** Workers that run in the user's folder have no copy of their own to inspect or remove. */
-const inProjectFolder = (w: Pick<LeadWorker, "checkoutKind">): boolean => w.checkoutKind === "project";
+export const inProjectFolder = (w: Pick<LeadWorker, "checkoutKind">): boolean => w.checkoutKind === "project";
 
 function goalList(task: LeadTask): string {
   return task.goals
@@ -330,6 +336,10 @@ function goalList(task: LeadTask): string {
     .map((g, i) => `${i + 1}. ${g.title}`)
     .join("; ");
 }
+
+/** A message the user wrote that the Lead has not dealt with, or whose reading the user rejected. */
+export const isUntriaged = (m: UserMessage): boolean =>
+  (m.via === "chat" || m.via === "add_to_task") && (m.triage === undefined || m.triage.notThisAt !== undefined);
 
 export function messageById(state: LeadStoreState, id: string): UserMessage {
   const m = state.userMessages.find((x) => x.id === id);
@@ -487,20 +497,16 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
       let text = open && !leadRunning ? "Queued · Starts when the orchestrator resumes" : `Queued · No free slot (${slotsText(slotUsage(d))}), starts when one frees up`;
       if (blocked) {
         // A dropped dependency blocks for good, so it is named before one that is merely unfinished.
-        const goneId = t.afterTaskIds.find((id) => {
-          const s = d.tasks.find((x) => x.id === id)?.state;
-          return s === undefined || s === "cancelled";
-        });
-        const dep = goneId === undefined ? firstUnfinishedDep(d, t) : undefined;
-        if (goneId !== undefined || dep === undefined) {
-          const title = d.tasks.find((x) => x.id === goneId)?.title ?? "a task that is gone";
+        const dead = deadDep(d, t.afterTaskIds);
+        if (dead) {
+          const title = dead.title ?? "a task that is gone";
           text = `Waits on ${title}, which was dropped`.slice(0, NOW_TEXT_MAX);
           if (t.now?.text !== text) {
             appendChange(t, at, "bridge", "dep_gone", `${title} was dropped`);
             orphaned.push({ id: t.id, title: t.title, dep: title });
           }
         } else {
-          text = `Queued · Waits on ${dep.title}, starts when it finishes`;
+          text = `Queued · Waits on ${firstUnfinishedDep(d, t)!.title}, starts when it finishes`;
         }
       }
       t.now = { text: text.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
@@ -769,6 +775,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       safeguards: [],
     };
     hist(task, at, "task_created", "Task proposed.");
+    makeTaskRoom(d, 1, afterTaskIds);
     d.tasks.push(task);
     for (const mid of ids) {
       const m = messageById(d, mid);
@@ -864,13 +871,19 @@ function citeQuoted(m: UserMessage, task: LeadTask): void {
   m.alsoTaskIds = [...(m.alsoTaskIds ?? []), task.id];
 }
 
-/** Puts a finished task back to work to take a goal that ends it (a merge, a push, a pull request). It goes
- *  straight to working rather than waiting for a slot: its agent and copy already exist. */
-function reopenForEnding(task: LeadTask, goal: LeadGoal, messageId: string, at: number): void {
-  task.state = "working";
+/** Takes back everything finishing a task recorded, with the mark of a removal that did not complete: the checks it relaxes are safe only while nobody works in the copy. */
+function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "queued"): void {
+  task.state = state;
   delete task.finishedAt;
   delete task.doneSummary;
   delete task.doneWithoutProof;
+  for (const w of d.workers) if (w.taskId === task.id) delete w.cleanupHeldSince;
+}
+
+/** Puts a finished task back to work to take a goal that ends it (a merge, a push, a pull request). It goes
+ *  straight to working rather than waiting for a slot: its agent and copy already exist. */
+function reopenForEnding(d: LeadStoreState, task: LeadTask, goal: LeadGoal, messageId: string, at: number): void {
+  unfinishTask(d, task, "working");
   task.reopenedAfterDone = { at, goalId: goal.id, userMessageId: messageId };
   task.now = { text: `Working on: ${goal.title}`.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
   hist(task, at, "task_reopened", `Reopened: ${goal.title}`.slice(0, 200), goal.id);
@@ -923,7 +936,7 @@ export async function addGoalTool(
     };
     task.goals.push(goal);
     const reopened = task.state === "done";
-    if (reopened) reopenForEnding(task, goal, m.id, at);
+    if (reopened) reopenForEnding(d, task, goal, m.id, at);
     const worker = currentWorker(d, task.id);
     setTriage(d, m, "new_goal", [task.id], undefined, at);
     ctx.idleTold.delete(task.id);
@@ -967,12 +980,12 @@ export async function setQuietPushes(ctx: LeadCtx, actor: Actor, input: { kinds:
   return {};
 }
 
-/** The user's cleanup period for finished tasks. It wakes nobody. */
-export async function setCleanupAfter(ctx: LeadCtx, actor: Actor, input: { days: LeadCleanupAfterDays }): Promise<Result> {
-  requireUser(actor, "change when finished tasks are cleaned up");
+/** The user's period before a finished task is marked done by itself; 7 is what an older app sends for the default. It wakes nobody. */
+export async function setCleanupAfter(ctx: LeadCtx, actor: Actor, input: { days: LeadMarkDoneAfterDays | 7 }): Promise<Result> {
+  requireUser(actor, "change when finished tasks are marked done");
   await ctx.mutate((d) => {
     if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
-    d.lead.cleanupAfterDays = input.days;
+    setCleanupPeriod(d, input.days, ctx.now());
   });
   return {};
 }
@@ -1045,7 +1058,7 @@ export async function replaceGoal(
     old.replacedBy = goal.id;
     task.goals.push(goal);
     for (const g of task.goals) g.dependsOn = g.dependsOn.map((x) => (x === old.id ? goal.id : x));
-    if (reopens) reopenForEnding(task, goal, m.id, at);
+    if (reopens) reopenForEnding(d, task, goal, m.id, at);
     const worker = currentWorker(d, task.id);
     setTriage(d, m, "new_goal", [task.id], undefined, at);
     ctx.idleTold.delete(task.id);
@@ -1505,218 +1518,6 @@ export async function markGoalDone(
 }
 
 // ---------------------------------------------------------------------------
-// get_state: the Lead's one read of everything
-// ---------------------------------------------------------------------------
-
-const DIRTY_FILES_MAX = 50;
-
-async function workerFacts(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, w: LeadStoreState["workers"][number]) {
-  const base = task.base?.branch;
-  const cwd = w.profile.checkoutPath;
-  if (inProjectFolder(w)) {
-    // The folder is the user's: its commits and changes are not this worker's, so they say nothing about it.
-    const report = ctx.reports.get(w.sessionId);
-    return {
-      gitFailed: false,
-      worker: {
-        workerId: w.sessionId,
-        tool: w.tool,
-        branch: null,
-        folder: "works in the project folder, no branch",
-        ...(report && report.length > 0 && w.lastReportAt !== undefined
-          ? { lastReport: { at: w.lastReportAt, text: report[report.length - 1]! } }
-          : {}),
-        running: ctx.deps.sessions.isRunning(w.sessionId),
-        wantRunning: w.wantRunning,
-        inControl: w.inControl !== undefined,
-      },
-    };
-  }
-  const [head, counts, status] = await Promise.all([
-    ctx.git(cwd, ["rev-parse", "HEAD"]),
-    base ? ctx.git(cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(undefined),
-    ctx.git(cwd, ["status", "--porcelain=v1", "-uall"]),
-  ]);
-  let behind = 0;
-  let ahead = 0;
-  if (counts && counts.exitCode === 0) {
-    const [b, a] = counts.stdout.trim().split(/\s+/);
-    behind = Number.parseInt(b ?? "0", 10) || 0;
-    ahead = Number.parseInt(a ?? "0", 10) || 0;
-  }
-  const gitFailed = head.exitCode === -1 || status.exitCode === -1;
-  const dirtyFiles = status.exitCode === -1
-    ? ["?"]
-    : status.stdout.split("\n").filter((l) => l.length > 0).slice(0, DIRTY_FILES_MAX).map((l) => l.slice(3));
-  const report = ctx.reports.get(w.sessionId);
-  return {
-    gitFailed,
-    worker: {
-      workerId: w.sessionId,
-      tool: w.tool,
-      branch: w.branch,
-      headSha: head.exitCode === 0 ? head.stdout.trim() : null,
-      aheadOfBase: ahead,
-      behindBase: behind,
-      dirtyFiles,
-      ...(report && report.length > 0 && w.lastReportAt !== undefined
-        ? { lastReport: { at: w.lastReportAt, text: report[report.length - 1]! } }
-        : {}),
-      running: ctx.deps.sessions.isRunning(w.sessionId),
-      wantRunning: w.wantRunning,
-      inControl: w.inControl !== undefined,
-    },
-  };
-}
-
-export async function getState(ctx: LeadCtx): Promise<Result> {
-  const state = ctx.read();
-  const waits = openUserWaits(state);
-  const tasks = [];
-  for (const task of state.tasks.filter((t) => t.closedAt === undefined && !isOpenItem(t)).sort((a, b) => a.order - b.order)) {
-    const facts = await Promise.all(
-      state.workers.filter((w) => w.taskId === task.id && !w.gone).map((w) => workerFacts(ctx, state, task, w)),
-    );
-    const closesAt = autoCloseDueAt(state, task);
-    tasks.push({
-      id: task.id,
-      title: task.title,
-      state: task.state,
-      order: task.order,
-      ...(task.busy ? { busy: task.busy.op } : {}),
-      ...(task.reopenedAfterDone ? { reopenedAfterDone: true } : {}),
-      ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
-      ...(closesAt !== undefined ? { closesAt } : {}),
-      goals: task.goals.map((g) => ({
-        id: g.id,
-        title: g.title,
-        state: g.state,
-        proof: g.proof,
-        expects: g.expects,
-        dependsOn: g.dependsOn,
-        ...(g.needsEvidence ? { needsEvidence: true } : {}),
-        ...(g.evidence && g.evidence.length > 0 ? { evidence: g.evidence.map((e) => ({ name: e.name, bytes: e.bytes })) } : {}),
-      })),
-      ...(task.noBranch ? { noBranch: true, folder: "works in the user's project folder, no branch, changes nothing" } : {}),
-      ...(task.todos?.link ? { link: task.todos.link } : {}),
-      ...(task.hold ? { hold: task.hold } : {}),
-      stall: { noProgressTurnEnds: task.stall.noProgressTurnEnds },
-      now: task.now ? { text: task.now.text, by: task.now.by, at: task.now.at } : null,
-      decisions: liveDecisionsFor(state, task.id).map(decisionView),
-      leadQuestions: leadCards(state, task.id),
-      ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
-      ...(task.waitingOn !== undefined ? { waitingOn: task.waitingOn } : {}),
-      ...(task.waitingOnTaskId !== undefined ? { waitingOnTaskId: task.waitingOnTaskId } : {}),
-      ...(task.state === "queued" ? { queuedBecause: queuedCause(state, task).cause } : {}),
-      waitingOnUser: waits.filter((w) => w.taskId === task.id).map((w) => w.label),
-      afterTaskIds: task.afterTaskIds,
-      workers: facts.map((f) => f.worker),
-      openApprovals: state.approvals
-        .filter((a) => a.taskId === task.id && a.state === "open")
-        .map((a) => ({ id: a.id, command: a.command, state: a.state })),
-      base: task.base ? { branch: task.base.branch, by: task.base.by } : null,
-      ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
-      ...(task.pr ? { pr: { url: task.pr.url, at: task.pr.at } } : {}),
-      // Ids only: the question text reaches the Lead inside a fenced report.
-      openQuestions: state.needsYou
-        .filter((n) => !n.resolvedAt && n.kind === "worker_question" && n.taskId === task.id)
-        .map((n) => ({ needsYouId: n.id, workerId: n.workerId, since: n.since, waitsOn: n.waitsOn ?? "user" })),
-    });
-  }
-  const items = openTodoItems(state).map((t) => {
-    const b = t.todos!;
-    const dep = firstUnfinishedDep(state, t);
-    const itemState = b.suggested !== undefined && b.confirmed === undefined ? "suggested" : b.needsOk !== undefined ? "needs_ok" : "up_next";
-    return {
-      id: t.id,
-      position: positionOf(state, t.id),
-      title: t.title,
-      source: b.source,
-      state: itemState,
-      handPlaced: b.handPlaced,
-      afterTaskIds: t.afterTaskIds,
-      ready: itemReady(state, t),
-      ...(dep ? { blockedBy: dep.title } : {}),
-      ...(b.confirmed ? { confirmedAt: b.confirmed.at } : {}),
-      ...(b.link ? { link: b.link } : {}),
-      goals: t.goals.filter((g) => g.state !== "dropped").map((g) => ({ title: g.title })),
-    };
-  });
-  const bl = state.todos;
-  const lead = state.lead;
-  return {
-    nowMs: ctx.now(),
-    slots: (() => {
-      const u = slotUsage(state);
-      return {
-        used: u.used,
-        limit: u.limit,
-        limitSetBy: "user",
-        holders: u.holders.map((h) => ({ taskId: h.id, title: h.title, lastReportAt: lastReportAt(state, h.id) ?? null })),
-      };
-    })(),
-    lead: lead
-      ? {
-          concurrency: lead.concurrency,
-          workerMode: lead.workerMode,
-          quietPushes: lead.quietPushes ?? [],
-          status: lead.status,
-          ...(lead.unavailable ? { unavailable: { reason: lead.unavailable.reason, resetsAt: lead.unavailable.resetsAt ?? null } } : {}),
-        }
-      : null,
-    tasks,
-    projectDecisions: projectDecisions(state).map(decisionView),
-    reportingDecisions: leadReportingDecisions(state).map(decisionView),
-    unusedDecisions: unusedDecisions(state).map(decisionView),
-    chatQuestions: leadCards(state, null),
-    untriagedMessages: state.userMessages
-      .filter((m) => (m.via === "chat" || m.via === "add_to_task") && (m.triage === undefined || m.triage.notThisAt !== undefined))
-      .slice(-30)
-      .map((m) => ({ id: m.id, at: m.at, taskId: m.taskId, text: m.text })),
-    todos: {
-      keepGoing: bl.keepGoing,
-      keepGoingWaits: keepGoingWaits(state, ctx.leadAvailable()),
-      ...(bl.replanPending ? { replanPendingFor: bl.replanPending.taskId } : {}),
-      ...(bl.plans.find((p) => p.status === "waiting") ? { waitingPlanId: bl.plans.find((p) => p.status === "waiting")!.id } : {}),
-      imports: bl.imports.map((i) => ({ ...(i.path !== undefined ? { path: i.path } : {}), ...(i.url !== undefined ? { url: i.url } : {}), at: i.at })),
-      suggestionsWaiting: items.filter((i) => i.state === "suggested").length,
-      recentlyDismissed: state.tasks
-        .filter((t) => t.todos?.dropped !== undefined)
-        .sort((a, b) => b.todos!.dropped!.at - a.todos!.dropped!.at)
-        .slice(0, 10)
-        .map((t) => t.title),
-      items,
-    },
-    unboundMessages: state.userMessages
-      .filter((m) => m.taskId === null && m.via === "chat")
-      .slice(-30)
-      .map((m) => ({ id: m.id, at: m.at, text: m.text })),
-  };
-}
-
-function decisionView(d: LeadStoreState["decisions"][number]) {
-  return {
-    id: d.id,
-    text: d.text,
-    quote: d.quote,
-    ...(d.why ? { why: d.why.quote } : {}),
-    scopeBy: d.scopeBy,
-    at: d.at,
-  };
-}
-
-/** Open cards the Lead itself raised, for one task or (null) for the chat. */
-function leadCards(state: LeadStoreState, taskId: string | null) {
-  return state.needsYou
-    .filter((n) => n.resolvedAt === undefined && n.kind === "lead_question" && n.ask !== undefined && n.taskId === taskId)
-    .map((n) => ({
-      needsYouId: n.id,
-      since: n.since,
-      questions: n.ask!.questions.map((q) => ({ id: q.id, text: q.text, options: q.options.map((o) => o.label) })),
-    }));
-}
-
-// ---------------------------------------------------------------------------
 // App actions: chat and drafts
 // ---------------------------------------------------------------------------
 
@@ -2075,10 +1876,7 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     clearPrFor(task, goal.id);
     hist(task, at, "goal_reopened", `Goal reopened: ${goal.title}`, goal.id);
     if (task.state === "done") {
-      task.state = "queued";
-      delete task.finishedAt;
-      delete task.doneSummary;
-      delete task.doneWithoutProof;
+      unfinishTask(d, task, "queued");
       hist(task, at, "task_reopened", "Task reopened.");
     }
     ctx.idleTold.delete(task.id);
@@ -2143,7 +1941,23 @@ export async function resetStore(ctx: LeadCtx, actor: Actor): Promise<Result> {
 type Copy = { workers: LeadWorker[]; branch: string } & (
   | { kind: "keep"; reason: CopyKeptReason }
   | { kind: "remove"; checkoutId: string; deleteBranch: boolean }
+  /** A removal that finished just before Antgrid stopped, so only the rows are left. */
+  | { kind: "removed"; branchLeft: boolean }
+  /** A removal that started, whose record cannot be read while the folder is still there. */
+  | { kind: "unread" }
 );
+
+/** Whether an unclosed task still builds on this branch or ends in it, so deleting it would break that task even when its work is merged. */
+function branchNeeded(d: Pick<LeadStoreState, "tasks">, branch: string, exceptTaskId: string): boolean {
+  return d.tasks.some(
+    (t) =>
+      t.id !== exceptTaskId &&
+      t.closedAt === undefined &&
+      (t.base?.branch === branch ||
+        t.newBranch?.name === branch ||
+        t.goals.some((g) => g.state !== "dropped" && g.proof.kind !== "report" && g.proof.into === branch)),
+  );
+}
 
 async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<Copy[]> {
   const ref = task.base?.branch ?? "HEAD";
@@ -2163,12 +1977,22 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
     const branch = worker.branch ?? "";
     const keep = (reason: CopyKeptReason): void => void out.push({ workers: rows, branch, kind: "keep", reason });
     const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
+    // A removal that already started passed these checks once. Git may have deleted files or the folder's `.git` since; anything the user changed after still keeps the copy.
+    const started = rows.some((r) => r.cleanupHeldSince !== undefined);
+    // The record is the last thing a removal deletes, but a file that could not be read also gives none, so only a missing folder proves the removal finished.
+    if (checkoutId && started && !record) {
+      if (existsSync(worker.profile.checkoutPath)) {
+        out.push({ workers: rows, branch, kind: "unread" });
+        continue;
+      }
+      const left = branch !== "" && (await localBranchExists(ctx, branch));
+      out.push({ workers: rows, branch, kind: "removed", branchLeft: left });
+      continue;
+    }
     if (!checkoutId || record?.leadOwnerTaskId !== task.id) {
       keep("unowned");
       continue;
     }
-    // A removal that already started passed these checks once. Git may have deleted files or the folder's `.git` since; anything the user changed after still keeps the copy.
-    const started = rows.some((r) => r.cleanupHeldSince !== undefined);
     const cwd = worker.profile.checkoutPath;
     const state = await copyState(ctx.git, cwd, started);
     if (state === "dirty" || (state === "unreadable" && !started)) {
@@ -2183,7 +2007,7 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
     }
     // A branch the user named is theirs, so only its copy goes; work that is only on its own branch, or on another agent's, has not landed anywhere.
     let merged = false;
-    if (tip !== null && task.newBranch === undefined) {
+    if (tip !== null && task.newBranch === undefined && !branchNeeded(ctx.read(), branch, task.id)) {
       for (const target of [ref, ...goalTargets.filter((t) => t !== worker.branch && !isAgentBranchName(ctx.read(), t))]) {
         if ((await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip, target])).exitCode === 0) {
           merged = true;
@@ -2194,6 +2018,28 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
     out.push({ workers: rows, branch, kind: "remove", checkoutId, deleteBranch: merged });
   }
   return out;
+}
+
+const ASK_TEXT_MAX = 200;
+
+/** What a close would leave unanswered on the task. */
+function openAsks(state: LeadStoreState, task: LeadTask): ClosePreview["asks"] {
+  const line = (text: string): string => {
+    const one = text.replace(/\s+/g, " ").trim();
+    return one.length > ASK_TEXT_MAX ? `${one.slice(0, ASK_TEXT_MAX - 1).trimEnd()}…` : one;
+  };
+  const asks: ClosePreview["asks"] = [];
+  for (const n of state.needsYou) {
+    if (n.resolvedAt !== undefined || n.taskId !== task.id || n.kind === "cleanup_held" || n.kind === "approval") continue;
+    asks.push({ kind: "question", text: line(needsYouQuestion(n, state)) });
+  }
+  for (const a of state.approvals) {
+    if (a.state === "open" && a.taskId === task.id) asks.push({ kind: "approval", text: line(a.kind === "hard_line" ? (a.lineText ?? a.command) : a.command) });
+  }
+  for (const m of state.userMessages) {
+    if (citesTask(m, task.id) && m.at > (task.finishedAt ?? 0) && isUntriaged(m)) asks.push({ kind: "message", text: line(m.text) });
+  }
+  return asks;
 }
 
 export async function closePreview(ctx: LeadCtx, taskId: string): Promise<ClosePreview> {
@@ -2208,36 +2054,50 @@ export async function closePreview(ctx: LeadCtx, taskId: string): Promise<CloseP
       kept.push({ branch: c.branch, reason: c.reason });
       continue;
     }
+    if (c.kind === "unread") {
+      kept.push({ branch: c.branch, reason: "unowned" });
+      continue;
+    }
+    if (c.kind === "removed") continue;
     removable += 1;
     if (!c.deleteBranch) branchesKept.add(c.branch);
   }
-  return { removable, branchesKept: [...branchesKept], kept };
+  const now = ctx.read();
+  return { removable, branchesKept: [...branchesKept], kept, asks: openAsks(now, now.tasks.find((t) => t.id === taskId) ?? task) };
 }
 
 export interface CleanupResult {
   removed: number;
-  branchesKept: string[];
   kept: { branch: string; reason: CopyKeptReason | "held" }[];
   held: { branch: string; reason: string }[];
+  /** Every branch the work is still on, whether its copy went or stayed. */
+  branches: string[];
 }
 
-export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[], by: CloseBy): Promise<CleanupResult> {
+/** `evictHolders` ends other programs that hold a copy's folder, so only a Retry the user pressed on a held copy passes it. */
+export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[], evictHolders: boolean): Promise<CleanupResult> {
   const copies = await inspectCopies(ctx, task, workers);
   let removed = 0;
-  const branchesKept = new Set<string>();
+  const branches = new Set<string>();
   const kept: CleanupResult["kept"] = [];
   const held: CleanupResult["held"] = [];
   const rowFate = new Map<string, "gone" | "held" | "kept">();
+  // Called once the folder is gone or was never the bridge's, so every row is gone whatever its delete did.
+  const dropSessions = async (ids: readonly string[], label: string): Promise<void> => {
+    for (const id of ids) {
+      try {
+        await ctx.deps.sessions.delete(id);
+      } catch (err) {
+        ctx.deps.reportError(err, label);
+        try { ctx.deps.sessions.archive(id); } catch { /* the row may already be gone */ }
+      }
+      rowFate.set(id, "gone");
+    }
+  };
   // Deleting the session row never touches the folder, which is the user's.
   for (const w of workers.filter(inProjectFolder)) {
     ctx.ledger.retire(w.sessionId);
-    try {
-      await ctx.deps.sessions.delete(w.sessionId);
-    } catch (err) {
-      ctx.deps.reportError(err, "lead:cleanupProjectWorker");
-      try { ctx.deps.sessions.archive(w.sessionId); } catch { /* the row may already be gone */ }
-    }
-    rowFate.set(w.sessionId, "gone");
+    await dropSessions([w.sessionId], "lead:cleanupProjectWorker");
   }
   for (const c of copies) {
     const ids = c.workers.map((w) => w.sessionId);
@@ -2250,11 +2110,32 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
     };
     if (c.kind === "keep") {
       kept.push({ branch: c.branch, reason: c.reason });
+      // Commits on a detached HEAD are not on the branch.
+      if (c.reason !== "no_branch" && c.branch !== "") branches.add(c.branch);
       archiveAll("kept");
       continue;
     }
+    if (c.kind === "unread") {
+      if (c.branch !== "") branches.add(c.branch);
+      held.push({ branch: c.branch, reason: "WORKTREE_MISSING" });
+      kept.push({ branch: c.branch, reason: "held" });
+      archiveAll("held");
+      continue;
+    }
+    if (c.kind === "removed") {
+      if (c.branchLeft) branches.add(c.branch);
+      await dropSessions(ids, "lead:cleanupCopy");
+      continue;
+    }
+    // Stored before the folder is touched: after a crash half way, the missing files must not read as the user's own changes.
+    await ctx.mutate((d) => {
+      for (const w of d.workers) if (ids.includes(w.sessionId)) w.cleanupHeldSince ??= ctx.now();
+    }, { durable: true, silent: true });
+    // Read again: a task may have been based on this branch since the copies were inspected.
+    const deleteBranch = c.deleteBranch && !branchNeeded(ctx.read(), c.branch, task.id);
+    if (!deleteBranch) branches.add(c.branch);
     try {
-      await ctx.deps.worktrees.remove({ checkoutId: c.checkoutId, force: true, deleteBranch: c.deleteBranch, evictHolders: by === "user" });
+      await ctx.deps.worktrees.remove({ checkoutId: c.checkoutId, force: true, deleteBranch, evictHolders });
     } catch (err) {
       const code = (err as { code?: string }).code ?? "ERROR";
       log.warn({ taskId: task.id, workerId: ids[0], code }, "lead_cleanup_failed");
@@ -2264,17 +2145,7 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
       continue;
     }
     removed += 1;
-    if (!c.deleteBranch) branchesKept.add(c.branch);
-    // The folder is already gone, so every row is gone whatever its delete did.
-    for (const id of ids) {
-      try {
-        await ctx.deps.sessions.delete(id);
-      } catch (err) {
-        ctx.deps.reportError(err, "lead:cleanupCopy");
-        try { ctx.deps.sessions.archive(id); } catch { /* the row may already be gone */ }
-      }
-      rowFate.set(id, "gone");
-    }
+    await dropSessions(ids, "lead:cleanupCopy");
   }
   if (rowFate.size > 0) {
     const at = ctx.now();
@@ -2287,7 +2158,7 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
       }
     });
   }
-  return { removed, branchesKept: [...branchesKept], kept, held };
+  return { removed, kept, held, branches: [...branches] };
 }
 
 export function raiseCleanupHeld(d: LeadStoreState, at: number, taskId: string, held: CleanupResult["held"]): void {
@@ -2328,7 +2199,7 @@ export async function recleanCopies(
   );
   if (!claim) return null;
   return releasingClaim(ctx, taskId, attemptId, async () => {
-    const result = await cleanupCopies(ctx, claim.task, claim.workers, by);
+    const result = await cleanupCopies(ctx, claim.task, claim.workers, by === "user");
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === taskId);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
@@ -2372,7 +2243,7 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
         if (due === undefined || due > ctx.now() || found.busy || workerLive(ctx, d, found.id)) return null;
         t = found;
       }
-      t.busy = { op: "close_task", attemptId, since: ctx.now() };
+      t.busy = { op: "close_task", attemptId, by, since: ctx.now() };
       const live = d.workers.filter((w) => w.taskId === t.id && !w.gone);
       for (const w of live) w.wantRunning = false;
       return { workers: live, task: t, days: cleanupPeriodDays(d) };
@@ -2382,19 +2253,16 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
   if (!claim) return null;
   return releasingClaim(ctx, taskId, attemptId, async () => {
     await stopWorkerSessions(ctx, claim.workers.map((w) => w.sessionId));
-    const result = await cleanupCopies(ctx, claim.task, claim.workers, by);
+    const result = await cleanupCopies(ctx, claim.task, claim.workers, false);
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === taskId);
       if (!t || t.busy?.attemptId !== attemptId) return;
       const at = ctx.now();
       delete t.busy;
       t.closedAt = at;
-      hist(
-        t,
-        at,
-        "task_closed",
-        by === "user" ? "Task closed." : `Closed by itself ${claim.days} ${claim.days === 1 ? "day" : "days"} after it finished.`,
-      );
+      t.closedBy = by;
+      t.branchesLeft = branchTexts(result.branches);
+      hist(t, at, "task_closed", by === "user" || claim.days === null ? "Task closed." : timerCloseText(claim.days));
       withdrawApprovals(d, at, (a) => a.taskId === t.id);
       resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind !== "cleanup_held");
       resolveLeadQuestionsFor(d, at, t.id);
@@ -2450,8 +2318,18 @@ async function retryHeldCleanups(ctx: LeadCtx, stopped: () => boolean): Promise<
   }
 }
 
+/** Finishes closes the user asked for that a restart cut short. Each claims its task before the first wait, so no request gets at a copy that is half removed. */
+export function finishInterruptedCloses(ctx: LeadCtx, taskIds: readonly string[]): Promise<unknown> {
+  return Promise.all(taskIds.map((id) => closeFinishedTask(ctx, id, "user").catch((err) => ctx.deps.reportError(err, "lead:finishClose"))));
+}
+
 /** One cleanup pass: retries held copies of closed tasks, then closes each finished task whose period has run out. */
 export async function autoCloseFinished(ctx: LeadCtx, stopped: () => boolean): Promise<void> {
+  const before = ctx.read();
+  // Nothing to look after, and a project that never had an orchestrator must not get a store file.
+  if (before.lead === null && before.tasks.length === 0) return;
+  // Only a new grace moves a date the app shows.
+  await ctx.mutate((d) => notePassStart(d, ctx.now()), { silent: unseenSince(before, ctx.now()) === undefined });
   await retryHeldCleanups(ctx, stopped);
   const now = ctx.now();
   const state = ctx.read();

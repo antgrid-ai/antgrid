@@ -3,6 +3,7 @@
 // anything.
 
 import {
+  isFinished,
   LeadRefusal,
   type LeadNeedsYou,
   type LeadNeedsYouKind,
@@ -18,7 +19,6 @@ import {
   cancelTask,
   findTask,
   hist,
-  isFinished,
   notBusy,
   openApproval,
   openNeedsYou,

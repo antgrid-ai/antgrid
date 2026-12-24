@@ -13,18 +13,21 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
+import '../../providers/lead_done.dart';
 import '../../providers/now_ticker.dart';
 import '../../providers/sessions.dart' show activeSessionProvider;
-import '../../util/external_url.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import '../carbon_disclosure_button.dart';
+import '../composer/composer_summary.dart' show measureTextWidth;
 import 'lead_approval_card.dart';
 import 'lead_decision_list.dart';
+import 'lead_done_page.dart';
 import 'lead_evidence_rows.dart';
 import 'lead_glyph.dart';
 import 'lead_issue_link.dart';
+import 'lead_mark_done_dialog.dart';
 import 'lead_panel_focus.dart';
 import 'lead_pause_task_dialog.dart';
 import 'lead_selectable.dart';
@@ -36,7 +39,8 @@ TextStyle _body(CarbonThemeData t, {Color? color}) =>
 TextStyle _mono(CarbonThemeData t, {Color? color}) =>
     t.typography.code.copyWith(color: color ?? t.colors.textSecondary);
 
-/// One task in full: its goals, what it is doing now, and the controls for it.
+/// One task in full: its goals, what it is doing now, and the controls for it;
+/// or, once it is closed, what the done record keeps of it.
 /// Desktop shows it beside the chat; the phone presents it as a sheet.
 class LeadTaskPanel extends ConsumerStatefulWidget {
   const LeadTaskPanel({
@@ -80,6 +84,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   bool _doneOpen = false;
   bool _decisionsOpen = false;
   bool _closeScheduled = false;
+
+  /// The task's title while it was still in the state, so its page keeps a
+  /// heading while the record of its close loads.
+  ({String taskId, String title})? _lastTitle;
+
+  /// The last answered preview. A change on the task asks again, and dropping
+  /// the text meanwhile would move the buttons under the pointer.
+  ({String taskId, LeadClosePreviewView view})? _lastPreview;
   final Map<String, GlobalKey> _goalKeys = {};
 
   final FocusNode _panelFocus = FocusNode(
@@ -187,23 +199,53 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     await actions.pauseTask(task.id, waitingOn: choice.waitingOn);
   }
 
-  Future<void> _addToTask(LeadTaskModel task) async {
+  Future<void> _sendMessage(LeadTaskModel task) async {
     final text = _add.text.trim();
     if (text.isEmpty || _adding) return;
     final actions = LeadActions.of(context, ref);
     setState(() => _adding = true);
-    final outcome = await actions.addToTask(task.id, text);
+    final outcome = await actions.messageTask(task, text);
     if (!mounted) return;
     setState(() => _adding = false);
     if (outcome is LeadOk) _add.clear();
   }
 
-  Future<void> _closeTask(LeadTaskModel task) async {
+  /// Closes the task, asking first only when that would drop something the
+  /// user has not answered.
+  Future<void> _closeTask(LeadStateModel state, LeadTaskModel task) async {
     if (_closing) return;
     final actions = LeadActions.of(context, ref);
+    final container = ref.container;
     setState(() => _closing = true);
-    await actions.closeTask(task.id);
-    if (mounted) setState(() => _closing = false);
+    try {
+      final (:asks, :preview) = await leadCloseAsks(container, state, task.id);
+      if (asks.isNotEmpty) {
+        if (!mounted) return;
+        final go = await showLeadMarkDoneDialog(
+          context,
+          state: state,
+          task: task,
+          asks: asks,
+          preview: preview ?? _lastPreview?.view,
+        );
+        if (!go) return;
+      }
+      await actions.closeTask(task.id);
+    } finally {
+      if (mounted) setState(() => _closing = false);
+    }
+  }
+
+  LeadClosePreviewView? _preview(LeadStateModel state, String taskId) {
+    final answer = ref.watch(
+      leadClosePreviewProvider(leadClosePreviewKey(state, taskId)),
+    );
+    final view = answer.value;
+    if (view != null) _lastPreview = (taskId: taskId, view: view);
+    if (answer.isLoading && _lastPreview?.taskId == taskId) {
+      return _lastPreview!.view;
+    }
+    return view;
   }
 
   void _reopenMenu(LeadTaskModel task) {
@@ -232,10 +274,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         child: CarbonLoading(size: CarbonLoadingSize.small),
       );
     }
-    if (task == null) {
-      _scheduleClose();
-      return const SizedBox.shrink();
-    }
+    if (task == null) return _closedTask();
+    _lastTitle = (taskId: task.id, title: task.title);
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final phone = widget.sheet;
@@ -244,6 +284,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
     final finished = leadTaskFinished(task);
     final done = task.state == LeadTaskState.done;
+    final preview = finished ? _preview(state, task.id) : null;
 
     final allGoals = detail?.goals ?? task.goals;
     final liveGoals = [
@@ -292,15 +333,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       onBack: widget.onBack,
     );
 
-    final statusLine = done
-        ? leadPanelDoneStatus(
-            task.n,
-            task.m,
-            (detail?.finishedAt ?? task.finishedAt) == null
-                ? null
-                : clockTime(leadTime((detail?.finishedAt ?? task.finishedAt)!)),
-          )
-        : leadPanelStatus(leadStateWord(task.state), task.n, task.m);
+    final statusLine = leadPanelStatus(
+      leadStateWord(task.state),
+      task.n,
+      task.m,
+    );
 
     final workers = [
       for (final w in state.workers)
@@ -433,16 +470,20 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           : null;
       final struck = g.state == LeadGoalState.dropped;
       final row = Padding(
-        padding: const EdgeInsets.symmetric(
+        padding: EdgeInsets.symmetric(
           vertical: CarbonSpacing.spacing03,
-          horizontal: CarbonSpacing.spacing03,
+          // Inset for the active goal's fill; a finished task has none.
+          horizontal: finished ? 0 : CarbonSpacing.spacing03,
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
               padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
-              child: LeadGlyph(state: markState),
+              child: LeadGlyph(
+                state: markState,
+                semanticLabel: leadGoalStateWord(g.state),
+              ),
             ),
             const SizedBox(width: CarbonSpacing.spacing04),
             Expanded(
@@ -502,12 +543,27 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       for (final g in liveGoals)
         if (g.state == LeadGoalState.done) g,
     ];
-    final shownGoals = phone && !_doneOpen
+    // The goals are what a finished task is reviewed by, so they stay open.
+    final foldDone = phone && !done;
+    final shownGoals = foldDone && !_doneOpen
         ? [
             for (final g in listedGoals)
               if (g.state != LeadGoalState.done) g,
           ]
         : listedGoals;
+
+    final openSession = sessionWorker == null
+        ? null
+        : CarbonLink(
+            label: kLeadOpenSession,
+            size: phone ? CarbonLinkSize.medium : CarbonLinkSize.small,
+            button: true,
+            onPressed: () {
+              // Closed first: the sheet covers the session it opens.
+              if (widget.sheet) widget.onClose();
+              openLeadWorkerSession(ref, sessionWorker.sessionId);
+            },
+          );
 
     final askedLabel = task.asked == 0
         ? null
@@ -530,7 +586,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             LeadIssueLink(link: task.link!),
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
-          if (askedLabel != null || task.areas.isNotEmpty) ...[
+          if (!finished && (askedLabel != null || task.areas.isNotEmpty)) ...[
             if (phone)
               Text(
                 [?askedLabel, ...task.areas].join(' · '),
@@ -555,28 +611,30 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             const SizedBox(height: CarbonSpacing.spacing04),
           ],
           // A working task's goal glyphs already say how far it is.
-          if (task.state != LeadTaskState.working)
+          if (finished) ...[
+            LeadStatusHeading(
+              glyph: LeadGlyph(state: task.state),
+              text: statusLine,
+            ),
+            if (task.finishedAt case final at?)
+              Padding(
+                padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
+                child: Text(
+                  (done ? leadFinishedAt : leadCancelledOn)(
+                    leadDayAt(leadTime(at), now),
+                  ),
+                  style: _body(t, color: c.textSecondary),
+                ),
+              ),
+          ] else if (task.state != LeadTaskState.working)
             Text(statusLine, style: _body(t)),
           if (waitReason != null && waitReason is! LeadWaitPaused)
             Text(
               leadWaitLine(waitReason),
               style: _body(t, color: c.textSecondary),
             ),
-          if (sessionWorker != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: CarbonLink(
-                label: kLeadOpenSession,
-                size: phone ? CarbonLinkSize.medium : CarbonLinkSize.small,
-                button: true,
-                onPressed: () {
-                  // Closed first: the sheet covers the session it opens.
-                  if (widget.sheet) widget.onClose();
-                  openLeadWorkerSession(ref, sessionWorker.sessionId);
-                },
-              ),
-            ),
-          if (!done && !finished && task.now != null)
+          if (!done) ?openSession,
+          if (!finished && task.now != null)
             Text(
               leadNowLine(
                 task.now!.text,
@@ -656,7 +714,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (phone && doneGoals.isNotEmpty)
+                if (foldDone && doneGoals.isNotEmpty)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: CarbonDisclosureButton(
@@ -737,13 +795,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 if (!task.noBranch)
                   CarbonLink(
                     label: kLeadOpenTheDiff,
-                    size: CarbonLinkSize.small,
                     onPressed: () => openLeadTaskDiff(ref, state, task.id),
                   ),
+                ?openSession,
               ],
             ),
           ],
-          if (!finished) ...[
+          if (leadTaskTakesMessages(task)) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -751,8 +809,10 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 Expanded(
                   child: CarbonTextInput(
                     controller: _add,
-                    placeholder: kLeadAddToTask,
-                    semanticLabel: kLeadAddToTaskAria,
+                    placeholder: done ? kLeadAskOnFinished : kLeadAddToTask,
+                    semanticLabel: done
+                        ? kLeadAskOnFinished
+                        : kLeadAddToTaskAria,
                     maxLines: 4,
                     minLines: 1,
                     textCapitalization: TextCapitalization.sentences,
@@ -761,54 +821,87 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 const SizedBox(width: CarbonSpacing.spacing03),
                 CarbonButton.iconOnly(
                   icon: const CarbonIcon(CarbonIcons.send),
-                  semanticLabel: kLeadAddToTaskAria,
+                  semanticLabel: done ? kLeadQuestionSend : kLeadAddToTaskAria,
                   kind: CarbonButtonKind.ghost,
-                  onPressed: _adding ? null : () => unawaited(_addToTask(task)),
+                  onPressed: _adding
+                      ? null
+                      : () => unawaited(_sendMessage(task)),
                 ),
               ],
             ),
           ],
           if (finished) ...[
-            const SizedBox(height: CarbonSpacing.spacing04),
-            Wrap(
-              spacing: CarbonSpacing.spacing03,
-              runSpacing: CarbonSpacing.spacing03,
-              children: [
-                if (done)
-                  KeyedSubtree(
-                    key: _reopenKey,
-                    child: CarbonButton(
-                      label: kLeadReopenGoal,
-                      kind: CarbonButtonKind.secondary,
-                      onPressed: doneGoals.isEmpty
-                          ? null
-                          : () => _reopenMenu(task),
-                    ),
-                  ),
-                CarbonButton(
-                  label: kLeadCloseTask,
-                  kind: CarbonButtonKind.primary,
-                  onPressed: _closing ? null : () => unawaited(_closeTask(task)),
-                ),
-              ],
+            const LeadPageRule(),
+            _CloseActions(
+              label: leadCloseLabel(task, preview),
+              deletes: preview == null
+                  ? null
+                  : leadClosePreviewText(task, preview),
+              closesLine: leadClosesLine(task, preview, now),
+              fill: phone,
+              onClose: _closing
+                  ? null
+                  : () => unawaited(_closeTask(state, task)),
+              reopenKey: _reopenKey,
+              reopens: done,
+              onReopen: doneGoals.isEmpty ? null : () => _reopenMenu(task),
             ),
-            if (task.closesAt != null)
-              Padding(
-                padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
-                child: Text(
-                  leadClosesOn(leadCloseDay(leadTime(task.closesAt!), now)),
-                  style: t.typography.helper.copyWith(color: c.textHelper),
-                ),
-              ),
-            _ClosePreview(task: task, state: state),
           ],
         ],
       ),
     );
 
+    return _shell(title: task.title, bar: bar, body: body);
+  }
+
+  /// The page of a task the state no longer carries: what the done record keeps
+  /// of it, whether it was opened from there or closed while on screen.
+  Widget _closedTask() {
+    final record = ref.watch(leadDoneRecordProvider(widget.taskId));
+    final found = record.value;
+    if (found == null && !record.isLoading && !record.hasError) {
+      _scheduleClose();
+      return const SizedBox.shrink();
+    }
+    final last = _lastTitle;
+    final title =
+        found?.title ?? (last?.taskId == widget.taskId ? last!.title : '');
+    return _shell(
+      title: title,
+      bar: _PanelBar(
+        phone: widget.sheet,
+        onBack: widget.onBack,
+        onClose: widget.onClose,
+        title: _PanelTitle(title),
+      ),
+      body: found != null
+          ? LeadDoneTaskBody(record: found)
+          : Padding(
+              padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+              child: record.hasError
+                  ? CarbonInlineLoading(
+                      status: CarbonInlineLoadingStatus.error,
+                      description: kLeadCouldNotReach,
+                      retryLabel: kLeadRetry,
+                      onRetry: () => unawaited(
+                        ref.read(leadDoneLogProvider.notifier).retry(),
+                      ),
+                    )
+                  : const Center(
+                      child: CarbonLoading(size: CarbonLoadingSize.small),
+                    ),
+            ),
+    );
+  }
+
+  Widget _shell({
+    required String title,
+    required Widget bar,
+    required Widget body,
+  }) {
     final panel = Semantics(
       container: true,
-      label: leadTaskAria(task.title),
+      label: leadTaskAria(title),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -818,7 +911,12 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         ],
       ),
     );
-    if (phone) return ColoredBox(color: c.layer01, child: panel);
+    if (widget.sheet) {
+      return ColoredBox(
+        color: CarbonTheme.of(context).colors.layer01,
+        child: panel,
+      );
+    }
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape):
@@ -870,67 +968,194 @@ class _DoneBranch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final branch = _branch();
-    final prUrl = task.pr?.url;
-    final uri = prUrl == null ? null : Uri.tryParse(prUrl);
-    final openable = uri != null && (uri.scheme == 'https' || uri.scheme == 'http');
-    if (branch == null && task.areas.isEmpty && !openable) {
+    final pr = LeadPrLink.forUrl(task.pr?.url);
+    if (branch == null && task.areas.isEmpty && pr == null) {
       return const SizedBox.shrink();
     }
     final t = CarbonTheme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
+      padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing02),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
+        spacing: CarbonSpacing.spacing02,
         children: [
           if (branch != null || task.areas.isNotEmpty)
-            Text(
-              leadDoneWhere(branch, task.areas),
-              style: _body(t, color: t.colors.textSecondary),
-            ),
-          if (openable)
-            CarbonLink(
-              label: kLeadOpenPr,
-              size: CarbonLinkSize.small,
-              onPressed: () => unawaited(openExternalUrl(context, prUrl!)),
-            ),
+            Text(leadDoneWhere(branch, task.areas), style: _body(t)),
+          ?pr,
         ],
       ),
     );
   }
 }
 
-class _ClosePreview extends ConsumerWidget {
-  const _ClosePreview({required this.task, required this.state});
+/// The buttons that end a finished task, under what they delete.
+class _CloseActions extends StatelessWidget {
+  const _CloseActions({
+    required this.label,
+    required this.deletes,
+    required this.closesLine,
+    required this.fill,
+    required this.onClose,
+    required this.reopenKey,
+    required this.reopens,
+    required this.onReopen,
+  });
 
-  final LeadTaskModel task;
-  final LeadStateModel state;
+  final String label;
+
+  /// Null when closing deletes nothing, or while that is not known.
+  final String? deletes;
+  final String? closesLine;
+
+  /// Share the full width, as on the phone.
+  final bool fill;
+  final VoidCallback? onClose;
+
+  /// Anchors the menu of goals.
+  final GlobalKey reopenKey;
+  final bool reopens;
+  final VoidCallback? onReopen;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final preview = ref
-        .watch(
-          leadClosePreviewProvider((
-            taskId: task.id,
-            workerSig: leadWorkerSig(state, task.id),
-          )),
-        )
-        .value;
-    if (preview == null) return const SizedBox.shrink();
-    final line = leadClosePreviewLine(
-      removable: preview.removable,
-      branchesKept: preview.branchesKept.length,
-      uncommitted: preview.keptFor(LeadCopyKeptReason.uncommitted),
-      notOnBranch: preview.keptFor(LeadCopyKeptReason.noBranch),
-    );
-    if (line == null) return const SizedBox.shrink();
+  Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
-      child: Text(
-        line,
-        style: t.typography.helper.copyWith(color: t.colors.textHelper),
+    final size = fill ? CarbonButtonSize.large : CarbonButtonSize.medium;
+    final close = CarbonButton(
+      label: label,
+      size: size,
+      expand: fill,
+      onPressed: onClose,
+    );
+    final reopen = KeyedSubtree(
+      key: reopenKey,
+      child: CarbonButton(
+        label: kLeadReopenGoal,
+        kind: CarbonButtonKind.secondary,
+        size: size,
+        expand: fill,
+        onPressed: onReopen,
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (deletes != null) ...[
+          Text(deletes!, style: _body(t, color: t.colors.textSecondary)),
+          const SizedBox(height: CarbonSpacing.spacing04),
+        ],
+        if (!fill)
+          Wrap(
+            spacing: CarbonSpacing.spacing03,
+            runSpacing: CarbonSpacing.spacing03,
+            children: [close, if (reopens) reopen],
+          )
+        else if (!reopens)
+          close
+        else
+          LayoutBuilder(
+            builder: (context, constraints) =>
+                _fitsBeside(context, t, constraints.maxWidth)
+                ? CarbonButtonSet(
+                    alignment: CarbonButtonSetAlignment.fill,
+                    children: [close, reopen],
+                  )
+                // Not left to the set, which stacks its last button on top.
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: CarbonBorders.hairline,
+                    children: [close, reopen],
+                  ),
+          ),
+        if (closesLine != null)
+          Padding(
+            padding: const EdgeInsets.only(top: CarbonSpacing.spacing04),
+            child: Text(
+              closesLine!,
+              style: t.typography.helper.copyWith(
+                color: t.colors.textSecondary,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Whether both labels fit on one line in half of [width] each.
+  bool _fitsBeside(BuildContext context, CarbonThemeData t, double width) {
+    final room =
+        (width - CarbonBorders.hairline) / 2 - 2 * CarbonSpacing.spacing05;
+    final style = DefaultTextStyle.of(context).style.merge(t.typography.control);
+    return [
+      label,
+      kLeadReopenGoal,
+    ].every((text) => measureTextWidth(context, text, style) <= room);
+  }
+}
+
+/// The panel's header row: the way back, the title, the task's own controls
+/// and the close button.
+class _PanelBar extends StatelessWidget {
+  const _PanelBar({
+    required this.phone,
+    required this.onBack,
+    required this.onClose,
+    required this.title,
+    this.actions = const [],
+  });
+
+  final bool phone;
+  final VoidCallback? onBack;
+  final VoidCallback onClose;
+  final Widget title;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(
+      left: CarbonSpacing.spacing05,
+      right: CarbonSpacing.spacing03,
+      top: CarbonSpacing.spacing03,
+    ),
+    child: Row(
+      children: [
+        if (onBack != null) ...[
+          CarbonButton.iconOnly(
+            icon: const CarbonIcon(CarbonIcons.arrowLeft),
+            semanticLabel: kLeadBackToTasks,
+            kind: CarbonButtonKind.ghost,
+            onPressed: onBack,
+          ),
+          const SizedBox(width: CarbonSpacing.spacing02),
+        ],
+        Expanded(child: title),
+        ...actions,
+        CarbonButton.iconOnly(
+          icon: const CarbonIcon(CarbonIcons.close),
+          semanticLabel: phone ? kLeadClosePanelAriaPhone : kLeadClosePanelAria,
+          kind: CarbonButtonKind.ghost,
+          onPressed: onClose,
+        ),
+      ],
+    ),
+  );
+}
+
+class _PanelTitle extends StatelessWidget {
+  const _PanelTitle(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: t.typography.headingLarge.copyWith(color: t.colors.textPrimary),
     );
   }
 }
@@ -985,87 +1210,57 @@ class _TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    final c = t.colors;
     final paused = task.state == LeadTaskState.paused;
-    return Padding(
-      padding: const EdgeInsets.only(
-        left: CarbonSpacing.spacing05,
-        right: CarbonSpacing.spacing03,
-        top: CarbonSpacing.spacing03,
-      ),
-      child: Row(
-        children: [
-          if (onBack != null) ...[
-            CarbonButton.iconOnly(
-              icon: const CarbonIcon(CarbonIcons.arrowLeft),
-              semanticLabel: kLeadBackToTasks,
-              kind: CarbonButtonKind.ghost,
-              onPressed: onBack,
-            ),
-            const SizedBox(width: CarbonSpacing.spacing02),
-          ],
-          Expanded(
-            child: renaming
-                ? CallbackShortcuts(
-                    bindings: {
-                      const SingleActivator(LogicalKeyboardKey.escape):
-                          onCancelRename,
-                    },
-                    child: CarbonTextInput(
-                      controller: renameController,
-                      focusNode: renameFocus,
-                      semanticLabel: kLeadRename,
-                      autofocus: true,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => onSubmitRename(),
-                    ),
-                  )
-                : Text(
-                    task.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.headingLarge.copyWith(
-                      color: c.textPrimary,
-                    ),
-                  ),
-          ),
-          if (!finished) ...[
-            const SizedBox(width: CarbonSpacing.spacing03),
-            CarbonButton(
-              label: paused ? kLeadResume : kLeadPause,
-              kind: CarbonButtonKind.ghost,
-              onPressed: onPauseResume,
-            ),
-          ],
-          CarbonOverflowMenu(
-            semanticLabel: phone ? kLeadTaskMenuAriaPhone : kLeadTaskMenuAria,
-            entries: [
-              CarbonMenuItem(label: kLeadRename, onPressed: onStartRename),
-              CarbonMenuItem(
-                label: kLeadMoveUp,
-                onPressed: finished || _first ? null : onMoveUp,
+    return _PanelBar(
+      phone: phone,
+      onBack: onBack,
+      onClose: onClose,
+      title: renaming
+          ? CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape):
+                    onCancelRename,
+              },
+              child: CarbonTextInput(
+                controller: renameController,
+                focusNode: renameFocus,
+                semanticLabel: kLeadRename,
+                autofocus: true,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => onSubmitRename(),
               ),
-              CarbonMenuItem(
-                label: kLeadShowHowItsDone,
-                onPressed: onHowItsDone,
-              ),
-              if (!finished)
-                CarbonMenuItem(
-                  label: kLeadCancelTask,
-                  kind: CarbonMenuItemKind.danger,
-                  onPressed: onCancel,
-                ),
-            ],
-          ),
-          CarbonButton.iconOnly(
-            icon: const CarbonIcon(CarbonIcons.close),
-            semanticLabel: phone ? kLeadClosePanelAriaPhone : kLeadClosePanelAria,
+            )
+          : _PanelTitle(task.title),
+      actions: [
+        if (!finished) ...[
+          const SizedBox(width: CarbonSpacing.spacing03),
+          CarbonButton(
+            label: paused ? kLeadResume : kLeadPause,
             kind: CarbonButtonKind.ghost,
-            onPressed: onClose,
+            onPressed: onPauseResume,
           ),
         ],
-      ),
+        CarbonOverflowMenu(
+          semanticLabel: phone ? kLeadTaskMenuAriaPhone : kLeadTaskMenuAria,
+          entries: [
+            CarbonMenuItem(label: kLeadRename, onPressed: onStartRename),
+            CarbonMenuItem(
+              label: kLeadMoveUp,
+              onPressed: finished || _first ? null : onMoveUp,
+            ),
+            CarbonMenuItem(
+              label: kLeadShowHowItsDone,
+              onPressed: onHowItsDone,
+            ),
+            if (!finished)
+              CarbonMenuItem(
+                label: kLeadCancelTask,
+                kind: CarbonMenuItemKind.danger,
+                onPressed: onCancel,
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

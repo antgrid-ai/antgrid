@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../lead/lead_fixtures.dart';
+import '../../helpers/carbon_fonts.dart';
 
 LeadTaskDetailModel _detail({Map<String, Object?>? patch}) {
   final json = {...leadDetailJson(), ...?patch};
@@ -33,6 +34,7 @@ Future<void> _pump(
   LeadOutcome Function(Map<String, Object?>)? reply,
   List<Map<String, Object?>>? workers,
   List<Map<String, Object?>>? needsYou,
+  List<Map<String, Object?>>? approvals,
   List<Map<String, Object?>>? tasks,
   Map<String, Object?>? detailPatch,
   List<Map<String, Object?>>? decisions,
@@ -47,6 +49,7 @@ Future<void> _pump(
   final state = leadStateFixture(
     tasks: tasks,
     needsYou: needsYou,
+    approvals: approvals,
     decisions: decisions,
     workers: workers ??
         [
@@ -117,6 +120,8 @@ Future<void> _pump(
 }
 
 void main() {
+  setUpAll(loadCarbonFonts);
+
   testWidgets('panel sections run top to bottom', (tester) async {
     await _pump(tester);
     double y(Finder f) => tester.getTopLeft(f.first).dy;
@@ -141,6 +146,17 @@ void main() {
     expect(find.text('Working'), findsNothing);
     expect(find.text('Waits on the toggle'), findsWidgets);
     expect(find.textContaining('from your words'), findsNothing);
+  });
+
+  testWidgets('a proven goal is read out as done, not as ready for review', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await _pump(tester);
+    expect(find.bySemanticsLabel(RegExp('Ready for review')), findsNothing);
+    expect(find.bySemanticsLabel(RegExp(r'\bDone\b')), findsWidgets);
+    expect(find.bySemanticsLabel(RegExp('Not done')), findsWidgets);
+    handle.dispose();
   });
 
   testWidgets('goal rows show summary titles while the detail loads',
@@ -721,31 +737,214 @@ void main() {
           })
         : const LeadOk({});
 
-    testWidgets('a cancelled task offers Close task and no Reopen a goal', (
-      tester,
-    ) async {
-      await pumpFinished(tester, 'cancelled');
-      expect(button('Close task'), findsOneWidget);
-      expect(button('Reopen a goal'), findsNothing);
-      expect(find.text('Open the diff'), findsNothing);
-    });
+    LeadOutcome closing(
+      Map<String, Object?> a, {
+      int removable = 1,
+      List<String> branchesKept = const ['fix/a'],
+      List<Map<String, Object?>>? asks = const [],
+    }) => a['kind'] == 'close_preview'
+        ? LeadOk({
+            'removable': removable,
+            'branchesKept': branchesKept,
+            'kept': const [],
+            'asks': ?asks,
+          })
+        : const LeadOk({});
 
-    testWidgets('a done task offers Close task and Reopen a goal', (
-      tester,
-    ) async {
-      await pumpFinished(tester, 'done');
-      expect(button('Close task'), findsOneWidget);
-      expect(button('Reopen a goal'), findsOneWidget);
-    });
-
-    testWidgets('Close task on a cancelled task sends close_task', (
+    testWidgets('a cancelled task with a copy offers Remove copy, not a message', (
       tester,
     ) async {
       final sent = <Map<String, Object?>>[];
-      await pumpFinished(tester, 'cancelled', sent: sent);
-      await tester.tap(button('Close task'));
+      await pumpFinished(tester, 'cancelled', sent: sent, reply: closing);
       await tester.pump();
+      expect(find.byType(CarbonTextInput), findsNothing);
+      expect(button('Reopen a goal'), findsNothing);
+      expect(button('Mark done'), findsNothing);
+      expect(find.text('Open the diff'), findsNothing);
+      await tester.tap(button('Remove copy'));
+      await tester.pumpAndSettle();
       expect(sent, anyElement(equals({'kind': 'close_task', 'taskId': 't1'})));
+    });
+
+    testWidgets('a cancelled task with no copy left offers Remove from list', (
+      tester,
+    ) async {
+      await pumpFinished(
+        tester,
+        'cancelled',
+        reply: (a) => closing(a, removable: 0, branchesKept: const []),
+      );
+      await tester.pump();
+      expect(button('Remove from list'), findsOneWidget);
+      expect(find.textContaining('deletes'), findsNothing);
+    });
+
+    for (final phone in [false, true]) {
+      testWidgets(
+        '${phone ? 'phone' : 'desktop'}: a ready task runs from its state to '
+        'its buttons, in order',
+        (tester) async {
+          await pumpFinished(
+            tester,
+            'done',
+            phone: phone,
+            patch: {
+              'finishedAt': leadAt(9, 12),
+              'newBranch': 'fix/login-timeout',
+              'areas': const <String>[],
+              'closesAt': DateTime(2026, 12, 29, 10).millisecondsSinceEpoch,
+            },
+            reply: closing,
+          );
+          await tester.pump();
+          final order = [
+            find.text('Ready for review · 1 of 4 goals done'),
+            find.text('Finished today at 09:12'),
+            // A done goal, on the phone too.
+            find.text('Rate-limit relay hello per IP'),
+            find.text('The work is on fix/login-timeout'),
+            find.text('Open the diff'),
+            find.text('Ask for a change, a merge or a pull request'),
+            find.text(
+              "Mark done deletes this task's copy, including files git "
+              'ignores, such as .env. The branch is kept.',
+            ),
+            button('Mark done'),
+            find.text('Marked done automatically after Dec 29'),
+          ];
+          final ys = [for (final f in order) tester.getTopLeft(f).dy];
+          expect([...ys]..sort(), ys);
+          expect(ys.toSet(), hasLength(ys.length));
+
+          final mark = tester.getRect(button('Mark done'));
+          final reopen = tester.getRect(button('Reopen a goal'));
+          expect(reopen.top, mark.top);
+          expect(reopen.left, greaterThan(mark.left));
+          expect(
+            tester.widget<CarbonButton>(button('Mark done')).kind,
+            CarbonButtonKind.primary,
+          );
+          if (phone) {
+            expect(mark.height, 48);
+            expect((mark.left, reopen.right), (16, 390 - 16));
+          } else {
+            expect(reopen.right, lessThan(400 - 16));
+          }
+        },
+      );
+    }
+
+    testWidgets('phone: buttons that do not fit stack, Mark done on top', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpFinished(tester, 'done', phone: true, reply: closing);
+      await tester.pump();
+      final mark = tester.getRect(button('Mark done'));
+      final reopen = tester.getRect(button('Reopen a goal'));
+      expect(reopen.top, greaterThanOrEqualTo(mark.bottom));
+      expect((mark.width, reopen.width), (390 - 32, 390 - 32));
+    });
+
+    testWidgets('the message box on a ready task says it to that task', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await pumpFinished(tester, 'done', sent: sent, reply: closing);
+      await tester.enterText(find.byType(EditableText), 'merge it');
+      final send = find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.semanticLabel == 'Send',
+      );
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(
+        sent,
+        anyElement(
+          equals({'kind': 'say', 'text': 'merge it', 'targetTaskId': 't1'}),
+        ),
+      );
+      expect(sent.where((a) => a['kind'] == 'add_to_task'), isEmpty);
+    });
+
+    testWidgets('Mark done with nothing open closes at once', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await pumpFinished(tester, 'done', sent: sent, reply: closing);
+      await tester.tap(button('Mark done'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CarbonModal), findsNothing);
+      expect(sent.last, {'kind': 'close_task', 'taskId': 't1'});
+    });
+
+    LeadOutcome asking(Map<String, Object?> a) => closing(
+      a,
+      asks: const [
+        {'kind': 'question', 'text': 'Merge into development?'},
+        {'kind': 'message', 'text': 'also bump the version'},
+      ],
+    );
+
+    for (final confirm in [false, true]) {
+      testWidgets(
+        'an open question is quoted first; ${confirm ? 'Mark done' : 'Cancel'} '
+        '${confirm ? 'closes' : 'keeps'} the task',
+        (tester) async {
+          final sent = <Map<String, Object?>>[];
+          await pumpFinished(tester, 'done', sent: sent, reply: asking);
+          await tester.tap(button('Mark done'));
+          await tester.pumpAndSettle();
+          expect(find.text('Mark done without answering?'), findsOneWidget);
+          expect(
+            find.text('Rate limit on relay hello still has an open question:'),
+            findsOneWidget,
+          );
+          expect(find.text('“Merge into development?”'), findsOneWidget);
+          expect(find.text('“also bump the version”'), findsOneWidget);
+          expect(
+            find.text('The branch fix/a stays as it is.'),
+            findsOneWidget,
+          );
+          expect(sent.where((a) => a['kind'] == 'close_task'), isEmpty);
+          await tester.tap(
+            find.descendant(
+              of: find.byType(CarbonModal),
+              matching: button(confirm ? 'Mark done' : 'Cancel'),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            sent.where((a) => a['kind'] == 'close_task'),
+            hasLength(confirm ? 1 : 0),
+          );
+          expect(
+            tester.widget<CarbonButton>(button('Mark done')).onPressed,
+            isNotNull,
+          );
+        },
+      );
+    }
+
+    testWidgets('with an older bridge the open approval still asks first', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await _pump(
+        tester,
+        sent: sent,
+        extraOverrides: [clock],
+        tasks: t1With({'state': 'done'}),
+        approvals: [leadApprovalJson(command: 'bun run migrate')],
+        reply: (a) => closing(a, asks: null),
+      );
+      await tester.tap(button('Mark done'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Rate limit on relay hello is waiting for your approval:'),
+        findsOneWidget,
+      );
+      expect(find.text('“bun run migrate”'), findsOneWidget);
+      expect(sent.where((a) => a['kind'] == 'close_task'), isEmpty);
     });
 
     testWidgets('a cancelled task asks for the close preview', (tester) async {
@@ -761,7 +960,8 @@ void main() {
       await tester.pump();
       expect(
         find.text(
-          'Removes 2 copies. Their branches are kept. '
+          "Mark done deletes this task's 2 copies, including files git "
+          'ignores, such as .env. Their branches are kept. '
           '1 copy has uncommitted changes and is kept.',
         ),
         findsOneWidget,
@@ -784,58 +984,29 @@ void main() {
       );
       await tester.pump();
       expect(find.textContaining('kept'), findsNothing);
-      expect(find.textContaining('Removes'), findsNothing);
+      expect(find.textContaining('deletes'), findsNothing);
     });
-
-    testWidgets(
-      'a finished task with closesAt says the day it closes by itself',
-      (tester) async {
-        await pumpFinished(
-          tester,
-          'done',
-          patch: {'closesAt': DateTime(2026, 12, 19, 10).millisecondsSinceEpoch},
-          reply: previewReply,
-        );
-        await tester.pump();
-        final day = find.text('Closes by itself on Dec 19');
-        expect(day, findsOneWidget);
-        final preview = find.textContaining('Removes 2 copies');
-        expect(preview, findsOneWidget);
-        expect(
-          tester.getTopLeft(day).dy,
-          greaterThan(tester.getBottomLeft(button('Close task')).dy - 1),
-        );
-        expect(
-          tester.getTopLeft(preview).dy,
-          greaterThan(tester.getTopLeft(day).dy),
-        );
-      },
-    );
 
     testWidgets('an overdue close reads as today', (tester) async {
       await pumpFinished(
         tester,
         'cancelled',
         patch: {'closesAt': DateTime(2026, 12, 11, 10).millisecondsSinceEpoch},
+        reply: closing,
       );
-      expect(find.text('Closes by itself on Dec 12'), findsOneWidget);
+      await tester.pump();
+      expect(
+        find.text('Its copy is removed automatically after today'),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('without closesAt there is no close-by line', (tester) async {
-      await pumpFinished(tester, 'done');
-      expect(find.textContaining('Closes by itself'), findsNothing);
-      await pumpFinished(tester, 'cancelled');
-      expect(find.textContaining('Closes by itself'), findsNothing);
-    });
-
-    testWidgets('phone: Close task on a cancelled task is at least 44 tall', (
+    testWidgets('without closesAt nothing says it closes by itself', (
       tester,
     ) async {
-      await pumpFinished(tester, 'cancelled', phone: true);
-      expect(
-        tester.getRect(button('Close task')).height,
-        greaterThanOrEqualTo(44),
-      );
+      await pumpFinished(tester, 'done', reply: closing);
+      await tester.pump();
+      expect(find.textContaining('automatically'), findsNothing);
     });
   });
 }

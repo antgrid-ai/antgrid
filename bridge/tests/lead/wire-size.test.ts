@@ -39,6 +39,7 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
     }));
   }
   const w = buildLeadStateWire({
+    doneCount: 0,
     state: store({ tasks, userMessages: messages, needsYou: items }),
     projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
   });
@@ -72,6 +73,7 @@ test("fifty maximum-size worker questions beside twenty full tasks still fit the
     },
   }));
   const w = buildLeadStateWire({
+    doneCount: 0,
     state: store({ tasks, needsYou: rows }),
     projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
   });
@@ -97,6 +99,7 @@ test("once goals cannot shrink the frame, the oldest full question gives up its 
       })),
     });
     return buildLeadStateWire({
+    doneCount: 0,
       state: store({ tasks: [draft], needsYou: rows }),
       projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
     });
@@ -117,7 +120,7 @@ const MAX = LEAD_STATE_MAX_BYTES;
 const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
 const uuid = (prefix: string, i: number) => `${prefix}-0000-4000-8000-${String(i).padStart(12, "0")}`.padStart(36, "0");
 const build = (state: ReturnType<typeof store>, now = 1_000_000) =>
-  buildLeadStateWire({ state, projectId: "p1", now, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true });
+  buildLeadStateWire({ doneCount: 0, state, projectId: "p1", now, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true });
 
 function fullTasks(count = 20) {
   return Array.from({ length: count }, (_, i) => task({
@@ -327,8 +330,25 @@ test("a hundred to-do items with the longest links still fit the frame", () => {
     },
   }));
   const w = buildLeadStateWire({
+    doneCount: 0,
     state: store({ tasks: items }), projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
   });
   expect(Buffer.byteLength(JSON.stringify(w))).toBeLessThanOrEqual(LEAD_STATE_MAX_BYTES);
   expect(w.todos.items).toHaveLength(100);
+});
+
+test("a frame over the limit drops the goals of finished tasks before those of running ones", () => {
+  // Few enough goals that no task is over its own limit, and running tasks have the bigger ones, so size alone would pick them.
+  const goals = 4;
+  const frame = (count: number) => build(store({
+    tasks: fullTasks(count).map((t, i) => (i % 2 === 0
+      ? { ...t, goals: t.goals.slice(0, goals) }
+      : { ...t, state: "done" as const, finishedAt: 1, goals: t.goals.slice(0, goals).map((g) => ({ ...g, title: "G".repeat(TITLE_MAX - 1) })) })),
+  }));
+  const shedIn = (w: ReturnType<typeof frame>) => w.tasks.filter((t) => t.goals.length < goals).map((t) => t.state);
+  let count = 2;
+  while (count < 200 && shedIn(frame(count)).length === 0) count += 1;
+  const shed = shedIn(frame(count));
+  expect(shed.length).toBeGreaterThan(0);
+  expect(new Set(shed)).toEqual(new Set(["done"]));
 });

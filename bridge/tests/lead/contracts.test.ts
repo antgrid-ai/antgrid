@@ -610,3 +610,9 @@ test("a stored Lead reads a missing cleanup period as 7 and keeps null", () => {
   expect(lead.parse({ ...base, cleanupAfterDays: 3 }).cleanupAfterDays).toBe(3);
   expect(lead.safeParse({ ...base, cleanupAfterDays: 5 }).success).toBe(false);
 });
+
+test("the period action takes the new values and an older app's 7, and nothing else", () => {
+  const ok = (days: unknown) => LeadRequestWire.safeParse({ requestId: "r", action: { kind: "set_cleanup_after", days } }).success;
+  for (const days of [1, 3, 5, 7, null]) expect(ok(days)).toBe(true);
+  for (const days of [0, 2, 6, "5"]) expect(ok(days)).toBe(false);
+});

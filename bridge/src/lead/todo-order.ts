@@ -67,6 +67,14 @@ export function readyItems(state: Pick<LeadStoreState, "tasks">): LeadTask[] {
 
 type CardState = Pick<LeadStoreState, "tasks" | "needsYou" | "approvals"> & Partial<Pick<LeadStoreState, "todos">>;
 
+/** A card holds nothing when it only asks for cleanup, its task is closed, or it asks how a finished task should end. */
+function cardHolds(state: CardState, row: CardState["needsYou"][number]): boolean {
+  if (row.resolvedAt !== undefined || row.waitsOn === "lead" || row.kind === "cleanup_held") return false;
+  const task = row.taskId === null ? undefined : dependency(state, row.taskId);
+  if (task?.closedAt !== undefined) return false;
+  return !(row.kind === "lead_question" && task?.state === "done");
+}
+
 /** Only a card on the item, or on work it waits for directly or not, holds it:
  *  a card on another task or on the chat, or one waiting on the Lead, does not.
  *  The exception is a question left open when a plan was confirmed: its card sits on
@@ -80,20 +88,22 @@ export function heldByCard(state: CardState, candidate: LeadTask): boolean {
     closure.add(id);
     stack.push(...(dependency(state, id)?.afterTaskIds ?? []));
   }
-  const rowHit = state.needsYou.some(
-    (n) => n.resolvedAt === undefined && n.waitsOn !== "lead" && n.taskId !== null && closure.has(n.taskId),
-  );
+  const rowHit = state.needsYou.some((n) => n.taskId !== null && closure.has(n.taskId) && cardHolds(state, n));
   const planHit = (state.todos?.plans ?? []).some((plan) => {
     const ids = plan.taskIds ?? [];
     if (plan.status !== "confirmed" || !ids.some((id) => closure.has(id))) return false;
     return plan.questionIds.some((qid) => {
       const row = state.needsYou.find((n) => n.id === qid);
-      if (!row || row.resolvedAt !== undefined || row.waitsOn === "lead" || row.ask === undefined) return false;
+      if (!row || !cardHolds(state, row) || row.ask === undefined) return false;
       const idx = row.ask.itemIndex;
       return idx === undefined || (ids[idx] !== undefined && closure.has(ids[idx]!));
     });
   });
-  return rowHit || planHit || state.approvals.some((a) => a.state === "open" && a.taskId !== null && closure.has(a.taskId));
+  return (
+    rowHit ||
+    planHit ||
+    state.approvals.some((a) => a.state === "open" && a.taskId !== null && closure.has(a.taskId) && dependency(state, a.taskId)?.closedAt === undefined)
+  );
 }
 
 /** What keep going may start, before its on/off switch and the Lead's state are checked. */

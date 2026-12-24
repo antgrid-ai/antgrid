@@ -501,7 +501,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   sends approvals, questions, every other needs-you kind and Lead stopped or unavailable.
 - **An unanswered question waits.** `ask_user` has no timeout and no assumed answer: the card stays
   open, the open cards are capped (three in the chat and three per task), and only the work that
-  depends on it waits.
+  depends on it waits. On a finished task it holds neither keep going nor the cleanup timer, and is
+  resolved when the task closes.
 - **No imposed ending.** How a task ends comes from the user's words as goals the Lead writes (stay
   on the worker's branch, merge into a named branch, push, open a pull request). When a task is
   done the Lead is woken: if the user already said how it ends it adds that goal (`add_goal` reopens
@@ -517,12 +518,18 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   live writers on one branch. A rule that would only suit one or two flows belongs in
   `lead-instructions.ts` as guidance, and event and tool text states facts and what a tool refuses,
   not the next call. No freeze runs on a clock. The one close that does is the cleanup timer: it closes a
-  done or cancelled task with nothing open on it (approval, needs-you card, Lead question, worker
-  question) once the user's `lead.cleanupAfterDays` (`LeadCleanupAfterDaysSchema`) have passed
-  since it finished or since the user last answered a card on it or cited it (an answer must reach
-  the Lead before the task can close), on the hourly tick and once at start-up, whether or not the
-  Lead is open.
-  Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
+  done or cancelled task with nothing open on it (approval, needs-you card other than
+  `lead_question` or `cleanup_held`, a worker's question) once the user's period has passed since it
+  finished or since the user last answered a card on it or cited it (an answer must reach the Lead
+  before the task can close), on the hourly tick and once at start-up, whether or not the Lead is
+  open. `cleanup-rules.ts` owns the period and the grace given after a long absence or a shorter
+  period. Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
+- **Ready for review is not Done.** A `done` task that is not closed is shown as Ready for review;
+  only the user or the cleanup timer closes it, and only a closed one is Done. A closed done or
+  cancelled task that had started is also written to the done record beside the store (`done-log.ts`),
+  which outlives pruning; `list_done` pages it with or without an open Lead.
+- **At the agent limit an idle finished agent gives way.** Starting one stops the agent of a done or
+  cancelled task (copy and row kept), never one mid-turn or in the user's control.
 - **A worker stall is a notice, not a hold.** After several turn ends without progress the Lead is
   told (`no_progress`, again after every further run of turns without progress) and decides; nothing blocks it from messaging the worker. The only hold
   left is the user's `lead_stopped`.

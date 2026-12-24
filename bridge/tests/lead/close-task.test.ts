@@ -40,7 +40,7 @@ test("a cancelled task's clean unmerged copy is removed and its branch is kept",
   expect(cancel).toBeDefined();
   expect(rig.svc.state().tasks[0]!.state).toBe("cancelled");
   const preview = await rig.svc.closePreview(taskId);
-  expect(preview).toEqual({ removable: 1, branchesKept: [w.branch!], kept: [] });
+  expect(preview).toEqual({ removable: 1, branchesKept: [w.branch!], kept: [], asks: [] });
   await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
   expect(rig.removed).toHaveLength(1);
   expect(rig.svc.state().tasks.find((t) => t.id === taskId)?.closedAt).toBeDefined();

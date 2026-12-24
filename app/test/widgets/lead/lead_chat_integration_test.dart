@@ -15,10 +15,12 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
+import 'package:antgrid/widgets/lead/lead_start_button.dart';
 import 'package:antgrid/widgets/lead/lead_status_bar.dart';
 import 'package:antgrid/widgets/lead/lead_task_card_row.dart';
 import 'package:antgrid/widgets/lead/lead_transcript_rows.dart';
@@ -39,6 +41,13 @@ import 'lead_chat_harness.dart';
 final _revert = find.byWidgetPredicate(
   (w) => w is CarbonButton && w.semanticLabel == 'Revert conversation',
 );
+
+const _closedLead = <String, Object?>{
+  'sessionId': kHarnessLeadSession,
+  'tool': 'claude',
+  'status': 'closed',
+  'concurrency': 3,
+};
 
 /// Tasks whose cards hang from turns 1 and 2.
 List<Map<String, Object?>> _tasks() => [
@@ -388,18 +397,93 @@ void main() {
     await pumpLeadChat(
       tester,
       transcript: harnessTranscript(1),
-      state: leadStateFixture(
-        lead: const {
-          'sessionId': kHarnessLeadSession,
-          'tool': 'claude',
-          'status': 'closed',
-          'concurrency': 3,
-        },
-      ),
+      state: leadStateFixture(lead: _closedLead),
     );
     expect(find.text(kLeadClosedChat), findsOneWidget);
     expect(find.byType(TranscriptComposer), findsNothing);
     expect(find.text('ask 1'), findsOneWidget);
+    // The sidebar row of a closed orchestrator lands here, so this chat has to
+    // offer a way to start the next one.
+    expect(find.byType(LeadStartButton), findsOneWidget);
+    expect(find.text(kLeadOpenCurrent), findsNothing);
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('starting from a closed chat asks the bridge to open', (
+    tester,
+  ) async {
+    final rig = await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(lead: _closedLead),
+      agents: const [
+        AgentDescriptor(
+          tool: 'claude',
+          label: 'Claude',
+          chatCapable: true,
+          leadCapable: true,
+        ),
+      ],
+    );
+    rig.transport.emit('lead:state', {
+      ...leadStateFrame(const []),
+      'lead': _closedLead,
+    });
+    await tester.pump();
+
+    await tester.tap(find.text(leadsStartWith('Claude')));
+    await tester.pump();
+    await tester.pump();
+    final opens = [
+      for (final m in rig.transport.sent)
+        if (m['type'] == 'lead:request')
+          if (m['action'] case final Map<Object?, Object?> a
+              when a['kind'] == 'open')
+            a['tool'],
+    ];
+    expect(opens, ['claude']);
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('the closed chat fits a phone with a tool menu', (tester) async {
+    await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(lead: _closedLead),
+      phone: true,
+      agents: const [
+        AgentDescriptor(
+          tool: 'claude',
+          label: 'Claude',
+          chatCapable: true,
+          leadCapable: true,
+        ),
+        AgentDescriptor(
+          tool: 'codex',
+          label: 'Codex',
+          chatCapable: true,
+          leadCapable: true,
+        ),
+      ],
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text(leadsStartWith('Claude')).hitTestable(), findsOneWidget);
+    expect(tester.getSize(find.text(kLeadClosedChat)).width, greaterThan(60));
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('a past chat links to the orchestrator that is open now', (
+    tester,
+  ) async {
+    await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(),
+      sessionId: 's-old',
+    );
+    expect(find.text(kLeadClosedChat), findsOneWidget);
+    expect(find.text(kLeadOpenCurrent), findsOneWidget);
+    expect(find.byType(LeadStartButton), findsNothing);
     await unmountLeadChat(tester);
   });
 

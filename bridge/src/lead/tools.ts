@@ -15,12 +15,12 @@ import {
   addGoalTool,
   changeTask,
   createTask,
-  getState,
   markGoalDone,
   replaceGoal,
   startTaskOnWords,
   type Result,
 } from "./commands/tasks";
+import { getState } from "./commands/state-read";
 import { triageMessage } from "./commands/triage";
 import { wakeMe } from "./commands/wake";
 import { restartWorker, sendToWorker, startWorker, stopWorker } from "./commands/workers";
@@ -41,7 +41,7 @@ function roots(ctx: LeadCtx) {
 }
 
 const HANDLERS: Handlers = {
-  get_state: (ctx) => getState(ctx),
+  get_state: (ctx, i) => getState(ctx, i),
   read_file: async (ctx, i) => ({ ...(await readLeadFile(roots(ctx), i)) }),
   list_files: async (ctx, i) => ({ ...(await listLeadFiles(roots(ctx), i)) }),
   search: async (ctx, i) => ({ ...(await searchLead(roots(ctx), i)) }),

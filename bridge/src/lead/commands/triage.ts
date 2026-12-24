@@ -3,6 +3,7 @@
 // most, the owner's own words forwarded verbatim to a task's running agents.
 
 import {
+  isFinished,
   LeadRefusal,
   citesTask,
   uncite,
@@ -19,7 +20,6 @@ import {
   findTask,
   heldForSignIn,
   hist,
-  isFinished,
   messageById,
   requireLeadOpen,
   requireUser,

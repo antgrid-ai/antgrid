@@ -5,16 +5,18 @@ import 'package:antgrid/lead/lead_tasks_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/lead_tasks_view.dart';
 
+import 'lead_fixtures.dart';
+
 void main() {
   test('goal progress says what it counts', () {
     expect(leadPanelStatus('Needs you', 1, 3), 'Needs you · 1 of 3 goals done');
     expect(leadPanelStatus('Working', 0, 1), 'Working · 0 of 1 goal done');
-    expect(leadPanelDoneStatus(2, 2, null), 'Done · 2 of 2 goals done');
-    expect(leadPanelDoneStatus(1, 1, '10:05'), 'Done · 1 of 1 goal done · 10:05');
+    expect(leadStateWord(LeadTaskState.done), 'Ready for review');
   });
 
   test('a group header is its title and count, with no glyph', () {
     expect(leadGroupHeader(LeadTaskGroup.needsYou, 2), 'Needs you · 2');
+    expect(leadGroupHeader(LeadTaskGroup.ready, 3), 'Ready for review · 3');
     expect(leadGroupHeader(LeadTaskGroup.closed, 1), 'Done and cancelled · 1');
   });
 
@@ -34,7 +36,7 @@ void main() {
     expect(leadStateWord(LeadTaskState.needsYou), 'Needs you');
     expect(leadStateWord(LeadTaskState.inControl), "You're in control");
     expect(leadStateWord(LeadTaskState.paused), 'Paused');
-    expect(leadStateWord(LeadTaskState.done), 'Done');
+    expect(leadStateWord(LeadTaskState.done), 'Ready for review');
     expect(leadStateWord(LeadTaskState.cancelled), 'Cancelled');
     expect(leadStateWord(LeadTaskState.draft), '');
     expect(leadStateWord(LeadTaskState.unknown), 'Working');
@@ -76,7 +78,6 @@ void main() {
     expect(leadJoinAnd(['the toggle']), 'the toggle');
     expect(leadJoinAnd(['the toggle', 'the merge']), 'the toggle and the merge');
     expect(leadJoinAnd(['a', 'b', 'c']), 'a, b and c');
-    expect(leadGoalRefCap('the toggle'), 'The toggle');
   });
 
   test('leadCut keeps 200 characters', () {
@@ -203,16 +204,16 @@ void main() {
     expect(leadSwitchConfirm('Codex'), 'Switch to Codex');
   });
 
-  test('leadRowCount joins tasks and drafts', () {
-    String c(int tasks, int drafts, {bool finished = false}) =>
-        leadRowCount(tasks: tasks, drafts: drafts, finished: finished);
-    expect(c(2, 0), '2 tasks');
-    expect(c(2, 1), '2 tasks · 1 draft');
-    expect(c(1, 3), '1 task · 3 drafts');
-    expect(c(0, 1), '1 draft');
-    expect(c(0, 2), '2 drafts');
-    expect(c(1, 0, finished: true), 'Done · 1 task');
-    expect(c(3, 1, finished: true), 'Done · 3 tasks · 1 draft');
+  test('leadRowCount says open work, else what to review, and drafts', () {
+    String c(int open, int toReview, int drafts) =>
+        leadRowCount(open: open, toReview: toReview, drafts: drafts);
+    expect(c(2, 0, 0), '2 open');
+    expect(c(2, 3, 0), '2 open');
+    expect(c(1, 0, 3), '1 open · 3 drafts');
+    expect(c(0, 0, 1), '1 draft');
+    expect(c(0, 2, 0), '2 to review');
+    expect(c(0, 2, 1), '2 to review · 1 draft');
+    expect(c(0, 0, 0), 'No open tasks');
   });
 
   test('worker modes read Auto, Default and Full (YOLO) with a help line each', () {
@@ -249,40 +250,182 @@ void main() {
   });
 
   test('the close preview says what goes and what stays', () {
-    String? line(int r, int b, int u, int n) => leadClosePreviewLine(
+    String? line(int r, int b, int u, int n) => leadDeletionText(
+      action: 'Mark done',
       removable: r,
       branchesKept: b,
       uncommitted: u,
       notOnBranch: n,
     );
     expect(line(0, 0, 0, 0), isNull);
-    expect(line(1, 0, 0, 0), 'Removes 1 copy.');
-    expect(line(2, 0, 0, 0), 'Removes 2 copies.');
-    expect(line(1, 1, 0, 0), 'Removes 1 copy. Its branch is kept.');
-    expect(line(2, 2, 0, 0), 'Removes 2 copies. Their branches are kept.');
-    expect(line(2, 1, 0, 0), 'Removes 2 copies. 1 branch is kept.');
-    expect(line(3, 2, 0, 0), 'Removes 3 copies. 2 branches are kept.');
+    const one =
+        "Mark done deletes this task's copy, including files git ignores, "
+        'such as .env.';
+    String many(int n) => one.replaceFirst('copy', '$n copies');
+    expect(line(1, 1, 0, 0), '$one The branch is kept.');
+    expect(line(1, 0, 0, 0), '$one Its branch is merged, so it is deleted too.');
+    expect(line(2, 2, 0, 0), '${many(2)} Their branches are kept.');
+    expect(
+      line(2, 0, 0, 0),
+      '${many(2)} Their branches are merged, so they are deleted too.',
+    );
+    expect(
+      line(2, 1, 0, 0),
+      '${many(2)} 1 branch is kept. The other is merged, so it is deleted too.',
+    );
+    expect(
+      line(4, 2, 0, 0),
+      '${many(4)} 2 branches are kept. The other 2 are merged, so they are '
+      'deleted too.',
+    );
     expect(line(0, 0, 1, 0), '1 copy has uncommitted changes and is kept.');
     expect(line(0, 0, 2, 0), '2 copies have uncommitted changes and are kept.');
     expect(line(0, 0, 0, 1), '1 copy is not on a branch and is kept.');
     expect(
       line(2, 2, 1, 1),
-      'Removes 2 copies. Their branches are kept. '
+      '${many(2)} Their branches are kept. '
       '1 copy has uncommitted changes and is kept. '
       '1 copy is not on a branch and is kept.',
     );
   });
 
   test('cleanup labels read in days, and never', () {
-    expect(leadCleanupTrigger(LeadCleanupAfter.oneDay), 'Clean up after 1 day');
-    expect(leadCleanupTrigger(LeadCleanupAfter.threeDays), 'Clean up after 3 days');
-    expect(leadCleanupTrigger(LeadCleanupAfter.sevenDays), 'Clean up after 7 days');
-    expect(leadCleanupTrigger(LeadCleanupAfter.never), 'Never clean up');
+    expect(leadCleanupTrigger(LeadCleanupAfter.oneDay), 'Mark done after 1 day');
+    expect(leadCleanupTrigger(LeadCleanupAfter.fiveDays), 'Mark done after 5 days');
+    expect(leadCleanupTrigger(LeadCleanupAfter.never), 'Never mark done');
     expect(
-      [for (final a in LeadCleanupAfter.values) leadCleanupOption(a)],
-      ['1 day', '3 days', '7 days', 'Never'],
+      [for (final a in LeadCleanupAfter.options) leadCleanupOption(a)],
+      ['1 day', '3 days', '5 days', 'Never'],
     );
-    expect(leadClosesOn('Dec 28'), 'Closes by itself on Dec 28');
+    expect(
+      leadMarkedDoneAfter('Dec 29'),
+      'Marked done automatically after Dec 29',
+    );
+  });
+
+  test('a ready row says goals, a pull request, and a close due today', () {
+    expect(
+      leadReadyRowLine(n: 3, m: 3, prOpened: false, closesToday: false),
+      '3 of 3 goals done',
+    );
+    expect(
+      leadReadyRowLine(n: 3, m: 3, prOpened: true, closesToday: true),
+      '3 of 3 goals done · PR opened · Marked done automatically after today',
+    );
+  });
+
+  test('a wait on a task that is gone does not promise it will end', () {
+    expect(
+      leadWaitLine(const LeadWaitTaskGone('Fix login')),
+      'Waited on Fix login, which was cancelled',
+    );
+    expect(
+      leadWaitLine(const LeadWaitTaskGone(null)),
+      'Waited on a task that was cancelled or removed',
+    );
+  });
+
+  test('a done record says who closed it, and claims only what it holds', () {
+    LeadDoneRecord r({
+      String state = 'done',
+      String? by = 'user',
+      List<String> branches = const ['fix/a'],
+      bool noBranch = false,
+    }) => LeadDoneRecord.fromJson(
+      leadDoneRecordJson(
+        'x',
+        state: state,
+        closedBy: by,
+        branches: branches,
+        noBranch: noBranch,
+      ),
+    )!;
+    expect(leadDoneRecordStatus(r()), 'Done · 3 of 3 goals done');
+    expect(
+      leadDoneRecordStatus(r(state: 'cancelled')),
+      'Cancelled · 3 of 3 goals done',
+    );
+    expect(leadDoneRowLabel(r(), 'Dec 23'), 'Done Dec 23');
+    expect(
+      leadDoneRowLabel(r(by: 'timer'), 'Dec 21'),
+      'Done automatically Dec 21',
+    );
+    // A cancelled task the timer cleared was still cancelled, not done.
+    expect(
+      leadDoneRowLabel(r(state: 'cancelled', by: 'timer'), 'Dec 20'),
+      'Cancelled Dec 20',
+    );
+    const at = 'Dec 24 at 10:42';
+    expect(leadDoneRecordWhen(r(), at), 'Marked done by you $at');
+    expect(
+      leadDoneRecordWhen(r(by: 'timer'), at),
+      'Marked done automatically $at',
+    );
+    expect(leadDoneRecordWhen(r(by: null), at), 'Done $at');
+    expect(leadDoneRecordWhen(r(state: 'cancelled'), at), 'Cancelled $at');
+    expect(
+      leadDoneCarryOn(r()),
+      "This task's copy was deleted. To carry on, ask the orchestrator for a "
+      'new task from this branch.',
+    );
+    for (final none in [r(branches: const []), r(noBranch: true)]) {
+      expect(
+        leadDoneCarryOn(none),
+        'To carry on, ask the orchestrator for a new task.',
+      );
+    }
+    expect(leadMergedInto(['main']), 'Merged into main');
+  });
+
+  test('a done record never says a copy that was kept is gone', () {
+    LeadDoneRecord r(int kept, List<String> branches) => LeadDoneRecord.fromJson(
+      {
+        ...leadDoneRecordJson('x', branches: branches),
+        'copiesKept': kept,
+      },
+    )!;
+    expect(
+      leadDoneCarryOn(r(1, ['fix/a'])),
+      '1 copy of this task was kept. To carry on, ask the orchestrator for a '
+      'new task from this branch.',
+    );
+    expect(
+      leadDoneCarryOn(r(2, ['fix/a', 'fix/b', 'fix/c'])),
+      '2 copies of this task were kept. To carry on, ask the orchestrator for '
+      'a new task from one of these branches.',
+    );
+    // A copy on a detached commit is kept with no branch to name.
+    expect(
+      leadDoneCarryOn(r(1, const [])),
+      '1 copy of this task was kept. To carry on, ask the orchestrator for a '
+      'new task.',
+    );
+  });
+
+  test('the no-proof card names the goal and what it expects', () {
+    expect(
+      leadNoProofBody('Show a clear message', 'a passing test'),
+      '“Show a clear message” expects a passing test, and the report has none.',
+    );
+    expect(
+      leadNoProofBody('Show a clear message', null),
+      "“Show a clear message” is not backed up by the agent's report.",
+    );
+    expect(
+      leadNoProofBody(null, null),
+      "The goal is not backed up by the agent's report.",
+    );
+  });
+
+  test('the branch line says not merged only when that is known', () {
+    expect(
+      leadBranchStays(['fix/a'], unmerged: true),
+      'The branch fix/a stays as it is, not merged.',
+    );
+    expect(
+      leadBranchStays(['fix/a'], unmerged: false),
+      'The branch fix/a stays as it is.',
+    );
   });
 
   test('the new-branch note says the branch is made when the agent starts', () {

@@ -72,6 +72,7 @@ test("a question from a worker raises one card, tells the Lead, and the task nee
   expect(ny.question!.prompt.length).toBe(1000);
   expect(rig.svc.state().needsYou.filter((n) => n.kind === "worker_question")).toHaveLength(1);
   const wire = buildLeadStateWire({
+    doneCount: 0,
     state: rig.svc.state(), projectId: "p", now: Date.now(), storeUnreadable: false,
     storeWriteFailing: false, quiet: false, running: () => true,
   });
@@ -447,6 +448,7 @@ test("the Lead answers from the user's words, the agent gets the option and the 
   expect(done).toMatchObject({ answeredBy: "lead", leadAnswer: { summary: "Beta", basis: { kind: "user_words", at: words.at } } });
   expect(history(rig)).toContain("question_answered_by_lead: Answered by the orchestrator: Beta, from your words");
   const wire = buildLeadStateWire({
+    doneCount: 0,
     state: rig.svc.state(), projectId: "p", now: Date.now(), storeUnreadable: false,
     storeWriteFailing: false, quiet: false, running: () => true,
   });

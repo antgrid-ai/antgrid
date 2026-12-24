@@ -170,8 +170,8 @@ String leadMemberName(String groupName, ProjectMember member) =>
     member.name.isEmpty ? groupName : member.name;
 
 /// Warm Leads in scope, one row per machine and project. Rows that need the
-/// user come first, then unfinished before finished (a finished Lead stays,
-/// muted), then by name.
+/// user come first, then those with open or drafted work, then those with only
+/// tasks to review, then by name.
 final leadRowsProvider = Provider<List<LeadSidebarRow>>((ref) {
   final support = ref.watch(machineLeadSupportProvider);
   final summaries = ref.watch(leadSummaryProvider);

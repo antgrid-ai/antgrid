@@ -235,18 +235,28 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         );
       case LeadNeedsYouKind.noProof:
         title = kLeadNoProofTitle;
-        final ref = goal?.ref ?? 'the goal';
-        body.add(line(leadNoProofBody(ref, goal?.expects)));
+        body.add(line(leadNoProofBody(goal?.title, goal?.expects)));
         body.add(line(kLeadNoProofNote));
-        body.add(line(leadNoProofStaysOpen(ref)));
-        buttons = _arrange(
-          primary: _Btn(kLeadAskForProof, _act(_kAskForProof)),
-          others: [
-            _Btn(kLeadMarkDoneAnyway, _act(_kMarkDoneAnyway)),
-            if (_item.workerId != null)
-              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          ],
-        );
+        // The two answers to this card read as a pair, the terminal link as
+        // only a way to look.
+        buttons = [
+          (
+            btn: _Btn(kLeadAskForProof, _act(_kAskForProof)),
+            kind: CarbonButtonKind.primary,
+            flush: false,
+          ),
+          (
+            btn: _Btn(kLeadAcceptWithoutProof, _act(_kMarkDoneAnyway)),
+            kind: CarbonButtonKind.secondary,
+            flush: false,
+          ),
+          if (_item.workerId != null)
+            (
+              btn: _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+              kind: CarbonButtonKind.ghost,
+              flush: false,
+            ),
+        ];
       case LeadNeedsYouKind.leadStopped:
         title = kLeadStoppedTitle;
         final reasonBody = leadStoppedReasonBody(_detailString('reason'), tool);

@@ -91,7 +91,11 @@ class LeadAdvertSummary {
   final List<LeadAdvertNeedsYouItem> needsYouItems;
   final bool storeUnreadable;
 
-  /// Every task is done or cancelled, so the row reads muted rather than busy.
+  /// Finished tasks waiting for the user to mark them done. An older bridge
+  /// still counts cancelled ones in [tasks], and so here.
+  int get toReview => tasks > unfinished ? tasks - unfinished : 0;
+
+  /// Nothing is open or drafted, and some tasks wait for review.
   bool get finished => unfinished == 0 && drafts == 0 && tasks > 0;
 
   /// Null for anything that is not a summary object; a malformed item drops

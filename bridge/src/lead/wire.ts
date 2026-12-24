@@ -1,7 +1,7 @@
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, positionOf, readyItems } from "./todo-order";
 import { draftDigest } from "./draft-digest";
-import { slotUsage } from "./slots";
-import { autoCloseDueAt } from "./cleanup-rules";
+import { goneWait, slotUsage } from "./slots";
+import { autoCloseDueAt, cleanupPeriodDays } from "./cleanup-rules";
 import {
   DECISION_WIRE_ENDED_MAX,
   LEAD_ANSWERS_WIRE_WINDOW_MS,
@@ -94,6 +94,7 @@ function startedTaskWire(
   const live = task.goals.filter((g) => g.state !== "dropped");
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
   const closesAt = autoCloseDueAt(state, task);
+  const waitGone = goneWait(state, task);
   return {
     id: task.id,
     title: task.title,
@@ -131,6 +132,7 @@ function startedTaskWire(
     ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
     ...(task.waitingOn !== undefined ? { waitingOn: task.waitingOn } : {}),
     ...(task.state === "paused" && task.waitingOnTaskId !== undefined ? { waitingOnTaskId: task.waitingOnTaskId } : {}),
+    ...(waitGone ? { waitGone } : {}),
     questionWithLead: held
       ? { id: held.id, since: held.since, ...(held.workerId ? { workerId: held.workerId } : {}), ...(held.goalId ? { goalId: held.goalId } : {}) }
       : null,
@@ -239,8 +241,9 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
   let size = byteSize(f);
   const tasks = [...f.tasks];
   const order = tasks
-    .map((t, i) => ({ i, bytes: t.state === "draft" ? 0 : byteSize(t.goals) }))
-    .sort((a, b) => b.bytes - a.bytes);
+    .map((t, i) => ({ i, bytes: t.state === "draft" ? 0 : byteSize(t.goals), over: t.state === "done" || t.state === "cancelled" }))
+    // The goals of work still going on are what the owner is following.
+    .sort((a, b) => Number(b.over) - Number(a.over) || b.bytes - a.bytes);
   for (const { i, bytes } of order) {
     if (size <= LEAD_STATE_MAX_BYTES || bytes === 0) break;
     const t = tasks[i]!;
@@ -530,6 +533,8 @@ export function buildLeadStateWire(input: {
   quiet: boolean;
   running: (sessionId: string) => boolean;
   compacting?: boolean;
+  /** Rows in the done record. */
+  doneCount: number;
 }): LeadStateWire {
   const { state, projectId, now, quiet } = input;
   if (input.storeUnreadable) {
@@ -538,6 +543,7 @@ export function buildLeadStateWire(input: {
       tasks: [], approvals: [], needsYou: [], workers: [], userMessages: [], quiet,
       leadAnswers: [], decisions: [],
       todos: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
+      doneCount: input.doneCount,
     };
   }
 
@@ -599,6 +605,7 @@ export function buildLeadStateWire(input: {
           slotsUsed: slotUsage(state).used,
           workerMode: lead.workerMode,
           cleanupAfterDays: lead.cleanupAfterDays,
+          markDoneAfterDays: cleanupPeriodDays(state),
           quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
           ...(lead.freshFrom ? { freshFrom: lead.freshFrom } : {}),
@@ -619,6 +626,7 @@ export function buildLeadStateWire(input: {
     leadAnswers: leadAnswersWire(state, visibleIds, now),
     decisions: decisionsWire(state, visibleIds),
     todos: todosWire(state, leadUp),
+    doneCount: input.doneCount,
   });
 }
 

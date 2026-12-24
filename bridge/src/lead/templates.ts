@@ -22,7 +22,9 @@ import { handoffPromptWith, type HandoffPromptArgs } from "../handoff/handoff-pr
 import {
   COMMAND_MAX,
   LEAD_ANSWER_TEXT_MAX,
+  STATE_BLOCK_MAX,
   STATE_SECTION_CHARS,
+  STATE_TASK_CHARS,
   USER_TOLD_CHARS,
   type LeadDecision,
 } from "./contracts";
@@ -626,7 +628,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>
-    `Task "${t(a)}" ${TASK_DONE_PHRASE}${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
+    `Task "${t(a)}" ${TASK_DONE_PHRASE} The user sees it as Ready for review until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
   no_progress: (a) =>
     `Task "${t(a)}" made no progress over several agent turns. Nothing is held.`,
   user_stepped_in: (a) =>
@@ -779,6 +781,9 @@ export interface LeadStateGoalView {
   title: string;
   stateWord: "in progress" | "to do" | "done" | "done without proof";
   assumed?: boolean;
+  /** Set, with `expects`, on unfinished goals only. */
+  id?: string;
+  expects?: string;
 }
 
 export interface LeadStateTaskView {
@@ -786,6 +791,8 @@ export interface LeadStateTaskView {
   title: string;
   stateWord: string;
   closed: boolean;
+  /** The task's agent, under the id the messaging and restart tools take. */
+  agent?: { id: string; stopped: boolean };
   hold?: "orchestrator stopped";
   userInControl: boolean;
   base?: string;
@@ -793,6 +800,10 @@ export interface LeadStateTaskView {
   /** The task's agent works in the user's own folder, with no branch. */
   noBranch?: boolean;
   waitsFor?: string;
+  /** A dependency that can no longer finish: its title when it was cancelled, empty when it no longer exists. */
+  waitsForGone?: string;
+  /** The same for the task a paused task declared it waits for. */
+  declaredWaitGone?: string;
   /** Title of the task a paused task declared it waits for; it is queued again only when that task is done. */
   declaredWaitFor?: string;
   /** A queued task with nothing to wait on is held back by full slots. */
@@ -868,6 +879,12 @@ function stateHead(v: LeadStateTaskView): string {
   if (v.userInControl) optional.push({ at: 2, text: `${STATE_SEP}the user has control of its agent` });
   if (v.waitsFor) optional.push({ at: 3, text: `${STATE_SEP}waits for ${clip(name(v.waitsFor), 40)}` });
   if (v.declaredWaitFor) optional.push({ at: 3, text: `${STATE_SEP}declared wait: queued again when ${clip(name(v.declaredWaitFor), 40)} is done` });
+  if (v.waitsForGone !== undefined) {
+    optional.push({ at: 3, text: `${STATE_SEP}${v.waitsForGone ? `waits on ${clip(name(v.waitsForGone), 40)}, which was cancelled and will not finish` : "waits on a task that was removed and will not finish"}` });
+  }
+  if (v.declaredWaitGone !== undefined) {
+    optional.push({ at: 3, text: `${STATE_SEP}declared wait cannot end: ${v.declaredWaitGone ? `${clip(name(v.declaredWaitGone), 40)} was cancelled` : "the task it waits for was removed"}` });
+  }
   if (v.noFreeSlot) optional.push({ at: 3, text: `${STATE_SEP}no free slot` });
   if (v.waitsForUser) optional.push({ at: 4, text: `${STATE_SEP}waits for the user` });
   if (v.pausedWaitingOn) optional.push({ at: 5, text: `${STATE_SEP}paused, waiting on: ${clip(name(v.pausedWaitingOn), 120)}` });
@@ -885,38 +902,93 @@ function stateHead(v: LeadStateTaskView): string {
   return core + optional.filter((o) => chosen.has(o.at)).map((o) => o.text).join("");
 }
 
-function stateTaskSection(v: LeadStateTaskView): string {
-  const lines = [stateHead(v)];
-  if (v.goals.length > 0 || v.droppedGoals > 0) {
-    const items = v.goals.map(
-      (g) => `${clip(name(g.title), 50)} (${g.stateWord}${g.assumed ? ", assumed" : ""})`,
-    );
-    const dropped = v.droppedGoals > 0 ? `${STATE_SEP}${v.droppedGoals} dropped` : "";
-    lines.push(
-      items.length === 0
-        ? `Goals: none${dropped}`
-        : packLine("Goals: ", items, STATE_SECTION_CHARS.goals, 0, dropped),
-    );
+const GOAL_TITLE_CHARS = 50;
+const GOAL_TITLE_MIN_CHARS = 10;
+const GOAL_EXPECTS_CHARS = 300;
+/** Below this a clipped expectation says too little to act on, so it is left out. */
+const GOAL_EXPECTS_MIN_CHARS = 24;
+
+/** The largest n in [lo, hi] that fits, given that `fits(lo)` holds and fitting is monotonic. */
+function largest(lo: number, hi: number, fits: (n: number) => boolean): number {
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
   }
-  if (v.openCards && v.openCards.length > 0) {
-    const items = v.openCards.map((c) => clip(name(c), 100));
-    lines.push(packLine("Waiting on the user: ", items, STATE_SECTION_CHARS.goals));
-  }
-  if (v.now) lines.push(`Now: ${clip(v.now.text, 80)} (${v.now.who}, ${v.now.when})`);
-  if (v.decisions.length > 0) {
-    const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
-    lines.push(packLine("Decisions: ", items, STATE_SECTION_CHARS.decisions));
-  }
-  if (v.todos) {
-    const b = v.todos;
-    lines.push(
-      `To-do: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
-    );
-  }
-  return lines.join("\n");
+  return lo;
 }
 
-export function renderLeadStateBlock(v: LeadStateView): string {
+/** One line per unfinished goal. Room is given up in this order: expectations,
+ *  then titles, and only then whole goals, which are counted. An id is never cut. */
+function unfinishedGoalLines(goals: readonly LeadStateGoalView[], room: number): string[] {
+  const render = (title: number, expects: number, count: number): string[] => {
+    const out = ["Goals:"];
+    for (const g of goals.slice(0, count)) {
+      let line = `- goal ${clip(g.id, 64)} (${g.stateWord}${g.assumed ? ", assumed" : ""})`;
+      if (title > 0) line += `: ${clip(name(g.title), title)}`;
+      if (expects > 0 && g.expects !== undefined) line += ` | expects: ${clip(g.expects, expects)}`;
+      out.push(line);
+    }
+    if (expects === 0 && count > 0 && goals.some((g) => g.expects !== undefined)) {
+      out.push("What each goal expects is left out for lack of room; get_state with taskIds shows it.");
+    }
+    if (count < goals.length) {
+      out.push(`${goals.length - count} unfinished goals are not shown; get_state with taskIds shows them.`);
+    }
+    return out;
+  };
+  const fits = (title: number, expects: number, count: number): boolean =>
+    render(title, expects, count).join("\n").length <= room;
+  const all = goals.length;
+  if (fits(GOAL_TITLE_CHARS, GOAL_EXPECTS_CHARS, all)) return render(GOAL_TITLE_CHARS, GOAL_EXPECTS_CHARS, all);
+  if (fits(GOAL_TITLE_CHARS, GOAL_EXPECTS_MIN_CHARS, all)) {
+    const expects = largest(GOAL_EXPECTS_MIN_CHARS, GOAL_EXPECTS_CHARS, (n) => fits(GOAL_TITLE_CHARS, n, all));
+    return render(GOAL_TITLE_CHARS, expects, all);
+  }
+  if (fits(GOAL_TITLE_MIN_CHARS, 0, all)) {
+    return render(largest(GOAL_TITLE_MIN_CHARS, GOAL_TITLE_CHARS, (n) => fits(n, 0, all)), 0, all);
+  }
+  if (fits(0, 0, all)) return render(0, 0, all);
+  return render(0, 0, largest(0, all - 1, (n) => fits(0, 0, n)));
+}
+
+/** `lean` keeps only what a follow-up call needs: the task, its agent and its unfinished goals. */
+function stateTaskSection(v: LeadStateTaskView, cap: number, lean: boolean): string {
+  const before = [stateHead(v)];
+  if (v.agent) before.push(`Agent: ${clip(v.agent.id, 64)}${v.agent.stopped ? " (stopped)" : ""}`);
+  const after: string[] = [];
+  const unfinished = v.goals.filter((g) => g.id !== undefined);
+  const done = v.goals.filter((g) => g.id === undefined);
+  const dropped = v.droppedGoals > 0 ? `${STATE_SEP}${v.droppedGoals} dropped` : "";
+  if (!lean) {
+    if (done.length > 0) {
+      const items = done.map((g) => `${clip(name(g.title), 50)}${g.stateWord === "done" ? "" : ` (${g.stateWord})`}`);
+      after.push(packLine("Done goals: ", items, STATE_SECTION_CHARS.doneGoals, 0, dropped));
+    } else if (dropped) {
+      after.push(unfinished.length > 0 ? `Goals dropped: ${v.droppedGoals}` : `Goals: none${dropped}`);
+    }
+    if (v.openCards && v.openCards.length > 0) {
+      const items = v.openCards.map((c) => clip(name(c), 100));
+      after.push(packLine("Waiting on the user: ", items, STATE_SECTION_CHARS.openCards));
+    }
+    if (v.now) after.push(`Now: ${clip(v.now.text, 80)} (${v.now.who}, ${v.now.when})`);
+    if (v.decisions.length > 0) {
+      const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
+      after.push(packLine("Decisions: ", items, STATE_SECTION_CHARS.decisions));
+    }
+    if (v.todos) {
+      const b = v.todos;
+      after.push(
+        `To-do: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
+      );
+    }
+  }
+  const taken = [...before, ...after].reduce((n, l) => n + l.length + 1, 0);
+  const goals = unfinished.length > 0 ? unfinishedGoalLines(unfinished, cap - taken) : [];
+  return [...before, ...goals, ...after].join("\n");
+}
+
+function projectSection(v: LeadStateView): string {
   const project: string[] = [];
   if (v.projectDecisions.length > 0 || v.projectDecisionsMore > 0) {
     const items = v.projectDecisions.map((d) => `${clip(d.text, 120)} (user, ${d.when})`);
@@ -938,17 +1010,35 @@ export function renderLeadStateBlock(v: LeadStateView): string {
     const items = v.slots.holders.map((h) => `${clip(name(h.title), 40)} (${h.lastReport ? `last report ${clip(h.lastReport, 20)}` : "no report yet"})`);
     project.push(items.length > 0 ? packLine(`${head}: `, items, STATE_SECTION_CHARS.slots) : head);
   }
-  const parts: string[] = [];
-  if (project.length > 0) parts.push(project.join("\n"));
-  for (const task of v.tasks) parts.push(stateTaskSection(task));
-  if (v.omitted > 0) parts.push(`And ${v.omitted} more tasks; call get_state for them.`);
-  const body = neutralizeFenced(parts.join("\n\n")).replace(DELIMITER_LIKE, "$1> $2");
-  return [
-    `Antgrid's record of the tasks mentioned above, as of ${oneLine(v.asOf, 20)}. It replaces any earlier state block for these tasks and is not the user's words.`,
-    fenceOpen("STATE"),
-    body,
-    fenceClose("STATE"),
-  ].join("\n");
+  return project.join("\n");
+}
+
+/** `maxChars` is a target: every task keeps its head, its agent and a count of
+ *  the goals that did not fit, however little room there is. */
+export function renderLeadStateBlock(v: LeadStateView, maxChars: number = STATE_BLOCK_MAX): string {
+  const compose = (parts: readonly string[]): string => {
+    const body = neutralizeFenced(parts.filter((p) => p !== "").join("\n\n")).replace(DELIMITER_LIKE, "$1> $2");
+    return [
+      `Antgrid's record of the tasks mentioned above, as of ${oneLine(v.asOf, 20)}. It replaces any earlier state block for these tasks and is not the user's words.`,
+      fenceOpen("STATE"),
+      body,
+      fenceClose("STATE"),
+    ].join("\n");
+  };
+  const omitted = v.omitted > 0 ? `And ${v.omitted} more tasks; call get_state for them.` : "";
+  const full = compose([projectSection(v), ...v.tasks.map((t) => stateTaskSection(t, STATE_TASK_CHARS, false)), omitted]);
+  if (full.length <= maxChars) return full;
+
+  const note = "Other details are left out for lack of room; get_state with taskIds shows them.";
+  const sections = v.tasks.map((t) => stateTaskSection(t, STATE_TASK_CHARS, true));
+  // Shared out smallest first, so a task with few goals leaves its spare room to the others.
+  let room = maxChars - compose([note, omitted]).length - 2 * sections.length;
+  const bySize = sections.map((s, i) => ({ i, size: s.length })).sort((a, b) => a.size - b.size);
+  bySize.forEach(({ i }, done) => {
+    sections[i] = stateTaskSection(v.tasks[i]!, Math.floor(room / (bySize.length - done)), true);
+    room -= sections[i]!.length;
+  });
+  return compose([note, ...sections, omitted]);
 }
 
 // ---------------------------------------------------------------------------

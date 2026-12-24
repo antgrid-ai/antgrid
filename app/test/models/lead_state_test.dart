@@ -957,6 +957,60 @@ void main() {
     expect(run({'cleanupAfterDays': 14})!.sessionId, 's-lead');
   });
 
+  test('markDoneAfterDays wins over the older key and offers 5, not 7', () {
+    LeadRunModel run(Map<String, Object?> extra) =>
+        leadStateFixture(lead: {...leadRunJson(), ...extra}).lead!;
+    final now = run({'markDoneAfterDays': 5, 'cleanupAfterDays': 7});
+    expect(now.cleanupAfter, LeadCleanupAfter.fiveDays);
+    expect([for (final o in now.cleanupOptions) o.days], [1, 3, 5, null]);
+    expect(
+      run({'markDoneAfterDays': null, 'cleanupAfterDays': 7}).cleanupAfter,
+      LeadCleanupAfter.never,
+    );
+    final old = run({'cleanupAfterDays': 7});
+    expect(old.cleanupAfter, LeadCleanupAfter.sevenDays);
+    expect([for (final o in old.cleanupOptions) o.days], [1, 3, 7, null]);
+  });
+
+  test('doneCount is null for a bridge that keeps no record', () {
+    expect(leadStateFixture().doneCount, isNull);
+    expect(leadStateFixture(doneCount: 0).doneCount, 0);
+  });
+
+  test('a done record reads every field; a broken one drops alone', () {
+    final page = LeadDonePage.fromJson({
+      'total': 9,
+      'rows': [
+        leadDoneRecordJson(
+          'a',
+          summary: 'Fixed it',
+          closedBy: 'timer',
+          mergedInto: ['main'],
+          pr: 'https://x/1',
+        ),
+        {'id': 'broken'},
+        {...leadDoneRecordJson('odd'), 'state': 'working'},
+        leadDoneRecordJson(
+          'c',
+          state: 'cancelled',
+          closedBy: null,
+          noBranch: true,
+        ),
+      ],
+    })!;
+    expect(page.total, 9);
+    expect([for (final r in page.rows) r.id], ['a', 'c']);
+    final a = page.rows.first;
+    expect(a.closedBy, LeadClosedBy.timer);
+    expect((a.n, a.m, a.summary, a.pr), (3, 3, 'Fixed it', 'https://x/1'));
+    expect(a.branches, ['fix/login-timeout']);
+    expect(a.mergedInto, ['main']);
+    expect((a.cancelled, a.noBranch), (false, false));
+    final c = page.rows.last;
+    expect((c.cancelled, c.noBranch, c.closedBy), (true, true, null));
+    expect(LeadDonePage.fromJson({'rows': 1, 'total': 1}), isNull);
+  });
+
   test('a finished task reads closesAt; absent is null', () {
     final done = LeadTaskModel.fromJson(
       _task(

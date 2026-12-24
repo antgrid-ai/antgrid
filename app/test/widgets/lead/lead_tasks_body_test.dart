@@ -60,12 +60,26 @@ void main() {
       testWidgets('groups run in order with counts, closed folded', (
         tester,
       ) async {
-        await _pump(tester, size: entry.value);
+        await _pump(
+          tester,
+          size: entry.value,
+          state: leadStateFixture(
+            tasks: [
+              leadTaskJson('n1', state: 'needs_you', needsYouIds: ['ny1']),
+              leadTaskJson('n2', state: 'needs_you', needsYouIds: ['ny2']),
+              leadTaskJson('w1'),
+              for (var i = 0; i < 4; i++) leadTaskJson('q$i', state: 'queued'),
+              leadTaskJson('d1', state: 'done', finishedAt: leadAt(11, 0)),
+            ],
+            doneCount: 4,
+          ),
+        );
         final heads = [
           'Needs you · 2',
           'Working · 1',
           'Waiting · 4',
-          'Done and cancelled · 1',
+          'Ready for review · 1',
+          'Done and cancelled · 4',
         ];
         Finder head(String h) => _header(h, open: h != heads.last);
         for (final h in heads) {
@@ -73,7 +87,6 @@ void main() {
         }
         final ys = [for (final h in heads) tester.getTopLeft(head(h)).dy];
         expect([...ys]..sort(), ys);
-        expect(find.textContaining('Done'), findsOneWidget);
         await tester.ensureVisible(head(heads.last));
         await tester.pump();
         await tester.tap(head(heads.last));

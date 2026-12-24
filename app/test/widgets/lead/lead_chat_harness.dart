@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
@@ -90,6 +91,7 @@ Future<LeadChatRig> pumpLeadChat(
   String? role = 'lead',
   String? forkedFrom,
   LeadOutcome Function(Map<String, Object?> action)? reply,
+  List<AgentDescriptor> agents = const [],
 }) async {
   final prefs = await openAppSettingsPrefs();
   tester.view.physicalSize = phone ? const Size(390, 1000) : const Size(1280, 1000);
@@ -117,6 +119,7 @@ Future<LeadChatRig> pumpLeadChat(
         sentLog: sent,
         reply: reply,
       ),
+      focusedMachineAgentsProvider.overrideWithValue(agents),
       freshSessionsStateProvider.overrideWithValue(
         SessionsState(
           projectId: 'p',

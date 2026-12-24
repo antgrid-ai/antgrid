@@ -8,12 +8,21 @@ import '../../models/lead_state.dart';
 /// for the finished ones. An unknown state draws as working so a newer
 /// bridge's task still reads as live.
 class LeadGlyph extends StatelessWidget {
-  const LeadGlyph({super.key, required this.state, this.size});
+  const LeadGlyph({
+    super.key,
+    required this.state,
+    this.size,
+    this.semanticLabel,
+  });
 
   final LeadTaskState state;
 
   /// Diameter of a dot or ring; icons follow the surrounding IconTheme.
   final double? size;
+
+  /// Read out in place of the task state's word, for a mark that stands for
+  /// something other than a task.
+  final String? semanticLabel;
 
   /// Ring thickness.
   static const double _ring = 1.5;
@@ -62,6 +71,26 @@ class LeadGlyph extends StatelessWidget {
       ),
       LeadTaskState.inControl => ring(c.supportInfo),
     };
-    return Semantics(label: leadStateWord(state), child: mark);
+    return Semantics(
+      label: semanticLabel ?? leadStateWord(state),
+      child: mark,
+    );
   }
+}
+
+/// The mark of a closed task. A plain grey check, so finished work the user
+/// has dealt with does not compete with the green tick of work to review.
+class LeadClosedGlyph extends StatelessWidget {
+  const LeadClosedGlyph({super.key, required this.cancelled});
+
+  final bool cancelled;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: cancelled ? kLeadStateCancelled : kLeadStateDone,
+    child: CarbonIcon(
+      cancelled ? CarbonIcons.close : CarbonIcons.checkmark,
+      color: CarbonTheme.of(context).colors.iconSecondary,
+    ),
+  );
 }

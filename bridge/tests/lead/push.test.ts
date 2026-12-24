@@ -85,7 +85,7 @@ describe("lead push planner", () => {
     await r.fire();
     expect(r.sent).toHaveLength(2);
     expect(r.sent[1]!.c.title).toBe("Review PR #371 needs you");
-    expect(r.sent[1]!.c.body).toBe("Marked done without proof. Tap to open.");
+    expect(r.sent[1]!.c.body).toBe("No proof for this goal. Tap to open.");
     expect(r.sent[1]!.suffix).toBe("lead:T2");
   });
 
@@ -135,7 +135,7 @@ describe("lead push planner", () => {
     r.planner.seed();
     r.wire.tasks[0]!.state = "done";
     await r.fire();
-    expect(r.sent[0]!.c.title).toBe("Review PR #371 is done");
+    expect(r.sent[0]!.c.title).toBe("Review PR #371 is ready for review");
     expect(r.sent[0]!.c.body).toBe("5 risks listed. Tap to read them.");
     expect(r.sent[0]!.c.leadEvent).toBe("done");
   });
@@ -271,7 +271,7 @@ describe("lead push planner", () => {
     r.wire.tasks[0]!.state = "done";
     r.wire.tasks[1]!.state = "done";
     await r.fire();
-    expect(r.sent.map((s) => s.c.title)).toEqual(["Dark mode is done", "Fix login and open the pull request is done"]);
+    expect(r.sent.map((s) => s.c.title)).toEqual(["Dark mode is ready for review", "Fix login and open the pull request is ready for review"]);
     expect(r.sent[0]!.c).toMatchObject({ body: "Tap to open.", leadEvent: "done" });
   });
 
@@ -402,7 +402,7 @@ describe("lead push planner over the real wire", () => {
     let state = storeFixture({ projectId: "p", tasks: [taskRow({ id: "t1", title: "Dark mode" })], needsYou: [held] });
     let listener: (() => void) | undefined;
     const api = {
-      wire: () => buildLeadStateWire({ state, projectId: "p", now: 10, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true }),
+      wire: () => buildLeadStateWire({ doneCount: 0, state, projectId: "p", now: 10, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true }),
       state: () => state,
       onChange: (fn: () => void) => { listener = fn; return () => {}; },
     };

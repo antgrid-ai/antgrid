@@ -10,7 +10,7 @@ import '../../lead/lead_transcript_overlay.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
-import '../../lead/open_lead.dart' show leadEntryIsLocal;
+import '../../lead/open_lead.dart' show leadEntryIsLocal, openLeadChat;
 import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
@@ -34,6 +34,7 @@ import 'lead_decision_row.dart';
 import 'lead_needs_you_card.dart';
 import 'lead_plan_card.dart';
 import 'lead_ready_card.dart';
+import 'lead_start_button.dart';
 import 'lead_step_in_bar.dart';
 import 'lead_status_bar.dart';
 
@@ -515,17 +516,50 @@ class _OnYourComputerLine extends StatelessWidget {
   }
 }
 
-class _ClosedChatLine extends StatelessWidget {
+/// Stands in for a past Lead chat's composer. The sidebar keeps a closed
+/// Lead's row while it has tasks, and that row opens this chat, so the way
+/// back to a running Lead has to be here.
+class _ClosedChatLine extends ConsumerWidget {
   const _ClosedChatLine();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
-    return Padding(
+    final entryId = ref.watch(selectedRegistrationIdProvider);
+    // Null until the first state frame: which action applies is unknown.
+    final open = ref.watch(focusedLeadStateProvider.select((s) => s?.isOpen));
+    return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-      child: Text(
-        kLeadClosedChat,
-        style: t.typography.body.copyWith(color: t.colors.textSecondary),
+      // Wraps, so a long tool name or large text puts the action on its own
+      // line instead of overflowing a phone.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: CarbonSpacing.spacing03,
+        runSpacing: CarbonSpacing.spacing03,
+        children: [
+          Text(
+            kLeadClosedChat,
+            style: t.typography.body.copyWith(color: t.colors.textSecondary),
+          ),
+          if (entryId != null && open == true)
+            CarbonButton(
+              kind: CarbonButtonKind.tertiary,
+              size: CarbonButtonSize.small,
+              label: kLeadOpenCurrent,
+              maxLines: 1,
+              onPressed: () => unawaited(
+                openLeadChat(context, ref.container, entryId: entryId),
+              ),
+            )
+          else if (entryId != null && open == false)
+            LeadStartButton(
+              entryId: entryId,
+              agents: ref.watch(focusedMachineAgentsProvider),
+              kind: CarbonButtonKind.tertiary,
+            ),
+        ],
       ),
     );
   }

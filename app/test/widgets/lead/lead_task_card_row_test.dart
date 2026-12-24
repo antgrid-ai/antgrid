@@ -153,18 +153,135 @@ void main() {
     expect(find.textContaining('+ from you'), findsNothing);
   });
 
-  testWidgets('folded done row is one line', (tester) async {
-    final s = leadStateFixture();
+  LeadStateModel finished(Map<String, Object?> patch) => leadStateFixture(
+    tasks: [
+      {
+        ...leadTaskJson(
+          'tr',
+          title: 'Fix login timeout',
+          state: 'done',
+          n: 3,
+          m: 3,
+          finishedAt: leadAt(9, 12),
+        ),
+        ...patch,
+      },
+    ],
+  );
+
+  testWidgets('a ready row says what was done, offers Review and names the day', (
+    tester,
+  ) async {
+    final s = finished({
+      'pr': {'url': 'https://github.com/o/r/pull/7', 'at': 1},
+      'closesAt': leadAt(20, 0),
+    });
+    final opened = <String>[];
     await _pump(
       tester,
-      _row(s, _task(s, 't5'), LeadTaskRowKind.folded),
+      _row(s, s.tasks.single, LeadTaskRowKind.ready, onOpen: opened.add),
       state: s,
     );
-    final h = tester.getSize(find.byType(LeadTaskCardRow)).height;
-    expect(h, lessThanOrEqualTo(32 + 1));
-    expect(find.textContaining('· Done · 5 risks listed'), findsOneWidget);
-    expect(find.text('11:02'), findsOneWidget);
+    final title = tester.widget<Text>(find.text('Fix login timeout'));
+    final colors = CarbonTheme.of(
+      tester.element(find.byType(LeadGlyph)),
+    ).colors;
+    expect(title.style?.color, colors.textPrimary);
+    expect(
+      tester.widget<CarbonIcon>(
+        find.descendant(
+          of: find.byType(LeadGlyph),
+          matching: find.byType(CarbonIcon),
+        ),
+      ),
+      isA<CarbonIcon>()
+          .having((i) => i.icon, 'icon', CarbonIcons.checkmarkFilled)
+          .having((i) => i.color, 'color', colors.supportSuccess),
+    );
+    expect(
+      find.text(
+        '3 of 3 goals done · PR opened · Marked done automatically after today',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Today'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CarbonLink, 'Review'));
+    expect(opened, ['tr']);
   });
+
+  testWidgets('a ready row marked done on a later day does not say so', (
+    tester,
+  ) async {
+    final s = finished({
+      'finishedAt': DateTime(2025, 12, 22, 9).millisecondsSinceEpoch,
+      'closesAt': DateTime(2026, 12, 13, 0, 5).millisecondsSinceEpoch,
+    });
+    await _pump(
+      tester,
+      _row(s, s.tasks.single, LeadTaskRowKind.ready),
+      state: s,
+    );
+    expect(find.text('3 of 3 goals done'), findsOneWidget);
+    expect(find.text('Dec 22, 2025'), findsOneWidget);
+  });
+
+  testWidgets('phone: the whole ready row is the target, with no Review link', (
+    tester,
+  ) async {
+    final s = finished(const {});
+    final opened = <String>[];
+    await _pump(
+      tester,
+      _row(s, s.tasks.single, LeadTaskRowKind.ready, onOpen: opened.add),
+      state: s,
+      phone: true,
+    );
+    expect(find.text('Review'), findsNothing);
+    final row = find.byType(LeadTaskCardRow);
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(44));
+    await tester.tapAt(tester.getBottomRight(row) - const Offset(4, 4));
+    expect(opened, ['tr']);
+    expect(
+      find.bySemanticsLabel(
+        'Fix login timeout, Ready for review, 3 of 3 goals done, Today',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  for (final phone in [false, true]) {
+    testWidgets(
+      '${phone ? 'phone' : 'desktop'}: a cancelled row is a grey cross and a day',
+      (tester) async {
+        final s = finished({
+          'state': 'cancelled',
+          'finishedAt': DateTime(2026, 12, 10, 9).millisecondsSinceEpoch,
+        });
+        await _pump(
+          tester,
+          _row(s, s.tasks.single, LeadTaskRowKind.cancelled),
+          state: s,
+          phone: phone,
+        );
+        expect(
+          find.text(phone ? 'Dec 10' : 'Cancelled Dec 10'),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel('Fix login timeout, Cancelled Dec 10'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<CarbonIcon>(find.byType(CarbonIcon)).icon,
+          CarbonIcons.close,
+        );
+        expect(
+          tester.getSize(find.byType(LeadTaskCardRow)).height,
+          phone ? greaterThanOrEqualTo(44) : 32,
+        );
+      },
+    );
+  }
 
   testWidgets('an unknown state renders as working', (tester) async {
     final s = leadStateFixture(
@@ -204,20 +321,6 @@ void main() {
     await tester.tap(find.text('Now: replacing colours… · 1 min ago'));
     await tester.pump();
     expect(opened, ['t2']);
-  });
-
-  testWidgets('phone folded row is at least 44 tall', (tester) async {
-    final s = leadStateFixture();
-    await _pump(
-      tester,
-      _row(s, _task(s, 't5'), LeadTaskRowKind.folded),
-      state: s,
-      phone: true,
-    );
-    expect(
-      tester.getSize(find.byType(LeadTaskCardRow)).height,
-      greaterThanOrEqualTo(44),
-    );
   });
 
   testWidgets('a needs-you task whose only item is a question is titled by it', (

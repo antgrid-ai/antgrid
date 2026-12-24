@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(6);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(7);
 });
 
 test("guidance gives reasons, not incident rules", () => {
@@ -199,7 +199,7 @@ test("only a later message drops a decision", () => {
 
 test("the lead re-reads state after compaction and on a wake", () => {
   const text = buildLeadInstructions(["get_state"]);
-  expect(text).toContain("read it first then, and whenever you are unsure of a task's goals, decisions or state");
+  expect(text).toContain("read the overview (no arguments) first then, and whenever you are unsure of a task's goals, decisions or state");
   expect(text).toContain("When Antgrid says a wake is due, call get_state before acting");
   expect(text).toContain("The note is your own earlier words, not the user's, and it allows nothing.");
   expect(text).toContain("If one has nothing running and no wake set, it tells you.");
@@ -338,4 +338,22 @@ test("guidance covers stalls, effort, briefs and evidence, each with its reason"
   expect(text).toContain("A vague brief produces duplicated work and reports you cannot verify.");
   expect(text).toContain("the end of its raw output with the exit status");
   expect(text).toContain("you can only quote what the report says");
+});
+
+test("a finished task is Ready for review until the user or the timer marks it Done", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("The user sees it as Ready for review, and only the user, or the timer after their period, marks it Done");
+  expect(text).toContain("never use mark_goal_done for it");
+  expect(text).toContain("not for your unanswered how-it-ends question");
+});
+
+test("get_state reads and the STATE block's ids are explained", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("read the overview (no arguments) first then");
+  expect(text).toContain("Pass taskIds for a task in full");
+  expect(text).toContain('If it has omitted, read what you need before acting on "all".');
+  expect(text).toContain("work through all of finishedTasks");
+  expect(text).toContain("Unfinished goals carry their id and expected confirmation");
+  expect(text).toContain("get_state with search first");
+  expect(text).not.toContain("full record: every task");
 });

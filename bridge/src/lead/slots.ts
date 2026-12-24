@@ -27,6 +27,23 @@ export function depBlocked(d: Pick<LeadStoreState, "tasks">, t: Pick<LeadTask, "
   return t.afterTaskIds.some((id) => d.tasks.find((x) => x.id === id)?.state !== "done");
 }
 
+/** A dependency that can no longer finish, so naming it as merely awaited would mislead. No `title` when the task no longer exists. */
+export function deadDep(d: Pick<LeadStoreState, "tasks">, ids: readonly string[]): { title?: string } | undefined {
+  for (const id of ids) {
+    const dep = d.tasks.find((x) => x.id === id);
+    if (!dep) return {};
+    if (dep.state === "cancelled") return { title: dep.title };
+  }
+  return undefined;
+}
+
+/** What a waiting task waits for in vain: a queued task's dependency, or the task a paused one was held for. */
+export function goneWait(d: Pick<LeadStoreState, "tasks">, t: LeadTask): { title?: string } | undefined {
+  if (t.state === "queued") return deadDep(d, t.afterTaskIds);
+  if (t.state === "paused" && t.waitingOnTaskId !== undefined) return deadDep(d, [t.waitingOnTaskId]);
+  return undefined;
+}
+
 /** True when `from` waits on `target`, through dependencies or through a paused task's declared wait. */
 export function waitReaches(d: Pick<LeadStoreState, "tasks">, from: string, target: string): boolean {
   const byId = new Map(d.tasks.map((t) => [t.id, t]));
@@ -100,8 +117,12 @@ export type QueuedCause =
 /** Why a queued task has not started: what it waits on, a paused orchestrator, or full slots. */
 export function queuedCause(d: LeadStoreState, t: LeadTask): QueuedCause {
   if (depBlocked(d, t)) {
-    const dep = firstUnfinishedDep(d, t);
-    return { cause: "dependency", on: dep?.title ?? "a task that was dropped" };
+    const dead = deadDep(d, t.afterTaskIds);
+    if (dead) {
+      // Clipped first: the Lead's line cuts a name at 60, which would drop the mark.
+      return { cause: "dependency", on: dead.title === undefined ? "a task that was removed" : `${dead.title.slice(0, 48)} (cancelled)` };
+    }
+    return { cause: "dependency", on: firstUnfinishedDep(d, t)!.title };
   }
   if (d.lead?.status !== "running") return { cause: "orchestrator_paused" };
   return { cause: "no_free_slot" };

@@ -9,12 +9,52 @@ import '../../lead/lead_strings.dart'
 import '../../models/lead_open_cards.dart' show leadPinnedCardCount;
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
+import '../../providers/sessions.dart' show activeSessionIdProvider;
+import '../../providers/value_controller.dart';
 import 'lead_decisions_panel.dart' show leadPanelDecisionCount;
 
 const Key kLeadStatusAccentKey = ValueKey('lead-status-accent');
 
-/// The bar under the chat that counts open work and opens the Tasks panel.
-/// Hidden when nothing is open, so a quiet project has no chrome.
+/// A Lead chat whose Tasks panel was asked for from outside it. The chat's bar
+/// opens it, because only there is the context the phone's sheet needs.
+final leadTasksRequestProvider =
+    NotifierProvider<LeadTasksRequest, String?>(LeadTasksRequest.new);
+
+/// Forgets a request once the user moves to another session, so it cannot open
+/// the panel by itself on a later visit to the chat.
+class LeadTasksRequest extends ValueController<String?> {
+  LeadTasksRequest() : super(null);
+
+  ProviderSubscription<String?>? _active;
+
+  @override
+  String? build() {
+    ref.onDispose(_stop);
+    return super.build();
+  }
+
+  void _stop() {
+    _active?.close();
+    _active = null;
+  }
+
+  @override
+  void set(String? value) {
+    _stop();
+    super.set(value);
+    if (value == null) return;
+    // On the container, not `ref.listen`: nothing watches this provider until
+    // the chat's bar mounts, and an unwatched provider's listeners are paused,
+    // which is exactly when the user can leave.
+    _active = ref.container.listen(activeSessionIdProvider, (_, next) {
+      if (next != value) set(null);
+    });
+  }
+}
+
+/// The bar under the chat that counts open work and what waits for review, and
+/// opens the Tasks panel. Hidden when there is neither, so a quiet project has
+/// no chrome.
 class LeadStatusBar extends ConsumerWidget {
   const LeadStatusBar({
     super.key,
@@ -40,6 +80,17 @@ class LeadStatusBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(leadTasksRequestProvider) == sessionId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        // Read again: a second build in the same frame queued this twice.
+        if (!context.mounted ||
+            ref.read(leadTasksRequestProvider) != sessionId) {
+          return;
+        }
+        ref.read(leadTasksRequestProvider.notifier).set(null);
+        openLeadTasks(context, ref, sessionId);
+      });
+    }
     final view = leadTasksView(state);
     final todos = state.todos;
     final upNext = todos.upNext.length;
@@ -57,9 +108,9 @@ class LeadStatusBar extends ConsumerWidget {
     final aside = needsYouAside && pinned > 0 && onShowNeedsYou != null;
     // A card held for the Lead is in the stack but not in the bridge's count;
     // folded away, the bar is still its only way back.
-    final open = view.hasOpenWork || aside;
+    final open = view.hasOpenWork || view.toReview > 0 || aside;
     // The chips are the chat's only way to to-dos and decisions, so they keep
-    // the bar up even when no task is open.
+    // the bar up even when no task is listed.
     if (!open && !hasTodos && decisions == null) {
       return const SizedBox.shrink();
     }
@@ -80,6 +131,7 @@ class LeadStatusBar extends ConsumerWidget {
       if (!aside && needYou > 0) leadStatusNeedYou(needYou),
       if (view.working > 0) leadStatusWorking(view.working),
       if (view.waiting > 0) leadStatusWaiting(view.waiting),
+      if (view.toReview > 0) leadStatusToReview(view.toReview),
     ];
 
     Widget fill(
@@ -154,8 +206,8 @@ class LeadStatusBar extends ConsumerWidget {
         ),
       ),
     );
-    // The edge says the most urgent thing open at a glance; waiting is never
-    // urgent, so it stays neutral.
+    // The edge says the most urgent thing open at a glance; waiting and review
+    // are never urgent, so they stay neutral.
     final accent = needYou > 0 || aside
         ? t.colors.supportWarning
         : view.working > 0

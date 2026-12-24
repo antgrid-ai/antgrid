@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { MAX_WORKERS_STORED } from "../../src/lead/contracts";
 import { LOCAL, draftTask, makeRig, openLeadRow, type Rig } from "./support";
 
 let rig: Rig;
@@ -309,4 +310,70 @@ test("a branch task's first message names the evidence folder and keeps the copy
   expect(text).toContain("If a goal asks for a file as evidence, save it in ");
   expect(text).toContain("It is your own copy of the project.");
   expect(text).not.toContain("Name the file(s)");
+});
+
+/** Rows that each still own a copy, so none of them can make room. */
+const fillRows = (r: Rig, upTo: number) =>
+  mutateOf(r)((d) => {
+    for (let i = d.workers.length; i < upTo; i++) {
+      d.workers.push({
+        sessionId: `pad-${i}`, taskId: "pad", tool: "claude-code", name: "Pad", branch: `pad-${i}`,
+        checkoutKind: "managed-worktree", startedAt: 1, wantRunning: false, profile: { checkoutPath: r.repo },
+      });
+    }
+  });
+
+/** Counts the sessions made from here on. */
+function countCreates(r: Rig): () => number {
+  const real = r.sessions.create;
+  let n = 0;
+  r.sessions.create = (name, spec) => {
+    n += 1;
+    return real(name, spec);
+  };
+  return () => n;
+}
+
+test("start_worker with no room for a row is refused before it makes a session or a copy", async () => {
+  const { start } = await startedTask();
+  await fillRows(rig, MAX_WORKERS_STORED);
+  const creates = countCreates(rig);
+  const out = await start();
+  expect(!out.ok && out.error).toMatchObject({ code: "WORKER_LIMIT" });
+  expect(!out.ok && out.error.message).toContain("mark finished tasks done");
+  expect(creates()).toBe(0);
+  expect(rig.records.size).toBe(0);
+  expect(rig.svc.state().tasks[0]!.busy).toBeUndefined();
+});
+
+test("a fresh restart with no room for a row is refused before it makes a session", async () => {
+  const { id, start } = await startedTask();
+  await start();
+  const workerId = rig.svc.state().workers[0]!.sessionId;
+  await rig.call(id, "stop_worker", { workerId });
+  await fillRows(rig, MAX_WORKERS_STORED);
+  const creates = countCreates(rig);
+  const out = await rig.call(id, "restart_worker", { workerId, fresh: true });
+  expect(!out.ok && out.error).toMatchObject({ code: "WORKER_LIMIT" });
+  expect(creates()).toBe(0);
+});
+
+test("a fresh restart that cannot be recorded puts its new session away", async () => {
+  const { id, start } = await startedTask();
+  await start();
+  const workerId = rig.svc.state().workers[0]!.sessionId;
+  await rig.call(id, "stop_worker", { workerId });
+  const real = rig.sessions.create;
+  let made = "";
+  rig.sessions.create = async (name, spec) => {
+    const row = await real(name, spec);
+    made = row.id;
+    await fillRows(rig, MAX_WORKERS_STORED);
+    return row;
+  };
+  const out = await rig.call(id, "restart_worker", { workerId, fresh: true });
+  expect(!out.ok && out.error).toMatchObject({ code: "WORKER_LIMIT" });
+  expect(made).not.toBe("");
+  expect(rig.rows.get(made)!.archived).toBe(true);
+  expect(rig.svc.state().tasks[0]!.busy).toBeUndefined();
 });
