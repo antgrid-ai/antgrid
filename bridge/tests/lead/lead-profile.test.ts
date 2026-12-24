@@ -97,9 +97,8 @@ describe("lead mcp profile", () => {
         proc.kill();
       }
     }
-    expect(await serverName("lead")).toBe("antgrid_lead");
-    expect(await serverName("lead-worker")).toBe("antgrid");
-    expect(await serverName(undefined)).toBe("antgrid");
+    expect(await Promise.all([serverName("lead"), serverName("lead-worker"), serverName(undefined)]))
+      .toEqual(["antgrid_lead", "antgrid", "antgrid"]);
   }, 30_000);
 });
 

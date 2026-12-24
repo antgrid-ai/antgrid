@@ -123,14 +123,6 @@ describe("lead read tools", () => {
     expect(await code(searchLead(roots, { pattern: "(" }))).toBe("INVALID_ARGUMENT");
   });
 
-  test("list_files stops at LIST_FILES_MAX", async () => {
-    mkdirSync(join(project, "many"));
-    for (let i = 0; i < LIST_FILES_MAX + 20; i++) writeFileSync(join(project, "many", `f${i}.txt`), "");
-    const r = await listLeadFiles(roots, { under: "many" });
-    expect(r.files.length).toBe(LIST_FILES_MAX);
-    expect(r.truncated).toBe(true);
-  }, 30_000);
-
   test("list_files narrows by glob and never lists .git", async () => {
     writeFileSync(join(project, "b.md"), "");
     const r = await listLeadFiles(roots, { glob: "*.md" });
@@ -197,8 +189,11 @@ describe("lead read tools: ripgrep engine", () => {
     expect(r.truncated).toBe(true);
   });
 
-  test("rg listing is re-checked against the path rule and the list cap", async () => {
+  test("the fallback and rg listings both stop at the cap, and rg's is re-checked against the path rule", async () => {
     for (let i = 0; i < LIST_FILES_MAX + 5; i++) writeFileSync(join(project, `g${i}.txt`), "");
+    const fallback = await listLeadFiles(roots, {});
+    expect(fallback.files.length).toBe(LIST_FILES_MAX);
+    expect(fallback.truncated).toBe(true);
     fakeRg(
       ["a.txt", ".git/config", "../outside/secret.txt", ...Array.from({ length: LIST_FILES_MAX + 5 }, (_, i) => `g${i}.txt`)].join("\n") +
         "\n",

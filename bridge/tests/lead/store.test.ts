@@ -143,13 +143,14 @@ test("version 2 loads unreadable/shape", () => {
   if (load.kind === "unreadable") expect(load.reason).toBe("shape");
 });
 
-test("1,000 appends of each kind, then a reload, gives ok", () => {
-  // Disk writes are captured rather than performed: 1,000 real writes of a full store would measure the filesystem.
+test("appends past every cap, then a reload, gives ok", () => {
+  // Disk writes are captured rather than performed: hundreds of real writes of a full store would measure the filesystem.
+  const appends = MAX_USER_MESSAGES + 50;
   let last = "";
   const store = new LeadStore(dir, PID, { writeFile: (_p, d) => { last = d; } });
   const t = task();
   store.mutate((s) => { s.tasks.push(t); });
-  for (let i = 0; i < 1000; i++) {
+  for (let i = 0; i < appends; i++) {
     store.mutate((s) => {
       const row = s.tasks[0]!;
       ring.history(row, { id: uid(), at: i, kind: "stall", text: `e${i}` });
@@ -161,7 +162,7 @@ test("1,000 appends of each kind, then a reload, gives ok", () => {
   }
   const s = store.state();
   expect(s.tasks[0]!.history.length).toBe(MAX_HISTORY_PER_TASK);
-  expect(s.tasks[0]!.historyDropped).toBe(1000 - MAX_HISTORY_PER_TASK);
+  expect(s.tasks[0]!.historyDropped).toBe(appends - MAX_HISTORY_PER_TASK);
   expect(s.pastLeadSessionIds.length).toBe(MAX_PAST_LEAD_SESSIONS);
   expect(s.approvals.length).toBeLessThanOrEqual(MAX_APPROVALS_KEPT);
   expect(s.needsYou.length).toBeLessThanOrEqual(MAX_NEEDS_YOU_KEPT);
