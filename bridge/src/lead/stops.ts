@@ -10,6 +10,11 @@ export const unpassedStop = (g: LeadGoal): LeadGoal["stop"] =>
 export const workFollows = (goals: readonly LeadGoal[], goal: LeadGoal): boolean =>
   goals.slice(goals.findIndex((g) => g.id === goal.id) + 1).some(isUnfinishedGoal);
 
+/** True while a stop on the goal still means something to whoever set it: work follows it, or did until it was dropped.
+ *  Goals can be added again, so dropping them first must not make giving up the stop free. */
+export const stopStillCounts = (goals: readonly LeadGoal[], goal: LeadGoal): boolean =>
+  goals.slice(goals.findIndex((g) => g.id === goal.id) + 1).some((g) => isUnfinishedGoal(g) || (g.state === "dropped" && g.replacedBy === undefined));
+
 /** Where an agent given only the unfinished goals has to stop: before the first of them (`at`, the goal whose stop
  *  that is), and after which of them. A stop on a goal that is done already falls on the unfinished one before it. */
 export function stopPlan(goals: readonly LeadGoal[]): { at?: LeadGoal; after: Map<string, LeadStopKind> } {

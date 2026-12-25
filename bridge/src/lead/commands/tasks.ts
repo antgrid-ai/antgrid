@@ -56,7 +56,7 @@ import {
   removeEvidenceInbox,
   sweepEvidence,
 } from "../evidence";
-import { isUnfinishedGoal, stopAt, stopBefore, unpassedStop, workFollows } from "../stops";
+import { isUnfinishedGoal, stopAt, stopBefore, stopStillCounts, unpassedStop, workFollows } from "../stops";
 import { firstUnfinishedDep, isOpenItem, keepGoingCandidates } from "../todo-order";
 import { workersToSync } from "../decisions";
 import { needsYouQuestion } from "../lead-advert";
@@ -950,6 +950,7 @@ export function lostStops(
 ): { note: string; userSetAt?: number } | undefined {
   const had = old.filter((g) => unpassedStop(g));
   const holding = had.filter((g) => workFollows(old, g));
+  const counting = had.filter((g) => stopStillCounts(old, g));
   const all = next.flat();
   // A stop on a task's last goal holds nothing back.
   const inside = next.flatMap((goals) => goals.slice(0, -1));
@@ -957,11 +958,12 @@ export function lostStops(
     const count = (kinds: readonly (LeadStopKind | undefined)[]): number => kinds.filter((k) => (userOnly ? k === "user" : k !== undefined)).length;
     return count(now.map((g) => g.stop)) < count(was.map((g) => g.stop?.kind));
   };
-  const userLost = fewer(holding, inside, true);
+  // A stop whose later work was dropped may stay on the last goal, so it only has to be kept.
+  const userLost = fewer(holding, inside, true) || fewer(counting, all, true);
   if (!userLost && !fewer(holding, inside) && !fewer(had, all) && !fewer(had, all, true)) return undefined;
   return {
     note: `The goals this replaces had a stop after ${had.map((g) => `"${g.title}" (${g.stop!.kind})`).join(", ")}, and the new ones do not keep every stop with work after it. Set it again unless the user no longer wants it.`,
-    ...(userLost ? { userSetAt: Math.max(...holding.filter((g) => g.stop!.kind === "user").map((g) => g.stop!.setAt)) } : {}),
+    ...(userLost ? { userSetAt: Math.max(...counting.filter((g) => g.stop!.kind === "user").map((g) => g.stop!.setAt)) } : {}),
   };
 }
 
@@ -1430,7 +1432,7 @@ export async function dropGoal(
     // A replaced goal is dropped too, and telling its agent to stop would stop the work on its replacement.
     const already = goal.state === "dropped";
     const stop = workFollows(task.goals, goal) ? unpassedStop(goal) : undefined;
-    if (actor === "lead" && stop?.kind === "user") citeStopWords(d, task, userStopWords(d, task, goal, words), at);
+    if (actor === "lead" && unpassedStop(goal)?.kind === "user" && stopStillCounts(task.goals, goal)) citeStopWords(d, task, userStopWords(d, task, goal, words), at);
     if (!already) {
       goal.state = "dropped";
       if (because !== undefined) goal.changedBecause = because;

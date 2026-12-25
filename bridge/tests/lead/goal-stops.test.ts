@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { MAX_LINE_CHARS } from "../../src/safety/reply-shape";
 import { LEAD_TOOL_SPECS, LeadGoalSchema, LeadStoreStateSchema, STALL_TURN_ENDS, TITLE_MAX, type LeadGoal, type LeadStoreState } from "../../src/lead/contracts";
 import { draftDigest } from "../../src/lead/draft-digest";
+import { lostStops } from "../../src/lead/commands/tasks";
 import type { LeadCtx } from "../../src/lead/service";
 import { holdsSlot } from "../../src/lead/slots";
 import { stopAt, stopPlan } from "../../src/lead/stops";
@@ -368,6 +369,31 @@ describe("dropping, replacing and adding goals around a stop", () => {
     }
     const t = await threeGoals(undefined, { docs: { stop: { kind: "user", setAt: 1 } } });
     result(await t.change({ op: "drop_goal", goalId: t.docsId }));
+  });
+
+  test("dropping the work behind a user stop first does not make the stop free to drop", async () => {
+    const t = await threeGoals("user");
+    for (const goalId of [t.buildId, t.docsId]) result(await t.change({ op: "drop_goal", goalId }));
+    const drop = (extra: object = {}) => t.change({ op: "drop_goal", goalId: t.findId, ...extra });
+    expect(code(await drop())).toBe("NOT_ASKED");
+    const added = result(await rig.call(t.id, "add_goal", {
+      taskId: t.taskId, title: "Build again", quote: "run bun test", userMessageId: rig.svc.state().userMessages[0]!.id, proof: REPORT, expects: "the output",
+    }));
+    expect(stopPlan(t.task().goals).after.get(t.findId)).toBe("user");
+    result(await t.change({ op: "drop_goal", goalId: added.goalId }));
+    const later = await say("forget the finding part too");
+    result(await drop({ userMessageId: later, quote: "forget the finding" }));
+    expect(t.goalOf(t.findId).state).toBe("dropped");
+  });
+
+  test("a rewrite may leave a user stop on the last goal once the work behind it was dropped, but not lose it", () => {
+    const g = (id: string, over: Partial<LeadGoal>): LeadGoal => makeGoal({ id, title: id, state: "open", ...over }) as LeadGoal;
+    const old = [g("find", { stop: { kind: "user", setAt: 7 } }), g("build", { state: "dropped" })];
+    expect(lostStops(old, [[{ stop: "user" }]])).toBeUndefined();
+    expect(lostStops(old, [[{}, {}]])?.userSetAt).toBe(7);
+    // The goal that takes a replaced one's place carries the work, so the old one behind a stop counts for nothing.
+    const replaced = [g("build", { state: "dropped", replacedBy: "find" }), g("find", { stop: { kind: "user", setAt: 7 } })];
+    expect(lostStops(replaced, [[{}]])?.userSetAt).toBeUndefined();
   });
 
   test("dropping the goal before a stop that is reached tells the Lead", async () => {
