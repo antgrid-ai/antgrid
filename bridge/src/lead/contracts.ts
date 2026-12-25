@@ -1547,7 +1547,7 @@ export const LEAD_TOOL_SPECS = [
     name: "send_to_worker",
     area: "workers",
     description:
-      "Sends a message to a running worker. It is queued until the worker finishes its current turn and is refused while the user is in control of that worker. pastStop lets the agent go on past the stop after that goal; a user stop needs the user's words from after it was set.",
+      "Sends a message to a running worker. It is queued until the worker finishes its current turn and is refused while the user is in control of that worker. pastStop lets the agent go on past the stop after that goal; a user stop needs the user's words about it, from after it was set.",
     input: S({
       workerId: Id,
       text: Str(1, LEAD_LINE_MAX),

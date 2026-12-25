@@ -346,7 +346,7 @@ export const renderStopPassed = (title: string): string => `You may go on past t
 export function renderAtStop(a: { goalId: string; title: string; kind: LeadStopKind }): string {
   return `The task is at a stop after goal ${a.goalId} "${quoted(a.title)}". ${
     a.kind === "user"
-      ? "Going past this stop needs the user's agreement, in words from after it was set. If they have not given it, ask them with ask_user on this task. Then call send_to_worker with pastStop set to that goal id, and userMessageId and quote from those words."
+      ? "Going past this stop needs the user's agreement, in words from after it was set; a go-ahead for an earlier stop counts only if it covers this one too. If they have not given it, ask them with ask_user on this task. Then call send_to_worker with pastStop set to that goal id, and userMessageId and quote from those words."
       : "It waits for you: when the report holds up, call send_to_worker with pastStop set to that goal id."
   }`;
 }

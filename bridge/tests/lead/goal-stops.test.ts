@@ -189,7 +189,7 @@ describe("what the agent reads", () => {
       'The task is at a stop after goal g1 "Find". It waits for you: when the report holds up, call send_to_worker with pastStop set to that goal id.',
     );
     expect(renderAtStop({ goalId: "g1", title: "Find", kind: "user" })).toContain(
-      "If they have not given it, ask them with ask_user on this task. Then call send_to_worker with pastStop",
+      "in words from after it was set; a go-ahead for an earlier stop counts only if it covers this one too. If they have not given it, ask them with ask_user on this task. Then call send_to_worker with pastStop",
     );
   });
 });
