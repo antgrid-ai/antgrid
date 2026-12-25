@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+
 import '../helpers/carbon_guard.dart';
 import '../helpers/fake_agent_transport.dart';
 import '../helpers/prefs_test_mock.dart';
@@ -130,11 +131,11 @@ void main() {
     expect(abWidgetsInScope(tester), isEmpty);
   });
 
-  testWidgets('empty tree has no Ab widget', (tester) async {
+  testWidgets('a tree still loading has no Ab widget', (tester) async {
     await tester.pumpWidget(await _host(const AsyncData(FileTreeState())));
     await tester.pump();
 
-    expect(find.text('No files available'), findsOneWidget);
+    expect(find.byType(CarbonLoading), findsOneWidget);
     expect(abWidgetsInScope(tester), isEmpty);
   });
 
@@ -304,5 +305,46 @@ void main() {
     await tester.pump();
 
     expectRulesSpan(tester, 3);
+  });
+
+  Future<void> openSearch(WidgetTester tester, SearchState state) async {
+    await tester.pumpWidget(
+      await _host(
+        const AsyncData(FileTreeState(root: _tree)),
+        searchState: state,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(_button('Search in files'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+  }
+
+  testWidgets('a failed search says so with Retry, not "no results"', (
+    tester,
+  ) async {
+    await openSearch(
+      tester,
+      const SearchState(query: 'needle', error: 'Search timed out.'),
+    );
+    expect(find.text("Couldn't finish the search"), findsOneWidget);
+    expect(find.text('Search timed out.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byType(CarbonTag), findsNothing);
+  });
+
+  testWidgets('a search waiting for the machine is not a failure', (
+    tester,
+  ) async {
+    await openSearch(
+      tester,
+      const SearchState(
+        query: 'needle',
+        error: 'Not connected',
+        awaitingUp: true,
+      ),
+    );
+    expect(find.text('Waiting for the machine'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
   });
 }

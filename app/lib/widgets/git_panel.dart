@@ -871,6 +871,21 @@ class _GitPanelBody extends ConsumerWidget {
       if (git.diffLoading) {
         return const Center(child: CarbonLoading(size: CarbonLoadingSize.small));
       }
+      if (git.diffFailed) {
+        return CarbonEmptyState(
+          error: true,
+          heading: "Couldn't load this diff",
+          body: 'Check that the machine is connected, then try again.',
+          action: CarbonButton(
+            label: 'Retry',
+            kind: CarbonButtonKind.tertiary,
+            onPressed: () => switch (git.diffCommitSha) {
+              final sha? => fileService.requestCommitDiff(sha, git.diffPath!),
+              null => fileService.requestDiff(git.diffPath!),
+            },
+          ),
+        );
+      }
       final viewer = _buildDiffViewer(ref);
       if (viewer != null) return viewer;
       return Center(child: Text('No changes', style: message));

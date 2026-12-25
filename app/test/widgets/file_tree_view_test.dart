@@ -101,11 +101,29 @@ void main() {
   }
 
   group('FileTreeView', () {
-    testWidgets('shows empty state when root is null', (tester) async {
-      await tester.pumpWidget(buildTestWidget(root: null));
+    testWidgets('a tree not here yet loads, then offers Retry', (tester) async {
+      var retries = 0;
+      await tester.pumpWidget(
+        host(
+          FileTreeView(
+            root: null,
+            expandedPaths: const {},
+            onToggleExpanded: (_) {},
+            onFileSelected: (_) {},
+            onRetry: () => retries++,
+          ),
+        ),
+      );
+      expect(find.byType(CarbonLoading), findsOneWidget);
+      expect(find.byType(CarbonEmptyState), findsNothing);
 
-      expect(find.byType(CarbonEmptyState), findsOneWidget);
-      expect(find.text('No files available'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 16));
+      expect(find.text("Couldn't load files"), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(retries, 1);
+      expect(find.byType(CarbonLoading), findsOneWidget);
     });
 
     testWidgets('renders directory and file names', (tester) async {

@@ -185,6 +185,18 @@ describe("Layout brand mark", () => {
   });
 });
 
+describe("Single-column pages", () => {
+  test("no text rule centres what the column already places", () => {
+    const css = readFileSync(resolve(import.meta.dir, "../../src/ui/carbon.scss"), "utf8");
+    for (const name of ["ab-column__title", "ab-column__lead", "ab-column__subtitle", "ab-note"]) {
+      const rule = css.match(new RegExp(`\\n  \\.${name} \\{([^}]*)\\}`));
+      expect(rule, name).not.toBeNull();
+      expect(rule![1], name).not.toContain("center");
+    }
+    expect(css).toMatch(/\.ab-form > \.ab-action \{\s*align-self: flex-start;/);
+  });
+});
+
 describe("Layout social card", () => {
   const html = () => Layout({ title: "Test", children: "x" }).toString();
 

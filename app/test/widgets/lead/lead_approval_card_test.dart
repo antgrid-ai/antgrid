@@ -119,11 +119,11 @@ void main() {
     expect(find.textContaining('Merge'), findsNothing);
   });
 
-  testWidgets('Deny is left of Approve and both share a row', (tester) async {
+  testWidgets('Approve is left of Deny and both share a row', (tester) async {
     await _pump(tester);
     final deny = tester.getRect(find.text('Deny'));
     final approve = tester.getRect(find.text('Approve once'));
-    expect(deny.right, lessThan(approve.left));
+    expect(approve.right, lessThan(deny.left));
     expect((deny.center.dy - approve.center.dy).abs(), lessThan(4));
   });
 

@@ -1314,6 +1314,7 @@ class FileService {
           diffAdditions: msg.additions,
           diffDeletions: msg.deletions,
           diffLoading: false,
+          diffFailed: msg.failed,
         ),
       ),
     );
@@ -1422,6 +1423,7 @@ class FileService {
           diffAdditions: msg.additions,
           diffDeletions: msg.deletions,
           diffLoading: false,
+          diffFailed: msg.failed,
         ),
       ),
     );
@@ -1431,7 +1433,11 @@ class FileService {
     if (path != _state.git.diffPath) return;
     _diffLatch?.settle();
     _diffLatch = null;
-    _setState(_state.copyWith(git: _state.git.copyWith(diffLoading: false)));
+    _setState(
+      _state.copyWith(
+        git: _state.git.copyWith(diffLoading: false, diffFailed: true),
+      ),
+    );
   }
 
   /// Re-sends the reads this service is still waiting on, after the project
@@ -2069,6 +2075,8 @@ class FileService {
         git: _state.git.copyWith(
           diffPath: path,
           diffLoading: true,
+          diffFailed: false,
+          clearDiffContent: true,
           // A prior commit diff for the same path must not linger: the reply
           // handler keys on diffCommitSha being unset to accept this one.
           clearDiffCommitSha: true,
@@ -2092,9 +2100,7 @@ class FileService {
           _diffAwaitingUp = true;
           return;
         }
-        _setState(
-          _state.copyWith(git: _state.git.copyWith(diffLoading: false)),
-        );
+        _failDiff(path);
       },
     );
   }
@@ -2459,6 +2465,8 @@ class FileService {
           diffPath: path,
           diffCommitSha: sha,
           diffLoading: true,
+          diffFailed: false,
+          clearDiffContent: true,
         ),
       ),
     );
@@ -2483,9 +2491,7 @@ class FileService {
           _diffAwaitingUp = true;
           return;
         }
-        _setState(
-          _state.copyWith(git: _state.git.copyWith(diffLoading: false)),
-        );
+        _failDiff(path);
       },
     );
   }

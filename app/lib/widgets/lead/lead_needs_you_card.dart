@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_status_bar_strings.dart' show leadStatusNeedYou;
 import '../../lead/lead_stepper_strings.dart';
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -16,6 +17,7 @@ import '../../models/lead_state.dart';
 import '../../providers/providers.dart' show focusAgentInputProvider;
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
+import '../carbon_confirm.dart';
 import 'lead_approval_card.dart';
 import 'lead_question_choices.dart';
 import 'lead_selectable.dart';
@@ -447,8 +449,8 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           onPressed: b.btn.onPressed,
           expand: phone,
           kind: b.kind,
-          // A question's footer is right-aligned, so there is no text edge
-          // for a flush ghost to line up with.
+          // A question's own Send or Next shares the row, so a ghost here has
+          // no text edge to line up with.
           flushStart: b.flush && choices == null,
         ),
     ];
@@ -658,6 +660,8 @@ class _PlainQuestionBodyState extends State<_PlainQuestionBody> {
             question: widget.question,
             draftKey: widget.draftKey,
             busy: widget.busy,
+            // The rewrite's own Send is the card's primary.
+            holdsPrimary: false,
             onAnswer: ({optionIds, text}) =>
                 widget.onAnswer(optionIds: optionIds, text: text),
           ),
@@ -674,7 +678,11 @@ class _WorkerQuestionBody extends StatefulWidget {
     required this.draftKey,
     required this.busy,
     required this.onAnswer,
+    this.holdsPrimary = true,
   });
+
+  /// False when the card already has a primary button outside this body.
+  final bool holdsPrimary;
 
   /// Keeps the typed text and ticked boxes in the ambient [PageStorage], as
   /// [LeadQuestionChoices.draftKey] does for its answers.
@@ -801,7 +809,10 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
       children.add(
         CarbonButton(
           label: kLeadQuestionSend,
-          kind: CarbonButtonKind.primary,
+          kind: leadButtonKind(
+            CarbonButtonKind.primary,
+            holdsPrimary: widget.holdsPrimary,
+          ),
           expand: phone,
           onPressed: widget.busy || _picked.isEmpty
               ? null
@@ -842,10 +853,15 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
     );
     children.add(
       Align(
-        alignment: phone ? Alignment.center : Alignment.centerRight,
+        alignment: phone ? Alignment.center : Alignment.centerLeft,
         child: CarbonButton(
           label: kLeadQuestionSend,
-          kind: _isText ? CarbonButtonKind.primary : CarbonButtonKind.secondary,
+          // Beside options a typed answer is the other way to answer, not the
+          // negative side of a pair, so it is never a secondary.
+          kind: leadButtonKind(
+            CarbonButtonKind.primary,
+            holdsPrimary: _isText && widget.holdsPrimary,
+          ),
           expand: phone,
           onPressed: widget.busy || !hasText || _typedIsPick ? null : _sendText,
         ),
@@ -1304,10 +1320,22 @@ class _StepperHeader extends StatelessWidget {
 
 
 /// Replaces the Lead chat when the bridge could not read the lead's data.
-/// Reset keeps the unreadable file aside, so nothing is lost for good and no
-/// confirmation is asked.
+/// Reset keeps the unreadable file aside, but the tasks in it leave the app, so
+/// it is confirmed first.
 class LeadStoreUnreadableCard extends ConsumerWidget {
   const LeadStoreUnreadableCard({super.key});
+
+  Future<void> _reset(BuildContext context, WidgetRef ref) async {
+    final actions = LeadActions.of(context, ref);
+    final confirmed = await showCarbonConfirm(
+      context,
+      title: kLeadReset,
+      body: kLeadResetBody,
+      confirmLabel: kLeadResetConfirm,
+      danger: true,
+    );
+    if (confirmed) await actions.resetStore();
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1331,9 +1359,7 @@ class LeadStoreUnreadableCard extends ConsumerWidget {
               CarbonButton(
                 label: kLeadReset,
                 kind: CarbonButtonKind.primary,
-                onPressed: () => unawaited(
-                  LeadActions.of(context, ref).resetStore(),
-                ),
+                onPressed: () => unawaited(_reset(context, ref)),
               ),
             ],
           ),

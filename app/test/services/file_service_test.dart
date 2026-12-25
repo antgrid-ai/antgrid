@@ -2446,6 +2446,37 @@ void main() {
       // frag backstop can't see. The tier-2 action must clear the spinner.
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(svc.currentState.git.diffLoading, isFalse);
+      expect(svc.currentState.git.diffFailed, isTrue);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a file with no diff never shows the previous file\'s', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = FileService.fromSession(session);
+      Future<void> answer(String path, String? diff, {bool? failed}) async {
+        svc.requestDiff(path);
+        t.emit('git:diff-content', {
+          'projectId': 'p',
+          'path': path,
+          'diff': diff,
+          'additions': 0,
+          'deletions': 0,
+          'failed': ?failed,
+        });
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await answer('a.txt', '@@ -1 +1 @@');
+      await answer('b.txt', null, failed: true);
+      expect(svc.currentState.git.diffContent, isNull);
+      expect(svc.currentState.git.diffFailed, isTrue);
+
+      await answer('c.txt', null);
+      expect(svc.currentState.git.diffContent, isNull);
+      expect(svc.currentState.git.diffFailed, isFalse);
 
       await svc.dispose();
       await session.close();

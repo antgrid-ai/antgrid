@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
@@ -20,13 +21,22 @@ import 'lead_worker_settings.dart';
 /// Reads everything from the draft the frame carries, so it never asks the
 /// bridge for the task.
 class LeadConfirmCard extends ConsumerStatefulWidget {
-  const LeadConfirmCard({super.key, required this.task, required this.full});
+  const LeadConfirmCard({
+    super.key,
+    required this.task,
+    required this.full,
+    this.holdsPrimary = true,
+  });
 
   /// A draft: [LeadTaskModel.draft] is non-null.
   final LeadTaskModel task;
 
   /// False draws the compact card, which expands to the full one in place.
   final bool full;
+
+  /// False draws the buttons a step quieter, because something else on screen
+  /// holds the chat's one primary button.
+  final bool holdsPrimary;
 
   @override
   ConsumerState<LeadConfirmCard> createState() => _LeadConfirmCardState();
@@ -344,6 +354,21 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     );
   }
 
+  CarbonButtonKind _kind(CarbonButtonKind kind) =>
+      leadButtonKind(kind, holdsPrimary: widget.holdsPrimary);
+
+  Widget _startButton(LeadTaskDetailModel draft) => CarbonButton(
+    label: kLeadStart,
+    kind: _kind(CarbonButtonKind.primary),
+    onPressed: _busy || _needsBase(draft)
+        ? null
+        : () => unawaited(
+            _run(
+              (a) => a.startTask(widget.task.id, digest: widget.task.digest),
+            ),
+          ),
+  );
+
   Widget _compact(
     BuildContext context,
     LeadTaskDetailModel draft,
@@ -384,41 +409,21 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         _baseLine(context, draft),
         ?_workerSettings(),
         const SizedBox(height: CarbonSpacing.spacing03),
-        Row(
+        CarbonDisclosureButton(
+          label: kLeadDetails,
+          open: false,
+          onPressed: () => setState(() => _expanded = true),
+        ),
+        const SizedBox(height: CarbonSpacing.spacing03),
+        Wrap(
+          spacing: CarbonSpacing.spacing03,
+          runSpacing: CarbonSpacing.spacing03,
           children: [
-            CarbonDisclosureButton(
-              label: kLeadDetails,
-              open: false,
+            _startButton(draft),
+            CarbonButton(
+              label: kLeadEdit,
+              kind: _kind(CarbonButtonKind.secondary),
               onPressed: () => setState(() => _expanded = true),
-            ),
-            const SizedBox(width: CarbonSpacing.spacing03),
-            Expanded(
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: CarbonSpacing.spacing03,
-                runSpacing: CarbonSpacing.spacing03,
-                children: [
-                  CarbonButton(
-                    label: kLeadEdit,
-                    kind: CarbonButtonKind.secondary,
-                    onPressed: () => setState(() => _expanded = true),
-                  ),
-                  CarbonButton(
-                    label: kLeadStart,
-                    kind: CarbonButtonKind.primary,
-                    onPressed: _busy || _needsBase(draft)
-                        ? null
-                        : () => unawaited(
-                            _run(
-                              (a) => a.startTask(
-                                widget.task.id,
-                                digest: widget.task.digest,
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
@@ -505,31 +510,17 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         SizedBox(
           width: double.infinity,
           child: Wrap(
-            alignment: WrapAlignment.end,
             spacing: CarbonSpacing.spacing03,
             runSpacing: CarbonSpacing.spacing03,
             children: [
+              _startButton(draft),
               CarbonButton(
                 label: kLeadCancel,
-                kind: CarbonButtonKind.secondary,
+                kind: _kind(CarbonButtonKind.secondary),
                 onPressed: _busy
                     ? null
                     : () => unawaited(
                         _run((a) => a.discardDraft(widget.task.id)),
-                      ),
-              ),
-              CarbonButton(
-                label: kLeadStart,
-                kind: CarbonButtonKind.primary,
-                onPressed: _busy || _needsBase(draft)
-                    ? null
-                    : () => unawaited(
-                        _run(
-                          (a) => a.startTask(
-                            widget.task.id,
-                            digest: widget.task.digest,
-                          ),
-                        ),
                       ),
               ),
             ],

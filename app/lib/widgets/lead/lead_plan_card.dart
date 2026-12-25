@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart' show openLeadTasks;
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -21,10 +22,19 @@ import 'lead_question_choices.dart';
 /// covers are read with `get_plan`, so the button stays off until the
 /// owner can see everything it approves.
 class LeadPlanCard extends ConsumerStatefulWidget {
-  const LeadPlanCard({super.key, required this.plan, required this.state});
+  const LeadPlanCard({
+    super.key,
+    required this.plan,
+    required this.state,
+    this.holdsPrimary = true,
+  });
 
   final LeadPlanHeaderModel plan;
   final LeadStateModel state;
+
+  /// False draws the buttons a step quieter, because something else on screen
+  /// holds the chat's one primary button.
+  final bool holdsPrimary;
 
   @override
   ConsumerState<LeadPlanCard> createState() => _LeadPlanCardState();
@@ -81,24 +91,22 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final plan = widget.plan;
-    switch (plan.status) {
-      case LeadPlanStatus.replaced:
-        return Text(
-          leadPlanConfirmedHeading(_file, plan.itemCount),
-          style: t.typography.body.copyWith(color: t.colors.textSecondary),
-        );
-      case LeadPlanStatus.confirmed:
-        return _confirmed(context, t);
-      case LeadPlanStatus.waiting:
-      case LeadPlanStatus.unknown:
-        return DecoratedBox(
-          decoration: _frame(t),
-          child: Padding(
-            padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-            child: _waiting(context, t),
-          ),
-        );
+    if (leadPlanWaits(plan)) {
+      return DecoratedBox(
+        decoration: _frame(t),
+        child: Padding(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+          child: _waiting(context, t),
+        ),
+      );
     }
+    if (plan.status == LeadPlanStatus.replaced) {
+      return Text(
+        leadPlanConfirmedHeading(_file, plan.itemCount),
+        style: t.typography.body.copyWith(color: t.colors.textSecondary),
+      );
+    }
+    return _confirmed(context, t);
   }
 
   Widget _confirmed(BuildContext context, CarbonThemeData t) {
@@ -284,10 +292,13 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
         Align(
           alignment: phone
               ? AlignmentDirectional.center
-              : AlignmentDirectional.centerEnd,
+              : AlignmentDirectional.centerStart,
           child: CarbonButton(
             label: kLeadStartTask,
-            kind: CarbonButtonKind.primary,
+            kind: leadButtonKind(
+              CarbonButtonKind.primary,
+              holdsPrimary: widget.holdsPrimary,
+            ),
             expand: phone,
             onPressed: canConfirm ? () => unawaited(_confirm()) : null,
           ),

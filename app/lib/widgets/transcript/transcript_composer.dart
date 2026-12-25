@@ -1141,6 +1141,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                   gap,
                   CarbonComposerSendKey(
                     semanticLabel: 'Send message',
+                    primary: o?.sendIsPrimary(context) ?? true,
                     onPressed: _canSubmit ? _submit : null,
                   ),
                 ],

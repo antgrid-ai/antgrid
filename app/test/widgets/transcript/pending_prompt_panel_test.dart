@@ -637,6 +637,35 @@ void main() {
       expect(gotAnswer, 'yes');
     });
 
+    for (final kind in ['single_select', 'multi_select']) {
+      testWidgets('$kind options show their descriptions', (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            PendingPromptPanel(
+              permissions: const [],
+              questions: [
+                _question(
+                  kind: kind,
+                  options: const [
+                    AgentQuestionOption(
+                      id: 'a',
+                      label: 'Alpha',
+                      description: 'Keeps the old file',
+                    ),
+                    AgentQuestionOption(id: 'b', label: 'Beta', description: ''),
+                  ],
+                ),
+              ],
+              onPermission: (req, opt, {note}) {},
+              onQuestion: (q, answer) {},
+            ),
+          ),
+        );
+        expect(find.text('Keeps the old file'), findsOneWidget);
+        expect(find.text(''), findsNothing);
+      });
+    }
+
     testWidgets('single_select rows line up with the question and span the '
         'panel, with no trailing arrow', (tester) async {
       await tester.pumpWidget(

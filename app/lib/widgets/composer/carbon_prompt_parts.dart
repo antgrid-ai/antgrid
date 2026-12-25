@@ -64,7 +64,7 @@ class CarbonPromptMarker extends StatelessWidget {
   }
 }
 
-/// The composer's primary send key.
+/// The composer's send key.
 ///
 /// Icon-only by default; a non-null [label] gives the labelled form, which
 /// reserves the width of a button labelled [reserveLabel] so the slot does not
@@ -76,6 +76,7 @@ class CarbonComposerSendKey extends StatelessWidget {
     required this.semanticLabel,
     required this.onPressed,
     this.busy = false,
+    this.primary = true,
     this.label,
     this.reserveLabel = 'Stop',
   });
@@ -87,10 +88,14 @@ class CarbonComposerSendKey extends StatelessWidget {
   final String semanticLabel;
 
   /// Null disables the key. A busy key stays live (non-null) so it keeps its
-  /// primary fill; `busy` swallows the press.
+  /// fill; `busy` swallows the press.
   final VoidCallback? onPressed;
 
   final bool busy;
+
+  /// False draws the key as a tertiary button, for a screen whose primary is
+  /// elsewhere.
+  final bool primary;
 
   /// Text beside the icon; null renders icon-only.
   final String? label;
@@ -102,12 +107,15 @@ class CarbonComposerSendKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = this.label;
+    final kind = primary
+        ? CarbonButtonKind.primary
+        : CarbonButtonKind.tertiary;
     return _DismissTapGuard(
       onPressed: onPressed,
       builder: (context, press) => label == null
           ? CarbonButton.iconOnly(
               key: buttonKey,
-              kind: CarbonButtonKind.primary,
+              kind: kind,
               icon: const CarbonIcon(CarbonIcons.send),
               semanticLabel: semanticLabel,
               busy: busy,
@@ -117,7 +125,7 @@ class CarbonComposerSendKey extends StatelessWidget {
               CarbonButton(
                 key: buttonKey,
                 label: label,
-                kind: CarbonButtonKind.primary,
+                kind: kind,
                 icon: const CarbonIcon(CarbonIcons.send),
                 semanticLabel: semanticLabel,
                 busy: busy,

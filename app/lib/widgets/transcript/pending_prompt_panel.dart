@@ -364,6 +364,12 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     );
   }
 
+  /// An agent may send an empty description, which would leave a blank line.
+  String? _optionDetail(AgentQuestionOption option) {
+    final text = option.description?.trim() ?? '';
+    return text.isEmpty ? null : text;
+  }
+
   Widget _buildSingleSelect(BuildContext context, AgentQuestion question) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -382,6 +388,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
             for (final option in question.options)
               CarbonContainedListRow(
                 title: option.label,
+                secondary: _optionDetail(option),
                 onPressed: () => widget.onQuestion(question, option.id),
               ),
           ],
@@ -409,6 +416,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
         for (final option in question.options)
           CarbonCheckbox(
             labelText: option.label,
+            helperText: _optionDetail(option),
             value: picks.contains(option.id),
             onChanged: (_) => setState(() {
               if (!picks.remove(option.id)) picks.add(option.id);

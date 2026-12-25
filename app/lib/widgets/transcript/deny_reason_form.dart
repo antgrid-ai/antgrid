@@ -78,13 +78,13 @@ class _DenyReasonFormState extends State<DenyReasonForm> {
           cancel,
         ] else
           Align(
-            alignment: AlignmentDirectional.centerEnd,
+            alignment: AlignmentDirectional.centerStart,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                cancel,
-                const SizedBox(width: CarbonSpacing.spacing03),
                 deny,
+                const SizedBox(width: CarbonSpacing.spacing03),
+                cancel,
               ],
             ),
           ),

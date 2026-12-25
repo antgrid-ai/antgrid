@@ -219,7 +219,12 @@ class _AccessSection extends ConsumerWidget {
                 : null,
           ),
           const SizedBox(height: CarbonSpacing.spacing03),
-          if (policy == null) ...[
+          if (policy == null && async.isLoading)
+            const CarbonInlineLoading(
+              status: CarbonInlineLoadingStatus.active,
+              description: _readingSettingCopy,
+            )
+          else if (policy == null) ...[
             const CarbonNotification(
               kind: CarbonNotificationKind.error,
               subtitle:
@@ -229,15 +234,13 @@ class _AccessSection extends ConsumerWidget {
             // that failed for good leaves nothing to press but an app
             // restart. A separate button rather than the notification's own
             // action, which cannot carry the key the retry is found by.
-            if (async.hasError && !async.isLoading) ...[
-              const SizedBox(height: CarbonSpacing.spacing03),
-              CarbonLink(
-                key: const Key('remote-access-retry'),
-                label: 'Retry',
-                button: true,
-                onPressed: () => ref.invalidate(remoteAccessPolicyProvider),
-              ),
-            ],
+            const SizedBox(height: CarbonSpacing.spacing03),
+            CarbonLink(
+              key: const Key('remote-access-retry'),
+              label: 'Retry',
+              button: true,
+              onPressed: () => ref.invalidate(remoteAccessPolicyProvider),
+            ),
           ] else
             Text(
               'Any device signed in to your account — phone, tablet or '
@@ -248,10 +251,10 @@ class _AccessSection extends ConsumerWidget {
               ),
             ),
           const SizedBox(height: CarbonSpacing.spacing06),
-          // The nullable policy, not the coerced `enabled` above: this row
+          // The unread state too, not the coerced `enabled` above: this row
           // says what the bit does RIGHT NOW, and "remote access is off" is a
           // claim about the machine that an unread policy cannot support.
-          _AgentReachRow(remoteAccessOn: policy?.enabled),
+          _AgentReachRow(remoteAccess: async),
           const _BusGrantsSection(),
         ],
       ),
@@ -274,11 +277,11 @@ class _AccessSection extends ConsumerWidget {
 /// agents-no can say so before granting anything — and greying it out would
 /// read as broken rather than as inert.
 class _AgentReachRow extends ConsumerWidget {
-  const _AgentReachRow({required this.remoteAccessOn});
+  const _AgentReachRow({required this.remoteAccess});
 
-  /// Null when this machine's remote access could not be read at all — a
+  /// No value means this machine's remote access is unread or unreadable — a
   /// third state, never folded into off.
-  final bool? remoteAccessOn;
+  final AsyncValue<RemoteAccessPolicy> remoteAccess;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -304,6 +307,9 @@ class _AgentReachRow extends ConsumerWidget {
     // rendering that as a refusal the user chose would invite a tap writing a
     // value nothing on that machine reads.
     final live = policy != null && !async.isLoading;
+    final reading =
+        (remoteAccess.value == null && remoteAccess.isLoading) ||
+        (policy == null && async.isLoading);
 
     return Padding(
       padding: const EdgeInsetsDirectional.only(start: CarbonSpacing.spacing05),
@@ -329,9 +335,11 @@ class _AgentReachRow extends ConsumerWidget {
           ),
           const SizedBox(height: CarbonSpacing.spacing02),
           Text(
-            _reachCopy(policy, remoteAccessOn),
+            reading
+                ? _readingSettingCopy
+                : _reachCopy(policy, remoteAccess.value?.enabled),
             style: t.typography.helper.copyWith(
-              color: policy == null
+              color: policy == null && !reading
                   ? t.colors.textError
                   : t.colors.textSecondary,
             ),
@@ -432,6 +440,8 @@ class _GrantRow extends StatelessWidget {
   }
 }
 
+const _readingSettingCopy = "Reading this machine's setting…";
+
 String _reachCopy(AgentReachPolicy? policy, bool? remoteAccessOn) {
   if (policy == null) {
     return "Couldn't read this machine's setting. It stays as it was.";
@@ -528,8 +538,10 @@ class _DevicesSectionState extends ConsumerState<_DevicesSection> {
           child: CarbonContainedList(
             label: phones.isEmpty ? 'Devices' : 'Devices (${phones.length})',
             variant: CarbonContainedListVariant.disclosed,
-            status: failed
+            status: failed && !async.isLoading
                 ? CarbonContainedListStatus.error
+                : async.isLoading && !async.hasValue
+                ? CarbonContainedListStatus.loading
                 : CarbonContainedListStatus.content,
             errorContent: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

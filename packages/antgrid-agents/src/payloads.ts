@@ -149,6 +149,8 @@ export const AgentCapabilitiesMessage = z.object({
   // catalog settled. Drivers emit an early ready:false frame on start so the app
   // can show a loading indicator; absence defaults to ready (legacy/replay).
   ready: z.boolean().optional(),
+  // Whether revert does anything here. Absent = the bridge predates the field.
+  canRevert: z.boolean().optional(),
   commands: z.array(z.object({ id: z.string(), name: z.string(), description: z.string().optional(), argHint: z.string().optional() })).optional(),
   modes: z.array(z.object({ id: z.string(), name: z.string(), description: z.string().optional() })).optional(),
   models: z.array(z.object({

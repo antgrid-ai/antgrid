@@ -242,20 +242,20 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: deny),
-                  const SizedBox(width: CarbonSpacing.spacing03),
                   Expanded(child: approve),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  Expanded(child: deny),
                 ],
               )
             else
               Align(
-                alignment: Alignment.centerRight,
+                alignment: AlignmentDirectional.centerStart,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    deny,
-                    const SizedBox(width: CarbonSpacing.spacing03),
                     approve,
+                    const SizedBox(width: CarbonSpacing.spacing03),
+                    deny,
                   ],
                 ),
               ),

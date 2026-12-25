@@ -116,6 +116,7 @@ class SearchService {
         isSearching: false,
         clearCurrentRequestId: true,
         error: _awaitingUpCopy,
+        awaitingUp: true,
       ),
     );
   }
@@ -144,6 +145,7 @@ class SearchService {
         clearDuration: true,
         clearEngine: true,
         clearError: true,
+        awaitingUp: false,
       ),
     );
 

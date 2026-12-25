@@ -83,6 +83,26 @@ describe("owner-only billing routes", () => {
     expect(sub.cancelledAt).toBeNull();
   });
 
+  test("only the owner's dashboard offers cancel and resume", async () => {
+    const { app } = buildTestApp(pg.db, pg.url, { envOverrides: testBillingEnv() });
+    const { ownerCookie, memberCookie } = await team();
+    const page = async (cookie: string) => {
+      const res = await app.request("/dashboard", { headers: { cookie } });
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+
+    expect(await page(ownerCookie)).toContain('id="cancel-subscription-btn"');
+    expect(await page(memberCookie)).not.toContain('id="cancel-subscription-btn"');
+
+    await app.request("/billing/cancel-subscription", {
+      method: "POST",
+      headers: { cookie: ownerCookie },
+    });
+    expect(await page(ownerCookie)).toContain('id="resume-subscription-btn"');
+    expect(await page(memberCookie)).not.toContain('id="resume-subscription-btn"');
+  });
+
   test("the owner of the same team still cancels", async () => {
     const { app } = buildTestApp(pg.db, pg.url, { envOverrides: testBillingEnv() });
     const { accountId, ownerCookie } = await team();

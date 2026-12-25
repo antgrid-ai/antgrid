@@ -440,7 +440,7 @@ void main() {
     );
     final confirm = only.whereType<ExtensionRowData>().single;
     expect(confirm.kind, kLeadRowConfirm);
-    expect((confirm.payload as ({LeadTaskModel task, bool full})).full, isTrue);
+    expect((confirm.payload as LeadConfirmPayload).full, isTrue);
 
     final two = LeadRowMerger().merge(
       base,
@@ -450,7 +450,7 @@ void main() {
     final c2 = two.whereType<ExtensionRowData>().firstWhere(
       (e) => e.kind == kLeadRowConfirm,
     );
-    expect((c2.payload as ({LeadTaskModel task, bool full})).full, isFalse);
+    expect((c2.payload as LeadConfirmPayload).full, isFalse);
   });
 
   test('an unreadable store yields only the reset card', () {

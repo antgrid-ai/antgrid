@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../helpers/carbon_fonts.dart';
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
+import 'button_looks.dart';
 
 Future<void> _mount(
   WidgetTester tester,
@@ -961,6 +962,44 @@ void main() {
       );
     });
   }
+
+  testWidgets('a question card has at most one primary and no lone secondary', (
+    tester,
+  ) async {
+    const send = {kLeadQuestionSend};
+    await _card(tester, question('single_select', options: pgOptions));
+    expect(buttonLooks(tester, send), ['Send: tertiary']);
+    await _card(tester, question('multi_select', options: pgOptions));
+    expect(buttonLooks(tester, send), ['Send: primary', 'Send: tertiary']);
+    await _card(tester, question('text'));
+    expect(buttonLooks(tester, send), ['Send: primary']);
+  });
+
+  testWidgets("the agent's own question, opened under its rewrite, adds no "
+      'second primary', (tester) async {
+    for (final (kind, options) in [
+      ('text', const <Map<String, Object?>>[]),
+      ('multi_select', pgOptions),
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await _card(
+        tester,
+        question(kind, options: options)..['plain'] = leadPlainQuestionJson(),
+      );
+      await tester.tap(find.text(kLeadSeeAgentsQuestion));
+      await tester.pumpAndSettle();
+      final kinds = [
+        for (final b in tester.widgetList<CarbonButton>(sendBtn())) b.kind,
+      ];
+      expect(kinds.length, greaterThan(1), reason: kind);
+      expect(
+        kinds.where((k) => k == CarbonButtonKind.primary),
+        hasLength(1),
+        reason: kind,
+      );
+      expect(kinds, isNot(contains(CarbonButtonKind.secondary)), reason: kind);
+    }
+  });
 
   testWidgets('multi select Send waits for a checked box', (tester) async {
     final sent = <Map<String, Object?>>[];

@@ -402,7 +402,7 @@ class _NeedsYouCards extends StatelessWidget {
         children: [
           Text(
             'Needs you · ${items.length}',
-            style: t.typography.label.copyWith(color: t.colors.supportWarning),
+            style: t.typography.label.copyWith(color: t.colors.textPrimary),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

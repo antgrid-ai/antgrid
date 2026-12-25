@@ -334,7 +334,7 @@ export class StructuredAgentManager {
     });
     this.teardowns.set(driver, teardown);
     this.stopping.set(sessionId, teardown);
-    notify(() => this.send(createMessage("agent:capabilities", { sessionId })));
+    notify(() => this.send(createMessage("agent:capabilities", { sessionId, canRevert: false })));
     notify(() => this.dropSessionReplay?.(sessionId));
     try { Promise.resolve(run?.scope ? run.scope.dispose() : driver.dispose()).then(resolveDisposal, rejectDisposal); }
     catch (error) { rejectDisposal(error); }

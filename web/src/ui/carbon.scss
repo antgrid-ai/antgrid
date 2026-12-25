@@ -480,8 +480,6 @@
 
   .ab-column__title {
     @include type-style('heading-04');
-
-    text-align: center;
   }
 
   .ab-column__lead {
@@ -490,7 +488,6 @@
     color: $text-secondary;
     margin-block-start: $spacing-03;
     overflow-wrap: anywhere;
-    text-align: center;
   }
 
   .ab-column__body {
@@ -530,8 +527,6 @@
 
   .ab-column__subtitle {
     @include type-style('heading-03');
-
-    text-align: center;
   }
 
   .ab-column__subtitle + .ab-column__lead {
@@ -540,7 +535,8 @@
 
   .ab-column__body > .ab-action,
   .ab-form > .ab-action {
-    align-self: center;
+    align-self: flex-start;
+    text-align: start;
   }
 
   .ab-note {
@@ -548,7 +544,6 @@
 
     color: $text-secondary;
     overflow-wrap: anywhere;
-    text-align: center;
   }
 
   .ab-divider {

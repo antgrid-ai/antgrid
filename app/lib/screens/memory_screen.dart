@@ -20,8 +20,6 @@ import '../navigation/nav_location.dart';
 import '../providers/demo_mode.dart';
 import '../providers/memory.dart';
 import '../providers/memory_surface.dart';
-import '../providers/supervisor_status.dart';
-import '../connection/supervisor_state.dart' show Climbing;
 import '../providers/ui_attention_providers.dart';
 import '../services/memory_service.dart';
 import '../util/detached.dart';
@@ -109,14 +107,9 @@ class MemorySurface extends ConsumerWidget {
     final connected =
         target.machineId == null ||
         ref.watch(machineConnectedProvider(target.machineId));
-    // Climbing, not merely disconnected: a blocked or known-offline machine has
-    // no connection coming that a "Connecting" label could honestly promise.
     final connecting =
-        !connected &&
         target.machineId != null &&
-        ref.watch(supervisorStatusProvider(target.machineId!)).value
-            is Climbing &&
-        !ref.watch(machineKnownOfflineProvider(target.machineId!));
+        ref.watch(machineConnectingProvider(target.machineId));
     if (view.target == null && isMobilePlatform && target.machineId != null) {
       final pick = ref.watch(machinePickProvider);
       if (pick == null || !machines.containsKey(pick)) {

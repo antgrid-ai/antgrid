@@ -2,6 +2,7 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/memory.dart';
 import 'package:antgrid/providers/memory.dart';
+import 'package:antgrid/providers/provider_retry.dart';
 import 'package:antgrid/widgets/memory/memory_settings_dialog.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -48,6 +49,7 @@ Future<void> _mount(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     ProviderScope(
+      retry: noProviderRetry,
       overrides: [memoryRequestProvider(_machine).overrideWithValue(fake.call)],
       child: MaterialApp(
         theme: buildAbTheme(),
@@ -272,5 +274,25 @@ void main() {
       tester.getCenter(find.text('Turn off Memory')).dy,
       inInclusiveRange(0, size.height),
     );
+  });
+
+  testWidgets('a failed read says so, and Retry reads again', (tester) async {
+    final fake = _fake();
+    var down = true;
+    fake.hook = (_) => down ? throw StateError('down') : null;
+    await _mount(tester, fake);
+    // The notification sets its title and body in one rich text.
+    final failed = find.textContaining(
+      "Couldn't load these settings",
+      findRichText: true,
+    );
+    expect(failed, findsOneWidget);
+    expect(find.textContaining('StateError'), findsNothing);
+
+    down = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(failed, findsNothing);
+    expect(find.text('antgrid'), findsOneWidget);
   });
 }

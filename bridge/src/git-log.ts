@@ -200,12 +200,12 @@ export async function getCommitFileDiff(
   cwd: string,
   sha: string,
   path: string,
-): Promise<{ diff: string | null; additions: number; deletions: number }> {
-  if (!isCommitSha(sha)) return { diff: null, additions: 0, deletions: 0 };
+): Promise<{ diff: string | null; additions: number; deletions: number; failed?: boolean }> {
+  if (!isCommitSha(sha)) return { diff: null, additions: 0, deletions: 0, failed: true };
   const r = await runGit(cwd, [
     "diff-tree", "-p", "--no-commit-id", ...COMMIT_DIFF_FLAGS, sha, "--", path,
   ]);
-  if (r.exitCode !== 0) return { diff: null, additions: 0, deletions: 0 };
+  if (r.exitCode !== 0) return { diff: null, additions: 0, deletions: 0, failed: true };
 
   return { diff: r.stdout || null, ...countPatchLines(r.stdout) };
 }

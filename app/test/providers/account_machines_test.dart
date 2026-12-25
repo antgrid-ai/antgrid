@@ -304,4 +304,21 @@ void main() {
       expect(c.read(localMachineNameProvider), isNull);
     });
   });
+
+  test('an empty inventory is only "no machines" once it has loaded', () async {
+    final pending = Completer<List<InventoryAgent>>();
+    final c = _container(pendingAccounts: pending.future);
+    c.listen(machineInventoryStatusProvider, (_, _) {});
+    MachineInventoryStatus status() => c.read(machineInventoryStatusProvider);
+
+    expect(status(), MachineInventoryStatus.loading);
+    pending.completeError(StateError('offline'));
+    await expectLater(c.read(accountAgentsProvider.future), throwsStateError);
+    expect(status(), MachineInventoryStatus.failed);
+
+    final ok = _container();
+    ok.listen(machineInventoryStatusProvider, (_, _) {});
+    await _settled(ok);
+    expect(ok.read(machineInventoryStatusProvider), MachineInventoryStatus.ready);
+  });
 }

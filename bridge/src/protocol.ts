@@ -334,6 +334,8 @@ const GitDiffContentMessage = BaseMessage.extend({
   diff: z.string().nullable(),
   additions: z.number().int(),
   deletions: z.number().int(),
+  // git could not produce the diff; a null `diff` alone means nothing changed.
+  failed: z.boolean().optional(),
   ...CheckoutScoped,
 });
 
@@ -507,6 +509,7 @@ const GitCommitDiffContentMessage = BaseMessage.extend({
   diff: z.string().nullable(),
   additions: z.number().int(),
   deletions: z.number().int(),
+  failed: z.boolean().optional(),
   ...CheckoutScoped,
 });
 

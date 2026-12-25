@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../lead/open_lead.dart' show openLeadChat;
@@ -68,6 +69,19 @@ class LeadComposerOverride extends ComposerOverride {
 
   @override
   bool showStopKey({required bool draftEmpty}) => draftEmpty;
+
+  @override
+  bool sendIsPrimary(BuildContext context) {
+    final state = _ref.watch(focusedLeadStateProvider);
+    if (state == null) return true;
+    final pinnedShown = leadPinnedShown(
+      state,
+      _ref.watch(leadNeedsYouFoldedProvider),
+      phone: leadIsPhone(context),
+    );
+    return leadPrimaryHolder(state, pinnedShown: pinnedShown) ==
+        LeadPrimaryHolder.composer;
+  }
 
   @override
   List<ComposerContextAction> contextActions({required bool turnRunning}) => [

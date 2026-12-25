@@ -188,11 +188,16 @@ function refusalCopy(code: string | null): string | null {
   return (code && REFUSAL_COPY.get(code)) || null;
 }
 
+/** Decided from the caller's IP or the address alone, before any account is
+ *  looked up, so saying it reveals nothing about whether an account exists. */
+const THROTTLED = "Too many attempts. Wait a minute, then try again.";
+
 /** What the check-email page says for each outcome of a resend. */
 const CHECK_EMAIL_ERROR = new Map<string, string>([
   ["domain", "That email domain can't receive mail. If the address is mistyped, sign up again with the correct one."],
   ["address", "We can't send email to that address. If it's mistyped, sign up again with the correct one, or sign in another way."],
   ["throttled", "Too many requests — no link was sent. Wait a minute, then use the button below."],
+  ["failed", "We couldn't send the link. Try again in a moment."],
 ]);
 
 export function uiRoutes(deps: {
@@ -338,7 +343,8 @@ export function uiRoutes(deps: {
   async function resendOutcome(res: Response): Promise<Record<string, string>> {
     if (res.ok) return { resent: "1" };
     const undeliverable = await undeliverableKind(res);
-    return undeliverable ? { undeliverable } : { throttled: "1" };
+    if (undeliverable) return { undeliverable };
+    return res.status === 429 ? { throttled: "1" } : { failed: "1" };
   }
 
   /** Whether an invite may not be mailed to this address. Both reads happen
@@ -474,7 +480,10 @@ export function uiRoutes(deps: {
       // nothing about whether an account exists. The address stays in the field.
       const refusal = refusalCopy(code);
       if (refusal) return redirectWith(c, "/login", { error: refusal, email });
-      return c.redirect(`/login?error=${encodeURIComponent("Could not send link")}`);
+      return redirectWith(c, "/login", {
+        error: res.status === 429 ? THROTTLED : "Couldn't send the link. Try again in a moment.",
+        email,
+      });
     }
     forwardSetCookies(c, res);
     const { id } = (await res.json()) as { id: string };
@@ -610,6 +619,9 @@ export function uiRoutes(deps: {
         // recourse — signing in again — spends the sign-in bucket instead.
         return redirectWith(c, "/login/check-email", { email, ...outcome });
       }
+      if (res.status === 429) {
+        return redirectWith(c, "/login/password", { email, error: THROTTLED });
+      }
       // Everything else collapses to one message deliberately: Better-Auth
       // returns the same INVALID_EMAIL_OR_PASSWORD for a wrong password, an
       // unknown address, AND an account that has no password at all
@@ -683,6 +695,7 @@ export function uiRoutes(deps: {
       }
       const refusal = refusalCopy(code);
       if (refusal) return fail(refusal);
+      if (res.status === 429) return fail(THROTTLED);
       // Not USER_ALREADY_EXISTS — with requireEmailVerification on, Better-Auth
       // answers a duplicate with a synthetic success and sends nothing, which
       // is what keeps this endpoint from being an enumeration oracle. It lands
@@ -700,6 +713,7 @@ export function uiRoutes(deps: {
   r.get("/login/check-email", (c) => {
     const email = c.req.query("email") ?? null;
     const throttled = c.req.query("throttled");
+    const failed = c.req.query("failed");
     const undeliverable = c.req.query("undeliverable");
     return c.html(
       <CheckEmailPage
@@ -713,7 +727,7 @@ export function uiRoutes(deps: {
             ? "Your email isn't verified yet — we've sent a fresh link."
             : null
         }
-        error={CHECK_EMAIL_ERROR.get(undeliverable === "domain" || undeliverable === "address" ? undeliverable : throttled ? "throttled" : "") ?? null}
+        error={CHECK_EMAIL_ERROR.get(undeliverable === "domain" || undeliverable === "address" ? undeliverable : throttled ? "throttled" : failed ? "failed" : "") ?? null}
       />
     );
   });
@@ -1829,9 +1843,10 @@ export function uiRoutes(deps: {
   r.get("/dashboard", requireUserOrRedirect({ auth: deps.auth, db: deps.db }), async (c) => {
     const userId = c.get("userId");
     await provisionProductAccountForUser(deps.db, userId);
-    const [sub, devices] = await Promise.all([
+    const [sub, devices, isOwner] = await Promise.all([
       activeSubscriptionForUser(deps.db, userId),
       listActiveDevices(deps.db, userId),
+      isBillingAccountOwner(deps.db, userId),
     ]);
     if (!sub) return c.redirect("/login");
     // resolveEntitlement only needs sub; compute tier now so we can prefetch sessions.
@@ -1861,6 +1876,7 @@ export function uiRoutes(deps: {
         activeWorkers={devices.filter((d) => d.kind === "agent").length}
         sessions={sessions}
         now={Date.now()}
+        isOwner={isOwner}
         purchaseSuccess={purchaseSuccess}
         cancelNotice={
           cancelRaw === "immediate" || cancelRaw === "pending" || cancelRaw === "failed"

@@ -418,6 +418,31 @@ void main() {
     expect(changes.last!.single.optionId, 'y');
   });
 
+  testWidgets('one question puts Send first on the left, a wizard puts Next '
+      'last on the right', (tester) async {
+    final own = CarbonButton(
+      label: 'Own',
+      kind: CarbonButtonKind.ghost,
+      onPressed: () {},
+    );
+    Widget choices(List<LeadChoiceQuestion> questions) => LeadQuestionChoices(
+      key: ValueKey(questions.length),
+      questions: questions,
+      sendLabel: 'Send',
+      extraButtons: [own],
+      onSend: (_) {},
+    );
+    Rect rect(String label) => tester.getRect(_send(label));
+
+    await _mount(tester, choices(_one));
+    expect(rect('Send').left, 0);
+    expect(rect('Send').right, lessThan(rect('Own').left));
+
+    await _mount(tester, choices(_three));
+    expect(rect('Own').right, lessThan(rect('Next').left));
+    expect(rect('Next').right, 1000);
+  });
+
   testWidgets('without onSend there is no Send button', (tester) async {
     await _mount(
       tester,
