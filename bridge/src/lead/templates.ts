@@ -184,13 +184,15 @@ export function renderLeadInstruction(a: { taskTitle: string; text: string; inPr
   });
 }
 
+export const USER_RELAY_HEAD = "Antgrid passes on the user's own words about your task";
+
 /** The owner's own words for a task, passed to its agent. They are the user's,
  *  not the lead's, so the header says so; the guards still run on the raw text. */
 export function renderUserRelay(taskTitle: string, text: string, inProjectFolder = false): string {
   return renderFenced({
     fence: "INSTRUCTION",
     header: [
-      `Antgrid passes on the user's own words about your task "${name(taskTitle)}". They come from the user, not the orchestrator: follow them within the rules you were given at the start, ${inProjectFolder ? PROJECT_FOLDER : OWN_COPY}.`,
+      `${USER_RELAY_HEAD} "${name(taskTitle)}". They come from the user, not the orchestrator: follow them within the rules you were given at the start, ${inProjectFolder ? PROJECT_FOLDER : OWN_COPY}.`,
     ],
     body: text,
   });
@@ -334,6 +336,9 @@ export function renderStopSet(a: { title: string; kind: LeadStopKind; done: bool
 export function renderStopRemoved(a: { title: string; goOn: boolean }): string {
   return `There is no longer a stop after the goal "${quoted(a.title)}". ${a.goOn ? "Go on with the next goal." : "Do not wait there."}`;
 }
+
+export const renderStopHolds = (a: { title: string; kind: LeadStopKind }): string =>
+  `The stop after the goal "${quoted(a.title)}" still holds${a.kind === "user" ? " until the user agrees" : ""}: start nothing after it until you are told to go on.`;
 
 export const renderStopPassed = (title: string): string => `You may go on past the stop after the goal "${quoted(title)}".`;
 

@@ -6,12 +6,13 @@ import { draftDigest } from "../../src/lead/draft-digest";
 import { lostStops } from "../../src/lead/commands/tasks";
 import type { LeadCtx } from "../../src/lead/service";
 import { holdsSlot } from "../../src/lead/slots";
-import { stopAt, stopPlan } from "../../src/lead/stops";
+import { stopAhead, stopAt, stopPlan } from "../../src/lead/stops";
 import {
   renderAtStop,
   renderGoalAdded,
   renderGoalDropped,
   renderGoalReplaced,
+  renderStopHolds,
   renderStopPassed,
   renderStopRemoved,
   renderStopSet,
@@ -111,6 +112,16 @@ describe("where a task stops", () => {
   });
 });
 
+test("the stop ahead of an agent is the one it is at, or the first it has still to reach", () => {
+  const g = (id: string, over: Partial<LeadGoal> = {}): LeadGoal => makeGoal({ id, title: id, state: "active", ...over }) as LeadGoal;
+  const stop = { kind: "check", setAt: 1 } as const;
+  const ahead = (goals: LeadGoal[]) => stopAhead(goals)?.goal.id;
+  expect(ahead([g("a", { ...DONE, stop }), g("b")])).toBe("a");
+  expect(ahead([g("a"), g("b", { stop }), g("c")])).toBe("b");
+  expect(ahead([g("a"), g("b", { stop })])).toBeUndefined();
+  expect(ahead([g("a", { ...DONE, stop: { ...stop, passedAt: 2 } }), g("b")])).toBeUndefined();
+});
+
 describe("what the agent reads", () => {
   const base = { ref: "G1", title: "Find", quote: "find out", expects: "the cause" };
   const INTRO = "Work through these in order. Plan for all of them, but where a goal says stop, end your turn after it and start nothing later until you are told to go on.";
@@ -193,6 +204,31 @@ describe("passing a stop", () => {
     expect(t.goalOf(t.findId).stop).toEqual({ kind: "check", setAt: expect.any(Number), passedAt: expect.any(Number) });
     expect(stopAt(t.task())).toBeUndefined();
     expect(code(await t.send({ pastStop: t.findId }))).toBe("INVALID_ARGUMENT");
+  });
+
+  test("a decision recorded at a stop does not read as the go-ahead, and what waits with the go-ahead comes in one message", async () => {
+    const t = await threeGoals("user");
+    await t.finish(t.findId);
+    const decide = async (quote: string) =>
+      result(await rig.call(t.id, "record_decision", { taskId: t.taskId, scope: "task", text: quote, quote, userMessageId: await say(quote) }));
+    const holds = renderStopHolds({ title: "Find", kind: "user" });
+    await decide("keep the old column");
+    expect(await t.heard("keep the old column")).toEndWith(holds);
+
+    rig.deliverable = new Set();
+    const before = t.toAgent().length;
+    await decide("split names on the first word");
+    const yes = await say("yes, go on and build it");
+    result(await t.send({ pastStop: t.findId, userMessageId: yes, quote: "go on and build it" }));
+    rig.deliverable = "all";
+    rig.svc.drainOutbox();
+    const together = t.toAgent().slice(before);
+    expect(together).toHaveLength(1);
+    expect(together[0]!.indexOf("split names on the first word")).toBeLessThan(together[0]!.indexOf("You may go on past the stop"));
+    expect(together[0]).not.toContain(holds);
+
+    await decide("use tabs in the docs");
+    expect(await t.heard("use tabs in the docs")).not.toContain("still holds");
   });
 
   test("a goal of another task, or one with no stop, is refused and nothing is sent", async () => {

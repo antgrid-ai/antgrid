@@ -34,7 +34,7 @@ afterAll(() => {
 const LEAD = "lead-1";
 const WORKER = "worker-1";
 
-function harness(abDir: string, opts: { deliverable?: boolean; outcome?: BusInjectOutcome } = {}) {
+function harness(abDir: string, opts: { deliverable?: boolean; outcome?: BusInjectOutcome; stopNote?: string } = {}) {
   let clock = 1_000;
   const injected: QueuedLine[] = [];
   const workerDrops: QueuedLine[] = [];
@@ -49,6 +49,7 @@ function harness(abDir: string, opts: { deliverable?: boolean; outcome?: BusInje
         return state.outcome;
       },
       leadSessionId: () => LEAD,
+      stopNote: () => opts.stopNote,
       onWorkerDrop: (l) => workerDrops.push(l),
       now: () => clock,
     });
@@ -248,6 +249,74 @@ describe("lead outbox lines carrying tasks and decisions", () => {
     expect(h.q.lines[0]!.sentAt).toBeDefined();
     h.q.queue(dec(2));
     expect(h.q.lines.map((l) => l.id)).toEqual(["decisions:worker-1:1", "decisions:worker-1:2"]);
+  });
+
+  describe("everything waiting for a worker goes in as one message", () => {
+    const line = (id: string, text: string, sessionId = WORKER) => ({ id, sessionId, kind: "lead-instruction", text });
+    const NOTE = "The stop still holds.";
+
+    test("in order, held apart until it is handed over, and gone once its turn opens", () => {
+      const h = harness(tempDir());
+      h.q.queue(line("decisions:1", "use tabs"));
+      h.q.queue(instr(1));
+      h.q.queue(instr(2, "worker-2"));
+      h.q.queue(instr(3));
+      expect(h.q.lines.map((l) => l.id)).toEqual(["decisions:1", "i-1", "i-2", "i-3"]);
+      h.state.deliverable = true;
+      h.q.drain(WORKER);
+      expect(h.injected.map((l) => [l.id, l.text])).toEqual([["i-1", "use tabs\n\ndo 1\n\ndo 3"]]);
+      expect(h.q.confirm(WORKER)?.id).toBe("i-1");
+      expect(h.q.lines.map((l) => l.id)).toEqual(["i-2"]);
+    });
+
+    test("a refused hand-over leaves the lines apart, so one can still be taken back", () => {
+      const h = harness(tempDir(), { deliverable: true, outcome: "refused" });
+      h.q.queue(instr(1));
+      h.q.queue(instr(2));
+      expect(h.injected.at(-1)!.text).toBe("do 1\n\ndo 2");
+      expect(h.q.take((l) => l.id === "i-1")).toHaveLength(1);
+      expect(h.q.lines.map((l) => l.text)).toEqual(["do 2"]);
+    });
+
+    test("what does not fit waits for the next turn", () => {
+      const h = harness(tempDir());
+      const long = "x".repeat(9_000);
+      h.q.queue(line("a", long));
+      h.q.queue(line("b", long));
+      h.state.deliverable = true;
+      h.q.drain(WORKER);
+      expect(h.injected.map((l) => l.id)).toEqual(["a"]);
+      h.q.confirm(WORKER);
+      h.q.drain(WORKER);
+      expect(h.injected.map((l) => l.id)).toEqual(["a", "b"]);
+    });
+
+    test("a line already tried goes again alone, so its attempts never drop one that was not", () => {
+      const h = harness(tempDir(), { deliverable: true });
+      h.q.queue(instr(1));
+      h.q.queue(instr(2));
+      h.advance(CONFIRM_TIMEOUT_MS + 1);
+      h.q.drain(WORKER);
+      expect(h.injected.map((l) => l.text)).toEqual(["do 1", "do 1"]);
+      h.advance(CONFIRM_TIMEOUT_MS + 1);
+      h.q.drain(WORKER);
+      expect(h.workerDrops.map((l) => l.id)).toEqual(["i-1"]);
+      expect(h.injected.at(-1)!.text).toBe("do 2");
+    });
+
+    test("a decision says a stop still holds, unless the go-ahead comes with it", () => {
+      const sent = (lines: ReturnType<typeof line>[]) => {
+        const h = harness(tempDir(), { stopNote: NOTE });
+        for (const l of lines) h.q.queue(l);
+        h.state.deliverable = true;
+        h.q.drain(WORKER);
+        return h.injected[0]!;
+      };
+      expect(sent([line("decisions:1", "use tabs")])).toMatchObject({ id: "decisions:1", text: `use tabs\n${NOTE}` });
+      expect(sent([line("decisions:1", "use tabs"), instr(1)]).text).toEndWith(`do 1\n${NOTE}`);
+      expect(sent([line("decisions:1", "use tabs"), line("stop-passed:g:1", "go on")]).text).toBe("use tabs\n\ngo on");
+      expect(sent([instr(1)]).text).toBe("do 1");
+    });
   });
 
   test("merging events unions taskIds in first-seen order and keeps today's text", () => {

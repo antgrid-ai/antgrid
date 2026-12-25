@@ -357,7 +357,7 @@ describe("lead service: cancel and close", () => {
 });
 
 describe("lead service: the user takes control and gives it back", () => {
-  test("return_to_lead delivers the held lines in order and tells the lead", async () => {
+  test("return_to_lead delivers the held lines together, in order, and tells the lead", async () => {
     rig = makeRig();
     const { id, workerId } = await working(rig);
     // The worker is mid-turn, so what the Lead sends waits.
@@ -375,13 +375,9 @@ describe("lead service: the user takes control and gives it back", () => {
     rig.deliverable = "all";
     await rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, LOCAL);
     expect(rig.svc.state().workers[0]!.inControl).toBeUndefined();
-    expect(workerLines(rig, workerId).map((l) => l.text).join("\n")).toContain("first step");
-    // One line per boundary; the next goes in on the edge the first one opens.
-    rig.svc.deliveryEdges([workerId], []);
     const delivered = workerLines(rig, workerId).slice(before).map((l) => l.text);
-    expect(delivered).toHaveLength(2);
-    expect(delivered[0]).toContain("first step");
-    expect(delivered[1]).toContain("second step");
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatch(/first step[^]*second step/);
     expect(leadEvents(rig)).toContain("returned control of the agent");
     expect(leadEvents(rig)).toContain(`read_agent_history with worker ${workerId}`);
     expect(rig.svc.state().tasks[0]!.history.some((h) => h.kind === "user_returned")).toBe(true);

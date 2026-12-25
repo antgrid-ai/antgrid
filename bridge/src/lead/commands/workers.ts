@@ -27,7 +27,7 @@ import { gateOutbound, normalizeOutboundText, type GateOutcome, type LineIdPrefi
 import { liveDecisionsFor } from "../decisions";
 import { waitingArg } from "../lead-advert";
 import { nowFromPlan, nowFromReport, workerNowText } from "../now-line";
-import { leadLineNeedsYouIds } from "../outbox";
+import { STOP_PASSED_LINE, leadLineNeedsYouIds } from "../outbox";
 import { WorktreeError } from "../../worktrees/worktree-manager";
 import { classifyDestructive } from "../../safety/destructive-floor";
 import { MAX_LINE_CHARS } from "../../safety/reply-shape";
@@ -544,7 +544,9 @@ export async function sendToWorker(
   const stop = passed && unpassedStop(passed);
   if (passed && !stop) throw new LeadRefusal("INVALID_ARGUMENT", "That goal has no stop left to pass. Send the message without pastStop.");
   const words = passed && stop?.kind === "user" ? userStopWords(ctx.read(), task, passed, input) : undefined;
-  const outcome = await sendThroughGate(ctx, task.id, w.sessionId, passed ? `${renderStopPassed(passed.title)}\n\n${input.text}` : input.text);
+  const outcome = passed
+    ? await sendThroughGate(ctx, task.id, w.sessionId, `${renderStopPassed(passed.title)}\n\n${input.text}`, { lineIdPrefix: `${STOP_PASSED_LINE}${passed.id}` })
+    : await sendThroughGate(ctx, task.id, w.sessionId, input.text);
   if (outcome.status === "refused") throw gateRefusal(outcome);
   const note = passed ? await recordStopPassed(ctx, task.id, passed.id, words?.id) : undefined;
   const extra = note !== undefined ? { note } : {};

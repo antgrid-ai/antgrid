@@ -36,6 +36,14 @@ export function stopPlan(goals: readonly LeadGoal[]): { at?: LeadGoal; after: Ma
 export const stopAt = (task: Pick<LeadTask, "goals" | "state">): LeadGoal | undefined =>
   task.state === "cancelled" ? undefined : stopPlan(task.goals).at;
 
+/** The first stop the task's agent has been told of and may not go past yet, whether or not it is there already. */
+export function stopAhead(goals: readonly LeadGoal[]): { goal: LeadGoal; kind: LeadStopKind } | undefined {
+  const { at, after } = stopPlan(goals);
+  if (at) return { goal: at, kind: at.stop!.kind };
+  const goal = goals.find((g) => after.has(g.id));
+  return goal ? { goal, kind: after.get(goal.id)! } : undefined;
+}
+
 /** The nearest goal before this one with a stop not yet passed. */
 export const stopBefore = (goals: readonly LeadGoal[], goalId: string): LeadGoal | undefined =>
   goals.slice(0, goals.findIndex((g) => g.id === goalId)).findLast((g) => unpassedStop(g) !== undefined);
