@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripParentClaudeSession } from "antgrid-agents/terminal-platform";
-import { resolveConptyDir, spawnPty, type ConptyDirInputs } from "../src/pty-native-lib";
+import { loadBunPty, resolveConptyDir, spawnPty, type ConptyDirInputs } from "../src/pty-native-lib";
 
 // What a bridge started from inside a Claude Code session inherits.
 const PARENT = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "parent-session", CLAUDE_CODE_MESSAGING_TOKEN: "parent-token" };
@@ -44,6 +44,43 @@ test("a PTY child sees only the env it was given, not keys stripped from it", as
   expect(child.PATH ?? child.Path).toBeDefined();
   // The bridge's own environment is untouched.
   for (const [key, value] of Object.entries(PARENT)) expect(process.env[key]).toBe(value);
+});
+
+// The read loop drains whatever is ready the moment it starts and nothing
+// replays it, so it has to start after `spawnPty` returns. The pause stands in
+// for a loaded machine: the child has printed and exited before the first read.
+test("a PTY child that finishes before the first read still reports its output and exit", async () => {
+  const proto = loadBunPty().Terminal.prototype as unknown as { _startReadLoop: () => Promise<void> };
+  const startReadLoop = proto._startReadLoop;
+  let paused = 0;
+  proto._startReadLoop = function () {
+    paused++;
+    Bun.sleepSync(400);
+    return startReadLoop.call(this);
+  };
+  try {
+    const [file, args] = process.platform === "win32" ? ["cmd.exe", ["/c", "echo first-output"]] : ["/bin/sh", ["-c", "echo first-output"]];
+    const pty = spawnPty(file as string, args as string[], {
+      name: "xterm-256color",
+      cols: 80,
+      rows: 24,
+      cwd: tmpdir(),
+      env: process.env as Record<string, string>,
+    });
+    let output = "";
+    let exited = false;
+    pty.onData((data) => { output += data; });
+    pty.onExit(() => { exited = true; });
+    const deadline = Date.now() + 3_000;
+    while (!exited && Date.now() < deadline) await Bun.sleep(10);
+
+    // Zero means bun-pty renamed the method and this test proves nothing.
+    expect(paused).toBe(1);
+    expect(output).toContain("first-output");
+    expect(exited).toBe(true);
+  } finally {
+    proto._startReadLoop = startReadLoop;
+  }
 });
 
 const EXEC_DIR = join("C:", "app");
