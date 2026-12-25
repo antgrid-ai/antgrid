@@ -372,8 +372,8 @@ export class CheckoutSetupRunner {
     // `terminalId` as a setup terminal, and a spawn that threw would otherwise
     // leave the wire pointing `setup.terminalId` at a PTY nobody created — the
     // `failed` report that follows carries no terminalId to correct it with.
-    // Still ahead of any output: `spawn` is synchronous and node-pty dispatches
-    // its first chunk on a later turn.
+    // Still ahead of any output: `spawn` is synchronous and bun-pty starts reading
+    // only in a microtask queued behind it.
     onProgress({
       state: "running",
       stepIndex: 0,

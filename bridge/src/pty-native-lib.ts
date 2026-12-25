@@ -144,7 +144,7 @@ export function loadBunPty(): BunPty {
 /**
  * Spawns a PTY whose environment is exactly `opts.env`, as node-pty's is.
  *
- * bun-pty 0.4.8 starts the child from this process's own environment and only
+ * bun-pty 0.4.9 starts the child from this process's own environment and only
  * layers `opts.env` over it, so a key a caller removed (a parent Claude
  * session's, an inherited cert override) still reaches the child with this
  * process's value. Its native spawn reads that environment during the
