@@ -9,6 +9,7 @@ import {
   type LeadNeedsYou,
   type LeadStoreState,
 } from "../contracts";
+import { MAX_DELIVERY_CHARS } from "../../session-bus/delivery";
 import type { LeadCtx } from "../service";
 import { renderLeadUser } from "../templates";
 import { setTriage } from "./triage";
@@ -156,12 +157,14 @@ export async function answerLeadQuestion(
     }
     return { sent, title: t?.title, cardId: row.id };
   });
-  for (const s of out.sent) {
-    ctx.queueUser(
-      s.id,
-      renderLeadUser({ messageId: s.id, text: s.text, ...(out.title ? { taskTitle: out.title } : {}), clause: "answer", questionNo: s.no, cardId: out.cardId, question: s.question }),
-    );
-  }
+  const answers = out.sent.map((s) => ({
+    id: s.id,
+    text: renderLeadUser({ messageId: s.id, text: s.text, ...(out.title ? { taskTitle: out.title } : {}), clause: "answer", questionNo: s.no, cardId: out.cardId, question: s.question }),
+  }));
+  // One line reaches the Lead per turn, so answers sent apart read as a card only partly answered.
+  const together = answers.map((x) => x.text).join("\n\n");
+  if (together.length <= MAX_DELIVERY_CHARS) ctx.queueUser(answers[0]!.id, together);
+  else for (const x of answers) ctx.queueUser(x.id, x.text);
   return {};
 }
 

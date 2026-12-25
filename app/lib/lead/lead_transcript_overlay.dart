@@ -65,7 +65,7 @@ class _Insertion {
 class LeadRowMerger {
   // Keyed on the source item so a stripped user message keeps one identity
   // across merges and the transcript's row cache can reuse its widget.
-  final Expando<AgentItem> _stripped = Expando();
+  final Expando<List<AgentItem>> _stripped = Expando();
 
   List<TranscriptRow>? _lastBase;
   LeadStateModel? _lastState;
@@ -115,25 +115,34 @@ class LeadRowMerger {
           );
           continue;
         }
-        // A requeued line is injected again under the same prefix.
-        if (!raw && id != null && !seen.add(id)) continue;
-        if (id != null) ids?.putIfAbsent(id, () => out.length);
         if (!raw && id != null) {
           final item = row.item;
-          final stripped = _stripped[item] ??= item.copyWith(
-            text: stripLeadUserPrefix(text),
-          );
-          out.add(
-            MessageRowData(
-              stripped,
-              turnId: row.turnId,
-              isUser: true,
-              timestamp: row.timestamp,
-              usage: row.usage,
-            ),
-          );
+          final messages = leadUserMessagesIn(text);
+          final stripped = _stripped[item] ??= [
+            for (final (i, m) in messages.indexed)
+              item.copyWith(
+                itemId: i == 0 ? item.itemId : '${item.itemId}:$i',
+                text: stripLeadUserPrefix(m),
+              ),
+          ];
+          for (final (i, m) in messages.indexed) {
+            final messageId = leadUserMessageIdOf(m)!;
+            // A requeued line is injected again under the same prefix.
+            if (!seen.add(messageId)) continue;
+            ids?.putIfAbsent(messageId, () => out.length);
+            out.add(
+              MessageRowData(
+                stripped[i],
+                turnId: row.turnId,
+                isUser: true,
+                timestamp: row.timestamp,
+                usage: row.usage,
+              ),
+            );
+          }
           continue;
         }
+        if (id != null) ids?.putIfAbsent(id, () => out.length);
       }
       out.add(row);
     }
