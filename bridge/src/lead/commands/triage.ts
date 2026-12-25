@@ -13,6 +13,7 @@ import {
   type UserMessage,
 } from "../contracts";
 import type { LeadCtx } from "../service";
+import type { LineIdPrefix } from "../outbound-gate";
 import { releaseTaskDecisions } from "./decisions";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { sendThroughGate } from "./workers";
@@ -102,6 +103,7 @@ async function sendToEachWorker(
   text: string,
   from: "lead" | "user",
   only?: readonly string[],
+  lineIdPrefix?: LineIdPrefix,
 ): Promise<WorkerSendStatus[]> {
   const ids = ctx
     .read()
@@ -117,7 +119,7 @@ async function sendToEachWorker(
       continue;
     }
     try {
-      const r = await sendThroughGate(ctx, taskId, workerId, text, { from });
+      const r = await sendThroughGate(ctx, taskId, workerId, text, { from, ...(lineIdPrefix !== undefined ? { lineIdPrefix } : {}) });
       if (r.status === "refused") out.push({ taskId, workerId, status: "refused", code: r.code });
       else out.push({ taskId, workerId, status: r.status });
     } catch (err) {
@@ -129,8 +131,8 @@ async function sendToEachWorker(
 
 /** A line Antgrid or the Lead wrote, to every running agent of a task. It is
  *  never labelled as the owner's words, whatever owner quotes it carries. */
-export async function sendToTaskWorkers(ctx: LeadCtx, taskId: string, text: string): Promise<WorkerSendStatus[]> {
-  return sendToEachWorker(ctx, taskId, text, "lead");
+export async function sendToTaskWorkers(ctx: LeadCtx, taskId: string, text: string, lineIdPrefix?: LineIdPrefix): Promise<WorkerSendStatus[]> {
+  return sendToEachWorker(ctx, taskId, text, "lead", undefined, lineIdPrefix);
 }
 
 /** A line Antgrid wrote, to one agent of a task, through the same outbound floor. */

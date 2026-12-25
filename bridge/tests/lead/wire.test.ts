@@ -448,7 +448,7 @@ describe("the lead's wire additions", () => {
     const t = task({
       id: "t1", afterTaskIds: ["t0"], wake: { dueAt: 9_000, note: "check the build", setAt: 1 },
       base: { branch: "feature/x", by: "lead", at: 1 },
-      goals: [goal({ id: "g1", state: "dropped", replacedBy: "g2" }), goal({ id: "g2", replaces: "g1", assumed: "tabs not spaces" })],
+      goals: [goal({ id: "g1", state: "dropped", replacedBy: "g2" }), goal({ id: "g2", replaces: "g1", assumed: "tabs not spaces", changedBecause: "the tests use tabs" })],
       now: { text: "Reading", at: 2, by: "worker" },
     });
     const m = message({
@@ -462,7 +462,8 @@ describe("the lead's wire additions", () => {
     });
     expect("dependsOnTaskId" in tw).toBe(false);
     expect(tw.goals[0]).toMatchObject({ replacedBy: "g2" });
-    expect(tw.goals[1]).toMatchObject({ replaces: "g1", assumed: "tabs not spaces" });
+    expect("changedBecause" in tw.goals[0]).toBe(false);
+    expect(tw.goals[1]).toMatchObject({ replaces: "g1", assumed: "tabs not spaces", changedBecause: "the tests use tabs" });
     expect(w.userMessages[0]).toMatchObject({ alsoTaskIds: ["t0"], triage: { outcome: "follow_up", taskIds: ["t1"], assumed: "meant t1" } });
     expect(frame(w).success).toBe(true);
   });

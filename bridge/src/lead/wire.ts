@@ -115,6 +115,7 @@ function startedTaskWire(
       ...(g.replacedBy ? { replacedBy: g.replacedBy } : {}),
       ...(g.replaces ? { replaces: g.replaces } : {}),
       ...(g.assumed ? { assumed: g.assumed } : {}),
+      ...(g.changedBecause ? { changedBecause: g.changedBecause } : {}),
       ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
       ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
@@ -164,6 +165,10 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
   if (task.link) {
     const { link: _l, ...rest } = task;
     task = rest;
+    if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
+  }
+  if (task.goals.some((g) => g.changedBecause !== undefined)) {
+    task = { ...task, goals: task.goals.map(({ changedBecause: _c, ...g }) => g) };
     if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   }
   const base = task;

@@ -835,6 +835,25 @@ void main() {
     expect(g.assumed, 'meant the toggle');
   });
 
+  test('a goal carries why the lead changed it, when it did', () {
+    final g = LeadGoalModel.fromJson({
+      ...leadGoalJson('g1'),
+      'changedBecause': 'the log shows a second cause',
+    })!;
+    expect(g.changedBecause, 'the log shows a second cause');
+    expect(
+      LeadGoalModel.fromJson(leadGoalJson('g1'))!.changedBecause,
+      isNull,
+    );
+    expect(
+      LeadGoalModel.fromJson({
+        ...leadGoalJson('g1'),
+        'changedBecause': 7,
+      })!.changedBecause,
+      isNull,
+    );
+  });
+
   test('a plan parses its items, goals, branches and left-out notes', () {
     final p = LeadPlanModel.fromJson(leadPlanJson())!;
     expect(p.status, LeadPlanStatus.waiting);

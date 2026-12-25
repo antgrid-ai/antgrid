@@ -186,6 +186,7 @@ export const MAX_TASKS_STORED = 300;
 export const MAX_WORKERS_STORED = 200;
 export const MAX_FINISHED_TASKS_KEPT = 100;
 export const MAX_GOALS_PER_TASK = 30;
+export const CHANGED_BECAUSE_MAX = 200;
 export const MAX_HISTORY_PER_TASK = 200;
 export const MAX_SAFEGUARDS_PER_TASK = 50;
 export const MAX_USER_MESSAGES = 500;
@@ -351,6 +352,8 @@ export const LeadGoalSchema = z.object({
   replaces: Id.optional(),
   /** Display only: never quoted and never authorizes. */
   assumed: Str(1, 120).optional(),
+  /** Why the Lead itself added, replaced or dropped this goal after a finding. Display only: never quoted and never authorizes. */
+  changedBecause: Str(1, CHANGED_BECAUSE_MAX).optional(),
 });
 export type LeadGoal = z.infer<typeof LeadGoalSchema>;
 
@@ -1131,6 +1134,9 @@ const GoalRef = Str(1, GOAL_REF_MAX).optional().describe('Short noun for the goa
 const GoalQuote = Str(1, 500).describe("Verbatim words from that message.");
 const Expects = Str(1, 300).describe("What the agent's report must show.");
 const NeedsEvidence = z.literal(true).optional().describe("Proof is a file; only if the user asked for one.");
+const Because = Str(1, CHANGED_BECAUSE_MAX)
+  .optional()
+  .describe("Only when a finding, not the user, is behind it; shown to the user, never quoted.");
 const ShortTitle = Str(1, SHORT_TITLE_MAX).describe("Task strip label, one or two words.");
 
 const TodosGoalInput = S({
@@ -1153,7 +1159,7 @@ const ChangeTaskInput = z.discriminatedUnion("op", [
   S({ taskId: Id, op: z.literal("resume") }),
   S({ taskId: Id, op: z.literal("cancel") }),
   S({ taskId: Id, op: z.literal("rename"), title: Str(1, TITLE_MAX), short: Str(1, SHORT_TITLE_MAX).optional() }),
-  S({ taskId: Id, op: z.literal("drop_goal"), goalId: Id }),
+  S({ taskId: Id, op: z.literal("drop_goal"), goalId: Id, because: Because }),
 ]);
 
 const UpdateTodosOp = z.discriminatedUnion("op", [
@@ -1330,13 +1336,14 @@ export const LEAD_TOOL_SPECS = [
       proof: ToolProof,
       expects: Expects,
       needsEvidence: NeedsEvidence,
+      because: Because,
     }),
   },
   {
     name: "replace_goal",
     area: "tasks",
     description:
-      "Replaces a goal when the user changed what they want: the old one is dropped and the task's agent is told. The quote must be a verbatim part of a user message for this task. Set needsEvidence only when the user's words ask for proof as a file.",
+      "Replaces a goal when the user changed what they want, or a finding calls for it within their request (pass because): the old one is dropped and the task's agent is told. The quote must be a verbatim part of a user message for this task. Set needsEvidence only when the user's words ask for proof as a file.",
     input: S({
       goalId: Id,
       title: Str(1, TITLE_MAX),
@@ -1346,13 +1353,14 @@ export const LEAD_TOOL_SPECS = [
       proof: ToolProof,
       expects: Expects,
       needsEvidence: NeedsEvidence,
+      because: Because,
     }),
   },
   {
     name: "change_task",
     area: "tasks",
     description:
-      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop. The user confirms every cancel. To-do items change only through update_todos. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
+      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop or a finding made unnecessary to their request (pass because). The agent is told of a drop only while another goal is unfinished. The user confirms every cancel. To-do items change only through update_todos. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
     input: ChangeTaskInput,
   },
   {
@@ -1628,6 +1636,8 @@ export const LeadTaskWire = z.object({
         replacedBy: Id.optional(),
         replaces: Id.optional(),
         assumed: Str(1, 120).optional(),
+        /** Left out before any goal row is when the task is over its share of the frame; get_task still has it. */
+        changedBecause: Str(1, CHANGED_BECAUSE_MAX).optional(),
         needsEvidence: z.literal(true).optional(),
         /** Only when above zero; the files themselves come with get_task. */
         evidenceCount: z.number().int().positive().optional(),

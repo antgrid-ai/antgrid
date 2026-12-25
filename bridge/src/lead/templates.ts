@@ -20,6 +20,7 @@ import {
 } from "../session-bus/delivery";
 import { handoffPromptWith, type HandoffPromptArgs } from "../handoff/handoff-prompt";
 import {
+  CHANGED_BECAUSE_MAX,
   COMMAND_MAX,
   LEAD_ANSWER_TEXT_MAX,
   STATE_BLOCK_MAX,
@@ -230,14 +231,63 @@ export function renderWorkerGoals(
   return issue ? [issue, ...lines].join("\n") : lines.join("\n");
 }
 
-/** The line an agent gets when a goal is given to it after it started: the
- *  user's words and what its end-of-turn report must show. */
-export function renderGoalAdded(a: { quote: string; expects: string; needsEvidence?: true | undefined }): string {
-  return `The user added a goal to your task: "${oneLine(a.quote, 300)}". It is yours. When you report, show: ${sentence(oneLine(a.expects, 300))}${a.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
+/** Text shown in quotation marks on one line. Goal titles are shown this way too: the label
+ *  sanitizer can reduce two different titles to the same name, or to none. */
+const quoted = (text: string, max = 300): string => oneLine(text, max);
+
+/** What the agent's end-of-turn report must show for a goal it hears about after it started. */
+function reportAsk(a: { expects: string; needsEvidence?: true | undefined }): string {
+  return `When you report, show: ${sentence(oneLine(a.expects, 300))}${a.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
 }
 
-export function renderGoalReplaced(oldQuote: string, newQuote: string, needsEvidence?: true): string {
-  return `The user changed a goal. It was: "${oneLine(oldQuote, 300)}". It is now: "${oneLine(newQuote, 300)}". Work to the new goal; drop work that only served the old one.${needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
+/** The change is the orchestrator's own when it gave a reason, so the agent is never told that the user asked for it. */
+const orchestratorDid = (change: string, because: string): string =>
+  `The orchestrator ${change} because ${sentence(oneLine(because, CHANGED_BECAUSE_MAX))}`;
+
+/** The line an agent gets when a goal is given to it after it started: the
+ *  user's words and what its end-of-turn report must show. */
+export function renderGoalAdded(a: {
+  title: string;
+  quote: string;
+  expects: string;
+  needsEvidence?: true | undefined;
+  because?: string | undefined;
+}): string {
+  // The words behind a goal the user did not ask for may be another goal's too, so only the title tells them apart.
+  const head = a.because
+    ? `${orchestratorDid("added a goal to your task", a.because)} The goal is "${quoted(a.title)}", from the user's words "${quoted(a.quote)}".`
+    : `The user added a goal to your task: "${quoted(a.quote)}".`;
+  return `${head} It is yours. ${reportAsk(a)}`;
+}
+
+export function renderGoalReplaced(a: {
+  old: { title: string; quote: string };
+  title: string;
+  quote: string;
+  expects: string;
+  needsEvidence?: true | undefined;
+  because?: string | undefined;
+}): string {
+  const head = a.because ? orchestratorDid("changed a goal", a.because) : "The user changed a goal.";
+  const quote = quoted(a.quote);
+  const work = "Work to the new goal; drop work that only served the old one.";
+  if (oneLine(a.old.quote) !== oneLine(a.quote)) {
+    // Shown whole when the difference lies past the usual cut.
+    const max = quoted(a.old.quote) === quote ? COMMAND_MAX : undefined;
+    return `${head} It was: "${quoted(a.old.quote, max)}". It is now: "${quoted(a.quote, max)}". ${work} ${reportAsk(a)}`;
+  }
+  if (quoted(a.old.title) !== quoted(a.title)) {
+    return `${head} It was: "${quoted(a.old.title)}". It is now: "${quoted(a.title)}". Both come from the user's words "${quote}". ${work} ${reportAsk(a)}`;
+  }
+  return `${head} Only what your report must show has changed. The goal is still "${quoted(a.title)}", from the user's words "${quote}". ${reportAsk(a)}`;
+}
+
+export function renderGoalDropped(a: { title: string; quote: string; because?: string | undefined }): string {
+  // Not "the user's words": a goal from an issue or a file quotes that instead.
+  const head = a.because
+    ? `${orchestratorDid("dropped a goal", a.because)} It was "${quoted(a.title)}", from the words "${quoted(a.quote)}".`
+    : `The user dropped a goal: "${quoted(a.title)}", from the words "${quoted(a.quote)}".`;
+  return `${head} Stop work on it. Leave in place any work your other goals need, and say in your report what you had already changed for it.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -492,6 +542,7 @@ export type LeadEventName =
   | "worker_exited"
   | "user_restarted_worker"
   | "goal_added_by_user"
+  | "goal_dropped_by_user"
   | "message_rebound"
   | "user_changed_task"
   | "lead_paused"
@@ -570,6 +621,25 @@ function taskDoneFacts(a: EventArgs): string {
   return ` ${list}${hold} Ending goals on this task: ${ending || "none"}.`;
 }
 
+/** No line is sent for the last goal of a task, so the Lead gets what the agent does not
+ *  know as a fact. `copy` and `inTurn` are `1` when so. */
+function agentNotTold(a: EventArgs): string {
+  const earlier = oneLine(a.undelivered, 400);
+  return ` and its agent was not told.${earlier ? ` Nor was it told that these goals were dropped: ${earlier}.` : ""}${agentLeftWith(a, earlier ? "those goals" : "that goal")}`;
+}
+
+const agentLeftWith = (a: EventArgs, goals: string): string =>
+  `${Number(a.copy) === 1 ? ` Its copy may hold changes made for ${goals}.` : ""}${Number(a.inTurn) === 1 ? " The agent is still in a turn." : ""}`;
+
+/** What the agent of a finished task never heard about goals that were dropped. */
+function untoldDrops(a: EventArgs): string {
+  if (a.untold === "last") return ` Its last unfinished goal was dropped,${agentNotTold(a)}`;
+  const earlier = oneLine(a.undelivered, 400);
+  return earlier ? ` Its agent was not told that these goals were dropped: ${earlier}.${agentLeftWith(a, "those goals")}` : "";
+}
+
+export const renderNoGoalLeft = (a: EventArgs): string => `The task has no unfinished goal left,${agentNotTold(a)}`;
+
 const t = (a: EventArgs): string => name(String(a.t ?? ""));
 const g = (a: EventArgs): string => name(String(a.g ?? ""));
 const sha = (v: string | number | undefined): string => oneLine(v, 40);
@@ -614,7 +684,9 @@ function startedWhere(a: EventArgs): string {
  *    `text`, `scope`, `restored`, `id`, `reading`, `passed` (`1` when the words went to the agent), `n`, `on`,
  *    `dep`, `cause` (`no_free_slot`/`dependency`/`orchestrator_paused`, with `slots` and newline-joined `holders`, or `on`), `how` (`cancelled`/`removed`, with `on`), `agents` (live agents kept), `url`, `note`, `decision` (`approved once`/`denied`), `verb`
  *    (`paused`/`resumed`/`cancelled`/`moved`), `restarted` (`1` when the agent
- *    itself was restarted, else it was handed to a fresh agent), `clean`/`fresh`
+ *    itself was restarted, else it was handed to a fresh agent), `untold` (`last`: the
+ *    dropped goal was the last unfinished one, with `copy`/`inTurn`), `undelivered` (quoted
+ *    titles of dropped goals whose line was taken back, with `copy`/`inTurn`), `clean`/`fresh`
  *    (`1`/`0`), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
 export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } = {
   task_started: (a) =>
@@ -630,7 +702,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>
-    `Task "${t(a)}" ${TASK_DONE_PHRASE} The user sees it as Ready for review until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
+    `Task "${t(a)}" ${TASK_DONE_PHRASE} The user sees it as Ready for review until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${untoldDrops(a)}${taskDoneFacts(a)}`,
   no_progress: (a) =>
     `Task "${t(a)}" made no progress over several agent turns. Nothing is held, and what happens next is your call.`,
   user_stepped_in: (a) =>
@@ -658,6 +730,18 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
         : a.why !== undefined
           ? ` Antgrid could not tell its agent (${oneLine(a.why, 40)}). The agent has not heard the goal.`
           : " The task's agent has not heard the goal."
+    }`,
+  goal_dropped_by_user: (a) =>
+    `The user dropped goal "${g(a)}" from task "${t(a)}".${
+      a.untold === "last"
+        ? ` ${renderNoGoalLeft(a)}`
+        : Number(a.told) === 1
+          ? " Antgrid told its agent."
+          : a.why !== undefined
+            ? ` Antgrid could not tell its agent (${oneLine(a.why, 40)}). The agent has not heard that the goal is dropped.`
+            : Number(a.told) === 0
+              ? " The task's agent has not heard that the goal is dropped."
+              : ""
     }`,
   message_rebound: (a) => {
     const from = sanitizeProvenanceLabel(String(a.from ?? ""));

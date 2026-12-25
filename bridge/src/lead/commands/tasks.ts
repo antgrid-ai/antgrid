@@ -64,7 +64,7 @@ import { makeTaskRoom, ownsCopy, ring } from "../store";
 import { workerModeFor } from "../worker-mode";
 import { parseWorktreeList } from "../../worktrees/git-worktree-list";
 import { autoCloseDueAt, changesState, cleanupPeriodDays, copyDirty, copyState, notePassStart, setCleanupPeriod, unseenSince } from "../cleanup-rules";
-import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser } from "../templates";
+import { LEAD_EVENT, renderGoalAdded, renderGoalDropped, renderGoalReplaced, renderLeadUser, renderNoGoalLeft } from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
 import { renderOkText, keepGoingPicks, onTaskFinishedForTodos } from "./todos";
@@ -77,7 +77,7 @@ import {
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { withdrawStoppedWorkerQuestions } from "./questions";
 import { restartWorker } from "./workers";
-import { sendToTaskWorker, sendToTaskWorkers, setTriage } from "./triage";
+import { sendToTaskWorker, sendToTaskWorkers, setTriage, type WorkerSendStatus } from "./triage";
 import { recordPlanOk, recordUserText } from "./user-text";
 
 export const GOAL_EXPECTS_DEFAULT = "The agent's report says what it did for this goal and how to check it.";
@@ -150,6 +150,20 @@ export function currentWorker(d: Pick<LeadStoreState, "workers">, taskId: string
 export function hist(task: LeadTask, at: number, kind: HistoryEvent["kind"], text: string, goalId?: string): void {
   ring.history(task, { id: randomUUID(), at, kind, text: text.slice(0, 200), ...(goalId ? { goalId } : {}) });
 }
+
+/** The Lead's own reason for a goal change on one line, or none: a blank one must not read as a reason.
+ *  Every line that shows it supplies its own "because". */
+const reasonOf = (because: string | undefined): string | undefined =>
+  because?.replace(/\s+/g, " ").trim().replace(/^because\b[\s,:]*/i, "") || undefined;
+
+function withReason(text: string, because: string | undefined): string {
+  const full = because !== undefined ? `${text}, because ${because}` : text;
+  return full.length > 200 ? `${full.slice(0, 199)}…` : full;
+}
+
+/** What each agent of a task was told, as a tool result. */
+const toldOf = (sent: readonly WorkerSendStatus[]) =>
+  sent.map(({ workerId, status, code }) => ({ workerId, status, ...(code !== undefined ? { code } : {}) }));
 
 export function raiseNeedsYou(
   state: LeadStoreState,
@@ -914,9 +928,11 @@ export async function addGoalTool(
     expects: string;
     assumed?: string;
     needsEvidence?: true;
+    because?: string;
   },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator adds goals this way.");
+  const because = reasonOf(input.because);
   const added = await ctx.mutate((d) => {
     const task = findTask(d, input.taskId);
     unfinishedForGoal(task);
@@ -944,6 +960,7 @@ export async function addGoalTool(
       expects: input.expects,
       ...(input.assumed !== undefined ? { assumed: input.assumed } : {}),
       ...(input.needsEvidence ? { needsEvidence: true as const } : {}),
+      ...(because !== undefined ? { changedBecause: because } : {}),
     };
     task.goals.push(goal);
     const reopened = task.state === "done";
@@ -951,7 +968,7 @@ export async function addGoalTool(
     const worker = currentWorker(d, task.id);
     setTriage(d, m, "new_goal", [task.id], undefined, at);
     ctx.idleTold.delete(task.id);
-    hist(task, at, "goal_added", `Goal added: ${goal.title}`, goal.id);
+    hist(task, at, "goal_added", withReason(`Goal added: ${goal.title}`, because), goal.id);
     return {
       goalId: goal.id,
       taskId: task.id,
@@ -971,7 +988,7 @@ export async function addGoalTool(
       return { ...result, attachedTo: added.workerId, told: { status: "refused", code: err.code } };
     }
   }
-  const told = await sendToTaskWorker(ctx, added.taskId, added.workerId, renderGoalAdded({ quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence }));
+  const told = await sendToTaskWorker(ctx, added.taskId, added.workerId, renderGoalAdded({ title: input.title, quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence, because }));
   return {
     ...result,
     attachedTo: added.workerId,
@@ -1028,9 +1045,10 @@ export async function setWorkerMode(ctx: LeadCtx, actor: Actor, input: { mode: L
 export async function replaceGoal(
   ctx: LeadCtx,
   actor: Actor,
-  input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec; expects: string; needsEvidence?: true },
+  input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec; expects: string; needsEvidence?: true; because?: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator replaces goals.");
+  const because = reasonOf(input.because);
   const swapped = await ctx.mutate((d) => {
     const found = findGoal(d, input.goalId);
     const task = found.task;
@@ -1063,8 +1081,11 @@ export async function replaceGoal(
       expects: input.expects,
       replaces: old.id,
       ...(input.needsEvidence ? { needsEvidence: true as const } : {}),
+      ...(because !== undefined ? { changedBecause: because } : {}),
     };
     old.state = "dropped";
+    // On a dropped goal the reason reads as why it was dropped, and this one was why it was added.
+    delete old.changedBecause;
     resolveNoProof(d, at, old.id);
     clearPrFor(task, old.id);
     old.replacedBy = goal.id;
@@ -1074,13 +1095,13 @@ export async function replaceGoal(
     const worker = currentWorker(d, task.id);
     setTriage(d, m, "new_goal", [task.id], undefined, at);
     ctx.idleTold.delete(task.id);
-    hist(task, at, "goal_replaced", `Goal replaced: ${old.title}`, goal.id);
+    hist(task, at, "goal_replaced", withReason(`Goal replaced: ${old.title}`, because), goal.id);
     return {
       goalId: goal.id,
       taskId: task.id,
       reopened: reopens,
       working: task.state === "working",
-      oldQuote: old.quote,
+      old: { title: old.title, quote: old.quote },
       restartWorkerId: reopens && worker !== undefined && (worker.stoppedAt !== undefined || !worker.wantRunning) ? worker.sessionId : undefined,
     };
   });
@@ -1093,8 +1114,12 @@ export async function replaceGoal(
     }
   }
   const told = swapped.working
-    ? (await sendToTaskWorkers(ctx, swapped.taskId, renderGoalReplaced(swapped.oldQuote, input.quote, input.needsEvidence))).map(
-        ({ workerId, status, code }) => ({ workerId, status, ...(code !== undefined ? { code } : {}) }),
+    ? toldOf(
+        await sendToTaskWorkers(
+          ctx,
+          swapped.taskId,
+          renderGoalReplaced({ old: swapped.old, title: input.title, quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence, because }),
+        ),
       )
     : [];
   return { newGoalId: swapped.goalId, ...(swapped.reopened ? { reopened: true } : {}), told };
@@ -1108,7 +1133,7 @@ export async function changeTask(
     | { taskId: string; op: "pause"; waitingOn?: string; waitingOnTaskId?: string }
     | { taskId: string; op: "resume" | "cancel" }
     | { taskId: string; op: "rename"; title: string; short?: string }
-    | { taskId: string; op: "drop_goal"; goalId: string },
+    | { taskId: string; op: "drop_goal"; goalId: string; because?: string },
 ): Promise<Result> {
   switch (input.op) {
     case "move": return moveTask(ctx, actor, input.taskId, input.beforeTaskId);
@@ -1116,7 +1141,7 @@ export async function changeTask(
     case "resume": return resumeTask(ctx, actor, input.taskId);
     case "cancel": return cancelTask(ctx, actor, { taskId: input.taskId, confirmed: false });
     case "rename": return renameTask(ctx, actor, input.taskId, input.title, input.short);
-    case "drop_goal": return dropGoal(ctx, actor, input.goalId, input.taskId);
+    case "drop_goal": return dropGoal(ctx, actor, input.goalId, input.taskId, input.because);
   }
 }
 
@@ -1223,7 +1248,30 @@ function clearPrFor(task: LeadTask, goalId: string): void {
   if (task.pr?.goalId === goalId) delete task.pr;
 }
 
-export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskId?: string): Promise<Result> {
+const GOAL_DROPPED_LINE = "goal-dropped:";
+
+/** Takes back the drop lines a just-finished task's agents have not read, because a finished task
+ *  delivers none and a line left queued keeps its agent from being cleaned up. Returns what the
+ *  finished-task line must say about them. */
+export function takeBackDrops(ctx: LeadCtx, taskId: string): Record<string, string | number> {
+  const d = ctx.read();
+  const task = findTask(d, taskId);
+  const worker = currentWorker(d, taskId);
+  const ids = new Set(d.workers.filter((w) => w.taskId === taskId).map((w) => w.sessionId));
+  const taken = ctx.outbox.take((l) => ids.has(l.sessionId) && l.id.startsWith(GOAL_DROPPED_LINE));
+  // A submitted line is already in the agent's composer.
+  const unread = taken.filter((l) => l.sentAt === undefined && l.sessionId === worker?.sessionId);
+  const goals = task.goals.filter((g) => g.state === "dropped" && unread.some((l) => l.id.startsWith(`${GOAL_DROPPED_LINE}${g.id}:`)));
+  if (!worker || goals.length === 0) return {};
+  return {
+    undelivered: goals.map((g) => `"${g.title}"`).join(", "),
+    copy: task.noBranch === true ? 0 : 1,
+    inTurn: midTurn(ctx, worker.sessionId) ? 1 : 0,
+  };
+}
+
+export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskId?: string, reason?: string): Promise<Result> {
+  const because = reasonOf(reason);
   const r = await ctx.mutate((d) => {
     const { task, goal } = findGoal(d, goalId);
     if (taskId !== undefined && task.id !== taskId) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${goalId} on this task.`);
@@ -1233,23 +1281,66 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     }
     if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "A goal that is done cannot be dropped.");
     const at = ctx.now();
-    goal.state = "dropped";
-    resolveNoProof(d, at, goal.id);
-    clearPrFor(task, goal.id);
-    hist(task, at, "goal_dropped", `Goal dropped: ${goal.title}`, goal.id);
+    // A replaced goal is dropped too, and telling its agent to stop would stop the work on its replacement.
+    const already = goal.state === "dropped";
+    if (!already) {
+      goal.state = "dropped";
+      if (because !== undefined) goal.changedBecause = because;
+      else delete goal.changedBecause;
+      resolveNoProof(d, at, goal.id);
+      clearPrFor(task, goal.id);
+      hist(task, at, "goal_dropped", withReason(`Goal dropped: ${goal.title}`, because), goal.id);
+    }
     // Dropping the last open goal leaves nothing to wait for, so the task is done.
     let finished: { args: Record<string, string | number> } | undefined;
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
       finished = onTaskFinishedForTodos(d, task);
     }
-    return { id: task.id, title: task.title, goal: goal.title, finished };
+    return {
+      id: task.id,
+      title: task.title,
+      goal: goal.title,
+      quote: goal.quote,
+      already,
+      finished,
+      goalsLeft: task.goals.some((g) => g.state === "open" || g.state === "active"),
+      ownCopy: task.noBranch !== true,
+      workerId: task.state === "draft" ? undefined : currentWorker(d, task.id)?.sessionId,
+    };
   });
-  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "dropped a goal from" }, [r.id]);
+  const untold: Record<string, string | number> | undefined =
+    r.workerId !== undefined && !r.goalsLeft && !r.already
+      ? { untold: "last", copy: r.ownCopy ? 1 : 0, inTurn: midTurn(ctx, r.workerId) ? 1 : 0 }
+      : undefined;
+  // Only while a goal is left: a finished task delivers no line, and one left in the queue would keep its agent from being cleaned up.
+  const told =
+    r.workerId !== undefined && r.goalsLeft && !r.already
+      ? toldOf(await sendToTaskWorkers(ctx, r.id, renderGoalDropped({ title: r.goal, quote: r.quote, because }), `${GOAL_DROPPED_LINE}${goalId}`))
+      : undefined;
+  if (actor === "user" && !r.already) {
+    const missed = told?.find((x) => x.status !== "queued");
+    ctx.event(
+      "goal_dropped_by_user",
+      {
+        g: r.goal,
+        t: r.title,
+        ...(told ? { told: told.length > 0 && !missed ? 1 : 0 } : {}),
+        ...(missed ? { why: missed.code ?? missed.status } : {}),
+        // The finished-task line below carries these when there is one.
+        ...(untold && !r.finished ? untold : {}),
+      },
+      [r.id],
+    );
+  }
   if (r.finished) {
-    ctx.eventLine(LEAD_EVENT.task_done(r.finished.args), [r.id]);
+    ctx.eventLine(LEAD_EVENT.task_done({ ...r.finished.args, ...untold, ...takeBackDrops(ctx, r.id) }), [r.id]);
     await assignSlots(ctx);
   }
-  return {};
+  if (actor === "user") return {};
+  return {
+    ...(told ? { told } : {}),
+    ...(untold && !r.finished ? { note: renderNoGoalLeft(untold) } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1533,7 +1624,7 @@ export async function markGoalDone(
   });
   ctx.noProofSeen.delete(goal.id);
   if (done.finished) {
-    ctx.eventLine(LEAD_EVENT.task_done(done.finished), [done.id!]);
+    ctx.eventLine(LEAD_EVENT.task_done({ ...done.finished, ...takeBackDrops(ctx, done.id!) }), [done.id!]);
     await assignSlots(ctx);
   }
   if (done.prUrl) ctx.event("pr_opened", { branch: done.opened ?? "", url: done.prUrl }, [done.id!]);
@@ -1809,6 +1900,7 @@ export async function editDraft(
       g.title = e.title.slice(0, TITLE_MAX);
       g.quote = e.title.slice(0, 500);
       g.sourceMessageId = mid;
+      delete g.changedBecause;
     }
     const remove = new Set(input.removeGoalIds ?? []);
     if (remove.size > 0) {
@@ -1850,7 +1942,7 @@ export async function addGoalAction(ctx: LeadCtx, actor: Actor, input: { taskId:
   });
   let notTold: string | undefined;
   if (out.attachedTo !== null) {
-    const told = await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ quote: out.quote, expects: GOAL_EXPECTS_DEFAULT }));
+    const told = await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ title: out.title, quote: out.quote, expects: GOAL_EXPECTS_DEFAULT }));
     if (told.status !== "queued") notTold = told.code ?? told.status;
   }
   // The Lead is told the agent has the goal only when the line was queued for it.
@@ -1888,6 +1980,7 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     notBusy(task);
     if (goal.state === "open" || goal.state === "active") throw new LeadRefusal("INVALID_ARGUMENT", "This goal is already open.");
     const at = ctx.now();
+    if (goal.state === "dropped") delete goal.changedBecause;
     goal.state = "open";
     goal.reopenedAt = at;
     delete goal.doneAt;
@@ -2328,13 +2421,16 @@ async function sweepEvidenceNow(ctx: LeadCtx): Promise<void> {
 
 export type CloseBy = "user" | "timer";
 
+const midTurn = (ctx: LeadCtx, workerId: string): boolean =>
+  ctx.deps.sessions.isRunning(workerId) && !ctx.deps.delivery.busDeliverable(workerId);
+
 /** Whether a non-gone worker of the task is in the user's hands or mid-turn. An idle agent is stopped by the close. */
 function workerLive(ctx: LeadCtx, d: LeadStoreState, taskId: string): boolean {
   return d.workers.some(
     (w) =>
       w.taskId === taskId &&
       !w.gone &&
-      (w.inControl !== undefined || (ctx.deps.sessions.isRunning(w.sessionId) && !ctx.deps.delivery.busDeliverable(w.sessionId))),
+      (w.inControl !== undefined || midTurn(ctx, w.sessionId)),
   );
 }
 

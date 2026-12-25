@@ -409,6 +409,14 @@ export class SessionBusDeliveryQueue {
     }
   }
 
+  /** Remove the lines [match] picks and return them, leaving every other line's
+   *  submit state as it was. */
+  take(match: (line: QueuedLine) => boolean): QueuedLine[] {
+    const taken = this.state.lines.filter(match);
+    if (taken.length > 0) this.commit({ lines: this.state.lines.filter((l) => !match(l)) });
+    return taken;
+  }
+
   forget(sessionId: string): void {
     const next = forgetSession(this.state, sessionId);
     if (next !== this.state) this.commit(next);

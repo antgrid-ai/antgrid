@@ -23,7 +23,7 @@ import {
 } from "../contracts";
 import { nextLeadBranch } from "../branch-names";
 import { ensureEvidenceInbox, evidenceInboxDir } from "../evidence";
-import { gateOutbound, normalizeOutboundText, type GateOutcome } from "../outbound-gate";
+import { gateOutbound, normalizeOutboundText, type GateOutcome, type LineIdPrefix } from "../outbound-gate";
 import { liveDecisionsFor } from "../decisions";
 import { waitingArg } from "../lead-advert";
 import { nowFromPlan, nowFromReport, workerNowText } from "../now-line";
@@ -106,7 +106,7 @@ export async function sendThroughGate(
   taskId: string,
   workerId: string,
   text: string,
-  opts: { lineIdPrefix?: "decisions"; from?: "lead" | "user" } = {},
+  opts: { lineIdPrefix?: LineIdPrefix; from?: "lead" | "user" } = {},
 ): Promise<GateOutcome> {
   const state = ctx.read();
   const task = findTask(state, taskId);
@@ -221,6 +221,22 @@ function goalsText(task: LeadTask, goals: readonly LeadTask["goals"][number][], 
   );
 }
 
+const isUnfinishedGoal = (g: LeadTask["goals"][number]): boolean => g.state === "open" || g.state === "active";
+
+const GOALS_ALL_DROPPED = "Every goal of this task was dropped while you were starting. Do no work yet; wait for the next message.";
+
+/** The work a fresh agent is given, from the goals as they are now: a drop made while its
+ *  session was starting had no agent to be sent to. `before` is the task as it was when the start began. */
+function freshWork(ctx: LeadCtx, before: LeadTask, instruction?: string): { text: (quoteMax: number) => string; allDropped: boolean } {
+  const task = ctx.read().tasks.find((x) => x.id === before.id) ?? before;
+  const goals = task.goals.filter(isUnfinishedGoal);
+  if (goals.length === 0 && before.goals.some(isUnfinishedGoal)) return { text: () => GOALS_ALL_DROPPED, allDropped: true };
+  return {
+    text: (quoteMax) => `${instruction !== undefined ? `${instruction}\n\n` : ""}${goalsText(task, goals, quoteMax)}`,
+    allDropped: false,
+  };
+}
+
 /** Each goal's quoted words are cut to the first of these that leaves room for the decisions. */
 const GOAL_QUOTE_STEPS = [300, 120, 60, 0] as const;
 
@@ -303,8 +319,6 @@ export async function startWorker(
   if (!inFolder && task.newBranch && (await gitOut(ctx, ctx.projectPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${task.newBranch.name}`])) !== null) {
     throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
   }
-  const liveGoals = task.goals.filter((g) => g.state === "open" || g.state === "active");
-  const instruction = (quoteMax: number) => `${input.instruction}\n\n${goalsText(task, liveGoals, quoteMax)}`;
 
   const branch = inFolder ? null : task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
   const attemptId = randomUUID();
@@ -408,15 +422,20 @@ export async function startWorker(
       ...(branch !== null ? { branch, baseBranch: base } : { inProjectFolder: true }),
       evidenceDir,
     });
-    const first = firstMessage(ctx, task.id, preamble, instruction);
+    const work = freshWork(ctx, task, input.instruction);
+    const first = firstMessage(ctx, task.id, preamble, work.text);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status === "refused") throw gateRefusal(outcome, { workerId: entry.id });
     await noteDecisionsSent(ctx, entry.id, first.ids);
     if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
+    const notes = [
+      ...(baseFact !== undefined ? [baseFact] : []),
+      ...(work.allDropped ? ["Every goal was dropped while the agent was starting, so it was told to wait and did not get your instruction."] : []),
+    ];
     return {
       workerId: entry.id,
       ...(branch !== null ? { branch } : {}),
-      ...(baseFact !== undefined ? { note: baseFact } : {}),
+      ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
       ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
     };
@@ -654,8 +673,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
       ...(inFolder ? { inProjectFolder: true } : { branch: old.branch ?? "", baseBranch: task.base?.branch ?? "" }),
       evidenceDir,
     });
-    const goals = task.goals.filter((g) => g.state === "open" || g.state === "active");
-    const first = firstMessage(ctx, task.id, preamble, (quoteMax) => goalsText(task, goals, quoteMax));
+    const first = firstMessage(ctx, task.id, preamble, freshWork(ctx, task).text);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status !== "refused") await noteDecisionsSent(ctx, entry.id, first.ids);
     if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);

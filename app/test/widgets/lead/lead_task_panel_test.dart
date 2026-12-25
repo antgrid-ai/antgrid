@@ -626,6 +626,97 @@ void main() {
   });
 
   for (final phone in [false, true]) {
+    final where = phone ? 'phone' : 'desktop';
+
+    testWidgets('$where: a goal the lead changed says why', (tester) async {
+      await _pump(
+        tester,
+        phone: phone,
+        detailLoaded: false,
+        tasks: t1With({
+          'goals': [
+            {
+              ...leadGoalJson('g1', title: 'New one', state: 'active'),
+              'changedBecause': 'a second cause',
+            },
+            {
+              ...leadGoalJson('g2', title: 'Old wording', state: 'dropped'),
+              'replacedBy': 'g3',
+              'changedBecause': 'an earlier reason',
+            },
+            {
+              ...leadGoalJson('g3', title: 'New wording'),
+              'replaces': 'g2',
+              'changedBecause': 'the API moved',
+            },
+            {
+              ...leadGoalJson('g4', title: 'Not needed', state: 'dropped'),
+              'changedBecause': 'already fixed',
+            },
+            leadGoalJson('g5', title: 'Gone for good', state: 'dropped'),
+          ],
+        }),
+      );
+      void under(String line, String title) {
+        expect(
+          tester.getTopLeft(find.text(line)).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(find.text(title)).dy),
+        );
+      }
+
+      under('Added: a second cause', 'New one');
+      under('Changed: the API moved', 'New wording');
+      under('Dropped: already fixed', 'Not needed');
+      expect(find.textContaining('an earlier reason'), findsNothing);
+      expect(
+        tester.widget<Text>(find.text('Not needed')).style?.decoration,
+        TextDecoration.lineThrough,
+      );
+      expect(find.text('Gone for good'), findsNothing);
+    });
+
+    testWidgets('$where: a dropped goal that says why is not counted', (
+      tester,
+    ) async {
+      final goals = [
+        leadGoalJson('g1', title: 'First', state: 'done'),
+        leadGoalJson('g2', title: 'Second', state: 'active'),
+      ];
+      List<String> texts() => [
+        for (final w in tester.widgetList<Text>(find.byType(Text)))
+          w.data ?? w.textSpan?.toPlainText() ?? '',
+      ];
+      Future<List<String>> pumped(List<Map<String, Object?>> goals) async {
+        await _pump(
+          tester,
+          phone: phone,
+          detailLoaded: false,
+          tasks: t1With({'n': 1, 'm': 2, 'goals': goals}),
+        );
+        return texts();
+      }
+
+      final before = await pumped(goals);
+      await tester.pumpWidget(const SizedBox.shrink());
+      final after = await pumped([
+        ...goals,
+        {
+          ...leadGoalJson('g3', title: 'Third', state: 'dropped'),
+          'changedBecause': 'already fixed',
+        },
+      ]);
+      expect(after.where((s) => !before.contains(s)), [
+        'Third',
+        'Dropped: already fixed',
+      ]);
+      expect(
+        after.where((s) => s != 'Third' && s != 'Dropped: already fixed'),
+        before,
+      );
+    });
+  }
+
+  for (final phone in [false, true]) {
     testWidgets('${phone ? 'phone' : 'desktop'}: a wake shows its line and note '
         'under Now', (tester) async {
       await _pump(

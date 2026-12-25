@@ -37,6 +37,17 @@ TextStyle _body(CarbonThemeData t, {Color? color}) =>
 TextStyle _mono(CarbonThemeData t, {Color? color}) =>
     t.typography.code.copyWith(color: color ?? t.colors.textSecondary);
 
+/// Why the Lead itself changed [g], or null. A swapped goal has none of its
+/// own: its successor says why, and what it still carries is an earlier reason.
+String? _goalChange(LeadGoalModel g) {
+  final why = g.changedBecause;
+  if (why == null || why.isEmpty) return null;
+  if (g.state == LeadGoalState.dropped) {
+    return g.replacedBy == null ? leadGoalDropped(why) : null;
+  }
+  return g.replaces == null ? leadGoalAdded(why) : leadGoalChanged(why);
+}
+
 /// One task in full: its goals, what it is doing now, and the controls for it;
 /// or, once it is closed, what the done record keeps of it. It shows in the
 /// Tasks tab, over the list.
@@ -287,10 +298,15 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         if (g.state != LeadGoalState.dropped) g,
     ];
     // A goal the lead swapped for another stays visible, struck through, so
-    // the swap can be followed; any other dropped goal is gone.
+    // the swap can be followed, and so does one the lead dropped for its own
+    // reason, which the user is told nowhere else; any other dropped goal is
+    // gone.
     final listedGoals = [
       for (final g in allGoals)
-        if (g.state != LeadGoalState.dropped || g.replacedBy != null) g,
+        if (g.state != LeadGoalState.dropped ||
+            g.replacedBy != null ||
+            _goalChange(g) != null)
+          g,
     ];
     final waitReason = leadWaitReason(state, task);
     final sessionWorker = leadWorkerForTask(state, task.id);
@@ -463,6 +479,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           ? goalByIdAll[g.replacedBy]
           : null;
       final struck = g.state == LeadGoalState.dropped;
+      final change = _goalChange(g);
       final row = Padding(
         padding: EdgeInsets.symmetric(
           vertical: CarbonSpacing.spacing03,
@@ -503,6 +520,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                   if (g.assumed != null && g.assumed!.isNotEmpty)
                     Text(
                       leadAssumed(g.assumed!),
+                      style: t.typography.helper.copyWith(
+                        color: c.textHelper,
+                      ),
+                    ),
+                  if (change != null)
+                    Text(
+                      change,
                       style: t.typography.helper.copyWith(
                         color: c.textHelper,
                       ),

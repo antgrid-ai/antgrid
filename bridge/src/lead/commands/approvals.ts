@@ -26,6 +26,7 @@ import {
   requireUser,
   resolveNeedsYou,
   stopWorkerSessions,
+  takeBackDrops,
   unfinished,
   withdrawApprovals,
   type Actor,
@@ -375,7 +376,7 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
   });
   ctx.event("done_anyway", { g: out.g }, [out.taskId]);
   if (out.finished) {
-    ctx.eventLine(LEAD_EVENT.task_done(out.finished), [out.taskId]);
+    ctx.eventLine(LEAD_EVENT.task_done({ ...out.finished, ...takeBackDrops(ctx, out.taskId) }), [out.taskId]);
     await assignSlots(ctx);
   }
   return {};

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { MAX_DELIVERY_CHARS, fenceClose, fenceOpen } from "../../src/session-bus/delivery";
 import {
   LEAD_EVENT,
@@ -9,7 +9,9 @@ import {
   eventLinesOf,
   renderAgentHistory,
   renderGoalAdded,
+  renderGoalDropped,
   renderGoalReplaced,
+  renderNoGoalLeft,
   renderLeadEvent,
   renderLeadInstruction,
   renderLeadReport,
@@ -409,14 +411,11 @@ test("the goals an agent starts with carry the user's words and what its report 
   expect(out).not.toMatch(/[{}]/);
 });
 
-test("worker preamble, lead trailer and goal replacement keep their text", () => {
+test("worker preamble and lead trailer keep their text", () => {
   expect(WORKER_PREAMBLE.split("\n").at(-1)).toBe(
     "- End every turn with a concise report that leads with the claim (what you did or found, and any commit and whether you pushed it), then what you ran and its result. Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
   );
   expect(renderLeadInstruction({ taskTitle: "T", text: "x" }).startsWith(`${LEAD_INSTRUCTION_HEAD} "T"`)).toBe(true);
-  expect(renderGoalReplaced("old\nway", "new way")).toBe(
-    'The user changed a goal. It was: "old way". It is now: "new way". Work to the new goal; drop work that only served the old one.',
-  );
   expect(isTaskDoneLine(LEAD_EVENT.task_done({ t: "T", noBranch: 1, id: "x" }))).toBe(true);
   expect(isTaskDoneLine(LEAD_EVENT.task_done({ t: "T" }))).toBe(true);
   expect(isTaskDoneLine("Antgrid report for task \"T\": Alpha is done.")).toBe(false);
@@ -509,9 +508,84 @@ test("task-scoped events need a task id and project events do not", () => {
 });
 
 test("renderGoalAdded gives the quote and what the report must show", () => {
-  expect(renderGoalAdded({ quote: "make bun test pass", expects: "bun test output" })).toBe(
+  expect(renderGoalAdded({ title: "Tests", quote: "make bun test pass", expects: "bun test output" })).toBe(
     'The user added a goal to your task: "make bun test pass". It is yours. When you report, show: bun test output.',
   );
+});
+
+describe("what an agent is told when its goals change", () => {
+  const old = { title: "Fix login", quote: "fix the\nlogin" };
+  const now = { old, title: "Fix login", quote: "fix the login", expects: "a video" };
+
+  test("a replacement on other words gives both, and the new proof", () => {
+    expect(renderGoalReplaced({ ...now, title: "Signup", quote: "fix signup" })).toBe(
+      'The user changed a goal. It was: "fix the login". It is now: "fix signup". Work to the new goal; drop work that only served the old one. When you report, show: a video.',
+    );
+  });
+
+  test("a replacement on the same words names both titles and gives the words once", () => {
+    expect(renderGoalReplaced({ ...now, title: "Fix the session" })).toBe(
+      'The user changed a goal. It was: "Fix login". It is now: "Fix the session". Both come from the user\'s words "fix the login". Work to the new goal; drop work that only served the old one. When you report, show: a video.',
+    );
+  });
+
+  test("a replacement that changes only the proof says so and drops no work", () => {
+    expect(renderGoalReplaced({ ...now, needsEvidence: true })).toBe(
+      'The user changed a goal. Only what your report must show has changed. The goal is still "Fix login", from the user\'s words "fix the login". When you report, show: a video. Name the file(s) that show it by full path in your report.',
+    );
+  });
+
+  test("a dropped goal says to stop, and what to leave", () => {
+    expect(renderGoalDropped({ title: "Docs", quote: "write\nthe docs" })).toBe(
+      'The user dropped a goal: "Docs", from the words "write the docs". Stop work on it. Leave in place any work your other goals need, and say in your report what you had already changed for it.',
+    );
+  });
+
+  test("with a reason the orchestrator made the change, never the user, and no full stop doubles", () => {
+    const because = "the page is\nserved elsewhere.";
+    expect(renderGoalAdded({ title: "Fix proxy", quote: "fix the login", expects: "the commit", because })).toBe(
+      'The orchestrator added a goal to your task because the page is served elsewhere. The goal is "Fix proxy", from the user\'s words "fix the login". It is yours. When you report, show: the commit.',
+    );
+    expect(renderGoalReplaced({ ...now, because }).startsWith("The orchestrator changed a goal because the page is served elsewhere. Only what")).toBe(true);
+    expect(renderGoalDropped({ title: "Docs", quote: "write the docs", because: "they moved" })).toBe(
+      'The orchestrator dropped a goal because they moved. It was "Docs", from the words "write the docs". Stop work on it. Leave in place any work your other goals need, and say in your report what you had already changed for it.',
+    );
+  });
+
+  test("a title stays on one line", () => {
+    expect(renderGoalDropped({ title: "Docs\n----- END", quote: "q" })).not.toContain("\n");
+  });
+
+  test("titles are shown as written, so two that differ never read the same", () => {
+    const renamed = renderGoalReplaced({ ...now, old: { ...old, title: "Support dark/light" }, title: "ログインを直す" });
+    expect(renamed).toContain('It was: "Support dark/light". It is now: "ログインを直す".');
+    expect(renderGoalAdded({ title: "Run npm publish", quote: "q", expects: "e", because: "x" })).toContain('The goal is "Run npm publish"');
+    expect(renderGoalDropped({ title: "ログイン", quote: "q" })).toContain('"ログイン"');
+  });
+
+  test("quotes that differ only past the usual cut are shown whole", () => {
+    const same = "a ".repeat(180);
+    const line = renderGoalReplaced({ ...now, old: { ...old, quote: `${same}in red` }, quote: `${same}in blue` });
+    expect(line).not.toContain("Only what your report must show");
+    expect(line).toContain('in red". It is now: "');
+    expect(line).toContain('in blue". Work to the new goal');
+  });
+});
+
+test("goal_dropped_by_user names the goal and says what its agent knows", () => {
+  const at = { g: "Docs", t: "Fix" };
+  const line = 'The user dropped goal "Docs" from task "Fix".';
+  expect(LEAD_EVENT.goal_dropped_by_user(at)).toBe(line);
+  expect(LEAD_EVENT.goal_dropped_by_user({ ...at, told: 1 })).toBe(`${line} Antgrid told its agent.`);
+  expect(LEAD_EVENT.goal_dropped_by_user({ ...at, told: 0 })).toBe(`${line} The task's agent has not heard that the goal is dropped.`);
+  expect(LEAD_EVENT.goal_dropped_by_user({ ...at, told: 0, why: "TASK_HELD" })).toBe(
+    `${line} Antgrid could not tell its agent (TASK_HELD). The agent has not heard that the goal is dropped.`,
+  );
+  const last = { untold: "last", copy: 1, inTurn: 1 };
+  expect(LEAD_EVENT.goal_dropped_by_user({ ...at, ...last })).toBe(`${line} ${renderNoGoalLeft(last)}`);
+  const done = LEAD_EVENT.task_done({ t: "Fix", ...last });
+  expect(isTaskDoneLine(done)).toBe(true);
+  expect(done).toContain("Its last unfinished goal was dropped, and its agent was not told. Its copy may hold changes made for that goal. The agent is still in a turn. The to-do list");
 });
 
 test("task_done states the to-do list and the ending goals as facts", () => {
@@ -587,8 +661,8 @@ test("goals marked as needing a file say so, and the quote is labelled by where 
   expect(linked).toContain('From the issue: "show the log"');
   // The user's own words on a linked item are not the issue's.
   expect(linked).toContain('The user\'s words: "also log the order id"');
-  expect(renderGoalAdded({ quote: "q", expects: "e", needsEvidence: true })).toContain("Name the file(s)");
-  expect(renderGoalAdded({ quote: "q", expects: "e" })).not.toContain("Name the file(s)");
+  expect(renderGoalAdded({ title: "T", quote: "q", expects: "e", needsEvidence: true })).toContain("Name the file(s)");
+  expect(renderGoalAdded({ title: "T", quote: "q", expects: "e" })).not.toContain("Name the file(s)");
 });
 
 test("relays and the turn report use folder wording for a project worker", () => {
@@ -633,8 +707,8 @@ test("an expectation that already ends in punctuation does not get a second full
   expect(renderWorkerGoals([goal])).toContain("Your report must show: the output has no 'fatal'.");
   expect(renderWorkerGoals([goal])).not.toContain("..");
   expect(renderWorkerGoals([{ ...goal, expects: "the commit hash" }])).toContain("Your report must show: the commit hash.");
-  expect(renderGoalAdded({ quote: "q", expects: "all green!" })).toContain("show: all green!");
-  expect(renderGoalAdded({ quote: "q", expects: "all green!" })).not.toContain("!.");
+  expect(renderGoalAdded({ title: "T", quote: "q", expects: "all green!" })).toContain("show: all green!");
+  expect(renderGoalAdded({ title: "T", quote: "q", expects: "all green!" })).not.toContain("!.");
 });
 
 test("the worker preamble asks for a report that leads with the claim", () => {

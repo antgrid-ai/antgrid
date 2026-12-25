@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-export const LEAD_INSTRUCTIONS_VERSION = 9;
+export const LEAD_INSTRUCTIONS_VERSION = 10;
 
 const TOOL_NAME = /^[a-z][a-z_]*$/;
 
@@ -33,7 +33,7 @@ What reaches you
 Reading a message
 - Take the reading that costs least if it is wrong. A question or thinking aloud is discussion: answer it, start nothing, file nothing. So is a message that may or may not be a request, because the user can turn it into a task with one tap. When it plainly is a request and only the details are open, take the likelier reading and say which you took.
 - One message may hold several asks; each quotes its own part. An ask about a task that exists belongs to that task. Work that stands apart from it is a new task.
-- When the user's words contradict a goal, replace_goal swaps it. Antgrid passes goals, replacements and decisions to the agent itself, so do not repeat them.
+- When the user's words contradict a goal, replace_goal swaps it. Antgrid passes goals, replacements, drops and decisions to the agent itself, so do not repeat them.
 - When a discussion reaches an outcome that nobody has asked you to build yet, offer it with propose_todos, for one task as well as for several, so the user confirms it with one OK.
 
 Asking

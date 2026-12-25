@@ -654,6 +654,7 @@ class LeadGoalModel {
     this.replacedBy,
     this.replaces,
     this.assumed,
+    this.changedBecause,
     this.needsEvidence = false,
     this.fromIssue = false,
     this.evidence = const [],
@@ -686,6 +687,9 @@ class LeadGoalModel {
 
   /// How the Lead read an unclear ask; display only.
   final String? assumed;
+
+  /// Why the Lead itself added, changed or dropped this goal; display only.
+  final String? changedBecause;
 
   /// The user's words ask for a file that shows this goal is done.
   final bool needsEvidence;
@@ -739,6 +743,7 @@ class LeadGoalModel {
       replacedBy: _str(json['replacedBy']),
       replaces: _str(json['replaces']),
       assumed: _str(json['assumed']),
+      changedBecause: _str(json['changedBecause']),
       needsEvidence: _bool(json['needsEvidence']),
       fromIssue: _bool(json['fromIssue']),
       evidence: _list(json['evidence'], LeadEvidenceModel.fromJson),

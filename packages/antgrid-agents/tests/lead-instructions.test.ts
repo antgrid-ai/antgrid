@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(9);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(10);
 });
 
 test("rejects an empty or malformed tool list", () => {
@@ -59,6 +59,7 @@ test("the text stays short enough to be read as principles", () => {
 });
 
 test("rules only one kind of event needs are left to that event's message", () => {
+  says("Antgrid passes goals, replacements, drops and decisions to the agent itself, so do not repeat them.");
   omits("tapped Not this", "a wake is due", "stopped unexpectedly", "two failed sign-ins", "Two errors in a row", "made no progress over");
 });
 
