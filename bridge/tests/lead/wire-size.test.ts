@@ -23,6 +23,7 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
         state: g % 2 ? "done" : "active",
         quote: "Q".repeat(500), citation: "C".repeat(2000), expects: "E".repeat(300), assumed: "A".repeat(120), changedBecause: "B".repeat(CHANGED_BECAUSE_MAX),
+        stop: { kind: "user", setAt: 1_700_000_000_000, sourceMessageId: mid },
         needsEvidence: true,
         evidence: Array.from({ length: 5 }, (_, e) => ({ id: `abcdef0${e}`, name: "n".repeat(200), cited: "c".repeat(1000), bytes: 1, mediaType: "m".repeat(100), at: 1 })),
       })),

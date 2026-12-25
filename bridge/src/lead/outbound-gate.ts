@@ -26,7 +26,7 @@ export interface OutboundGateDeps {
 }
 
 /** Marks a line in the delivery queue, so it can be replaced or taken back there. */
-export type LineIdPrefix = "decisions" | `goal-dropped:${string}`;
+export type LineIdPrefix = "decisions" | `goal-dropped:${string}` | `goal-stop:${string}`;
 
 export type GateOutcome =
   /** `savedCopyFor` names the soft-warned text a restore point was saved for, so the

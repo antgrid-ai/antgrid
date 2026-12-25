@@ -33,11 +33,13 @@ import { classifyDestructive } from "../../safety/destructive-floor";
 import { MAX_LINE_CHARS } from "../../safety/reply-shape";
 import type { LeadCtx } from "../service";
 import { progressKey } from "../stall";
+import { isUnfinishedGoal, stopAt, stopPlan, unpassedStop } from "../stops";
 import { escalatesToUser, turnOutcome, turnOutcomeLabel } from "../turn-outcome";
 import { ring } from "../store";
 import { taskAuthorization } from "../task-authorization";
 import {
   renderLeadReport,
+  renderStopPassed,
   renderUserToldAgent,
   renderWorkerDecisions,
   renderWorkerGoals,
@@ -50,6 +52,8 @@ import { syncWorkerDecisions } from "./decisions";
 import { handHeldQuestionsToUser, withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
 import {
   assignSlots,
+  atStopNote,
+  citeStopWords,
   claimedNewBranches,
   raiseCleanupHeld,
   recleanCopies,
@@ -68,6 +72,7 @@ import {
   stopWorkerSessions,
   unfinished,
   unmergedWork,
+  userStopWords,
   withdrawApprovals,
   type Actor,
   type Result,
@@ -212,16 +217,20 @@ function liveWorker(ctx: LeadCtx, workerId: string): LeadWorker {
 // Lead tools
 // ---------------------------------------------------------------------------
 
-/** The goals an agent is told, with where their words came from and which ask for a file. */
+/** The goals an agent is told, with where their words came from, which ask for a file, what each waits on and where to stop. */
 function goalsText(task: LeadTask, goals: readonly LeadTask["goals"][number][], quoteMax?: number): string {
+  const stops = stopPlan(task.goals);
   return renderWorkerGoals(
-    goals.map((g) => ({ ref: g.ref, title: g.title, quote: g.quote, expects: g.expects, needsEvidence: g.needsEvidence, fromIssue: g.fromIssue })),
+    goals.map((g) => ({
+      ref: g.ref, title: g.title, quote: g.quote, expects: g.expects, needsEvidence: g.needsEvidence, fromIssue: g.fromIssue,
+      stop: stops.after.get(g.id),
+      needs: task.goals.filter((x) => g.dependsOn.includes(x.id) && isUnfinishedGoal(x)).map((x) => x.ref),
+    })),
     { fromFile: task.todos?.fromFile, link: task.todos?.link },
     quoteMax,
+    stops.at ? { title: stops.at.title, kind: stops.at.stop!.kind } : undefined,
   );
 }
-
-const isUnfinishedGoal = (g: LeadTask["goals"][number]): boolean => g.state === "open" || g.state === "active";
 
 const GOALS_ALL_DROPPED = "Every goal of this task was dropped while you were starting. Do no work yet; wait for the next message.";
 
@@ -260,12 +269,13 @@ function firstMessage(
     return { work, block, fits };
   };
   const shown = (c: ReturnType<typeof compose>) => (c.fits ? c.block.ids.length : 0);
-  // Quotes are cut only as far as it gets more decisions in.
+  const tooLong = (c: ReturnType<typeof compose>) => preamble.length + 2 + c.work.length > MAX_LINE_CHARS;
+  // Quotes are cut only as far as it makes the message fit or gets more decisions in, so where no cut makes it fit they stay.
   let pick = compose(GOAL_QUOTE_STEPS[0]);
   for (const step of GOAL_QUOTE_STEPS.slice(1)) {
-    if (shown(pick) === live.length) break;
+    if (!tooLong(pick) && shown(pick) === live.length) break;
     const next = compose(step);
-    if (shown(next) > shown(pick)) pick = next;
+    if ((tooLong(pick) && !tooLong(next)) || shown(next) > shown(pick)) pick = next;
   }
   const { work, block, fits } = pick;
   return {
@@ -521,7 +531,7 @@ function assertCanSend(ctx: LeadCtx, task: LeadTask, what: "start" | "send"): vo
 export async function sendToWorker(
   ctx: LeadCtx,
   actor: Actor,
-  input: { workerId: string; text: string },
+  input: { workerId: string; text: string; pastStop?: string; userMessageId?: string; quote?: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator sends messages to agents.");
   const w = liveWorker(ctx, input.workerId);
@@ -529,10 +539,35 @@ export async function sendToWorker(
   const task = findTask(ctx.read(), w.taskId);
   assertNotFailed(ctx, w.sessionId);
   assertCanSend(ctx, task, "send");
-  const outcome = await sendThroughGate(ctx, task.id, w.sessionId, input.text);
+  const passed = input.pastStop === undefined ? undefined : task.goals.find((g) => g.id === input.pastStop);
+  if (input.pastStop !== undefined && !passed) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${input.pastStop} on this agent's task.`);
+  const stop = passed && unpassedStop(passed);
+  if (passed && !stop) throw new LeadRefusal("INVALID_ARGUMENT", "That goal has no stop left to pass. Send the message without pastStop.");
+  const words = passed && stop?.kind === "user" ? userStopWords(ctx.read(), task, passed, input) : undefined;
+  const outcome = await sendThroughGate(ctx, task.id, w.sessionId, passed ? `${renderStopPassed(passed.title)}\n\n${input.text}` : input.text);
   if (outcome.status === "refused") throw gateRefusal(outcome);
-  if (outcome.status === "held_for_approval") return { status: "held_for_approval", approvalId: outcome.approval.id };
-  return { status: "queued", ...(outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}) };
+  const note = passed ? await recordStopPassed(ctx, task.id, passed.id, words?.id) : undefined;
+  const extra = note !== undefined ? { note } : {};
+  if (outcome.status === "held_for_approval") return { status: "held_for_approval", approvalId: outcome.approval.id, ...extra };
+  return { status: "queued", ...extra, ...(outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}) };
+}
+
+/** Returns what the Lead is told when the task is still at another stop. */
+async function recordStopPassed(ctx: LeadCtx, taskId: string, goalId: string, messageId: string | undefined): Promise<string | undefined> {
+  const note = await ctx.mutate((d) => {
+    const t = d.tasks.find((x) => x.id === taskId);
+    const goal = t?.goals.find((g) => g.id === goalId);
+    if (!t || !goal || !unpassedStop(goal)) return undefined;
+    const at = ctx.now();
+    goal.stop = { ...goal.stop!, passedAt: at, ...(messageId !== undefined ? { sourceMessageId: messageId } : {}) };
+    const m = messageId === undefined ? undefined : d.userMessages.find((x) => x.id === messageId);
+    if (m) citeStopWords(d, t, m, at);
+    hist(t, at, "goal_stop", `Stop passed: ${goal.title}`, goal.id);
+    ctx.idleTold.delete(t.id);
+    return atStopNote(t);
+  });
+  await assignSlots(ctx);
+  return note;
 }
 
 export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string }): Promise<Result> {
@@ -946,7 +981,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     }
     if (nowText !== undefined && !isFinished(t)) t.now = { text: nowText, at, by: "worker" };
     if (!countStalls || t.state !== "working") return { step: "none" as const, raised };
-    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn, now: ctx.now() });
+    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn || stopAt(t) !== undefined, now: ctx.now() });
     t.stall = r.next;
     if (r.step === "no_progress") hist(t, at, "stall", "No progress over several turns; the orchestrator was told.");
     return { step: r.step, raised };

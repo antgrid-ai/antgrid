@@ -29,6 +29,7 @@ import 'lead_issue_link.dart';
 import 'lead_mark_done_dialog.dart';
 import 'lead_pause_task_dialog.dart';
 import 'lead_selectable.dart';
+import 'lead_stop_line.dart';
 import 'lead_task_ledger.dart' show showLeadHowItsDone;
 
 TextStyle _body(CarbonThemeData t, {Color? color}) =>
@@ -563,12 +564,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     ];
     // The goals are what a finished task is reviewed by, so they stay open.
     final foldDone = phone && !done;
-    final shownGoals = foldDone && !_doneOpen
-        ? [
-            for (final g in listedGoals)
-              if (g.state != LeadGoalState.done) g,
-          ]
-        : listedGoals;
+    bool folded(LeadGoalModel g) =>
+        foldDone && !_doneOpen && g.state == LeadGoalState.done;
 
     final openSession = sessionWorker == null
         ? null
@@ -738,7 +735,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                       onPressed: () => setState(() => _doneOpen = !_doneOpen),
                     ),
                   ),
-                for (final g in shownGoals) goalRow(g),
+                for (final g in listedGoals) ...[
+                  if (!folded(g)) goalRow(g),
+                  // Outlives the fold of its goal: the task waits here
+                  // exactly once that goal is done.
+                  if (leadStopAfter(allGoals, g) case final stop? when !finished)
+                    LeadStopLine(stop: stop),
+                ],
               ],
             ),
           ),

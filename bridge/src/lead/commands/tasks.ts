@@ -34,6 +34,7 @@ import {
   type LeadKeptCopies,
   type LeadKeptCopy,
   type LeadNeedsYou,
+  type LeadStopKind,
   type LeadStoreState,
   type LeadTask,
   type LeadTaskBase,
@@ -55,6 +56,7 @@ import {
   removeEvidenceInbox,
   sweepEvidence,
 } from "../evidence";
+import { isUnfinishedGoal, stopAt, stopBefore, unpassedStop, workFollows } from "../stops";
 import { firstUnfinishedDep, isOpenItem, keepGoingCandidates } from "../todo-order";
 import { workersToSync } from "../decisions";
 import { needsYouQuestion } from "../lead-advert";
@@ -64,7 +66,17 @@ import { makeTaskRoom, ownsCopy, ring } from "../store";
 import { workerModeFor } from "../worker-mode";
 import { parseWorktreeList } from "../../worktrees/git-worktree-list";
 import { autoCloseDueAt, changesState, cleanupPeriodDays, copyDirty, copyState, notePassStart, setCleanupPeriod, unseenSince } from "../cleanup-rules";
-import { LEAD_EVENT, renderGoalAdded, renderGoalDropped, renderGoalReplaced, renderLeadUser, renderNoGoalLeft } from "../templates";
+import {
+  LEAD_EVENT,
+  renderAtStop,
+  renderGoalAdded,
+  renderGoalDropped,
+  renderGoalReplaced,
+  renderLeadUser,
+  renderNoGoalLeft,
+  renderStopRemoved,
+  renderStopSet,
+} from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
 import { renderOkText, keepGoingPicks, onTaskFinishedForTodos } from "./todos";
@@ -578,6 +590,7 @@ type CreateTaskInput = {
     expects: string;
     assumed?: string;
     needsEvidence?: true;
+    stop?: LeadStopKind;
   }[];
   noBranch?: true;
   decisionIds?: string[];
@@ -657,6 +670,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     let draftOrder: number | undefined;
     let draftId: string | undefined;
     let oldBase: LeadTaskBase | undefined;
+    let stopsLost: ReturnType<typeof lostStops>;
     if (input.replaceDraftId !== undefined) {
       const old = d.tasks.find((t) => t.id === input.replaceDraftId);
       if (!old) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${input.replaceDraftId}.`);
@@ -672,6 +686,10 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       draftOrder = old.order;
       draftId = old.id;
       oldBase = old.base;
+      stopsLost = lostStops(old.goals, [input.goals]);
+      if (!coversLostStop(stopsLost, Math.max(...input.userMessageIds.map((id) => messageById(d, id).at)))) {
+        throw new LeadRefusal("NOT_ASKED", `${stopsLost!.note} ${USER_STOP_TEXT}`);
+      }
     }
     const afterTaskIds = [...new Set(input.afterTaskIds ?? [])];
     if (afterTaskIds.length > MAX_TASK_DEPS) throw new LeadRefusal("INVALID_ARGUMENT", "A task waits on at most 10 others.");
@@ -789,6 +807,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         expects: g.expects,
         ...(g.assumed !== undefined ? { assumed: g.assumed } : {}),
         ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
+        ...(g.stop ? { stop: { kind: g.stop, setAt: at } } : {}),
       })),
       afterTaskIds,
       todos: { source: "user", handPlaced: false, changes: [] },
@@ -825,11 +844,12 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
         adoptedDecisionIds,
         ...(baseKept !== undefined ? { baseKept } : {}),
-        ...(baseKept !== undefined || baseFact !== undefined
+        ...(baseKept !== undefined || baseFact !== undefined || stopsLost !== undefined
           ? {
             note: [
               baseKept !== undefined ? `The user picked ${baseKept} on the draft card, so it stays. Ask the user to change it there.` : undefined,
               baseFact,
+              stopsLost?.note,
             ].filter((x) => x !== undefined).join(" "),
           }
           : {}),
@@ -863,8 +883,9 @@ export async function listBranches(ctx: LeadCtx): Promise<Result> {
 }
 
 
-/** Where a Lead-quoted message may be used for a task: one that cites it, or one nobody placed by choice. */
-function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: string): UserMessage {
+/** Where a Lead-quoted message may be used for a task: one that cites it, or one nobody placed by choice.
+ *  `whole` also takes a quote too short to tell one message from another when it is all the user said. */
+function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: string, whole = false): UserMessage {
   const m = messageById(d, id);
   if (m.via === "answer") throw new LeadRefusal("INVALID_ARGUMENT", ANSWER_SOURCE_TEXT);
   if (m.trimmed || m.via === "hint" || m.via === "add_goal" || m.via === "plan_ok") {
@@ -879,7 +900,7 @@ function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: strin
       );
     }
   }
-  if (!quoteIn(quote, m.text)) {
+  if (!quoteIn(quote, m.text) && !(whole && normalizeForCitation(quote) === normalizeForCitation(m.text))) {
     throw new LeadRefusal("QUOTE_NOT_FOUND", "The quote is not a verbatim part of the user's message.");
   }
   return m;
@@ -894,6 +915,64 @@ function citeQuoted(m: UserMessage, task: LeadTask): void {
   }
   if ((m.alsoTaskIds ?? []).length >= 5) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
   m.alsoTaskIds = [...(m.alsoTaskIds ?? []), task.id];
+}
+
+const USER_STOP_TEXT =
+  "This stop is the user's, so passing, changing or dropping it needs their words from after it was set. Ask them with ask_user, then call this again citing their answer: its userMessageId and quote, or its id in userMessageIds for create_task.";
+
+/** The words that let the Lead act on a stop only the user can end. A message from before the stop was set cannot
+ *  count: it may be the very one that asked for the stop. Checked so that citing it afterwards cannot fail. */
+export function userStopWords(d: LeadStoreState, task: LeadTask, goal: LeadGoal, words: { userMessageId?: string; quote?: string }): UserMessage {
+  if (words.userMessageId === undefined || words.quote === undefined || messageById(d, words.userMessageId).at <= goal.stop!.setAt) {
+    throw new LeadRefusal("NOT_ASKED", USER_STOP_TEXT);
+  }
+  const m = quoteSource(d, task, words.userMessageId, words.quote, true);
+  citeQuoted({ ...m }, task);
+  return m;
+}
+
+/** Puts the words that ended a stop on its task, so they are not handed to the Lead again as unhandled. */
+export function citeStopWords(d: LeadStoreState, task: LeadTask, m: UserMessage, at: number): void {
+  citeQuoted(m, task);
+  if (isUntriaged(m)) setTriage(d, m, "follow_up", [task.id], undefined, at);
+}
+
+export const atStopNote = (task: LeadTask): string | undefined => {
+  const goal = stopAt(task);
+  return goal ? renderAtStop({ goalId: goal.id, title: goal.title, kind: goal.stop!.kind }) : undefined;
+};
+
+/** What the Lead is told when rewritten goals carry fewer stops, or weaker ones, than those they take the place of,
+ *  and when the user's was set if one of theirs no longer holds work back. `next` is the goals of each task made. */
+export function lostStops(
+  old: readonly LeadGoal[],
+  next: readonly (readonly { stop?: LeadStopKind | undefined }[])[],
+): { note: string; userSetAt?: number } | undefined {
+  const had = old.filter((g) => unpassedStop(g));
+  const holding = had.filter((g) => workFollows(old, g));
+  const all = next.flat();
+  // A stop on a task's last goal holds nothing back.
+  const inside = next.flatMap((goals) => goals.slice(0, -1));
+  const fewer = (was: readonly LeadGoal[], now: typeof all, userOnly = false): boolean => {
+    const count = (kinds: readonly (LeadStopKind | undefined)[]): number => kinds.filter((k) => (userOnly ? k === "user" : k !== undefined)).length;
+    return count(now.map((g) => g.stop)) < count(was.map((g) => g.stop?.kind));
+  };
+  const userLost = fewer(holding, inside, true);
+  if (!userLost && !fewer(holding, inside) && !fewer(had, all) && !fewer(had, all, true)) return undefined;
+  return {
+    note: `The goals this replaces had a stop after ${had.map((g) => `"${g.title}" (${g.stop!.kind})`).join(", ")}, and the new ones do not keep every stop with work after it. Set it again unless the user no longer wants it.`,
+    ...(userLost ? { userSetAt: Math.max(...holding.filter((g) => g.stop!.kind === "user").map((g) => g.stop!.setAt)) } : {}),
+  };
+}
+
+/** A user stop is given up only on words from after it was set, however the goals that carry it are rewritten. */
+export const coversLostStop = (lost: ReturnType<typeof lostStops>, wordsAt: number): boolean =>
+  lost?.userSetAt === undefined || wordsAt > lost.userSetAt;
+
+function refuseConfirmedItem(task: LeadTask): void {
+  if (task.state === "draft" && task.todos?.confirmed !== undefined) {
+    throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this to-do item. Change it through update_todos.");
+  }
 }
 
 /** Takes back everything finishing a task recorded, with the mark of a removal that did not complete: the checks it relaxes are safe only while nobody works in the copy. */
@@ -928,6 +1007,7 @@ export async function addGoalTool(
     expects: string;
     assumed?: string;
     needsEvidence?: true;
+    stop?: LeadStopKind;
     because?: string;
   },
 ): Promise<Result> {
@@ -961,6 +1041,7 @@ export async function addGoalTool(
       ...(input.assumed !== undefined ? { assumed: input.assumed } : {}),
       ...(input.needsEvidence ? { needsEvidence: true as const } : {}),
       ...(because !== undefined ? { changedBecause: because } : {}),
+      ...(input.stop ? { stop: { kind: input.stop, setAt: at } } : {}),
     };
     task.goals.push(goal);
     const reopened = task.state === "done";
@@ -973,12 +1054,18 @@ export async function addGoalTool(
       goalId: goal.id,
       taskId: task.id,
       reopened,
+      behind: stopBefore(task.goals, goal.id)?.title,
+      note: task.state === "working" ? atStopNote(task) : undefined,
       workerId: worker?.sessionId,
       stopped: worker !== undefined && (worker.stoppedAt !== undefined || !worker.wantRunning),
     };
   });
-  if (added.reopened) await assignSlots(ctx);
-  const result: Result = { goalId: added.goalId, ...(added.reopened ? { reopened: true } : {}) };
+  if (added.reopened || added.note !== undefined) await assignSlots(ctx);
+  const result: Result = {
+    goalId: added.goalId,
+    ...(added.reopened ? { reopened: true } : {}),
+    ...(added.note !== undefined ? { note: added.note } : {}),
+  };
   if (added.workerId === undefined) return { ...result, attachedTo: null };
   if (added.stopped) {
     try {
@@ -988,7 +1075,9 @@ export async function addGoalTool(
       return { ...result, attachedTo: added.workerId, told: { status: "refused", code: err.code } };
     }
   }
-  const told = await sendToTaskWorker(ctx, added.taskId, added.workerId, renderGoalAdded({ title: input.title, quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence, because }));
+  const told = await sendToTaskWorker(ctx, added.taskId, added.workerId, renderGoalAdded({
+    title: input.title, quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence, because, stop: input.stop, behind: added.behind,
+  }));
   return {
     ...result,
     attachedTo: added.workerId,
@@ -1082,14 +1171,17 @@ export async function replaceGoal(
       replaces: old.id,
       ...(input.needsEvidence ? { needsEvidence: true as const } : {}),
       ...(because !== undefined ? { changedBecause: because } : {}),
+      // Passing the old goal's stop let the agent past that goal, not past the one that replaces it.
+      ...(old.stop ? { stop: { kind: old.stop.kind, setAt: old.stop.passedAt ?? old.stop.setAt } } : {}),
     };
+    delete old.stop;
     old.state = "dropped";
     // On a dropped goal the reason reads as why it was dropped, and this one was why it was added.
     delete old.changedBecause;
     resolveNoProof(d, at, old.id);
     clearPrFor(task, old.id);
     old.replacedBy = goal.id;
-    task.goals.push(goal);
+    task.goals.splice(task.goals.indexOf(old) + 1, 0, goal);
     for (const g of task.goals) g.dependsOn = g.dependsOn.map((x) => (x === old.id ? goal.id : x));
     if (reopens) reopenForEnding(d, task, goal, m.id, at);
     const worker = currentWorker(d, task.id);
@@ -1102,6 +1194,8 @@ export async function replaceGoal(
       reopened: reopens,
       working: task.state === "working",
       old: { title: old.title, quote: old.quote },
+      stop: goal.stop?.kind,
+      behind: stopBefore(task.goals, goal.id)?.title,
       restartWorkerId: reopens && worker !== undefined && (worker.stoppedAt !== undefined || !worker.wantRunning) ? worker.sessionId : undefined,
     };
   });
@@ -1118,7 +1212,10 @@ export async function replaceGoal(
         await sendToTaskWorkers(
           ctx,
           swapped.taskId,
-          renderGoalReplaced({ old: swapped.old, title: input.title, quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence, because }),
+          renderGoalReplaced({
+            old: swapped.old, title: input.title, quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence, because,
+            stop: swapped.stop, behind: swapped.behind,
+          }),
         ),
       )
     : [];
@@ -1133,7 +1230,8 @@ export async function changeTask(
     | { taskId: string; op: "pause"; waitingOn?: string; waitingOnTaskId?: string }
     | { taskId: string; op: "resume" | "cancel" }
     | { taskId: string; op: "rename"; title: string; short?: string }
-    | { taskId: string; op: "drop_goal"; goalId: string; because?: string },
+    | { taskId: string; op: "drop_goal"; goalId: string; because?: string; userMessageId?: string; quote?: string }
+    | { taskId: string; op: "set_stop"; goalId: string; stop: LeadStopKind | null; userMessageId?: string; quote?: string },
 ): Promise<Result> {
   switch (input.op) {
     case "move": return moveTask(ctx, actor, input.taskId, input.beforeTaskId);
@@ -1141,8 +1239,50 @@ export async function changeTask(
     case "resume": return resumeTask(ctx, actor, input.taskId);
     case "cancel": return cancelTask(ctx, actor, { taskId: input.taskId, confirmed: false });
     case "rename": return renameTask(ctx, actor, input.taskId, input.title, input.short);
-    case "drop_goal": return dropGoal(ctx, actor, input.goalId, input.taskId, input.because);
+    case "drop_goal": return dropGoal(ctx, actor, input.goalId, input.taskId, input.because, input);
+    case "set_stop": return setStop(ctx, input);
   }
+}
+
+async function setStop(
+  ctx: LeadCtx,
+  input: { taskId: string; goalId: string; stop: LeadStopKind | null; userMessageId?: string; quote?: string },
+): Promise<Result> {
+  const r = await ctx.mutate((d) => {
+    const { task, goal } = findGoal(d, input.goalId);
+    if (task.id !== input.taskId) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${input.goalId} on this task.`);
+    unfinished(task);
+    refuseConfirmedItem(task);
+    if (goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "This goal was dropped.");
+    if (goal.state === "done" && input.stop !== null && !workFollows(task.goals, goal)) {
+      throw new LeadRefusal("GOAL_FINISHED", "This goal is done and no unfinished goal follows it, so a stop there would hold nothing.");
+    }
+    const before = unpassedStop(goal);
+    if ((before?.kind ?? null) === input.stop) return undefined;
+    const at = ctx.now();
+    if (before?.kind === "user") citeStopWords(d, task, userStopWords(d, task, goal, input), at);
+    const held = stopAt(task) !== undefined;
+    if (input.stop === null) delete goal.stop;
+    else goal.stop = { kind: input.stop, setAt: at };
+    ctx.idleTold.delete(task.id);
+    hist(task, at, "goal_stop", `${input.stop === null ? "Stop removed" : `Stop set (${input.stop})`}: ${goal.title}`, goal.id);
+    const working = task.state === "working";
+    return {
+      working,
+      note: working ? atStopNote(task) : undefined,
+      line:
+        input.stop === null
+          ? renderStopRemoved({ title: goal.title, goOn: held && stopAt(task) === undefined })
+          : renderStopSet({
+              title: goal.title, kind: input.stop, done: goal.state === "done",
+              earlierLeft: task.goals.slice(0, task.goals.indexOf(goal)).some(isUnfinishedGoal),
+            }),
+    };
+  });
+  if (!r) return { told: [] };
+  await assignSlots(ctx);
+  const told = r.working ? toldOf(await sendToTaskWorkers(ctx, input.taskId, r.line, `${GOAL_STOP_LINE}${input.goalId}`)) : [];
+  return { told, ...(r.note !== undefined ? { note: r.note } : {}) };
 }
 
 export async function moveTask(ctx: LeadCtx, actor: Actor, taskId: string, beforeTaskId: string | null): Promise<Result> {
@@ -1249,16 +1389,17 @@ function clearPrFor(task: LeadTask, goalId: string): void {
 }
 
 const GOAL_DROPPED_LINE = "goal-dropped:";
+const GOAL_STOP_LINE = "goal-stop:";
 
-/** Takes back the drop lines a just-finished task's agents have not read, because a finished task
+/** Takes back the drop and stop lines a just-finished task's agents have not read, because a finished task
  *  delivers none and a line left queued keeps its agent from being cleaned up. Returns what the
- *  finished-task line must say about them. */
+ *  finished-task line must say about the drops. */
 export function takeBackDrops(ctx: LeadCtx, taskId: string): Record<string, string | number> {
   const d = ctx.read();
   const task = findTask(d, taskId);
   const worker = currentWorker(d, taskId);
   const ids = new Set(d.workers.filter((w) => w.taskId === taskId).map((w) => w.sessionId));
-  const taken = ctx.outbox.take((l) => ids.has(l.sessionId) && l.id.startsWith(GOAL_DROPPED_LINE));
+  const taken = ctx.outbox.take((l) => ids.has(l.sessionId) && (l.id.startsWith(GOAL_DROPPED_LINE) || l.id.startsWith(GOAL_STOP_LINE)));
   // A submitted line is already in the agent's composer.
   const unread = taken.filter((l) => l.sentAt === undefined && l.sessionId === worker?.sessionId);
   const goals = task.goals.filter((g) => g.state === "dropped" && unread.some((l) => l.id.startsWith(`${GOAL_DROPPED_LINE}${g.id}:`)));
@@ -1270,19 +1411,26 @@ export function takeBackDrops(ctx: LeadCtx, taskId: string): Record<string, stri
   };
 }
 
-export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskId?: string, reason?: string): Promise<Result> {
+export async function dropGoal(
+  ctx: LeadCtx,
+  actor: Actor,
+  goalId: string,
+  taskId?: string,
+  reason?: string,
+  words: { userMessageId?: string; quote?: string } = {},
+): Promise<Result> {
   const because = reasonOf(reason);
   const r = await ctx.mutate((d) => {
     const { task, goal } = findGoal(d, goalId);
     if (taskId !== undefined && task.id !== taskId) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${goalId} on this task.`);
     unfinished(task);
-    if (actor === "lead" && task.state === "draft" && task.todos?.confirmed !== undefined) {
-      throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this to-do item. Change it through update_todos.");
-    }
+    if (actor === "lead") refuseConfirmedItem(task);
     if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "A goal that is done cannot be dropped.");
     const at = ctx.now();
     // A replaced goal is dropped too, and telling its agent to stop would stop the work on its replacement.
     const already = goal.state === "dropped";
+    const stop = workFollows(task.goals, goal) ? unpassedStop(goal) : undefined;
+    if (actor === "lead" && stop?.kind === "user") citeStopWords(d, task, userStopWords(d, task, goal, words), at);
     if (!already) {
       goal.state = "dropped";
       if (because !== undefined) goal.changedBecause = because;
@@ -1296,6 +1444,7 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
       finished = onTaskFinishedForTodos(d, task);
     }
+    if (stopAt(task)) ctx.idleTold.delete(task.id);
     return {
       id: task.id,
       title: task.title,
@@ -1303,7 +1452,9 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
       quote: goal.quote,
       already,
       finished,
-      goalsLeft: task.goals.some((g) => g.state === "open" || g.state === "active"),
+      goalsLeft: task.goals.some(isUnfinishedGoal),
+      stopGone: stop !== undefined,
+      note: task.state === "working" ? atStopNote(task) : undefined,
       ownCopy: task.noBranch !== true,
       workerId: task.state === "draft" ? undefined : currentWorker(d, task.id)?.sessionId,
     };
@@ -1315,7 +1466,7 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
   // Only while a goal is left: a finished task delivers no line, and one left in the queue would keep its agent from being cleaned up.
   const told =
     r.workerId !== undefined && r.goalsLeft && !r.already
-      ? toldOf(await sendToTaskWorkers(ctx, r.id, renderGoalDropped({ title: r.goal, quote: r.quote, because }), `${GOAL_DROPPED_LINE}${goalId}`))
+      ? toldOf(await sendToTaskWorkers(ctx, r.id, renderGoalDropped({ title: r.goal, quote: r.quote, because, stopGone: r.stopGone }), `${GOAL_DROPPED_LINE}${goalId}`))
       : undefined;
   if (actor === "user" && !r.already) {
     const missed = told?.find((x) => x.status !== "queued");
@@ -1334,12 +1485,12 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
   }
   if (r.finished) {
     ctx.eventLine(LEAD_EVENT.task_done({ ...r.finished.args, ...untold, ...takeBackDrops(ctx, r.id) }), [r.id]);
-    await assignSlots(ctx);
   }
+  if (r.finished || r.note !== undefined) await assignSlots(ctx);
   if (actor === "user") return {};
   return {
     ...(told ? { told } : {}),
-    ...(untold && !r.finished ? { note: renderNoGoalLeft(untold) } : {}),
+    ...(untold && !r.finished ? { note: renderNoGoalLeft(untold) } : r.note !== undefined ? { note: r.note } : {}),
   };
 }
 
@@ -1617,7 +1768,9 @@ export async function markGoalDone(
       const { args } = onTaskFinishedForTodos(d, found.task);
       return { finished: args, id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     }
-    return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
+    // At a stop the task waits for the Lead or the user again, which is a new idle period.
+    if (stopAt(found.task)) ctx.idleTold.delete(found.task.id);
+    return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "", note: atStopNote(found.task) };
   }).catch(async (err: unknown) => {
     await removeEvidenceFiles(storeDir, copied);
     throw err;
@@ -1625,10 +1778,10 @@ export async function markGoalDone(
   ctx.noProofSeen.delete(goal.id);
   if (done.finished) {
     ctx.eventLine(LEAD_EVENT.task_done({ ...done.finished, ...takeBackDrops(ctx, done.id!) }), [done.id!]);
-    await assignSlots(ctx);
   }
+  if (done.finished || done.note !== undefined) await assignSlots(ctx);
   if (done.prUrl) ctx.event("pr_opened", { branch: done.opened ?? "", url: done.prUrl }, [done.id!]);
-  return { done: true, proofLine: done.proofLine };
+  return { done: true, proofLine: done.proofLine, ...(done.note !== undefined ? { note: done.note } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1938,11 +2091,12 @@ export async function addGoalAction(ctx: LeadCtx, actor: Actor, input: { taskId:
     const attachedTo = currentWorker(d, t.id)?.sessionId ?? null;
     hist(t, at, "goal_added", `Goal added by the user: ${goal.title}`, goal.id);
     ctx.idleTold.delete(t.id);
-    return { goalId: goal.id, title: goal.title, quote: goal.quote, t: t.title, id: t.id, started: t.startedAt !== undefined, attachedTo };
+    return { goalId: goal.id, title: goal.title, quote: goal.quote, t: t.title, id: t.id, started: t.startedAt !== undefined, attachedTo, behind: stopBefore(t.goals, goal.id)?.title };
   });
+  if (out.behind !== undefined) await assignSlots(ctx);
   let notTold: string | undefined;
   if (out.attachedTo !== null) {
-    const told = await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ title: out.title, quote: out.quote, expects: GOAL_EXPECTS_DEFAULT }));
+    const told = await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ title: out.title, quote: out.quote, expects: GOAL_EXPECTS_DEFAULT, behind: out.behind }));
     if (told.status !== "queued") notTold = told.code ?? told.status;
   }
   // The Lead is told the agent has the goal only when the line was queued for it.

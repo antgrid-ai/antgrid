@@ -14,6 +14,7 @@ import '../../util/relative_time.dart';
 import 'lead_decision_list.dart';
 import 'lead_issue_link.dart';
 import 'lead_question_choices.dart';
+import 'lead_stop_line.dart';
 
 /// A to-do list the lead proposes, in full, with the one OK that confirms it.
 ///
@@ -366,8 +367,11 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
             children: [
               if (item.why != null && item.why!.isNotEmpty)
                 Text(item.why!, style: body),
-              for (final g in item.goals)
+              for (final g in item.goals) ...[
                 Text(leadPlanGoal(g.quote), style: body),
+                if (g.stop case final stop? when g != item.goals.last)
+                  LeadStopLine(stop: stop),
+              ],
               if (item.link != null)
                 Align(
                   alignment: Alignment.centerLeft,

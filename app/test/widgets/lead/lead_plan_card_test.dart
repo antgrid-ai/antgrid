@@ -323,4 +323,46 @@ void main() {
     expect(size.height, greaterThanOrEqualTo(44));
     expect(size.width, greaterThan(300));
   });
+
+  for (final phone in [false, true]) {
+    testWidgets('a stop shows between the goals of an item (phone: $phone)', (
+      tester,
+    ) async {
+      final rig = await _pump(tester, phone: phone);
+      final items = leadPlanJson()['items'] as List;
+      Map<String, Object?> goal(String quote, String stop) => {
+        'title': quote,
+        'quote': quote,
+        'proof': {'kind': 'report'},
+        'stop': {'kind': stop},
+      };
+      await _load(
+        tester,
+        rig,
+        _plan(
+          patch: {
+            'items': [
+              {
+                ...(items.first as Map<String, Object?>),
+                'goals': [goal('find the cause', 'check'), goal('fix it', 'user')],
+              },
+              items.last,
+            ],
+          },
+        ),
+      );
+      final line = tester.getRect(find.text('Stops here to check'));
+      expect(
+        line.top,
+        greaterThanOrEqualTo(
+          tester.getRect(find.text('Goal: “find the cause”')).bottom,
+        ),
+      );
+      expect(
+        line.bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Goal: “fix it”')).top),
+      );
+      expect(find.text('Stops here for your OK'), findsNothing);
+    });
+  }
 }

@@ -120,6 +120,24 @@ enum LeadGoalState {
   );
 }
 
+/// Who lets the agent go on after a goal it stops at.
+enum LeadStopKind {
+  /// The Lead reads the report.
+  check,
+
+  /// The user agrees.
+  user;
+
+  /// The stop a goal still holds; null when it has none, when it was passed,
+  /// or when a newer bridge sent a kind this app cannot name.
+  static LeadStopKind? unpassed(Object? stop) {
+    if (stop is! Map || stop['passed'] == true || stop['passedAt'] != null) {
+      return null;
+    }
+    return values.asNameMap()[stop['kind']];
+  }
+}
+
 enum LeadProofKind {
   merge('merge'),
   report('report'),
@@ -655,6 +673,7 @@ class LeadGoalModel {
     this.replaces,
     this.assumed,
     this.changedBecause,
+    this.stop,
     this.needsEvidence = false,
     this.fromIssue = false,
     this.evidence = const [],
@@ -690,6 +709,8 @@ class LeadGoalModel {
 
   /// Why the Lead itself added, changed or dropped this goal; display only.
   final String? changedBecause;
+
+  final LeadStopKind? stop;
 
   /// The user's words ask for a file that shows this goal is done.
   final bool needsEvidence;
@@ -744,12 +765,26 @@ class LeadGoalModel {
       replaces: _str(json['replaces']),
       assumed: _str(json['assumed']),
       changedBecause: _str(json['changedBecause']),
+      stop: LeadStopKind.unpassed(json['stop']),
       needsEvidence: _bool(json['needsEvidence']),
       fromIssue: _bool(json['fromIssue']),
       evidence: _list(json['evidence'], LeadEvidenceModel.fromJson),
       evidenceCount: _int(json['evidenceCount']),
     );
   }
+}
+
+/// The stop to show after [goal], or null when it holds back no later work.
+LeadStopKind? leadStopAfter(List<LeadGoalModel> goals, LeadGoalModel goal) {
+  if (goal.stop == null || goal.state == LeadGoalState.dropped) return null;
+  final unfinishedFollows = goals
+      .skipWhile((g) => g.id != goal.id)
+      .skip(1)
+      .any(
+        (g) =>
+            g.state != LeadGoalState.done && g.state != LeadGoalState.dropped,
+      );
+  return unfinishedFollows ? goal.stop : null;
 }
 
 /// The branch a task works from and who chose it.
@@ -1260,6 +1295,7 @@ class LeadTodosPendingGoal {
     required this.text,
     required this.proofKind,
     this.expects,
+    this.stop,
   });
 
   final String title;
@@ -1267,6 +1303,7 @@ class LeadTodosPendingGoal {
   final String text;
   final LeadProofKind proofKind;
   final String? expects;
+  final LeadStopKind? stop;
 
   static LeadTodosPendingGoal? fromJson(Map<String, dynamic> json) {
     final title = json['title'];
@@ -1279,6 +1316,7 @@ class LeadTodosPendingGoal {
       text: text,
       proofKind: LeadProofKind.fromWire(_str(proof['kind'])),
       expects: _str(json['expects']),
+      stop: LeadStopKind.unpassed(json['stop']),
     );
   }
 }
@@ -1889,6 +1927,7 @@ class LeadPlanGoal {
     this.userMessageId,
     required this.proofKind,
     this.expects,
+    this.stop,
   });
 
   final String title;
@@ -1896,6 +1935,7 @@ class LeadPlanGoal {
   final String? userMessageId;
   final LeadProofKind proofKind;
   final String? expects;
+  final LeadStopKind? stop;
 
   static LeadPlanGoal? fromJson(Map<String, dynamic> json) {
     final title = json['title'];
@@ -1908,6 +1948,7 @@ class LeadPlanGoal {
       userMessageId: _str(json['userMessageId']),
       proofKind: LeadProofKind.fromWire(_str(proof['kind'])),
       expects: _str(json['expects']),
+      stop: LeadStopKind.unpassed(json['stop']),
     );
   }
 }

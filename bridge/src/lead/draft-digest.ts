@@ -13,7 +13,7 @@ export function draftDigest(t: LeadTask): string {
     title: t.title,
     goals: t.goals
       .filter((g) => g.state !== "dropped")
-      .map((g) => [g.title, g.quote, g.proof, g.expects, g.needsEvidence === true]),
+      .map((g) => [g.title, g.quote, g.proof, g.expects, g.needsEvidence === true, ...(g.stop ? [g.stop.kind] : [])]),
     base: t.base ?? null,
     newBranch: t.newBranch ?? null,
     noBranch: t.noBranch === true,

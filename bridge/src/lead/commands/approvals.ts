@@ -12,6 +12,7 @@ import {
 } from "../contracts";
 import { leadLineDigest } from "../outbound-gate";
 import type { LeadCtx } from "../service";
+import { stopAt } from "../stops";
 import { LEAD_EVENT } from "../templates";
 import { answerWorkerPrompt, approvalForPrompt } from "../worker-approvals";
 import {
@@ -372,12 +373,13 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
       hist(t, at, "task_done", "Task done.");
       finished = onTaskFinishedForTodos(d, t).args;
     }
+    if (stopAt(t)) ctx.idleTold.delete(t.id);
     return { g: g.title, taskId: t.id, finished };
   });
   ctx.event("done_anyway", { g: out.g }, [out.taskId]);
   if (out.finished) {
     ctx.eventLine(LEAD_EVENT.task_done({ ...out.finished, ...takeBackDrops(ctx, out.taskId) }), [out.taskId]);
-    await assignSlots(ctx);
   }
+  await assignSlots(ctx);
   return {};
 }

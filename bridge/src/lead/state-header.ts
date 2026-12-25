@@ -8,6 +8,7 @@ import { logger } from "../logger";
 import { MAX_DELIVERY_CHARS } from "../session-bus/delivery";
 import { todoItemView, todosSummary, firstUnfinishedDep } from "./todo-order";
 import { LEAD_LINE_TASK_IDS_MAX, STATE_BLOCK_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
+import { stopAt, unpassedStop, workFollows } from "./stops";
 import { deadDep, lastReportAt, slotUsage, type SlotUsage } from "./slots";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions } from "./decisions";
 import { openUserWaits } from "./lead-advert";
@@ -43,6 +44,7 @@ function goalViews(task: LeadTask): { goals: LeadStateGoalView[]; dropped: numbe
         g.state === "done" ? (g.waived ? "done without proof" : "done") : g.state === "active" ? "in progress" : "to do",
       ...(g.assumed !== undefined ? { assumed: true } : {}),
       ...(g.state !== "done" ? { id: g.id, expects: g.expects } : {}),
+      ...(unpassedStop(g) && (g.state !== "done" || workFollows(task.goals, g)) ? { stop: g.stop!.kind } : {}),
     })),
     dropped: task.goals.length - live.length,
   };
@@ -59,6 +61,7 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number, slots: Slo
   const agent = state.workers.findLast((w) => w.taskId === task.id && !w.gone);
   const todos = todoItemView(state, task.id);
   const openCards = openUserWaits(state).filter((w) => w.taskId === task.id).map((w) => w.label);
+  const stopped = stopAt(task);
   const answers = new Set(state.userMessages.filter((m) => m.via === "answer").map((m) => m.id));
   return {
     id: task.id,
@@ -68,6 +71,7 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number, slots: Slo
     closed: task.closedAt !== undefined,
     // Whether the process is alive is not in the store, so only a recorded stop is shown.
     ...(agent ? { agent: { id: agent.sessionId, stopped: agent.stoppedAt !== undefined || agent.wantRunning === false } } : {}),
+    ...(stopped ? { atStop: { goalId: stopped.id, title: stopped.title, kind: stopped.stop!.kind } } : {}),
     ...(task.hold ? { hold: HOLD_WORD[task.hold.kind] } : {}),
     userInControl: state.workers.some((w) => w.taskId === task.id && !w.gone && w.inControl !== undefined),
     ...(task.noBranch ? { noBranch: true } : {}),

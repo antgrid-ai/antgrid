@@ -28,6 +28,7 @@ import {
   STATE_TASK_CHARS,
   USER_TOLD_CHARS,
   type LeadDecision,
+  type LeadStopKind,
 } from "./contracts";
 
 /** The delivery kinds that travel in the Lead's outbox. The session bus's own
@@ -206,6 +207,15 @@ function quoteLabel(goal: { fromIssue?: true | undefined }, item: WorkerItemMeta
   return "The user's words";
 }
 
+const STOP_INTRO =
+  "Work through these in order. Plan for all of them, but where a goal says stop, end your turn after it and start nothing later until you are told to go on.";
+
+const stopAfter = (kind: LeadStopKind): string => (kind === "user" ? "Stop after this goal until the user agrees." : "Stop after this goal.");
+
+/** `behind` is the title of the goal whose stop comes first; `own` is the stop the goal itself carries. */
+const stopParts = (a: { behind?: string | undefined; own?: LeadStopKind | undefined }, subject = "It"): string =>
+  `${a.behind !== undefined ? ` ${subject} comes after the stop after the goal "${quoted(a.behind)}", so do not start it until you are told to go on.` : ""}${a.own ? ` ${stopAfter(a.own)}` : ""}`;
+
 export interface WorkerItemMeta {
   fromFile?: string | undefined;
   link?: { url: string; label?: string | undefined } | undefined;
@@ -219,16 +229,31 @@ export function renderIssueLine(link: WorkerItemMeta["link"]): string {
 /** The goals an agent starts with, numbered, each with what its report must show.
  *  `item` is the to-do item the task came from, when it did. */
 export function renderWorkerGoals(
-  goals: readonly { ref: string; title: string; quote: string; expects: string; needsEvidence?: true | undefined; fromIssue?: true | undefined }[],
+  goals: readonly {
+    ref: string;
+    title: string;
+    quote: string;
+    expects: string;
+    needsEvidence?: true | undefined;
+    fromIssue?: true | undefined;
+    stop?: LeadStopKind | undefined;
+    /** Refs of the unfinished goals it depends on. */
+    needs?: readonly string[] | undefined;
+  }[],
   item?: WorkerItemMeta,
   quoteMax = 300,
+  /** The finished goal the task is stopped after, so none of these may start yet. */
+  atStop?: { title: string; kind: LeadStopKind },
 ): string {
   const lines = goals.map(
     (g) =>
-      `- ${oneLine(g.ref, 40)}: ${name(g.title)}.${quoteMax > 0 ? ` ${quoteLabel(g, item)}: "${oneLine(g.quote, quoteMax)}".` : ""} Your report must show: ${sentence(oneLine(g.expects, 300))}${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`,
+      `- ${oneLine(g.ref, 40)}: ${name(g.title)}.${quoteMax > 0 ? ` ${quoteLabel(g, item)}: "${oneLine(g.quote, quoteMax)}".` : ""} Your report must show: ${sentence(oneLine(g.expects, 300))}${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}${g.needs && g.needs.length > 0 ? ` Needs ${g.needs.map((r) => oneLine(r, 40)).join(" and ")} first.` : ""}${g.stop ? ` ${stopAfter(g.stop)}` : ""}`,
   );
   const issue = renderIssueLine(item?.link);
-  return issue ? [issue, ...lines].join("\n") : lines.join("\n");
+  const at = atStop
+    ? `The task is at a stop after the goal "${quoted(atStop.title)}", which is done.${atStop.kind === "user" ? " The user has to agree before the work goes on." : ""} Start none of the goals below until you are told to go on.`
+    : "";
+  return [issue, at, goals.some((g) => g.stop) ? STOP_INTRO : "", ...lines].filter((l) => l !== "").join("\n");
 }
 
 /** Text shown in quotation marks on one line. Goal titles are shown this way too: the label
@@ -252,12 +277,14 @@ export function renderGoalAdded(a: {
   expects: string;
   needsEvidence?: true | undefined;
   because?: string | undefined;
+  stop?: LeadStopKind | undefined;
+  behind?: string | undefined;
 }): string {
   // The words behind a goal the user did not ask for may be another goal's too, so only the title tells them apart.
   const head = a.because
     ? `${orchestratorDid("added a goal to your task", a.because)} The goal is "${quoted(a.title)}", from the user's words "${quoted(a.quote)}".`
     : `The user added a goal to your task: "${quoted(a.quote)}".`;
-  return `${head} It is yours. ${reportAsk(a)}`;
+  return `${head} It is yours.${stopParts({ behind: a.behind, own: a.stop })} ${reportAsk(a)}`;
 }
 
 export function renderGoalReplaced(a: {
@@ -267,27 +294,56 @@ export function renderGoalReplaced(a: {
   expects: string;
   needsEvidence?: true | undefined;
   because?: string | undefined;
+  stop?: LeadStopKind | undefined;
+  behind?: string | undefined;
 }): string {
+  const tail = (subject: string): string => `${stopParts({ behind: a.behind, own: a.stop }, subject)} ${reportAsk(a)}`.trimStart();
   const head = a.because ? orchestratorDid("changed a goal", a.because) : "The user changed a goal.";
   const quote = quoted(a.quote);
-  const work = "Work to the new goal; drop work that only served the old one.";
+  // Behind a stop the agent may not start on it, so it is not told to work to it.
+  const work = `${a.behind === undefined ? "Work to the new goal; drop work that only served the old one." : "The new goal takes the old one's place."} ${tail("The new goal")}`;
   if (oneLine(a.old.quote) !== oneLine(a.quote)) {
     // Shown whole when the difference lies past the usual cut.
     const max = quoted(a.old.quote) === quote ? COMMAND_MAX : undefined;
-    return `${head} It was: "${quoted(a.old.quote, max)}". It is now: "${quoted(a.quote, max)}". ${work} ${reportAsk(a)}`;
+    return `${head} It was: "${quoted(a.old.quote, max)}". It is now: "${quoted(a.quote, max)}". ${work}`;
   }
   if (quoted(a.old.title) !== quoted(a.title)) {
-    return `${head} It was: "${quoted(a.old.title)}". It is now: "${quoted(a.title)}". Both come from the user's words "${quote}". ${work} ${reportAsk(a)}`;
+    return `${head} It was: "${quoted(a.old.title)}". It is now: "${quoted(a.title)}". Both come from the user's words "${quote}". ${work}`;
   }
-  return `${head} Only what your report must show has changed. The goal is still "${quoted(a.title)}", from the user's words "${quote}". ${reportAsk(a)}`;
+  return `${head} Only what your report must show has changed. The goal is still "${quoted(a.title)}", from the user's words "${quote}". ${tail("It")}`;
 }
 
-export function renderGoalDropped(a: { title: string; quote: string; because?: string | undefined }): string {
+export function renderGoalDropped(a: { title: string; quote: string; because?: string | undefined; stopGone?: boolean | undefined }): string {
   // Not "the user's words": a goal from an issue or a file quotes that instead.
   const head = a.because
     ? `${orchestratorDid("dropped a goal", a.because)} It was "${quoted(a.title)}", from the words "${quoted(a.quote)}".`
     : `The user dropped a goal: "${quoted(a.title)}", from the words "${quoted(a.quote)}".`;
-  return `${head} Stop work on it. Leave in place any work your other goals need, and say in your report what you had already changed for it.`;
+  return `${head} Stop work on it.${a.stopGone ? " There is no longer a stop there." : ""} Leave in place any work your other goals need, and say in your report what you had already changed for it.`;
+}
+
+/** A stop set or changed while the agent works. `done` when its goal is finished already, `earlierLeft` when a goal before that one is not. */
+export function renderStopSet(a: { title: string; kind: LeadStopKind; done: boolean; earlierLeft?: boolean }): string {
+  const until = a.kind === "user" ? " until the user agrees" : "";
+  const what = "end your turn and start nothing later until you are told to go on.";
+  if (a.done && a.earlierLeft) return `Stop after the goals up to "${quoted(a.title)}"${until}: when they are all finished, ${what}`;
+  return a.done
+    ? `The goal "${quoted(a.title)}" is done, and the work now stops there${until}: ${what}`
+    : `Stop after the goal "${quoted(a.title)}"${until}: when it is finished, ${what}`;
+}
+
+export function renderStopRemoved(a: { title: string; goOn: boolean }): string {
+  return `There is no longer a stop after the goal "${quoted(a.title)}". ${a.goOn ? "Go on with the next goal." : "Do not wait there."}`;
+}
+
+export const renderStopPassed = (title: string): string => `You may go on past the stop after the goal "${quoted(title)}".`;
+
+/** Told to the Lead when its own call leaves the task at a stop. */
+export function renderAtStop(a: { goalId: string; title: string; kind: LeadStopKind }): string {
+  return `The task is at a stop after goal ${a.goalId} "${quoted(a.title)}". ${
+    a.kind === "user"
+      ? "Going past this stop needs the user's agreement, in words from after it was set. If they have not given it, ask them with ask_user on this task. Then call send_to_worker with pastStop set to that goal id, and userMessageId and quote from those words."
+      : "It waits for you: when the report holds up, call send_to_worker with pastStop set to that goal id."
+  }`;
 }
 
 // ---------------------------------------------------------------------------
@@ -870,6 +926,8 @@ export interface LeadStateGoalView {
   /** Set, with `expects`, on unfinished goals only. */
   id?: string;
   expects?: string;
+  /** A stop after this goal that is not passed yet. */
+  stop?: LeadStopKind;
 }
 
 export interface LeadStateTaskView {
@@ -879,6 +937,8 @@ export interface LeadStateTaskView {
   closed: boolean;
   /** The task's agent, under the id the messaging and restart tools take. */
   agent?: { id: string; stopped: boolean };
+  /** The done goal whose stop the task is at. */
+  atStop?: { goalId: string; title: string; kind: LeadStopKind };
   hold?: "orchestrator stopped";
   userInControl: boolean;
   base?: string;
@@ -1010,7 +1070,7 @@ function unfinishedGoalLines(goals: readonly LeadStateGoalView[], room: number):
   const render = (title: number, expects: number, count: number): string[] => {
     const out = ["Goals:"];
     for (const g of goals.slice(0, count)) {
-      let line = `- goal ${clip(g.id, 64)} (${g.stateWord}${g.assumed ? ", assumed" : ""})`;
+      let line = `- goal ${clip(g.id, 64)} (${g.stateWord}${g.assumed ? ", assumed" : ""}${g.stop ? `, stop after: ${g.stop}` : ""})`;
       if (title > 0) line += `: ${clip(name(g.title), title)}`;
       if (expects > 0 && g.expects !== undefined) line += ` | expects: ${clip(g.expects, expects)}`;
       out.push(line);
@@ -1042,13 +1102,17 @@ function unfinishedGoalLines(goals: readonly LeadStateGoalView[], room: number):
 function stateTaskSection(v: LeadStateTaskView, cap: number, lean: boolean): string {
   const before = [stateHead(v)];
   if (v.agent) before.push(`Agent: ${clip(v.agent.id, 64)}${v.agent.stopped ? " (stopped)" : ""}`);
+  if (v.atStop) {
+    const s = v.atStop;
+    before.push(`At a stop after goal ${clip(s.goalId, 64)}: ${clip(name(s.title), 50)} (waits for ${s.kind === "user" ? "the user" : "you"}; pastStop lets the agent go on)`);
+  }
   const after: string[] = [];
   const unfinished = v.goals.filter((g) => g.id !== undefined);
   const done = v.goals.filter((g) => g.id === undefined);
   const dropped = v.droppedGoals > 0 ? `${STATE_SEP}${v.droppedGoals} dropped` : "";
   if (!lean) {
     if (done.length > 0) {
-      const items = done.map((g) => `${clip(name(g.title), 50)}${g.stateWord === "done" ? "" : ` (${g.stateWord})`}`);
+      const items = done.map((g) => `${clip(name(g.title), 50)}${g.stateWord === "done" ? "" : ` (${g.stateWord})`}${g.stop ? ` (stop after: ${g.stop})` : ""}`);
       after.push(packLine("Done goals: ", items, STATE_SECTION_CHARS.doneGoals, 0, dropped));
     } else if (dropped) {
       after.push(unfinished.length > 0 ? `Goals dropped: ${v.droppedGoals}` : `Goals: none${dropped}`);

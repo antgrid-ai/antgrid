@@ -22,6 +22,7 @@ import {
   type LeadTodosMeta,
   type LeadGoal,
   type LeadNeedsYou,
+  type LeadStopKind,
   type LeadStoreState,
   type LeadTask,
   type LeadTaskBase,
@@ -43,6 +44,8 @@ import {
   assignSlots,
   checkGoalTargets,
   claimedNewBranches,
+  coversLostStop,
+  lostStops,
   liveWriterFact,
   findTask,
   GOAL_EXPECTS_DEFAULT,
@@ -68,6 +71,7 @@ type GoalIn = {
   expects: string;
   needsEvidence?: true | undefined;
   fromIssue?: true | undefined;
+  stop?: LeadStopKind | undefined;
 };
 type TodoLink = NonNullable<LeadTodosMeta["link"]>;
 type ItemBody = { title: string; short: string; goals: readonly GoalIn[] };
@@ -282,8 +286,11 @@ function makeGoals(at: number, goals: readonly GoalIn[], sourceMessageId: string
     expects: g.expects,
     ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
     ...(g.fromIssue ? { fromIssue: true as const } : {}),
+    ...(g.stop ? { stop: { kind: g.stop, setAt: at } } : {}),
   }));
 }
+
+const storedStop = (stop: LeadStopKind | undefined) => (stop ? { stop: { kind: stop } } : {});
 
 function newDraft(
   d: LeadStoreState,
@@ -586,6 +593,7 @@ export async function proposeTodos(
             proof: g.proof,
             expects: g.expects,
             ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
+            ...storedStop(g.stop),
           };
         }),
         ...(it.link ? { link: it.link } : {}),
@@ -731,12 +739,12 @@ export async function confirmPlan(
           // A quote the bridge can find in the user's own message is theirs; only the rest is taken to be the issue's.
           goals: makeGoals(
             at,
-            plan.source.kind === "tracker"
-              ? item.goals.map((g) => {
-                const m = g.userMessageId === undefined ? undefined : d.userMessages.find((x) => x.id === g.userMessageId);
-                return m && authorizes(m) && quoteIn(g.quote, m.text) ? g : { ...g, fromIssue: true as const };
-              })
-              : item.goals,
+            item.goals.map((stored) => {
+              const g: GoalIn = { ...stored, stop: stored.stop?.kind };
+              if (plan.source.kind !== "tracker") return g;
+              const m = g.userMessageId === undefined ? undefined : d.userMessages.find((x) => x.id === g.userMessageId);
+              return m && authorizes(m) && quoteIn(g.quote, m.text) ? g : { ...g, fromIssue: true as const };
+            }),
             okId,
           ),
           afterTaskIds: item.after.map((n) => ids[n - 1]).filter((x): x is string => x !== undefined),
@@ -868,21 +876,33 @@ function citeFor(cite: Citation | undefined, t: LeadTask): Citation | undefined 
 
 const guarded = (t: LeadTask): boolean => t.todos?.confirmed !== undefined || t.todos?.source === "user";
 
+interface ScopeGoal {
+  title: string;
+  ref?: string | undefined;
+  text: string;
+  proof: ProofSpec;
+  expects: string;
+  needsEvidence?: true | undefined;
+  fromIssue?: true | undefined;
+  stop?: { kind: LeadStopKind } | undefined;
+}
+
 interface ScopeResult {
   title?: string;
   short?: string;
-  goals?: { title: string; ref?: string; text: string; proof: ProofSpec; expects: string; needsEvidence?: true | undefined; fromIssue?: true | undefined }[];
+  goals?: ScopeGoal[];
   link?: TodoLink;
   drop?: { why: string };
 }
 
-const goalInOf = (g: { title: string; text: string; proof: ProofSpec; expects: string; needsEvidence?: true | undefined; fromIssue?: true | undefined }): GoalIn => ({
+const goalInOf = (g: ScopeGoal): GoalIn => ({
   title: g.title,
   quote: g.text,
   proof: g.proof,
   expects: g.expects,
   needsEvidence: g.needsEvidence,
   fromIssue: g.fromIssue,
+  stop: g.stop?.kind,
 });
 
 /** Any newer chat line would otherwise do: the owner's words must name the item, or be bound to it. */
@@ -929,6 +949,13 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
       const cite = resolveCitation(d, i);
       const changeIds: string[] = [];
       const proposed = new Set<string>();
+      const stopNotes: string[] = [];
+      // False when a user stop goes and the cited words are older than it: the change then waits for the user's OK.
+      const stopsCovered = (old: readonly LeadGoal[], ...next: (readonly GoalIn[])[]): boolean => {
+        const lost = lostStops(old, next);
+        if (lost !== undefined) stopNotes.push(lost.note);
+        return coversLostStop(lost, cite?.message.at ?? 0);
+      };
       let applied = 0;
 
       const record = (t: LeadTask, actorOf: TodosChange["actor"], kind: TodosChange["kind"], detail: string, why: string | undefined, c?: Citation) => {
@@ -978,6 +1005,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
                   expects: g.expects,
                   ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
                   ...(linked && !checked(g) ? { fromIssue: true as const } : {}),
+                  ...storedStop(g.stop),
                 })),
               }
             : {}),
@@ -1027,6 +1055,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             if (op.goals === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Pass goals.");
             const c = citeFor(cite, t);
             const fileText = fileFor(op.fromFile);
+            const covered = stopsCovered(t.goals, op.goals);
             const { scope, verbatim } = scopeFor(t, op.goals, fileText, c, (op.link ?? t.todos!.link) !== undefined);
             if (op.link) {
               refuseTakenLinks(d, [op.link], t.id);
@@ -1034,7 +1063,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             }
             if (fileText) t.todos!.fromFile = fileText.path;
             const asked = c !== undefined && askedAbout(d, c, t) ? c : undefined;
-            if (!guarded(t) || (asked && verbatim)) {
+            if (!guarded(t) || (asked && verbatim && covered)) {
               applyScope(t, at, scope, asked?.message.id ?? t.firstMessageId);
               record(t, asked ? "user_chat" : "lead", "reworded", `Changed the scope of ${t.title}`, op.why, asked);
             } else {
@@ -1069,9 +1098,10 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             const t = todosDraft(d, op.taskId);
             const c = citeFor(cite, t);
             for (const b of op.into) checkBody(d, b);
+            const covered = stopsCovered(t.goals, ...op.into.map((b) => b.goals));
             const parts = op.into.map((b) => scopeFor(undefined, b.goals, undefined, c, t.todos!.link !== undefined));
             const asked = c !== undefined && askedAbout(d, c, t) ? c : undefined;
-            if (!guarded(t) || (asked && parts.every((p) => p.verbatim))) {
+            if (!guarded(t) || (asked && covered && parts.every((p) => p.verbatim))) {
               const at0 = placedItems(d).findIndex((x) => x.id === t.id);
               const [head, ...tail] = op.into;
               const from = asked?.message.id ?? t.firstMessageId;
@@ -1114,7 +1144,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
                   title: b.title,
                   short: b.short,
                   why: `Split from ${t.title}`,
-                  goals: b.goals.map((g) => ({ title: g.title, text: g.quote })),
+                  goals: b.goals.map((g) => ({ title: g.title, text: g.quote, stop: g.stop })),
                   after: [...t.afterTaskIds],
                   foundInTaskId: undefined,
                 });
@@ -1130,10 +1160,11 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             const c = cite;
             if (c) for (const t of tasks) citeFor(c, t);
             checkBody(d, op.into);
+            const covered = stopsCovered(tasks.flatMap((t) => t.goals), op.into.goals);
             const part = scopeFor(undefined, op.into.goals, undefined, c, lead.todos!.link !== undefined);
             const askedOf = (t: LeadTask): boolean => c !== undefined && askedAbout(d, c, t);
             const asked = tasks.some(askedOf) ? c : undefined;
-            if (!tasks.some(guarded) || (asked && part.verbatim && tasks.every((t) => !guarded(t) || askedOf(t)))) {
+            if (!tasks.some(guarded) || (asked && covered && part.verbatim && tasks.every((t) => !guarded(t) || askedOf(t)))) {
               applyScope(lead, at, { title: op.into.title, short: op.into.short, ...part.scope }, asked?.message.id ?? lead.firstMessageId);
               const gone = new Set(tasks.slice(1).map((t) => t.id));
               for (const other of d.tasks) {
@@ -1242,7 +1273,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
       };
       d.todos.changeSets.push(set);
       if (d.todos.changeSets.length > MAX_CHANGE_SETS) d.todos.changeSets.splice(0, d.todos.changeSets.length - MAX_CHANGE_SETS);
-      return { changeSetId: set.id, applied, proposed: [...proposed], nextUp };
+      return { changeSetId: set.id, applied, proposed: [...proposed], nextUp, stopNotes };
     },
     { durable: true },
   );
@@ -1255,7 +1286,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
   } else if (i.finishedTaskId !== undefined) {
     await assignSlots(ctx);
   }
-  return { changeSetId: out.changeSetId, applied: out.applied, proposed: out.proposed, ...(started ? { started } : {}) };
+  return { changeSetId: out.changeSetId, applied: out.applied, proposed: out.proposed, ...(started ? { started } : {}), ...(out.stopNotes.length > 0 ? { note: out.stopNotes.join(" ") } : {}) };
 }
 
 function waitingSuggestions(d: LeadStoreState): LeadTask[] {
@@ -1279,7 +1310,7 @@ function suggestionDraft(
     title: string;
     short: string;
     why: string;
-    goals: readonly { title: string; text: string }[];
+    goals: readonly { title: string; text: string; stop?: LeadStopKind | undefined }[];
     after?: readonly string[] | undefined;
     foundInTaskId?: string | undefined;
   },
@@ -1290,7 +1321,7 @@ function suggestionDraft(
     title: s.title,
     short: s.short,
     firstMessageId: first,
-    goals: makeGoals(at, s.goals.map((g) => ({ title: g.title, quote: g.text, proof: { kind: "report" }, expects: GOAL_EXPECTS_DEFAULT })), first),
+    goals: makeGoals(at, s.goals.map((g) => ({ title: g.title, quote: g.text, proof: { kind: "report" }, expects: GOAL_EXPECTS_DEFAULT, stop: g.stop })), first),
     afterTaskIds: [...new Set(s.after ?? [])],
     todos: {
       source: s.foundInTaskId ? "agent" : "lead",

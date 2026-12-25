@@ -58,8 +58,18 @@ test("the text stays short enough to be read as principles", () => {
   expect(TEXT.length).toBeLessThan(19_000);
 });
 
+test("a stop is for what the user wants asked, or what is costly to build on", () => {
+  says(
+    "make finding it the first goal, with a stop, and their outcome the next",
+    "the stop is the user's when the finding can lead to something they did not ask for",
+    "Add a stop to a goal when the user wants to go step by step or to be asked first",
+    "Otherwise add none.",
+    "update the goals yourself if the user's request still covers them, saying why in because. If it does not, ask first.",
+  );
+});
+
 test("rules only one kind of event needs are left to that event's message", () => {
-  says("Antgrid passes goals, replacements, drops and decisions to the agent itself, so do not repeat them.");
+  says("Antgrid passes goals, stops, replacements, drops and decisions to the agent itself, so do not repeat them.");
   omits("tapped Not this", "a wake is due", "stopped unexpectedly", "two failed sign-ins", "Two errors in a row", "made no progress over");
 });
 
