@@ -7,6 +7,8 @@ import 'package:antgrid/models/agent_work_status.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/account_agents.dart';
+import 'package:antgrid/providers/account_machines.dart'
+    show MachineInventoryStatus, machineInventoryStatusProvider;
 import 'package:antgrid/providers/first_run.dart';
 import 'package:antgrid/models/lead_advert.dart';
 import 'package:antgrid/models/lead_state.dart' show LeadRunStatus;
@@ -391,6 +393,7 @@ void main() {
   ) async {
     await pumpHome(tester, [
       ...overrides(views: const []),
+      accountAgentsProvider.overrideWith((_) async => const []),
       firstRunChecklistVisibleProvider.overrideWithValue(false),
       newSessionHasValidTargetProvider.overrideWithValue(false),
     ]);
@@ -400,6 +403,24 @@ void main() {
     expect(find.text('Restart bridge'), findsNothing);
     expect(find.text('Explore a sample project'), findsOneWidget);
   });
+
+  for (final (status, copy) in [
+    (MachineInventoryStatus.loading, 'Loading your machines…'),
+    (MachineInventoryStatus.failed, "Couldn't load your machines"),
+  ]) {
+    _testPhone('a ${status.name} machine list is not called empty', (
+      tester,
+    ) async {
+      await pumpHome(tester, [
+        ...overrides(views: const []),
+        machineInventoryStatusProvider.overrideWithValue(status),
+      ]);
+
+      expect(find.text(copy), findsOneWidget);
+      expect(find.text('Connect a machine'), findsNothing);
+      expect(find.text('No projects yet'), findsNothing);
+    });
+  }
 
   _testPhone('with no project anywhere the first-run checklist shows', (
     tester,
@@ -423,6 +444,7 @@ void main() {
       tester,
       [
         ...overrides(views: const []),
+        accountAgentsProvider.overrideWith((_) async => const []),
         firstRunChecklistVisibleProvider.overrideWithValue(false),
         newSessionHasValidTargetProvider.overrideWithValue(true),
       ],

@@ -39,6 +39,8 @@ export type DashboardPageProps = {
   activeWorkers: number;
   sessions: UserSession[] | null;
   now: number;
+  /** Only the owner may cancel or resume; the routes refuse everyone else. */
+  isOwner: boolean;
   purchaseSuccess?: boolean;
   cancelNotice?: "immediate" | "pending" | "failed" | null;
   resumeNotice?: "success" | "failed" | null;
@@ -198,14 +200,17 @@ function SubscriptionCard({
   activeAppDevices,
   workerLimit,
   activeWorkers,
+  isOwner,
 }: DashboardPageProps) {
   const pendingCancel = isPendingCancellation(subscription);
   const canCancel =
+    isOwner &&
     plan.recurring &&
     subscription.status === "active" &&
     !pendingCancel &&
     (subscription.providerSubscriptionId !== null || subscription.provider === "dev");
   const canResume =
+    isOwner &&
     pendingCancel &&
     plan.recurring &&
     (subscription.providerSubscriptionId !== null || subscription.provider === "dev");

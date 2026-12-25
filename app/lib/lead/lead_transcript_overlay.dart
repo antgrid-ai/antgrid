@@ -1,6 +1,7 @@
 import '../models/agent_event.dart';
 import '../models/lead_state.dart';
 import '../widgets/transcript/transcript_rows.dart';
+import 'lead_primary.dart';
 import 'lead_user_prefix.dart';
 
 const kLeadRowConfirm = 'lead.confirm';
@@ -17,6 +18,27 @@ const kLeadRowSwitched = 'lead.switched';
 const kLeadRowStartedFresh = 'lead.started_fresh';
 const kLeadRowStopped = 'lead.stopped';
 const kLeadRowCompacting = 'lead.compacting';
+
+typedef LeadConfirmPayload = ({
+  LeadTaskModel task,
+  bool full,
+  bool holdsPrimary,
+});
+typedef LeadPlanPayload = ({
+  LeadPlanHeaderModel plan,
+  LeadStateModel state,
+  bool holdsPrimary,
+});
+typedef LeadTodosChangesPayload = ({
+  LeadChangeSetModel changeSet,
+  LeadStateModel state,
+  bool holdsPrimary,
+});
+typedef LeadCancelConfirmPayload = ({
+  LeadNeedsYouModel needsYou,
+  LeadTaskModel task,
+  bool holdsPrimary,
+});
 
 /// How the bridge's report, event and question deliveries begin; the gate test
 /// reads the bridge templates and fails when one drifts.
@@ -70,6 +92,7 @@ class LeadRowMerger {
   List<TranscriptRow>? _lastBase;
   LeadStateModel? _lastState;
   bool? _lastRaw;
+  bool? _lastPinnedShown;
   List<TranscriptRow>? _lastMerged;
 
   List<TranscriptRow>? _filterBase;
@@ -151,21 +174,28 @@ class LeadRowMerger {
     return _filterOut = out;
   }
 
-  /// Returns the same list while [base], [state] and [raw] are unchanged.
+  /// Returns the same list while the arguments are unchanged. [pinnedShown]
+  /// says the needs-you stack is on screen and holds the primary button.
   List<TranscriptRow> merge(
     List<TranscriptRow> base,
     LeadStateModel state, {
     required bool raw,
+    bool pinnedShown = false,
   }) {
     if (identical(base, _lastBase) &&
         identical(state, _lastState) &&
-        raw == _lastRaw) {
+        raw == _lastRaw &&
+        pinnedShown == _lastPinnedShown) {
       return _lastMerged!;
     }
-    final merged = _merge(base, state, raw);
+    final merged = _placePrimary(
+      _merge(base, state, raw),
+      leadPrimaryHolder(state, pinnedShown: pinnedShown),
+    );
     _lastBase = base;
     _lastState = state;
     _lastRaw = raw;
+    _lastPinnedShown = pinnedShown;
     return _lastMerged = merged;
   }
 
@@ -215,6 +245,7 @@ class LeadRowMerger {
       final row = TranscriptRow.extension(kLeadRowConfirm, (
         task: task,
         full: state.tasks.length == 1,
+        holdsPrimary: false,
       ), key: task.id);
       if (anchorIndex != null) {
         add(turnEnd(anchorIndex), _rankTask, task.order, row);
@@ -297,6 +328,7 @@ class LeadRowMerger {
         TranscriptRow.extension(kLeadRowPlan, (
           plan: plan,
           state: state,
+          holdsPrimary: false,
         ), key: plan.id),
       );
     }
@@ -309,6 +341,7 @@ class LeadRowMerger {
         row: TranscriptRow.extension(kLeadRowPlan, (
           plan: plan,
           state: state,
+          holdsPrimary: false,
         ), key: plan.id),
       ));
     }
@@ -338,18 +371,19 @@ class LeadRowMerger {
         row: TranscriptRow.extension(kLeadRowTodosChanges, (
           changeSet: changeSet,
           state: state,
+          holdsPrimary: false,
         ), key: changeSet.id),
       ));
     }
     for (final n in state.needsYou) {
-      if (n.kind != LeadNeedsYouKind.cancelConfirm) continue;
-      final task = taskById[n.taskId];
+      final task = leadCancelConfirmTask(state, n);
       if (task == null) continue;
       timed.add((
         at: n.since,
         row: TranscriptRow.extension(kLeadRowCancelConfirm, (
           needsYou: n,
           task: task,
+          holdsPrimary: false,
         ), key: n.id),
       ));
     }
@@ -380,6 +414,44 @@ class LeadRowMerger {
       if (i < out.length) result.add(out[i]);
     }
     return result;
+  }
+
+  /// Gives the primary button to the last waiting card, in place. The flag is
+  /// part of the row's payload, so the view's row memo sees it change.
+  static List<TranscriptRow> _placePrimary(
+    List<TranscriptRow> rows,
+    LeadPrimaryHolder holder,
+  ) {
+    if (holder != LeadPrimaryHolder.chatCard) return rows;
+    for (var i = rows.length - 1; i >= 0; i--) {
+      final row = rows[i];
+      if (row is! ExtensionRowData) continue;
+      final Object? held = switch (row.payload) {
+        LeadConfirmPayload p when leadDraftWaits(p.task) => (
+          task: p.task,
+          full: p.full,
+          holdsPrimary: true,
+        ),
+        LeadPlanPayload p when leadPlanWaits(p.plan) => (
+          plan: p.plan,
+          state: p.state,
+          holdsPrimary: true,
+        ),
+        LeadTodosChangesPayload p
+            when leadNextUpOffer(p.state, p.changeSet) != null =>
+          (changeSet: p.changeSet, state: p.state, holdsPrimary: true),
+        LeadCancelConfirmPayload p => (
+          needsYou: p.needsYou,
+          task: p.task,
+          holdsPrimary: true,
+        ),
+        _ => null,
+      };
+      if (held == null) continue;
+      rows[i] = TranscriptRow.extension(row.kind, held, key: row.key);
+      break;
+    }
+    return rows;
   }
 
   /// The message a task's card hangs from: its own `firstMessageId`, and only

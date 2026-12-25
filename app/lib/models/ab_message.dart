@@ -657,6 +657,9 @@ class GitDiffContentMessage {
   final int additions;
   final int deletions;
 
+  /// git could not produce the diff. An older bridge never says so.
+  final bool failed;
+
   const GitDiffContentMessage({
     required this.id,
     required this.timestamp,
@@ -665,6 +668,7 @@ class GitDiffContentMessage {
     this.diff,
     required this.additions,
     required this.deletions,
+    this.failed = false,
   });
 }
 
@@ -864,6 +868,9 @@ class GitCommitDiffContentMessage {
   final int additions;
   final int deletions;
 
+  /// See [GitDiffContentMessage.failed].
+  final bool failed;
+
   const GitCommitDiffContentMessage({
     required this.id,
     required this.timestamp,
@@ -873,6 +880,7 @@ class GitCommitDiffContentMessage {
     this.diff,
     required this.additions,
     required this.deletions,
+    this.failed = false,
   });
 }
 
@@ -1608,6 +1616,7 @@ Object? parseAbMessage(Map<String, dynamic> json) {
         diff: json['diff'] as String?,
         additions: json['additions'] as int? ?? 0,
         deletions: json['deletions'] as int? ?? 0,
+        failed: json['failed'] as bool? ?? false,
       );
 
     case 'git:branches':
@@ -1815,6 +1824,7 @@ Object? parseAbMessage(Map<String, dynamic> json) {
         diff: json['diff'] as String?,
         additions: json['additions'] as int? ?? 0,
         deletions: json['deletions'] as int? ?? 0,
+        failed: json['failed'] as bool? ?? false,
       );
 
     case 'git:sync-result':

@@ -2945,6 +2945,9 @@ class LeadStateModel {
   LeadDecisionModel? decisionById(String id) =>
       decisions.firstWhereOrNull((d) => d.id == id);
 
+  LeadTodoItemModel? todoById(String id) =>
+      todos.items.firstWhereOrNull((i) => i.id == id);
+
   /// Live decisions a task carries.
   List<LeadDecisionModel> liveFor(String taskId) => [
     for (final d in decisions)

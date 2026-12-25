@@ -3,6 +3,8 @@ import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/project_catalog.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/account_machines.dart'
+    show MachineInventoryStatus, machineInventoryStatusProvider;
 import 'package:antgrid/providers/machine_capability_card.dart';
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
@@ -47,9 +49,11 @@ Widget _host({
   ProjectView? view,
   Widget picker = const EnvironmentChip(),
   List<Override> extra = const [],
+  MachineInventoryStatus inventory = MachineInventoryStatus.ready,
 }) {
   return ProviderScope(
     overrides: [
+      machineInventoryStatusProvider.overrideWithValue(inventory),
       pickerSourcesProvider.overrideWithValue(sources ?? _sources),
       machineDirectoryProvider.overrideWithValue(directory),
       composerProjectViewProvider.overrideWithValue(view),
@@ -377,6 +381,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No machines on this account'), findsOneWidget);
+    });
+
+    testWidgets('a machine list that failed to load offers Retry', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          picker: dropdown,
+          sources: [_sources.first],
+          inventory: MachineInventoryStatus.failed,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't load your machines"), findsOneWidget);
+      expect(find.text('No machines on this account'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
     });
 
     testWidgets('drops the hint once the account has a machine', (

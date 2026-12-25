@@ -966,6 +966,7 @@ describe("capabilities discovery", () => {
     const first = sent.find((m) => m.type === "agent:capabilities") as any;
     expect(first.ready).toBe(false);
     expect(first.models).toEqual([]); // catalog not discovered yet
+    expect(first.canRevert).toBe(true);
     await tick();
     const last = capsOf(sent);
     expect(last.ready).toBe(true);

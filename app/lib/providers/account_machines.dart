@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../connection/supervisor_state.dart' show Connected;
+import '../connection/supervisor_state.dart' show Climbing, Connected;
 import '../launcher/host_controller.dart' show HostPhase;
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../util/device_id.dart';
@@ -55,13 +55,30 @@ final accountMachinesProvider = Provider<Map<String, String>>((ref) {
   return machines;
 });
 
-final machinesSettlingProvider = Provider<bool>((ref) {
-  if (ref.watch(demoModeProvider)) return false;
+final machinesSettlingProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(accountMachinesProvider).isEmpty &&
+      ref.watch(machineInventoryStatusProvider) ==
+          MachineInventoryStatus.loading,
+);
+
+/// Whether the account's machine list can be believed. An empty list means "no
+/// machines" only when it is [ready].
+enum MachineInventoryStatus { loading, failed, ready }
+
+final machineInventoryStatusProvider = Provider<MachineInventoryStatus>((ref) {
+  if (ref.watch(demoModeProvider)) return MachineInventoryStatus.ready;
   final agents = ref.watch(accountAgentsProvider);
-  return ref.watch(accountMachinesProvider).isEmpty &&
-      agents.isLoading &&
-      !agents.hasValue;
+  // A failed refresh keeps the last good list on screen.
+  if (agents.hasValue) return MachineInventoryStatus.ready;
+  return agents.isLoading
+      ? MachineInventoryStatus.loading
+      : MachineInventoryStatus.failed;
 });
+
+const kMachinesLoadingCopy = 'Loading your machines…';
+const kMachinesFailedCopy = "Couldn't load your machines";
+const kNoMachinesCopy = 'No machines on this account';
 
 /// Null means the local loopback host.
 final machineTargetProvider = Provider<String?>((ref) {
@@ -88,6 +105,23 @@ final machineConnectedProvider = Provider.autoDispose.family<bool, String?>((
   }
   if (isMobilePlatform) return false;
   return ref.watch(hostStatusProvider).value?.phase == HostPhase.up;
+});
+
+/// Whether a connection to the machine is on its way: dialling a remote one, or
+/// starting this computer's host. False for a blocked or known-offline machine,
+/// which has none coming that "Connecting" could honestly promise.
+final machineConnectingProvider = Provider.autoDispose.family<bool, String?>((
+  ref,
+  machineId,
+) {
+  if (ref.watch(machineConnectedProvider(machineId))) return false;
+  if (machineId != null) {
+    return ref.watch(supervisorStatusProvider(machineId)).value is Climbing &&
+        !ref.watch(machineKnownOfflineProvider(machineId));
+  }
+  if (isMobilePlatform) return false;
+  final phase = ref.watch(hostStatusProvider).value?.phase;
+  return phase == HostPhase.starting || phase == HostPhase.restarting;
 });
 
 /// This computer's name as the account inventory lists it, named the way any

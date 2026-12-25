@@ -14,6 +14,7 @@ import '../providers/session_workspace_state.dart';
 import '../providers/terminal_compose_drafts.dart';
 import '../services/terminal_service.dart';
 import '../util/detached.dart';
+import 'carbon_confirm.dart';
 import 'carbon_empty_state.dart';
 import 'carbon_status_dot.dart';
 import 'terminal_attachment_uploader.dart';
@@ -142,6 +143,60 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
         );
   }
 
+  /// The pick, or without one recorded for this session (none made yet, or no
+  /// session key to file one under) the service's own focus, which New and a
+  /// tab tap both move, then the first tab.
+  TerminalTab? _openTab(
+    List<TerminalTab> tabs, {
+    required String? picked,
+    required String? focused,
+  }) =>
+      tabs.where((t) => t.terminalId == picked).firstOrNull ??
+      tabs.where((t) => t.terminalId == focused).firstOrNull ??
+      tabs.firstOrNull;
+
+  /// Asks before killing a terminal that may have something running in it; one
+  /// that has already exited has nothing to lose.
+  Future<void> _requestKill(
+    TerminalService service,
+    TerminalTab tab,
+  ) async {
+    if (tab.sessionState != TerminalSessionState.exited) {
+      final confirmed = await showCarbonConfirm(
+        context,
+        title: 'Kill terminal',
+        body: 'This stops ${tab.name} and anything running in it.',
+        confirmLabel: 'Kill',
+        danger: true,
+      );
+      if (!mounted) return;
+      if (!confirmed) {
+        _focusTerminal();
+        return;
+      }
+    }
+    // Read after the wait: tabs come and go, and focus moves, while the
+    // question is on screen.
+    final tabs = ref.read(adHocTerminalsProvider);
+    final key = _uiKey;
+    final open = _openTab(
+      tabs,
+      picked: key == null
+          ? null
+          : ref.read(sessionWorkspaceStateProvider(key)).selectedTerminalId,
+      focused: service.currentState.activeTerminalId,
+    );
+    if (tabs.any((t) => t.terminalId == tab.terminalId)) {
+      _kill(
+        service,
+        tabs,
+        tab.terminalId,
+        shown: tab.terminalId == open?.terminalId,
+      );
+    }
+    _focusTerminal();
+  }
+
   @override
   Widget build(BuildContext context) {
     final key = ref.watch(activeSessionUiKeyProvider);
@@ -190,13 +245,11 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
             .update((s) => s.copyWith(clearSelectedTerminalId: true)),
       );
     }
-    // No pick recorded for this session (none made yet, or no session key to
-    // file one under): the service's own focus, which New and a tab tap both
-    // move, then the first tab.
-    final active =
-        picked ??
-        tabs.where((t) => t.terminalId == activeTerminalId).firstOrNull ??
-        tabs.firstOrNull;
+    final active = _openTab(
+      tabs,
+      picked: selectedId,
+      focused: activeTerminalId,
+    );
 
     final atLimit = tabs.length >= _maxAdHocTerminals;
     // The empty state carries its own New terminal button, so the strip's
@@ -224,10 +277,14 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
                   _select(service, id);
                   _focusTerminal();
                 },
-                onKill: (id) {
-                  _kill(service, tabs, id, shown: id == active?.terminalId);
-                  _focusTerminal();
-                },
+                onKill: (id) => detached(
+                  'TerminalListView',
+                  'kill terminal',
+                  () => _requestKill(
+                    service,
+                    tabs.firstWhere((t) => t.terminalId == id),
+                  ),
+                ),
                 showNew: !emptyStateOffersNew,
                 onNew: atLimit ? null : () => _createTerminal(service, tabs),
               ),
@@ -245,10 +302,11 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
                         service.restartTerminal(active.terminalId);
                         _focusTerminal();
                       },
-                      onKill: () {
-                        _kill(service, tabs, active.terminalId, shown: true);
-                        _focusTerminal();
-                      },
+                      onKill: () => detached(
+                        'TerminalListView',
+                        'kill terminal',
+                        () => _requestKill(service, active),
+                      ),
                     ),
               Expanded(
                 child: active != null

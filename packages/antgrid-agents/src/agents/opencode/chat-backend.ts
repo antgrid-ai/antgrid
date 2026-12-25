@@ -220,6 +220,8 @@ export class OpencodeDriver extends ChatSession {
     if (this.rootSessionId) await this.client.summarize(this.rootSessionId);
   }
 
+  protected get canRevert() { return true; }
+
   async revert(target: { messageId?: string }): Promise<void> {
     if (!this.rootSessionId) return;
     const targetMessageId = target.messageId;

@@ -179,6 +179,19 @@ describe("password sign-up", () => {
     expect(cap.captured.length).toBe(1);
   });
 
+  test("a throttled sign-in says so and keeps the address", async () => {
+    const { app } = buildTestApp(pg.db, pg.url, { sendEmail: makeCapture().sendEmail });
+    const email = "busy@example.com";
+    let loc = new URL("http://unset");
+    for (let i = 0; i < 15; i++) {
+      loc = location(await signIn(app, email, "wrong-password-here"));
+      if (loc.searchParams.get("error")?.startsWith("Too many attempts")) break;
+    }
+    expect(loc.searchParams.get("error")).toBe("Too many attempts. Wait a minute, then try again.");
+    expect(loc.pathname).toBe("/login/password");
+    expect(loc.searchParams.get("email")).toBe(email);
+  });
+
   test("opening the link verifies, signs in, and password sign-in then works", async () => {
     const cap = makeCapture();
     const { app } = buildTestApp(pg.db, pg.url, { sendEmail: cap.sendEmail });

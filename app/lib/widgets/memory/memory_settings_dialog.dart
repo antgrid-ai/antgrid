@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/memory.dart';
 import '../../providers/memory.dart';
 import '../../util/detached.dart';
+import 'memory_error.dart';
 import 'memory_mutation.dart';
 
 /// [context] must sit under an `AbCarbonScope`: the modal route takes its theme
@@ -84,8 +85,35 @@ class _MemorySettingsDialogState extends ConsumerState<MemorySettingsDialog>
     }
   }
 
-  Widget _body(MemoryStatus? status, MemoryProjects? projects) {
+  Widget _loadFailed(Object error, VoidCallback onRetry) => CarbonNotification(
+    key: ValueKey(error),
+    kind: CarbonNotificationKind.error,
+    title: "Couldn't load these settings",
+    subtitle: memoryErrorCopy(error, machine: widget.machineName),
+    action: CarbonNotificationAction(label: 'Retry', onPressed: onRetry),
+  );
+
+  Widget _body(
+    AsyncValue<MemoryStatus> statusAsync,
+    AsyncValue<MemoryProjects> projectsAsync,
+  ) {
     final t = CarbonTheme.of(context);
+    final status = statusAsync.value;
+    final projects = projectsAsync.value;
+    final statusError = status == null && !statusAsync.isLoading
+        ? statusAsync.error
+        : null;
+    final projectsError = projects == null && !projectsAsync.isLoading
+        ? projectsAsync.error
+        : null;
+    void retry() {
+      ref.invalidate(memoryStatusProvider(widget.target));
+      ref.invalidate(memoryProjectsProvider(widget.target));
+    }
+
+    // One failure usually takes both reads with it, and one Retry asks for
+    // both, so it is said once.
+    if (statusError != null) return _loadFailed(statusError, retry);
     final machinePaused = status?.paused ?? false;
     final live = [
       for (final p in projects?.projects ?? const <MemoryProjectSummary>[])
@@ -133,7 +161,10 @@ class _MemorySettingsDialogState extends ConsumerState<MemorySettingsDialog>
           ),
           const SizedBox(height: CarbonSpacing.spacing03),
         ],
-        CarbonContainedList(
+        if (projectsError != null)
+          _loadFailed(projectsError, retry)
+        else
+          CarbonContainedList(
           label: 'Saving by project',
           variant: CarbonContainedListVariant.disclosed,
           status: projects == null
@@ -182,8 +213,8 @@ class _MemorySettingsDialogState extends ConsumerState<MemorySettingsDialog>
 
   @override
   Widget build(BuildContext context) {
-    final status = ref.watch(memoryStatusProvider(widget.target)).value;
-    final projects = ref.watch(memoryProjectsProvider(widget.target)).value;
+    final status = ref.watch(memoryStatusProvider(widget.target));
+    final projects = ref.watch(memoryProjectsProvider(widget.target));
     return CarbonModal(
       title: 'Memory settings',
       body: _body(status, projects),

@@ -108,7 +108,11 @@ const String kLeadAlreadyFinished = "That's already finished.";
 const String kLeadTaskNotRunning = "That task isn't running.";
 const String kLeadNotRunning = "The orchestrator isn't running.";
 const String kLeadStoreUnreadable = "The orchestrator's data couldn't be read.";
-const String kLeadReset = 'Reset';
+const String kLeadReset = 'Reset orchestrator data';
+const String kLeadResetConfirm = 'Reset';
+const String kLeadResetBody =
+    'The orchestrator starts again with no tasks. The old file is kept on the '
+    'computer.';
 
 // ---- Shared words ----------------------------------------------------------
 

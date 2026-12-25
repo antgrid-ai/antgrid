@@ -35,7 +35,7 @@ class SidebarNeedsYou extends ConsumerWidget {
         SidebarSectionHeader(
           label: 'Needs you',
           count: items.length + leadItems.length,
-          tone: SidebarSectionTone.warning,
+          emphasized: true,
         ),
         for (final item in items)
           _NeedsYouRow(

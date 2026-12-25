@@ -220,7 +220,10 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // rejection would have nothing to land on but the top-level error handler.
     // The row keeps showing the old name, which is the truth until the bridge
     // confirms otherwise.
-    if (svc == null) return;
+    if (svc == null) {
+      reportProjectNotConnected(toaster);
+      return;
+    }
     await runSessionAction<SessionEntry?>(
       toaster,
       machine: machine,
@@ -613,8 +616,11 @@ class _SessionRowState extends ConsumerState<SessionRow> {
         (s) => s.sessionsService,
         timeout: const Duration(seconds: 30),
       );
-      if (svc == null) return;
       if (ref.read(selectedRegistrationIdProvider) != liveId) return;
+      if (svc == null) {
+        reportProjectNotConnected(toaster);
+        return;
+      }
       ref.read(activeSessionIdProvider.notifier).set(session.id);
       // A tap is an auto-start path, so it gates like the workspace bootstrap
       // does: the start queued behind an isolated checkout's setup run is the
@@ -986,7 +992,11 @@ class _SessionMenu extends ConsumerWidget {
     final toaster = AppToaster.maybeOf(anchor);
     final machine = sessionActionMachineName(ref, entryId);
     final svc = await warmServiceFor(ref, entryId, (s) => s.sessionsService);
-    if (svc == null || !anchor.mounted) return;
+    if (svc == null) {
+      reportProjectNotConnected(toaster);
+      return;
+    }
+    if (!anchor.mounted) return;
     // Every branch here is an explicit menu pick, so a dropped reply owes the
     // user an answer: the row keeps rendering the pre-action state (still
     // running after Stop, old name after Rename), which without this reads as a

@@ -4,6 +4,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -416,10 +417,15 @@ class LeadCancelConfirmCard extends ConsumerWidget {
     super.key,
     required this.needsYou,
     required this.task,
+    this.holdsPrimary = true,
   });
 
   final LeadNeedsYouModel needsYou;
   final LeadTaskModel task;
+
+  /// False draws the buttons a step quieter, because something else on screen
+  /// holds the chat's one primary button.
+  final bool holdsPrimary;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -468,17 +474,23 @@ class LeadCancelConfirmCard extends ConsumerWidget {
               runSpacing: CarbonSpacing.spacing03,
               children: [
                 CarbonButton(
-                  kind: CarbonButtonKind.secondary,
-                  label: kLeadKeepWorking,
-                  onPressed: () => unawaited(
-                    actions.answerNeedsYou(needsYou.id, 'keep_working'),
+                  kind: leadButtonKind(
+                    CarbonButtonKind.danger,
+                    holdsPrimary: holdsPrimary,
                   ),
-                ),
-                CarbonButton(
-                  kind: CarbonButtonKind.danger,
                   label: kLeadCancelTask,
                   onPressed: () => unawaited(
                     actions.answerNeedsYou(needsYou.id, 'cancel_task'),
+                  ),
+                ),
+                CarbonButton(
+                  kind: leadButtonKind(
+                    CarbonButtonKind.secondary,
+                    holdsPrimary: holdsPrimary,
+                  ),
+                  label: kLeadKeepWorking,
+                  onPressed: () => unawaited(
+                    actions.answerNeedsYou(needsYou.id, 'keep_working'),
                   ),
                 ),
               ],

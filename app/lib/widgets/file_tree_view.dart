@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -32,6 +33,9 @@ class FileTreeView extends StatefulWidget {
   final void Function(String path) onToggleExpanded;
   final void Function(String path) onFileSelected;
 
+  /// Asks for the tree again, once [root] has stayed null too long.
+  final VoidCallback? onRetry;
+
   const FileTreeView({
     super.key,
     required this.root,
@@ -40,10 +44,69 @@ class FileTreeView extends StatefulWidget {
     this.revealedDirectoryPath,
     required this.onToggleExpanded,
     required this.onFileSelected,
+    this.onRetry,
   });
 
   @override
   State<FileTreeView> createState() => _FileTreeViewState();
+}
+
+/// Stands in for a tree that has not arrived. The bridge reads a folder with
+/// nothing in it as an empty root, so no root means no answer yet, never "no
+/// files", and a request the machine never answers has to stop looking busy.
+class _TreePending extends StatefulWidget {
+  const _TreePending({required this.onRetry});
+
+  final VoidCallback? onRetry;
+
+  @override
+  State<_TreePending> createState() => _TreePendingState();
+}
+
+class _TreePendingState extends State<_TreePending> {
+  static const _deadline = Duration(seconds: 15);
+  Timer? _timer;
+  bool _late = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wait();
+  }
+
+  void _wait() {
+    _timer = Timer(_deadline, () => setState(() => _late = true));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_late) {
+      return const Center(child: CarbonLoading(size: CarbonLoadingSize.small));
+    }
+    final onRetry = widget.onRetry;
+    return CarbonEmptyState(
+      error: true,
+      heading: "Couldn't load files",
+      body: 'Check that the machine is connected, then try again.',
+      action: onRetry == null
+          ? null
+          : CarbonButton(
+              label: 'Retry',
+              kind: CarbonButtonKind.tertiary,
+              onPressed: () {
+                setState(() => _late = false);
+                _wait();
+                onRetry();
+              },
+            ),
+    );
+  }
 }
 
 class _FileTreeViewState extends State<FileTreeView> {
@@ -145,10 +208,7 @@ class _FileTreeViewState extends State<FileTreeView> {
   @override
   Widget build(BuildContext context) {
     if (widget.root == null) {
-      return const CarbonEmptyState(
-        icon: CarbonIcons.folder,
-        heading: 'No files available',
-      );
+      return _TreePending(onRetry: widget.onRetry);
     }
 
     final flatList = _rows();

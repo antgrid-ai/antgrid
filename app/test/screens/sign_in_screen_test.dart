@@ -5,7 +5,8 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show OffsetLayer, RenderParagraph;
 import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart' show SvgPicture;
@@ -1354,6 +1355,26 @@ void main() {
   });
 
   group('pending', () {
+    testWidgets('an undelivered email is not called an expired link', (
+      tester,
+    ) async {
+      await _pumpScreen(
+        tester,
+        respond: (req) async => req.url.path == _statusPath
+            ? http.Response('{"status":"pending","delivery":"failed"}', 200)
+            : _magicLinkServer(req),
+      );
+      await _continueWith(tester, 'user@example.com');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Email not delivered'), findsOneWidget);
+      expect(find.textContaining('user@example.com'), findsOneWidget);
+      expect(find.textContaining('expired'), findsNothing);
+      expect(find.text('Send a new link'), findsOneWidget);
+    });
+
     testWidgets(
       'a slow successful resend survives an outstanding expired poll',
       (tester) async {
@@ -1620,6 +1641,142 @@ void main() {
             'abandoned address at next launch',
       );
     });
+  });
+
+  group('left edge', () {
+    /// The first column of [finder]'s box holding a pixel that is not the page
+    /// background, in screen coordinates.
+    Future<double> inkLeft(WidgetTester tester, Finder finder) async {
+      final rect = tester.getRect(finder);
+      final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+      final ground = CarbonTheme.of(tester.element(finder)).colors.background;
+      return (await tester.runAsync(() async {
+        final image = await layer.toImage(rect, pixelRatio: 4);
+        final data = (await image.toByteData())!;
+        for (var x = 0; x < image.width; x++) {
+          for (var y = 0; y < image.height; y++) {
+            final at = (y * image.width + x) * 4;
+            final off = [ground.r, ground.g, ground.b].indexed.any(
+              (c) => (data.getUint8(at + c.$1) - c.$2 * 255).abs() > 40,
+            );
+            if (off) return rect.left + x / 4;
+          }
+        }
+        throw StateError('nothing drawn');
+      }))!;
+    }
+
+    void expectSharedEdge(WidgetTester tester, List<String> texts) {
+      final column = tester.getRect(find.byType(AutofillGroup));
+      for (final text in texts) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text(text),
+        );
+        final lines = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.length),
+        );
+        expect(lines, isNotEmpty, reason: text);
+        for (final line in lines.where((l) => l.right > l.left)) {
+          expect(
+            paragraph.localToGlobal(line.toRect().topLeft).dx,
+            closeTo(column.left, 0.5),
+            reason: text,
+          );
+        }
+      }
+    }
+
+    void expectLinkTargets(WidgetTester tester) {
+      final touch = CarbonTheme.of(
+        tester.element(find.byType(AutofillGroup)),
+      ).isTouch;
+      if (!touch) return;
+      for (final link in find.byType(CarbonLink).evaluate()) {
+        expect(link.size!.height, greaterThanOrEqualTo(44));
+      }
+    }
+
+    const variant = TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.windows,
+    });
+    void useWindow(WidgetTester tester) {
+      final phone = defaultTargetPlatform == TargetPlatform.iOS;
+      tester.view.physicalSize = phone
+          ? const Size(390, 844)
+          : const Size(1024, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('the logo, supporting text and field share it on step one', (
+      tester,
+    ) async {
+      useWindow(tester);
+      await _loadPlex(tester);
+      await _pumpScreen(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+      final column = tester.getRect(find.byType(AutofillGroup));
+      expect(column.center.dx, tester.view.physicalSize.width / 2);
+      expect(
+        await inkLeft(tester, find.byType(SvgPicture).first),
+        closeTo(column.left, 1),
+      );
+      expect(tester.getRect(find.byType(CarbonTextInput)).left, column.left);
+      expectSharedEdge(tester, ['Sign in or create an account', 'Email']);
+    }, variant: variant);
+
+    testWidgets('the address, field and links share it on the password step', (
+      tester,
+    ) async {
+      useWindow(tester);
+      await _loadPlex(tester);
+      await _openPasswordStep(
+        tester,
+        store: _FakeAuthMethodStore({'user@example.com': AuthMethod.password}),
+      );
+      final column = tester.getRect(find.byType(AutofillGroup));
+      expect(tester.getRect(find.byType(CarbonTextInput)).left, column.left);
+      expectSharedEdge(tester, [
+        'Enter your password',
+        'user@example.com',
+        'Password',
+        'Create an account with a password',
+        'Forgot your password?',
+        'Email me a link instead',
+      ]);
+      expectLinkTargets(tester);
+      final link = find.widgetWithText(CarbonLink, 'Forgot your password?');
+      final text = tester.getRect(find.text('Forgot your password?'));
+      final target = tester.getRect(link);
+      expect(target.left, column.left);
+      expect(target.right, closeTo(text.right, 0.5));
+    }, variant: variant);
+
+    testWidgets('the heading, detail and links share it after a link is sent', (
+      tester,
+    ) async {
+      useWindow(tester);
+      await _loadPlex(tester);
+      await _pumpScreen(tester);
+      await _continueWith(tester, 'user@example.com');
+      final detail = tester
+          .widget<Text>(find.textContaining('Approve the sign-in link'))
+          .data!;
+      expectSharedEdge(tester, [
+        'Check your email',
+        detail,
+        'Use a different email',
+      ]);
+      expectLinkTargets(tester);
+      expect(
+        tester.getRect(find.byType(CarbonSpinner)).left,
+        tester.getRect(find.byType(AutofillGroup)).left,
+      );
+    }, variant: variant);
   });
 
   group('step two', () {

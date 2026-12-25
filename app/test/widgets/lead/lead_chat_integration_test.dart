@@ -7,6 +7,7 @@ import 'package:antgrid/models/workspace_view.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/lead/lead_transcript_overlay.dart' show kLeadTakeoverPrefix;
 import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/services/agent_session_service.dart' show AgentSessionState, AgentSessionService, AgentTurn;
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
@@ -32,13 +33,16 @@ import 'package:antgrid/widgets/transcript/composer_override.dart';
 import 'package:antgrid/widgets/transcript/transcript_composer.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show MaterialApp, Scaffold;
-import 'package:flutter/widgets.dart' show Size, SizedBox, Text;
+import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter/widgets.dart'
+    show Size, SizedBox, Text, TextSelection;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
 import '../../helpers/fake_agent_transport.dart';
 import '../../helpers/toast_host.dart';
+import 'button_looks.dart';
 import 'lead_chat_harness.dart';
 
 final _revert = find.byWidgetPredicate(
@@ -81,15 +85,18 @@ final _liveLeadState =
       () => ValueController(leadStateFixture()),
     );
 
-/// The phone chat with a Lead state the test can replace after mount, which
+/// The chat with a Lead state the test can replace after mount, which
 /// [pumpLeadChat]'s fixed one cannot.
-Future<ProviderContainer> _pumpLivePhoneChat(
+Future<ProviderContainer> _pumpLiveChat(
   WidgetTester tester, {
+  bool phone = true,
   required AgentSessionState transcript,
   required LeadStateModel state,
 }) async {
   final prefs = await openAppSettingsPrefs();
-  tester.view.physicalSize = const Size(390, 1000);
+  tester.view.physicalSize = phone
+      ? const Size(390, 1000)
+      : const Size(1280, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final transport = FakeAgentTransport();
@@ -293,7 +300,7 @@ void main() {
   testWidgets('on the phone a new card never opens the sheet on its own', (
     tester,
   ) async {
-    final container = await _pumpLivePhoneChat(
+    final container = await _pumpLiveChat(
       tester,
       transcript: harnessTranscript(1),
       state: leadStateFixture(approvals: const [], needsYou: const []),
@@ -502,6 +509,281 @@ void main() {
     expect(find.text('reply 1'), findsNothing);
     expect(find.byType(TranscriptComposer), findsNothing);
     await unmountLeadChat(tester);
+  });
+
+  testWidgets('resetting an unreadable store is confirmed first', (
+    tester,
+  ) async {
+    final rig = await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(tasks: const [], storeUnreadable: true),
+    );
+    Iterable<Object?> resets() => rig.sent.where(
+      (a) => a['kind'] == LeadActionKind.resetStore,
+    );
+
+    await tester.tap(find.text(kLeadReset));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(resets(), isEmpty);
+
+    await tester.tap(find.text(kLeadResetConfirm));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(resets(), hasLength(1));
+    await unmountLeadChat(tester);
+  });
+
+  group('one primary button', () {
+    const send = 'Send message';
+    final approval = [leadApprovalJson(goalId: null)];
+    final task = leadTaskJson('t1');
+
+    // Each waiting chat card: its state (with or without a pinned approval)
+    // and its buttons while it holds the primary and while it does not.
+    final cards = <String, (LeadStateModel Function(bool), List<String>, List<String>)>{
+      'draft': (
+        (pinned) => leadStateFixture(
+          tasks: [task, leadDraftJson()],
+          approvals: pinned ? approval : const [],
+        ),
+        ['$kLeadStart: primary', '$kLeadEdit: secondary'],
+        ['$kLeadStart: tertiary', '$kLeadEdit: ghost'],
+      ),
+      'full draft': (
+        (pinned) => leadStateFixture(
+          tasks: [leadDraftJson()],
+          approvals: pinned
+              ? [leadApprovalJson(taskId: null, goalId: null, kind: 'lead_prompt')]
+              : const [],
+        ),
+        ['$kLeadStart: primary', '$kLeadCancel: secondary'],
+        ['$kLeadStart: tertiary', '$kLeadCancel: ghost'],
+      ),
+      'plan': (
+        (pinned) => leadStateFixture(
+          tasks: [task],
+          approvals: pinned ? approval : const [],
+          todos: leadTodosJson(plans: [leadPlanHeaderJson('p1')]),
+        ),
+        ['$kLeadStartTask: primary'],
+        ['$kLeadStartTask: tertiary'],
+      ),
+      'to-do changes': (
+        (pinned) => leadStateFixture(
+          tasks: [task],
+          approvals: pinned ? approval : const [],
+          todos: leadTodosJson(
+            items: [leadTodoItemJson('i1')],
+            changeSets: [
+              leadChangeSetJson('c1', nextUp: 'offered', nextUpTaskId: 'i1'),
+            ],
+          ),
+        ),
+        ['$kLeadStartTask: primary', '$kLeadNotNow: secondary'],
+        ['$kLeadStartTask: tertiary', '$kLeadNotNow: ghost'],
+      ),
+      'cancel confirmation': (
+        (pinned) => leadStateFixture(
+          tasks: [task],
+          approvals: pinned ? approval : const [],
+          needsYou: [leadNeedsYouJson(kind: 'cancel_confirm')],
+        ),
+        ['$kLeadCancelTask: danger', '$kLeadKeepWorking: secondary'],
+        ['$kLeadCancelTask: dangerTertiary', '$kLeadKeepWorking: ghost'],
+      ),
+    };
+    const pinnedLabels = {kLeadDeny, kLeadApproveOnce};
+    const cardLabels = {
+      kLeadEdit,
+      kLeadStart,
+      kLeadCancel,
+      kLeadStartTask,
+      kLeadNotNow,
+      kLeadKeepWorking,
+      kLeadCancelTask,
+    };
+
+    Map<String, Size> sizes(WidgetTester tester) => {
+      for (final b in tester.widgetList<CarbonButton>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is CarbonButton &&
+              (cardLabels.contains(w.label) || w.semanticLabel == send),
+        ),
+      ))
+        b.label ?? b.semanticLabel!: tester.getSize(find.byWidget(b)),
+    };
+
+    final desktop = TargetPlatformVariant.only(TargetPlatform.windows);
+
+    /// Text in the box, so the send key is there and enabled.
+    Future<void> typeDraft(WidgetTester tester) async {
+      tester
+          .widget<RichComposer>(find.byType(RichComposer))
+          .controller
+          .fleather
+          .replaceText(
+            0,
+            0,
+            'hi',
+            selection: const TextSelection.collapsed(offset: 2),
+          );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    Future<void> tapLabel(WidgetTester tester, String label) async {
+      await tester.tap(
+        find.byWidgetPredicate((w) => w is CarbonButton && w.label == label),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    for (final MapEntry(key: name, value: (state, held, stepped))
+        in cards.entries) {
+      testWidgets('$name: the pinned card has it, then the chat card once '
+          'folded, and back', (tester) async {
+        await pumpLeadChat(
+          tester,
+          transcript: harnessTranscript(1),
+          state: state(true),
+        );
+        await typeDraft(tester);
+        expect(buttonLooks(tester, pinnedLabels), [
+          '$kLeadApproveOnce: primary',
+          '$kLeadDeny: secondary',
+        ]);
+        expect(buttonLooks(tester, cardLabels), stepped);
+        expect(buttonLooks(tester, {send}), ['$send: tertiary']);
+        final before = sizes(tester);
+
+        await tapLabel(tester, kLeadStepperCollapse);
+        expect(buttonLooks(tester, pinnedLabels), isEmpty);
+        expect(buttonLooks(tester, cardLabels), held);
+        expect(buttonLooks(tester, {send}), ['$send: tertiary']);
+        expect(sizes(tester), before);
+
+        await tester.tap(needYouLink);
+        await tester.pump();
+        await tester.pump();
+        expect(buttonLooks(tester, cardLabels), stepped);
+        await unmountLeadChat(tester);
+      }, variant: desktop);
+
+      testWidgets('$name: on the phone it has the primary behind the sheet', (
+        tester,
+      ) async {
+        await pumpLeadChat(
+          tester,
+          transcript: harnessTranscript(1),
+          state: state(true),
+          phone: true,
+        );
+        await typeDraft(tester);
+        expect(buttonLooks(tester, cardLabels).toSet(), held.toSet());
+        expect(buttonLooks(tester, {send}), ['$send: tertiary']);
+        await unmountLeadChat(tester);
+      });
+    }
+
+    testWidgets('two drafts: only the one nearest the composer has it, and it '
+        'moves as they are settled', (tester) async {
+      LeadStateModel drafts(List<String> ids) => leadStateFixture(
+        tasks: [
+          task,
+          for (final (i, id) in ids.indexed)
+            leadDraftJson(id: id, title: 'Draft $id', order: i + 2),
+        ],
+      );
+      final container = await _pumpLiveChat(
+        tester,
+        phone: false,
+        transcript: harnessTranscript(1),
+        state: drafts(['d1', 'd2']),
+      );
+      await typeDraft(tester);
+      const labels = {kLeadEdit, kLeadStart, send};
+      expect(
+        tester.getTopLeft(find.text('Draft d1')).dy,
+        lessThan(tester.getTopLeft(find.text('Draft d2')).dy),
+      );
+      expect(buttonLooks(tester, labels), [
+        '$kLeadStart: tertiary',
+        '$kLeadEdit: ghost',
+        '$kLeadStart: primary',
+        '$kLeadEdit: secondary',
+        '$send: tertiary',
+      ]);
+
+      container.read(_liveLeadState.notifier).set(drafts(['d1']));
+      await tester.pump();
+      await tester.pump();
+      expect(buttonLooks(tester, labels), [
+        '$kLeadStart: primary',
+        '$kLeadEdit: secondary',
+        '$send: tertiary',
+      ]);
+
+      container.read(_liveLeadState.notifier).set(drafts([]));
+      await tester.pump();
+      await tester.pump();
+      expect(buttonLooks(tester, labels), ['$send: primary']);
+      await unmountLeadChat(tester);
+    }, variant: desktop);
+
+    testWidgets('on the phone the needs-you sheet leaves Send primary', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: _story(),
+        phone: true,
+      );
+      await typeDraft(tester);
+      expect(buttonLooks(tester, {send}), ['$send: primary']);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a newer plan takes it from an older draft', (tester) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        state: leadStateFixture(
+          tasks: [
+            task,
+            leadDraftJson()..['firstMessageId'] = harnessMessageId(1),
+          ],
+          todos: leadTodosJson(
+            plans: [leadPlanHeaderJson('p1')..['askedBy'] = harnessMessageId(2)],
+          ),
+        ),
+      );
+      expect(buttonLooks(tester, cardLabels), [
+        '$kLeadStart: tertiary',
+        '$kLeadEdit: ghost',
+        '$kLeadStartTask: primary',
+      ]);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('an ordinary chat keeps Send primary whatever the '
+        'Orchestrator waits for', (tester) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: cards['draft']!.$1(true),
+        sessionId: 'plain',
+        role: null,
+      );
+      await typeDraft(tester);
+      expect(buttonLooks(tester, {send}), ['$send: primary']);
+      await unmountLeadChat(tester);
+    }, variant: desktop);
   });
 
   testWidgets('non-orchestrator session renders unchanged', (tester) async {

@@ -313,7 +313,11 @@ describe("ClaudeDriver.start", () => {
     expect(caps).toBeDefined();
     // The early frame is explicitly not-ready: models aren't discovered yet, so
     // the app shows a loading indicator rather than an empty selector row.
-    if (caps?.type === "agent:capabilities") expect(caps.ready).toBe(false);
+    if (caps?.type === "agent:capabilities") {
+      expect(caps.ready).toBe(false);
+      // Nothing in the Claude backend implements revert, so it must not be offered.
+      expect(caps.canRevert).toBe(false);
+    }
   });
 
   it("flips ready:false → ready:true once the model catalog is discovered", async () => {

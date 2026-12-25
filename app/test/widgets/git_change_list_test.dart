@@ -1,10 +1,11 @@
 // Pins the conflict-first ordering a top-down read depends on and which
-// affordance each input device gets: hover buttons on desktop, the swipe tray
-// and long-press menu on touch.
+// affordance each input device gets: hover buttons on desktop; on touch a
+// persistent menu button, with the swipe tray and long press as shortcuts.
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/git_status_index.dart';
 import 'package:antgrid/widgets/carbon_diff_stat.dart';
+import 'package:antgrid/widgets/carbon_status_dot.dart';
 import 'package:antgrid/widgets/git_change_list.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/carbon_fonts.dart';
 import '../helpers/hover.dart';
 
 void main() {
@@ -198,9 +200,9 @@ void main() {
 
       final row = find.byKey(ValueKey(one.first.path));
       final rect = tester.getRect(row);
-      // Near the top edge and on the trailing end inset, outside the text.
+      // Near the top edge and on the diff stat, outside the press target.
       await tester.tapAt(rect.topLeft + const Offset(40, 2));
-      await tester.tapAt(rect.centerRight - const Offset(4, 0));
+      await tester.tapAt(tester.getCenter(find.byType(CarbonDiffStat)));
 
       expect(opened, [one.first.path, one.first.path]);
       expect(
@@ -217,7 +219,10 @@ void main() {
 
         expect(find.bySemanticsLabel('Stage changes'), findsOneWidget);
         expect(find.bySemanticsLabel('Discard changes'), findsOneWidget);
-        expect(find.bySemanticsLabel('a.dart'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp(r'^a\.dart,.*modified')),
+          findsOneWidget,
+        );
         expect(find.bySemanticsLabel(RegExp('a.dart.*a.dart')), findsNothing);
 
         handle.dispose();
@@ -597,6 +602,309 @@ void main() {
       expect(find.text('Discard changes'), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('touch menu button', () {
+    Finder menuButton(String name) => find.descendant(
+      of: find.byType(CarbonOverflowMenu),
+      matching: action('Actions for $name'),
+    );
+
+    Future<void> openMenu(WidgetTester tester, String name) async {
+      await tester.tap(menuButton(name));
+      await tester.pumpAndSettle();
+    }
+
+    /// Lays the list out in a [width] wide column at [textScale].
+    Widget Function(Widget) sized(double width, {double textScale = 1}) =>
+        (list) => Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            child: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(textScale)),
+                child: list,
+              ),
+            ),
+          ),
+        );
+
+    const unstagedFile = [
+      GitFileStatusEntry(path: 'lib/a.dart', status: 'M', staged: false),
+    ];
+
+    testWidgets('shows at rest on touch and is absent on desktop', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpGroup(tester, unstagedFile);
+      expect(menuButton('a.dart').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsLabel('Actions for a.dart'), findsOneWidget);
+      handle.dispose();
+      await tester.pumpWidget(const SizedBox());
+
+      await onDesktop(() async {
+        await pumpGroup(tester, unstagedFile);
+        await hoverRow(tester, find.byKey(const ValueKey('lib/a.dart')));
+        expect(find.byType(CarbonOverflowMenu), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('an unstaged row stages and discards without opening', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      final staged = <String>[];
+      final discarded = <String>[];
+      await pumpGroup(
+        tester,
+        unstagedFile,
+        opened: opened,
+        staged: staged,
+        discarded: discarded,
+      );
+
+      await openMenu(tester, 'a.dart');
+      expect(find.text('Copy path'), findsOneWidget);
+      expect(find.text('Unstage changes'), findsNothing);
+      await tester.tap(find.text('Stage changes'));
+      await tester.pumpAndSettle();
+      await openMenu(tester, 'a.dart');
+      await tester.tap(find.text('Discard changes'));
+      await tester.pumpAndSettle();
+
+      expect(staged, ['lib/a.dart']);
+      expect(discarded, ['lib/a.dart']);
+      expect(opened, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a staged row unstages', (tester) async {
+      final unstaged = <String>[];
+      final opened = <String>[];
+      await pumpGroup(
+        tester,
+        const [GitFileStatusEntry(path: 'a.dart', status: 'M', staged: true)],
+        unstaged: unstaged,
+        opened: opened,
+      );
+
+      await openMenu(tester, 'a.dart');
+      expect(find.text('Stage changes'), findsNothing);
+      await tester.tap(find.text('Unstage changes'));
+      await tester.pumpAndSettle();
+
+      expect(unstaged, ['a.dart']);
+      expect(opened, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a conflict row resolves and offers nothing else that writes', (
+      tester,
+    ) async {
+      final resolved = <String>[];
+      final opened = <String>[];
+      await pumpGroup(
+        tester,
+        const [GitFileStatusEntry(path: 'a.dart', status: '!', staged: false)],
+        resolved: resolved,
+        opened: opened,
+      );
+
+      await openMenu(tester, 'a.dart');
+      expect(find.text('Copy path'), findsOneWidget);
+      expect(find.text('Stage changes'), findsNothing);
+      expect(find.text('Discard changes'), findsNothing);
+      await tester.tap(find.text('Mark resolved'));
+      await tester.pumpAndSettle();
+
+      expect(resolved, ['a.dart']);
+      expect(opened, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('opening a menu closes the tray open on another row', (
+      tester,
+    ) async {
+      await pumpGroup(tester, const [
+        GitFileStatusEntry(path: 'a.dart', status: 'M', staged: false),
+        GitFileStatusEntry(path: 'b.dart', status: 'M', staged: false),
+      ]);
+      await tester.timedDrag(
+        find.text('a.dart'),
+        const Offset(-120, 0),
+        const Duration(milliseconds: 300),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Stage'), findsOneWidget);
+
+      await openMenu(tester, 'b.dart');
+
+      expect(find.text('Stage'), findsNothing);
+      expect(find.text('Stage changes'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a swipe that starts on the button opens the tray over it', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      await pumpGroup(
+        tester,
+        unstagedFile,
+        opened: opened,
+        wrap: sized(320),
+      );
+      await tester.timedDrag(
+        menuButton('a.dart'),
+        const Offset(-120, 0),
+        const Duration(milliseconds: 300),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('Stage'), findsOneWidget);
+      expect(find.text('Stage changes'), findsNothing);
+      expect(menuButton('a.dart').hitTestable(), findsNothing);
+      expect(opened, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a swipe from the button of an open menu opens no tray', (
+      tester,
+    ) async {
+      final staged = <String>[];
+      final opened = <String>[];
+      await pumpGroup(
+        tester,
+        unstagedFile,
+        staged: staged,
+        opened: opened,
+        wrap: sized(320),
+      );
+      await openMenu(tester, 'a.dart');
+
+      // The second is long enough to be a full swipe, which would stage.
+      for (final travel in [-120.0, -270.0]) {
+        await tester.timedDrag(
+          menuButton('a.dart'),
+          Offset(travel, 0),
+          const Duration(milliseconds: 300),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Stage'), findsNothing);
+        expect(find.text('Stage changes'), findsOneWidget);
+      }
+      expect(staged, isEmpty);
+      expect(opened, isEmpty);
+
+      await openMenu(tester, 'a.dart');
+      expect(find.text('Stage changes'), findsNothing);
+      await tester.timedDrag(
+        menuButton('a.dart'),
+        const Offset(-120, 0),
+        const Duration(milliseconds: 300),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Stage'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a long press on the button names it', (tester) async {
+      await pumpGroup(tester, unstagedFile);
+      expect(find.text('Actions for a.dart'), findsNothing);
+      await tester.longPress(menuButton('a.dart'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Actions for a.dart'), findsOneWidget);
+      expect(find.text('Stage changes'), findsNothing);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    const mixed = [
+      GitFileStatusEntry(
+        path: 'app/lib/widgets/new_session/a_very_long_file_name_view.dart',
+        status: 'M',
+        staged: false,
+        additions: 1234,
+        deletions: 987,
+      ),
+      GitFileStatusEntry(
+        path: 'lib/b.dart',
+        status: 'A',
+        staged: false,
+        additions: 3,
+      ),
+      GitFileStatusEntry(path: 'c.dart', status: '!', staged: false),
+      GitFileStatusEntry(path: 'd.dart', status: 'R', staged: false),
+    ];
+
+    for (final width in [320.0, 390.0]) {
+      testWidgets('at $width wide every part fits and trailing edges line up', (
+        tester,
+      ) async {
+        await loadCarbonFonts();
+        await pumpGroup(tester, mixed, wrap: sized(width));
+        expect(tester.takeException(), isNull);
+
+        final trailing = <double>{};
+        final buttons = <Rect>[];
+        for (final entry in mixed) {
+          final row = find.byKey(ValueKey(entry.path));
+          Finder inRow(Finder f) => find.descendant(of: row, matching: f);
+          final button = tester.getRect(inRow(find.byType(CarbonOverflowMenu)));
+          final title = tester.getRect(inRow(find.byType(GitPathTitle)));
+          final letter = tester.getRect(inRow(find.byType(GitStatusLetter)));
+          final stat = inRow(find.byType(CarbonDiffStat));
+          final mark = tester.getRect(
+            stat.evaluate().isEmpty ? inRow(find.byType(CarbonStatusDot)) : stat,
+          );
+          buttons.add(button);
+          trailing.add(mark.right);
+          expect(button.width, greaterThanOrEqualTo(44));
+          expect(button.height, greaterThanOrEqualTo(44));
+          expect(button.right, lessThanOrEqualTo(width));
+          expect(letter.right, lessThanOrEqualTo(title.left));
+          if (entry == mixed.first) expect(title.width, greaterThan(80));
+          expect(title.right, lessThanOrEqualTo(mark.left));
+          expect(mark.right, lessThanOrEqualTo(button.left));
+        }
+        expect(buttons.map((b) => b.left).toSet(), hasLength(1));
+        expect(trailing, hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    testWidgets('at 320 wide and large text the stat drops under the name', (
+      tester,
+    ) async {
+      await loadCarbonFonts();
+      for (final scale in [1.3, 2.0, 3.1]) {
+        await pumpGroup(tester, mixed, wrap: sized(320, textScale: scale));
+        expect(tester.takeException(), isNull, reason: 'scale $scale');
+        final row = find.byKey(ValueKey(mixed.first.path));
+        final title = tester.getRect(
+          find.descendant(of: row, matching: find.byType(GitPathTitle)),
+        );
+        final stat = tester.getRect(
+          find.descendant(of: row, matching: find.byType(CarbonDiffStat)),
+        );
+        final button = tester.getRect(
+          find.descendant(of: row, matching: find.byType(CarbonOverflowMenu)),
+        );
+        expect(title.width, greaterThan(80), reason: 'scale $scale');
+        expect(stat.right, lessThanOrEqualTo(button.left));
+        if (scale > 1.3) {
+          expect(stat.top, greaterThanOrEqualTo(title.bottom));
+          expect(stat.left, title.left);
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
     });
   });
 }

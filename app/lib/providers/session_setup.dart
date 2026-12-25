@@ -255,7 +255,7 @@ Future<SessionSetupResult> runSessionSetupAction(
     (s) => s.sessionsService,
   );
   if (service == null) {
-    return SessionSetupResult(ok: false, error: 'This project isn\'t connected right now.', retry: null);
+    return SessionSetupResult(ok: false, error: kProjectNotConnectedCopy, retry: null);
   }
   try {
     await service.setup(sessionId, action, requestId: id);

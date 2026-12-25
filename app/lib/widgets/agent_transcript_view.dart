@@ -502,6 +502,26 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     _service()?.requestUpdate(widget.sessionId, upd.tool);
   }
 
+  Future<void> _confirmRevert(MessageRowData row) async {
+    final confirmed = await showCarbonConfirm(
+      context,
+      title: 'Revert conversation',
+      body:
+          'This message and everything after it is removed from the chat. '
+          'Files are not changed.',
+      confirmLabel: 'Revert',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    _service()?.revert(
+      widget.sessionId,
+      turnId: row.turnId,
+      itemId: row.item.itemId,
+      messageId: row.item.revertMessageId,
+      partId: row.item.revertPartId,
+    );
+  }
+
   void _toggle(Set<String> set, String id) {
     set.contains(id) ? set.remove(id) : set.add(id);
     _ephemeralVersion++;
@@ -563,7 +583,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     final state = stateAsync.value;
 
     final extras = _extrasFor?.call(ref, context, widget.sessionId);
-    _allowRevert = extras?.allowRevert ?? true;
+    // Without capabilities no agent is running, so nothing would revert.
+    _allowRevert =
+        (extras?.allowRevert ?? true) &&
+        (state?.capabilities?.canRevert ?? false);
 
     Widget body;
     if (state == null) {
@@ -978,12 +1001,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       data: r,
       rowIndex: rowIndex,
       onRevert: r.isUser && _allowRevert
-          ? () => _service()?.revert(
-              widget.sessionId,
-              turnId: r.turnId,
-              itemId: r.item.itemId,
-              messageId: r.item.revertMessageId,
-              partId: r.item.revertPartId,
+          ? () => detached(
+              'AgentTranscriptView',
+              'revert',
+              () => _confirmRevert(r),
             )
           : null,
     ),

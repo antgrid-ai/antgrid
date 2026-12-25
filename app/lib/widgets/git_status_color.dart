@@ -10,6 +10,20 @@ const Color _addedOnLight = Color(0xFF198038);
 
 bool _isLight(CarbonColors colors) => colors.background.computeLuminance() > 0.5;
 
+/// What a git status letter is called, for a screen reader and for wherever the
+/// letter alone would not be understood.
+String gitStatusWord(String status) => switch (status) {
+  'M' => 'modified',
+  'A' => 'added',
+  'D' => 'deleted',
+  'R' => 'renamed',
+  'C' => 'copied',
+  'T' => 'type changed',
+  'U' => 'untracked',
+  '!' => 'conflict',
+  _ => status,
+};
+
 /// Maps a git status letter (M/A/D/R/U/!) to its Carbon role colour.
 ///
 /// Shared by the Git panel's file rows and the diff viewer's header badge so

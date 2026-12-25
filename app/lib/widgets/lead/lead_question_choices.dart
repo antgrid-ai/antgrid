@@ -79,7 +79,8 @@ class LeadQuestionChoices extends StatefulWidget {
   final List<Widget> header;
   final List<Widget> trailing;
 
-  /// The hosting card's own buttons, placed before Back, Next or Send.
+  /// The hosting card's own buttons: after Send, or before a wizard's Back and
+  /// Next.
   final List<Widget> extraButtons;
 
   /// Null hides the Send button, for a parent that sends with its own control.
@@ -497,7 +498,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
 
     children.addAll(widget.trailing);
 
-    final buttons = <Widget>[...widget.extraButtons];
+    final buttons = <Widget>[if (wizard) ...widget.extraButtons];
     if (wizard && _step > 0) {
       buttons.add(
         CarbonButton(
@@ -532,6 +533,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
         ),
       );
     }
+    if (!wizard) buttons.addAll(widget.extraButtons);
     final footer = <Widget>[];
     if (buttons.isNotEmpty) {
       footer.add(const SizedBox(height: CarbonSpacing.spacing04));
@@ -548,7 +550,11 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
                 ],
               )
             : Align(
-                alignment: Alignment.centerRight,
+                // Stepping through questions is a wizard, where Carbon puts the
+                // primary last, on the right.
+                alignment: wizard
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
                 child: Wrap(
                   spacing: CarbonSpacing.spacing03,
                   runSpacing: CarbonSpacing.spacing03,

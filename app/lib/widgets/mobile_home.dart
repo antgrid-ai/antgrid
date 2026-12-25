@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../demo/demo_identity.dart' show kDemoEntryLabel;
+import '../providers/account_agents.dart';
+import '../providers/account_machines.dart';
 import '../providers/demo_mode.dart';
 import '../providers/new_session_picker.dart'
     show newSessionHasValidTargetProvider;
@@ -13,6 +15,7 @@ import '../providers/project_composer.dart';
 import '../providers/project_index.dart';
 import '../services/app_settings_service.dart';
 import '../util/detached.dart';
+import 'carbon_empty_state.dart';
 import 'first_run_checklist.dart';
 import 'recent_sessions/starting_session_row.dart';
 import 'sidebar/sidebar_group_by_menu.dart';
@@ -118,6 +121,7 @@ class _NoProjects extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
+    final inventory = ref.watch(machineInventoryStatusProvider);
     final showChecklist = mobileFirstRunChecklistVisible(ref);
     // The demo's own sessions list goes momentarily empty too, and offering the
     // way in from inside it is worse than offering nothing.
@@ -136,7 +140,23 @@ class _NoProjects extends ConsumerWidget {
             ),
           ),
           child: Center(
-            child: showChecklist
+            child: inventory == MachineInventoryStatus.loading
+                ? const CarbonInlineLoading(
+                    status: CarbonInlineLoadingStatus.active,
+                    description: kMachinesLoadingCopy,
+                  )
+                : inventory == MachineInventoryStatus.failed
+                ? CarbonEmptyState(
+                    error: true,
+                    heading: kMachinesFailedCopy,
+                    body: 'Check your connection, then try again.',
+                    action: CarbonButton(
+                      label: 'Retry',
+                      kind: CarbonButtonKind.tertiary,
+                      onPressed: () => ref.invalidate(accountAgentsProvider),
+                    ),
+                  )
+                : showChecklist
                 ? const MobileFirstRunChecklist()
                 : Padding(
                     padding: const EdgeInsets.all(CarbonSpacing.spacing06),

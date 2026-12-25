@@ -123,7 +123,7 @@ void main() {
     });
   });
 
-  testWidgets('full card lists goals, keeps quotes to hover, Start right of Cancel', (
+  testWidgets('full card lists goals, keeps quotes to hover, Start left of Cancel', (
     tester,
   ) async {
     await _pump(tester);
@@ -141,7 +141,7 @@ void main() {
     expect(find.text('Or reply to change anything'), findsNothing);
     expect(
       tester.getTopLeft(_button('Start')).dx,
-      greaterThan(tester.getTopLeft(_button('Cancel')).dx),
+      lessThan(tester.getTopLeft(_button('Cancel')).dx),
     );
   });
 

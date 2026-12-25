@@ -2,6 +2,8 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../providers/account_agents.dart';
+import '../providers/account_machines.dart';
 import '../providers/agent_setup.dart';
 import '../providers/new_session_picker.dart';
 import '../providers/ui_attention_providers.dart';
@@ -339,9 +341,33 @@ class _ComputerList extends ConsumerWidget {
       ...sources.where((s) => s.isLocal),
       ...sources.where((s) => !s.isLocal && s.machineUuid != null),
     ];
+    final inventory = ref.watch(machineInventoryStatusProvider);
+    if (rows.isEmpty && inventory == MachineInventoryStatus.loading) {
+      return const CarbonInlineLoading(
+        status: CarbonInlineLoadingStatus.active,
+        description: kMachinesLoadingCopy,
+      );
+    }
+    if (rows.isEmpty && inventory == MachineInventoryStatus.failed) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            kMachinesFailedCopy,
+            style: t.typography.body.copyWith(color: t.colors.textError),
+          ),
+          CarbonLink(
+            label: 'Retry',
+            button: true,
+            onPressed: () => ref.invalidate(accountAgentsProvider),
+          ),
+        ],
+      );
+    }
     if (rows.isEmpty) {
       return Text(
-        'No machines on this account',
+        kNoMachinesCopy,
         style: t.typography.body.copyWith(color: t.colors.textSecondary),
       );
     }
