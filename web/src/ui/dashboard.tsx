@@ -14,6 +14,7 @@ import {
   Panel,
   PanelAction,
   Tag,
+  busyOnSubmit,
 } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { PageData, PageScript } from "./page-script.js";
@@ -321,14 +322,14 @@ function SubscriptionCard({
       {canResume ? (
         <Modal
           id="resume-subscription-modal"
-          title="Resume subscription?"
+          title="Resume subscription"
           actions={
             <>
               <Button type="button" kind="secondary" data-dialog-close>
                 Keep cancellation
               </Button>
-              <form method="post" action="/ui/subscription/resume">
-                <Button autofocus>Yes, resume</Button>
+              <form method="post" action="/ui/subscription/resume" onsubmit={busyOnSubmit("Resuming…")}>
+                <Button autofocus>Resume subscription</Button>
               </form>
             </>
           }
@@ -342,14 +343,14 @@ function SubscriptionCard({
       {canCancel ? (
         <Modal
           id="cancel-subscription-modal"
-          title="Cancel subscription?"
+          title="Cancel subscription"
           actions={
             <>
               <Button type="button" kind="secondary" data-dialog-close autofocus>
                 Keep subscription
               </Button>
-              <form method="post" action="/ui/subscription/cancel">
-                <Button kind="danger">Yes, cancel</Button>
+              <form method="post" action="/ui/subscription/cancel" onsubmit={busyOnSubmit("Canceling…")}>
+                <Button kind="danger">Cancel subscription</Button>
               </form>
             </>
           }

@@ -56,11 +56,12 @@ class _HostBannerState extends ConsumerState<HostBanner> {
     if (!visible) return const SizedBox.shrink();
 
     final failed = phase == HostPhase.failed && !_retrying;
+    // The status detail is an exception's own text, so it stays in the log.
     final title = _retrying
-        ? 'Restarting the local bridge…'
+        ? "Restarting Antgrid's local service…"
         : failed
-        ? (status?.detail ?? 'The local bridge stopped.')
-        : 'Local bridge stopped — restarting'
+        ? "Antgrid's local service stopped"
+        : "Antgrid's local service stopped — restarting"
               '${(status?.attempt ?? 0) > 0 ? ' (attempt ${status!.attempt})' : ''}…';
     final kind = failed
         ? CarbonNotificationKind.error
@@ -74,9 +75,12 @@ class _HostBannerState extends ConsumerState<HostBanner> {
         key: ValueKey(kind),
         kind: kind,
         title: title,
+        subtitle: failed
+            ? 'Agents on this machine stay offline until you restart it.'
+            : null,
         action: (failed || _retrying)
             ? CarbonNotificationAction(
-                label: _retrying ? 'Restarting…' : 'Restart bridge',
+                label: _retrying ? 'Restarting…' : 'Restart',
                 onPressed: _retrying
                     ? null
                     : () => detached('HostBanner', 'retry', _retry),

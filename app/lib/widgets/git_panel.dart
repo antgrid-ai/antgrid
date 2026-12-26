@@ -849,7 +849,11 @@ class _GitPanelBody extends ConsumerWidget {
     }
     final confirmed = await showCarbonConfirm(
       context,
-      title: staged && !isNew ? 'Revert changes' : 'Discard changes',
+      title: isNew
+          ? 'Delete file'
+          : staged
+          ? 'Revert changes'
+          : 'Discard changes',
       body: body,
       confirmLabel: isNew
           ? 'Delete'

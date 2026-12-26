@@ -7,7 +7,9 @@ import '../design/app_toast.dart';
 import '../models/session_entry.dart';
 import '../services/pending_reply.dart';
 import '../services/sessions_service.dart';
+import '../util/ab_log.dart';
 import '../util/detached.dart';
+import '../widgets/ab_status_helpers.dart' show sessionRefusalCopy;
 import 'providers.dart';
 import 'sessions.dart';
 
@@ -261,7 +263,16 @@ Future<SessionSetupResult> runSessionSetupAction(
     await service.setup(sessionId, action, requestId: id);
     return SessionSetupResult(ok: true, error: null, retry: null);
   } on SessionOperationException catch (e) {
-    return SessionSetupResult(ok: false, error: e.message ?? e.errorCode, retry: null);
+    AbLog.warn(
+      'SessionSetup',
+      'session:setup refused',
+      fields: {'errorCode': e.errorCode, 'error': e.message},
+    );
+    return SessionSetupResult(
+      ok: false,
+      error: sessionRefusalCopy(e.errorCode, e.message, 'Try again.'),
+      retry: null,
+    );
   } on NotConnectedException {
     return SessionSetupResult(ok: false, error: sessionNotSentCopy(machine), retry: null);
   } on TimeoutException {

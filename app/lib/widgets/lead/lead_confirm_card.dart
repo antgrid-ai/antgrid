@@ -45,6 +45,8 @@ class LeadConfirmCard extends ConsumerStatefulWidget {
 class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   late bool _expanded = widget.full;
   bool _busy = false;
+  bool _starting = false;
+  bool _discarding = false;
   bool _renaming = false;
   bool _addingGoal = false;
   bool _decisionsOpen = false;
@@ -218,7 +220,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
         child: CarbonDropdown<String>(
-          semanticLabel: widget.task.reportOnly
+          label: widget.task.reportOnly
               ? kLeadWorksFromLabel
               : kLeadLandsOnLabel,
           value: current,
@@ -348,7 +350,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     return _InlineEdit(
       initial: draft.title,
       maxLength: 60,
-      semanticLabel: kLeadRename,
+      label: kLeadTaskTitleField,
       onSubmit: (v) => unawaited(_rename(v)),
       onCancel: () => setState(() => _renaming = false),
     );
@@ -357,16 +359,29 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   CarbonButtonKind _kind(CarbonButtonKind kind) =>
       leadButtonKind(kind, holdsPrimary: widget.holdsPrimary);
 
+  Future<void> _start() async {
+    if (_busy) return;
+    setState(() => _starting = true);
+    await _run(
+      (a) => a.startTask(widget.task.id, digest: widget.task.digest),
+    );
+    if (mounted) setState(() => _starting = false);
+  }
+
+  Future<void> _discard() async {
+    if (_busy) return;
+    setState(() => _discarding = true);
+    await _run((a) => a.discardDraft(widget.task.id));
+    if (mounted) setState(() => _discarding = false);
+  }
+
   Widget _startButton(LeadTaskDetailModel draft) => CarbonButton(
     label: kLeadStart,
     kind: _kind(CarbonButtonKind.primary),
-    onPressed: _busy || _needsBase(draft)
-        ? null
-        : () => unawaited(
-            _run(
-              (a) => a.startTask(widget.task.id, digest: widget.task.digest),
-            ),
-          ),
+    busy: _starting,
+    onPressed: _starting || (!_busy && !_needsBase(draft))
+        ? () => unawaited(_start())
+        : null,
   );
 
   Widget _compact(
@@ -422,7 +437,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
             _startButton(draft),
             CarbonButton(
               label: kLeadEdit,
-              kind: _kind(CarbonButtonKind.secondary),
+              kind: _kind(CarbonButtonKind.ghost),
               onPressed: () => setState(() => _expanded = true),
             ),
           ],
@@ -467,7 +482,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           _InlineEdit(
             initial: '',
             maxLength: 500,
-            semanticLabel: kLeadAddGoalAria,
+            label: kLeadNewGoalField,
             onSubmit: (v) => unawaited(_addGoal(v)),
             onCancel: () => setState(() => _addingGoal = false),
           )
@@ -517,11 +532,10 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
               CarbonButton(
                 label: kLeadCancel,
                 kind: _kind(CarbonButtonKind.secondary),
-                onPressed: _busy
-                    ? null
-                    : () => unawaited(
-                        _run((a) => a.discardDraft(widget.task.id)),
-                      ),
+                busy: _discarding,
+                onPressed: _discarding || !_busy
+                    ? () => unawaited(_discard())
+                    : null,
               ),
             ],
           ),
@@ -552,7 +566,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
       text = _InlineEdit(
         initial: g.title,
         maxLength: 60,
-        semanticLabel: leadEditGoalAria(i),
+        label: leadGoalFieldLabel(i),
         onSubmit: (v) => unawaited(_editGoal(g, v)),
         onCancel: () => setState(() => _editingGoalId = null),
       );
@@ -705,14 +719,14 @@ class _InlineEdit extends StatefulWidget {
   const _InlineEdit({
     required this.initial,
     required this.maxLength,
-    required this.semanticLabel,
+    required this.label,
     required this.onSubmit,
     required this.onCancel,
   });
 
   final String initial;
   final int maxLength;
-  final String semanticLabel;
+  final String label;
   final ValueChanged<String> onSubmit;
   final VoidCallback onCancel;
 
@@ -759,7 +773,7 @@ class _InlineEditState extends State<_InlineEdit> {
       child: CarbonTextInput(
         controller: _controller,
         focusNode: _focus,
-        semanticLabel: widget.semanticLabel,
+        label: widget.label,
         maxLength: widget.maxLength,
         autofocus: true,
         textInputAction: TextInputAction.done,

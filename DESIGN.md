@@ -362,7 +362,8 @@ Use a Carbon component before composing your own. App components come from
   repeats that verb; never "OK" or "Yes".
 - Destructive or irreversible actions use a danger modal that opens with focus
   on Cancel. In the app, use `showCarbonConfirm`.
-- Never open a modal from a modal.
+- Never open a modal from a modal. Ask in place instead: put the question where
+  the control was, or make it the open modal's content.
 
 ### Notifications
 

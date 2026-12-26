@@ -413,6 +413,13 @@
     inline-size: 100%;
   }
 
+  // These ship in the markup for a script to switch on, or for one to switch off.
+  .ab-field .cds--text-input__field-wrapper:not([data-invalid]) .cds--text-input__invalid-icon,
+  .ab-field .cds--number:not([data-invalid]) :is(.cds--number__invalid, .cds--form-requirement),
+  .ab-field:has(.cds--number[data-invalid]) .cds--form__helper-text {
+    display: none;
+  }
+
   .ab-field__problem {
     @include type-style('helper-text-01');
 
@@ -1368,6 +1375,14 @@
     color: $text-error;
   }
 
+  [data-waitlist-status][data-tone='error']::before {
+    @include mask-icon(32, 'M16 2a14 14 0 1 0 14 14A14 14 0 0 0 16 2zm-1.1 6h2.2v11h-2.2zM16 25a1.5 1.5 0 1 1 1.5-1.5A1.5 1.5 0 0 1 16 25z', $support-error);
+
+    display: inline-block;
+    margin-inline-end: $spacing-03;
+    vertical-align: text-bottom;
+  }
+
   .ab-checks {
     display: flex;
     flex-direction: column;
@@ -1623,9 +1638,10 @@
 
   .support-launcher-button {
     display: grid;
-    background-color: var(--cds-button-primary);
+    border: 1px solid $border-strong;
+    background-color: $layer;
     block-size: 3rem;
-    color: $text-on-color;
+    color: $text-primary;
     cursor: pointer;
     inline-size: 3rem;
     outline-offset: 2px;
@@ -1634,7 +1650,7 @@
   }
 
   .support-launcher-button:hover {
-    background-color: var(--cds-button-primary-hover);
+    background-color: $layer-hover;
   }
 
   .support-launcher-button:disabled {

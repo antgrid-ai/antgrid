@@ -22,12 +22,14 @@ import 'carbon_code_style.dart';
 /// the window centre — so the box appears where the user was just looking,
 /// beside the selection it's about. Desktop/tablet only: the phone modal is
 /// full screen, so there is nothing to anchor and it ignores this.
+/// [above] opens the box upward, for a trigger docked at the window's bottom.
 Future<String?> showSendToAgentComment({
   required BuildContext context,
   required String selectedText,
   required String sourceLabel,
   Uint8List? imageBytes,
   LayerLink? anchorLink,
+  bool above = false,
 }) async {
   final screenWidth = MediaQuery.of(context).size.width;
   final isMobile = screenWidth < kCompactBreakpoint;
@@ -41,6 +43,7 @@ Future<String?> showSendToAgentComment({
       sourceLabel,
       imageBytes,
       anchorLink,
+      above,
     );
   }
 }
@@ -105,7 +108,7 @@ Future<String?> _showModal(
   );
 }
 
-/// Anchored under [anchorLink] when one is given — hanging the box off the
+/// Anchored to [anchorLink] when one is given — hanging the box off the
 /// button that triggered it, top-right of the terminal, rather than dropping
 /// it in the window's centre where nothing else on screen points to it. Falls
 /// back to centred when there's no link (a caller with no fixed trigger
@@ -122,15 +125,23 @@ Future<String?> _showPopover(
   String sourceLabel,
   Uint8List? imageBytes,
   LayerLink? anchorLink,
+  bool above,
 ) async {
   final overlay = Overlay.of(context);
   final relay = _relayOf(context);
   final completer = Completer<String?>();
+  final previousFocus = FocusManager.instance.primaryFocus;
+  final scopeNode = FocusScopeNode(debugLabel: 'send to agent popover');
   late OverlayEntry entry;
 
   void close([String? message]) {
+    if (completer.isCompleted) return;
     entry.remove();
-    if (!completer.isCompleted) completer.complete(message);
+    if (previousFocus?.context?.mounted ?? false) {
+      previousFocus!.requestFocus();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => scopeNode.dispose());
+    completer.complete(message);
   }
 
   entry = OverlayEntry(
@@ -162,6 +173,23 @@ Future<String?> _showPopover(
               onCancel: close,
             ),
           );
+          // An overlay entry gets none of a route's dialog behaviour, so the
+          // name, the focus loop and Escape are supplied here.
+          final dialog = CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): close,
+            },
+            child: FocusScope(
+              node: scopeNode,
+              child: Semantics(
+                scopesRoute: true,
+                namesRoute: true,
+                explicitChildNodes: true,
+                label: 'Send to agent',
+                child: surface,
+              ),
+            ),
+          );
           return Stack(
             children: [
               // Opaque and full-screen so the click that dismisses the box is
@@ -172,19 +200,30 @@ Future<String?> _showPopover(
                 child: const SizedBox.expand(),
               ),
               anchorLink == null
-                  ? Center(child: surface)
+                  ? Center(child: dialog)
                   : CompositedTransformFollower(
                       link: anchorLink,
-                      targetAnchor: Alignment.bottomRight,
-                      followerAnchor: Alignment.topRight,
-                      offset: const Offset(0, CarbonSpacing.spacing03),
+                      targetAnchor: above
+                          ? Alignment.topRight
+                          : Alignment.bottomRight,
+                      followerAnchor: above
+                          ? Alignment.bottomRight
+                          : Alignment.topRight,
+                      offset: Offset(
+                        0,
+                        above
+                            ? -CarbonSpacing.spacing03
+                            : CarbonSpacing.spacing03,
+                      ),
                       // The follower otherwise hangs off the RIGHT edge of its
                       // target with no bound — off the button is off the window
                       // too, since the button itself sits at the panel's own
                       // trailing edge.
                       child: Align(
-                        alignment: Alignment.topRight,
-                        child: surface,
+                        alignment: above
+                            ? Alignment.bottomRight
+                            : Alignment.topRight,
+                        child: dialog,
                       ),
                     ),
             ],
@@ -328,8 +367,7 @@ class _CommentContentState extends State<_CommentContent> {
           variant: CarbonTextInputVariant.multiline,
           minLines: 2,
           maxLines: 2,
-          placeholder: 'Add a comment (optional)',
-          semanticLabel: 'Comment',
+          label: 'Comment (optional)',
           autofocus: true,
         ),
       ],

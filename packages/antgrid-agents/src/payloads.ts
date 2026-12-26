@@ -238,6 +238,9 @@ export const AgentQuestionMessage = z.object({
   // mask input. Rendering is deferred to the UI cycle; carrying it now means
   // that cycle needs no bridge change.
   isSecret: z.boolean().optional(),
+  // A multi_select the agent will not take an empty answer to. Absent means
+  // picking nothing is a valid answer.
+  required: z.boolean().optional(),
   options: z.array(z.object({ id: z.string(), label: z.string(), description: z.string().optional() })).optional(),
 });
 

@@ -11,7 +11,7 @@ import '../../util/ab_log.dart';
 import '../../util/detached.dart';
 import '../../util/edited_image_render.dart';
 import '../../utils/platform_utils.dart';
-import '../carbon_confirm.dart';
+import '../carbon_inline_confirm.dart';
 import 'crop_frame.dart';
 import 'markup_marks.dart';
 import 'markup_surface.dart';
@@ -340,7 +340,7 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent || _confirming) return KeyEventResult.ignored;
     if (event.logicalKey != LogicalKeyboardKey.keyZ) {
       return KeyEventResult.ignored;
     }
@@ -389,29 +389,25 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
 
   void _pop([ImageEditResult? result]) => Navigator.of(context).pop(result);
 
-  Future<void> _requestClose() async {
-    if (_busy || _confirming) return;
+  /// Escape, back and the X: leaves at once when nothing changed, otherwise
+  /// asks in the footer. Pressed again while asking, it goes back to editing.
+  void _requestClose() {
+    if (_busy) return;
+    if (_confirming) {
+      _keepEditing();
+      return;
+    }
     _controller.commitNote();
     if (!_dirty) {
       _pop();
       return;
     }
-    _confirming = true;
-    final bool discard;
-    try {
-      discard = await showCarbonConfirm(
-        context,
-        title: 'Discard edits?',
-        body: 'The image stays attached as it was.',
-        confirmLabel: 'Discard',
-        cancelLabel: 'Keep editing',
-        danger: true,
-      );
-    } finally {
-      _confirming = false;
-    }
-    if (!mounted || !discard) return;
-    _pop();
+    setState(() => _confirming = true);
+  }
+
+  void _keepEditing() {
+    setState(() => _confirming = false);
+    _focus.requestFocus();
   }
 
   Future<void> _done() async {
@@ -498,7 +494,7 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
       // where they become the same guarded close the X runs.
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          detached('ImageMarkupEditor', 'close', _requestClose);
+          _requestClose();
         }
       },
       child: Focus(
@@ -521,8 +517,32 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildHeader(theme),
-                  Expanded(child: _buildBody(theme)),
-                  _buildFooter(theme),
+                  Expanded(
+                    // What is on screen is what the question is about, so it
+                    // holds still until answered.
+                    child: ExcludeFocus(
+                      excluding: _confirming,
+                      child: IgnorePointer(
+                        ignoring: _confirming,
+                        child: _buildBody(theme),
+                      ),
+                    ),
+                  ),
+                  if (_confirming)
+                    Padding(
+                      padding: const EdgeInsets.all(CarbonSpacing.spacing03),
+                      child: CarbonInlineConfirm(
+                        title: 'Discard edits',
+                        body: 'The image stays attached as it was.',
+                        confirmLabel: 'Discard',
+                        cancelLabel: 'Keep editing',
+                        danger: true,
+                        onConfirm: _pop,
+                        onCancel: _keepEditing,
+                      ),
+                    )
+                  else
+                    _buildFooter(theme),
                 ],
               ),
             ),
@@ -579,9 +599,7 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
             CarbonButton.iconOnly(
               icon: const CarbonIcon(CarbonIcons.close),
               semanticLabel: 'Close',
-              onPressed: _busy
-                  ? null
-                  : () => detached('ImageMarkupEditor', 'close', _requestClose),
+              onPressed: _busy || _confirming ? null : _requestClose,
             ),
           ],
         ),
@@ -728,7 +746,7 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
             onPen: _controller.setPen,
             onUndo: _undo,
             onClear: () => _controller.clear(undoable: true),
-            onClose: () => detached('ImageMarkupEditor', 'close', _requestClose),
+            onClose: _requestClose,
             onPrimary: () => detached('ImageMarkupEditor', 'done', _done),
             primaryLabel: 'Done',
             primaryIcon: CarbonIcons.checkmark,

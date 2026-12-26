@@ -590,9 +590,9 @@ void main() {
   ) async {
     final h = await pumpPane(tester);
     await tapButton(tester, 'Forget');
-    expect(find.text('Forget this memory?'), findsOneWidget);
+    expect(find.text('Forget this memory'), findsOneWidget);
     await tapButton(tester, 'Keep it');
-    expect(find.text('Forget this memory?'), findsNothing);
+    expect(find.text('Forget this memory'), findsNothing);
     expect(h.calls.where((c) => c['op'] == 'forget'), isEmpty);
     expect(h.forgotten, 0);
   });
@@ -617,7 +617,7 @@ void main() {
     await tapButton(tester, 'Forget');
     await tapButton(tester, 'Forget');
     expect(find.text('Memory is busy. Try again in a moment.'), findsOneWidget);
-    expect(find.text('Forget this memory?'), findsOneWidget);
+    expect(find.text('Forget this memory'), findsOneWidget);
     expect(h.forgotten, 0);
   });
 
@@ -640,10 +640,10 @@ void main() {
     await pumpPane(tester);
     await tester.tap(button('Forget'));
     await tester.pumpAndSettle();
-    expect(find.text('Forget this memory?'), findsOneWidget);
+    expect(find.text('Forget this memory'), findsOneWidget);
     expect(focusIsInside(button('Keep it')), isTrue);
     await pressEsc(tester);
-    expect(find.text('Forget this memory?'), findsNothing);
+    expect(find.text('Forget this memory'), findsNothing);
     expect(focusIsInside(button('Forget')), isTrue);
   });
 
@@ -788,7 +788,7 @@ void main() {
   testWidgets('compact forget confirm puts Keep it in the bar', (tester) async {
     await pumpPane(tester, compact: true, size: const Size(390, 844));
     await tapButton(tester, 'Forget');
-    expect(find.text('Forget this memory?'), findsOneWidget);
+    expect(find.text('Forget this memory'), findsOneWidget);
     expect(button('Keep it'), findsOneWidget);
     expect(button('Edit'), findsNothing);
     await tapButton(tester, 'Keep it');

@@ -10,6 +10,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../models/file_tree_models.dart';
 import '../providers/ui_attention_providers.dart';
 import '../providers/value_controller.dart';
+import '../util/ab_log.dart';
 import '../util/detached.dart';
 import '../util/external_url.dart';
 import 'carbon_selection_menu.dart';
@@ -32,6 +33,8 @@ class FilePdfViewer extends StatefulWidget {
 }
 
 class _FilePdfViewerState extends State<FilePdfViewer> {
+  /// The build that shows an error runs again; the log wants it once.
+  Object? _loggedError;
   final _controller = PdfViewerController();
   // Resolved on first use: a PDF that never becomes ready (bad bytes) never
   // touches the pager, and needs no ProviderScope above it.
@@ -161,7 +164,15 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
     StackTrace? stackTrace,
     PdfDocumentRef documentRef,
   ) {
-    return ViewerErrorNotice(message: 'Could not open PDF: $error');
+    if (!identical(_loggedError, error)) {
+      _loggedError = error;
+      AbLog.warn('FilePdfViewer', 'open failed', fields: {'error': '$error'});
+    }
+    return const ViewerErrorNotice(
+      message:
+          "Couldn't open this PDF. It may be damaged or protected with a "
+          'password.',
+    );
   }
 
   void _onLinkTap(PdfLink link) {

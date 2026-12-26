@@ -5,7 +5,7 @@ import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT } from "./auth-memory.js";
 import { ProviderLink } from "./login.js";
 import { Button, Column, InlineNotification, Note, TextField, TextLink } from "./carbon.js";
-import { PASSWORDS_DIFFER } from "./password-errors.js";
+import { PASSWORDS_DIFFER, refusesNewPassword } from "./password-errors.js";
 import { NewPasswordFields } from "./new-password-fields.js";
 
 export type SignUpPageProps = {
@@ -13,6 +13,8 @@ export type SignUpPageProps = {
    *  costs the user the address they already typed. */
   email?: string | null;
   error?: string | null;
+  /** The refusal, when it is about the address. */
+  emailError?: string | null;
   minPasswordLength: number;
   maxPasswordLength: number;
 };
@@ -33,6 +35,7 @@ export type SignUpPageProps = {
 export function SignUpPage({
   email,
   error,
+  emailError,
   minPasswordLength,
   maxPasswordLength,
 }: SignUpPageProps) {
@@ -54,7 +57,8 @@ export function SignUpPage({
             name="email"
             label="Email"
             required
-            autofocus={error !== PASSWORDS_DIFFER}
+            autofocus={error !== PASSWORDS_DIFFER && !refusesNewPassword(error, minPasswordLength, maxPasswordLength)}
+            error={emailError}
             autocomplete="email"
             value={email ?? ""}
             placeholder="you@example.com"

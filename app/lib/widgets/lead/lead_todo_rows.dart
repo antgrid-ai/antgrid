@@ -145,7 +145,7 @@ class LeadSuggestedSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final s in items) _SuggestionTile(item: s, phone: phone),
+        for (final s in items) _SuggestionTile(key: ValueKey(s.id), item: s, phone: phone),
       ],
     );
   }
@@ -261,7 +261,7 @@ class LeadNeedsOkStatus extends StatelessWidget {
   }
 }
 
-class _UpNextRow extends ConsumerWidget {
+class _UpNextRow extends ConsumerStatefulWidget {
   const _UpNextRow({
     super.key,
     required this.item,
@@ -280,6 +280,29 @@ class _UpNextRow extends ConsumerWidget {
   final bool reviewing;
   final VoidCallback onReview;
   final VoidCallback onReviewDone;
+
+  @override
+  ConsumerState<_UpNextRow> createState() => _UpNextRowState();
+}
+
+class _UpNextRowState extends ConsumerState<_UpNextRow> {
+  bool _starting = false;
+
+  LeadTodoItemModel get item => widget.item;
+  int get index => widget.index;
+  int get count => widget.count;
+  bool get phone => widget.phone;
+  bool get reviewing => widget.reviewing;
+  VoidCallback get onReview => widget.onReview;
+  VoidCallback get onReviewDone => widget.onReviewDone;
+
+  Future<void> _start() async {
+    if (_starting) return;
+    final actions = LeadActions.of(context, ref);
+    setState(() => _starting = true);
+    await actions.startTask(item.id, digest: item.digest);
+    if (mounted) setState(() => _starting = false);
+  }
 
   void _menu(BuildContext anchor, BuildContext context, WidgetRef ref) {
     final box = anchor.findRenderObject();
@@ -304,7 +327,7 @@ class _UpNextRow extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final review = _needsReview(item);
@@ -341,12 +364,8 @@ class _UpNextRow extends ConsumerWidget {
               label: kLeadStart,
               kind: CarbonButtonKind.ghost,
               size: CarbonButtonSize.small,
-              onPressed: () => unawaited(
-                LeadActions.of(context, ref).startTask(
-                  item.id,
-                  digest: item.digest,
-                ),
-              ),
+              busy: _starting,
+              onPressed: () => unawaited(_start()),
             ),
           if (review)
             CarbonButton(
@@ -507,14 +526,39 @@ class _UpNextRow extends ConsumerWidget {
 
 /// One dashed tile for something the lead suggests: nothing happens until the
 /// owner adds it.
-class _SuggestionTile extends ConsumerWidget {
-  const _SuggestionTile({required this.item, required this.phone});
+class _SuggestionTile extends ConsumerStatefulWidget {
+  const _SuggestionTile({
+    super.key,
+    required this.item,
+    required this.phone,
+  });
 
   final LeadTodoItemModel item;
   final bool phone;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SuggestionTile> createState() => _SuggestionTileState();
+}
+
+class _SuggestionTileState extends ConsumerState<_SuggestionTile> {
+  /// The button whose request is running.
+  String? _sending;
+
+  Future<void> _run(
+    String button,
+    Future<LeadOutcome> Function(LeadActions a) send,
+  ) async {
+    if (_sending != null) return;
+    final actions = LeadActions.of(context, ref);
+    setState(() => _sending = button);
+    await send(actions);
+    if (mounted) setState(() => _sending = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final phone = widget.phone;
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final actions = Wrap(
@@ -525,16 +569,21 @@ class _SuggestionTile extends ConsumerWidget {
           label: kLeadAdd,
           kind: CarbonButtonKind.ghost,
           size: CarbonButtonSize.small,
-          onPressed: () =>
-              unawaited(LeadActions.of(context, ref).suggestionAdd(item.id)),
+          busy: _sending == 'add',
+          onPressed: _sending == null || _sending == 'add'
+              ? () => unawaited(_run('add', (a) => a.suggestionAdd(item.id)))
+              : null,
         ),
         CarbonButton(
           label: kLeadDismiss,
           kind: CarbonButtonKind.ghost,
           size: CarbonButtonSize.small,
-          onPressed: () => unawaited(
-            LeadActions.of(context, ref).suggestionDismiss(item.id),
-          ),
+          busy: _sending == 'dismiss',
+          onPressed: _sending == null || _sending == 'dismiss'
+              ? () => unawaited(
+                  _run('dismiss', (a) => a.suggestionDismiss(item.id)),
+                )
+              : null,
         ),
       ],
     );
@@ -620,15 +669,21 @@ class LeadTodosReview extends ConsumerStatefulWidget {
 }
 
 class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
-  bool _busy = false;
+  /// The button whose request is running.
+  String? _sending;
 
-  Future<void> _run(Future<LeadOutcome> Function(LeadActions a) send) async {
+  bool get _busy => _sending != null;
+
+  Future<void> _run(
+    String button,
+    Future<LeadOutcome> Function(LeadActions a) send,
+  ) async {
     if (_busy) return;
     final actions = LeadActions.of(context, ref);
-    setState(() => _busy = true);
+    setState(() => _sending = button);
     final outcome = await send(actions);
     if (!mounted) return;
-    setState(() => _busy = false);
+    setState(() => _sending = null);
     if (outcome is LeadOk) widget.onDone?.call();
   }
 
@@ -730,30 +785,45 @@ class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
           runSpacing: CarbonSpacing.spacing03,
           children: [
             CarbonButton(
-              label: kLeadOk,
-              kind: CarbonButtonKind.primary,
+              label: kLeadTodoConfirm,
+              kind: CarbonButtonKind.tertiary,
               size: CarbonButtonSize.small,
-              onPressed: _busy
-                  ? null
-                  : () => unawaited(_run((a) => a.todoOk(item.id, digest: item.digest))),
+              busy: _sending == 'ok',
+              onPressed: _sending == 'ok' || !_busy
+                  ? () => unawaited(
+                      _run(
+                        'ok',
+                        (a) => a.todoOk(item.id, digest: item.digest),
+                      ),
+                    )
+                  : null,
             ),
             if (canKeep)
               CarbonButton(
                 label: kLeadKeepAsIs,
-                kind: CarbonButtonKind.secondary,
+                kind: CarbonButtonKind.ghost,
                 size: CarbonButtonSize.small,
-                onPressed: _busy
-                    ? null
-                    : () => unawaited(_run((a) => a.todoKeep(item.id))),
+                busy: _sending == 'keep',
+                onPressed: _sending == 'keep' || !_busy
+                    ? () => unawaited(
+                        _run('keep', (a) => a.todoKeep(item.id)),
+                      )
+                    : null,
               ),
             if (unconfirmed)
               CarbonButton(
                 label: kLeadStart,
-                kind: CarbonButtonKind.secondary,
+                kind: CarbonButtonKind.ghost,
                 size: CarbonButtonSize.small,
-                onPressed: _busy
-                    ? null
-                    : () => unawaited(_run((a) => a.startTask(item.id, digest: item.digest))),
+                busy: _sending == 'start',
+                onPressed: _sending == 'start' || !_busy
+                    ? () => unawaited(
+                        _run(
+                          'start',
+                          (a) => a.startTask(item.id, digest: item.digest),
+                        ),
+                      )
+                    : null,
               ),
           ],
         ),

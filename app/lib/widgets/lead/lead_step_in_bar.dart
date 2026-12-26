@@ -141,9 +141,8 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
           label: kLeadReturn,
           kind: CarbonButtonKind.primary,
           size: CarbonButtonSize.small,
-          onPressed: _busy
-              ? null
-              : () => unawaited(_send(LeadActionKind.returnToLead)),
+          busy: _busy,
+          onPressed: () => unawaited(_send(LeadActionKind.returnToLead)),
         );
       } else if (local) {
         final label = catalog[worker.tool]?.label ?? worker.tool;
@@ -154,9 +153,8 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
           label: kLeadStepIn,
           kind: CarbonButtonKind.ghost,
           size: CarbonButtonSize.small,
-          onPressed: _busy
-              ? null
-              : () => unawaited(_send(LeadActionKind.stepIn)),
+          busy: _busy,
+          onPressed: () => unawaited(_send(LeadActionKind.stepIn)),
         );
       } else {
         // A remote client's composer slot already carries "on your computer".

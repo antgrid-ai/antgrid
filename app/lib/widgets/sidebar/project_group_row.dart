@@ -30,7 +30,11 @@ import '../../util/external_open_target.dart';
 import '../carbon_status_dot.dart';
 import '../drawer/drawer_metrics.dart';
 import '../drawer_entry_row.dart'
-    show DrawerConfigErrorMark, DrawerRemoveButton, DrawerSampleTag;
+    show
+        DrawerConfigErrorMark,
+        DrawerRemoveButton,
+        DrawerSampleTag,
+        configErrorCopy;
 import '../session_row.dart';
 import 'sidebar_leads.dart';
 import '../yielding_pair.dart';
@@ -253,9 +257,7 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
       if (view.needsYouCount > 0) '${view.needsYouCount} need you',
       if (view.allOffline) 'offline',
       if (configStatus?.configError ?? false)
-        (configStatus!.configErrorMessage?.isNotEmpty ?? false)
-            ? 'Config error: ${configStatus.configErrorMessage}'
-            : 'Config error',
+        configErrorCopy(configStatus!.configErrorMessage),
     ].join(', ');
 
     final header = CarbonSideNavMenu(
@@ -287,9 +289,7 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
             // The tooltip is the pointer's cue that the glyph acts on its own
             // rather than toggling the row.
             CarbonTooltip(
-              message: (configStatus!.configErrorMessage?.isNotEmpty ?? false)
-                  ? configStatus.configErrorMessage!
-                  : 'Config error',
+              message: configErrorCopy(configStatus!.configErrorMessage),
               child: DrawerConfigErrorMark(
                 key: ValueKey('drawer-error-dot-${localMember!.entryId}'),
                 message: configStatus.configErrorMessage,

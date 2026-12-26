@@ -1,6 +1,5 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show SelectableText, SelectionArea;
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +8,7 @@ import '../../models/memory.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/memory.dart';
 import '../../util/detached.dart';
+import '../carbon_inline_confirm.dart';
 import '../carbon_disclosure_button.dart';
 import '../carbon_selection_menu.dart';
 import 'memory_edit_form.dart';
@@ -62,14 +62,12 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
 
   final _editNode = FocusNode(debugLabel: 'memory edit');
   final _forgetNode = FocusNode(debugLabel: 'memory forget');
-  final _keepNode = FocusNode(debugLabel: 'memory keep');
 
   @override
   void dispose() {
     _scroll.dispose();
     _editNode.dispose();
     _forgetNode.dispose();
-    _keepNode.dispose();
     super.dispose();
   }
 
@@ -101,7 +99,6 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
       _confirming = true;
       _forgetError = null;
     });
-    _focus(_keepNode);
   }
 
   void _closeConfirm() {
@@ -400,7 +397,7 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
               top: CarbonSpacing.spacing05 + CarbonSpacing.spacing02,
             ),
             child: _confirming
-                ? _confirmBox(context, record)
+                ? _confirmBox(record)
                 : _actionRow(context, record, canSave, expand: false),
           ),
       ],
@@ -525,71 +522,19 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
     onPressed: _startConfirm,
   );
 
-  Widget _confirmBox(BuildContext context, MemoryRecord record) {
-    final t = CarbonTheme.of(context);
-    final compact = widget.compact;
-    final replaced = record.supersededBy != null;
-    final keep = CarbonButton(
-      label: 'Keep it',
-      kind: CarbonButtonKind.secondary,
-      focusNode: _keepNode,
-      onPressed: _forgetting ? null : _closeConfirm,
-    );
-    final forget = CarbonButton(
-      label: 'Forget',
-      kind: CarbonButtonKind.danger,
-      busy: _forgetting,
-      onPressed: _forgetting
-          ? null
-          : () => detached('Memory', 'forget failed', _forget),
-    );
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): _closeConfirm,
-      },
-      child: Semantics(
-        liveRegion: true,
-        label: 'Forget this memory?',
-        child: SizedBox(
-          width: double.infinity,
-          child: CarbonLayerSurface(
-            border: true,
-            padding: const EdgeInsets.symmetric(
-              horizontal: CarbonSpacing.spacing05,
-              vertical: CarbonSpacing.spacing04,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              spacing: CarbonSpacing.spacing03,
-              children: [
-                Text(
-                  'Forget this memory?',
-                  style: t.typography.heading.copyWith(
-                    color: t.colors.textPrimary,
-                  ),
-                ),
-                Text(
-                  replaced
-                      ? "Agents won't recall it again, and every other version of it, including the current one, is deleted too. Your files and conversations aren't touched."
-                      : "Agents won't recall it again, and its earlier versions are deleted too. Your files and conversations aren't touched.",
-                  style: t.typography.body.copyWith(
-                    color: t.colors.textSecondary,
-                  ),
-                ),
-                if (_forgetError case final error?)
-                  CarbonNotification(
-                    kind: CarbonNotificationKind.error,
-                    subtitle: error,
-                  ),
-                memoryButtonRow([keep, forget], expand: compact),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _confirmBox(MemoryRecord record) => CarbonInlineConfirm(
+    title: 'Forget this memory',
+    body: record.supersededBy != null
+        ? "Agents won't recall it again, and every other version of it, including the current one, is deleted too. Your files and conversations aren't touched."
+        : "Agents won't recall it again, and its earlier versions are deleted too. Your files and conversations aren't touched.",
+    confirmLabel: 'Forget',
+    cancelLabel: 'Keep it',
+    danger: true,
+    busy: _forgetting,
+    error: _forgetError,
+    onConfirm: () => detached('Memory', 'forget failed', _forget),
+    onCancel: _closeConfirm,
+  );
 
   Widget _bar(
     BuildContext context,
@@ -597,22 +542,24 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
     required bool canSave,
   }) {
     final t = CarbonTheme.of(context);
-    final Widget content;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    // The question draws its own border and padding.
     if (_confirming) {
-      content = _confirmBox(context, record);
-    } else if (_editing) {
-      content =
-          _formKey.currentState?.actions(expand: true) ??
-          SizedBox(height: t.minTarget);
-    } else {
-      content = _actionRow(context, record, canSave, expand: true);
+      return Padding(
+        padding: EdgeInsets.only(bottom: safeBottom),
+        child: _confirmBox(record),
+      );
     }
+    final content = _editing
+        ? _formKey.currentState?.actions(expand: true) ??
+              SizedBox(height: t.minTarget)
+        : _actionRow(context, record, canSave, expand: true);
     return Container(
       padding: EdgeInsets.fromLTRB(
         CarbonSpacing.spacing05,
         CarbonSpacing.spacing04,
         CarbonSpacing.spacing05,
-        CarbonSpacing.spacing05 + MediaQuery.paddingOf(context).bottom,
+        CarbonSpacing.spacing05 + safeBottom,
       ),
       decoration: BoxDecoration(
         color: t.colors.background,

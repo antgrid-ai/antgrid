@@ -86,7 +86,20 @@ export type TeamPageProps = {
    *  showing a different team. Zero when there is nothing hidden. */
   hiddenTeamMembers: number;
   view: TeamView;
+  /** The address typed into the invite form, to put back in its field. */
+  inviteEmail?: string | null;
+  /** The notice came from the invite form. A resend can be refused for the same
+   *  reasons, and has no field to point at. */
+  inviteAddressRefused?: boolean;
 };
+
+/** Refusals that are about the address typed into the invite form. */
+export const INVITE_EMAIL_NOTICES: ReadonlySet<TeamNotice> = new Set([
+  "already_member",
+  "already_invited",
+  "undeliverable",
+  "invalid_email",
+]);
 
 /** Every outcome the invite verbs redirect back with, in the words the person
  *  reading them can act on. Wording lives here rather than in the query string
@@ -166,8 +179,14 @@ function RoleBadge({ role }: { role: AccountMemberRole | null }) {
 export function TeamPage(props: TeamPageProps) {
   const notice = props.notice ? NOTICE[props.notice] : null;
   const noticeText = notice && pricingHidden() ? (notice.noPurchaseText ?? notice.text) : notice?.text;
+  const inviteEmail = props.inviteEmail ?? null;
+  const aboutField =
+    props.notice !== null &&
+    INVITE_EMAIL_NOTICES.has(props.notice) &&
+    (props.inviteAddressRefused || props.notice === "invalid_email");
   return (
-    <Layout title="Team" user={props.user} section="team" contentWidth="page">
+    // Off while the form carries the invitee's address.
+    <Layout title="Team" user={props.user} section="team" contentWidth="page" analytics={inviteEmail === null}>
       <PageHead title="Team">
         Everyone on one account shares its plan and limits. Devices and
         machines stay with the person who registered them.
@@ -182,7 +201,7 @@ export function TeamPage(props: TeamPageProps) {
       )}
 
       {props.view.kind === "owner" ? (
-        <OwnerView view={props.view} emailError={props.notice === "invalid_email" ? noticeText : null} />
+        <OwnerView view={props.view} email={inviteEmail} emailError={aboutField ? noticeText : null} />
       ) : (
         <MemberView view={props.view} />
       )}
@@ -197,11 +216,14 @@ function ConfirmModal({
   id,
   title,
   accept,
+  busy,
   children,
 }: {
   id: string;
   title: string;
   accept: string;
+  /** Said on the accept button once pressed. */
+  busy: string;
   children: Child;
 }) {
   return (
@@ -213,7 +235,7 @@ function ConfirmModal({
           <Button type="button" kind="secondary" data-dialog-close autofocus>
             Cancel
           </Button>
-          <Button type="button" kind="danger" data-confirm-accept>
+          <Button type="button" kind="danger" data-confirm-accept data-busy={busy}>
             {accept}
           </Button>
         </>
@@ -247,7 +269,7 @@ function LeaveCard() {
       <form method="post" action="/ui/team/leave" data-confirm="leave-team-modal">
         <Button kind="danger--tertiary">Leave team</Button>
       </form>
-      <ConfirmModal id="leave-team-modal" title="Leave this team?" accept="Leave team">
+      <ConfirmModal id="leave-team-modal" title="Leave this team?" accept="Leave team" busy="Leaving…">
         You go back to your own account and its plan. The subscription cancelled
         when you joined does not come back, and your devices sign out now.
       </ConfirmModal>
@@ -275,9 +297,11 @@ function HiddenTeamNotice({ members, canLeave }: { members: number; canLeave: bo
 
 function OwnerView({
   view,
+  email,
   emailError,
 }: {
   view: Extract<TeamView, { kind: "owner" }>;
+  email: string | null;
   emailError?: string | null;
 }) {
   const { seatsPurchased, seatsUsed, members, invites, canLeave } = view;
@@ -348,6 +372,7 @@ function OwnerView({
                 required
                 autocomplete="off"
                 placeholder="teammate@example.com"
+                value={email ?? ""}
                 error={emailError}
                 autofocus={!!emailError}
               />
@@ -389,7 +414,7 @@ function OwnerView({
       </Section>
 
       {members.some((m) => m.removable) && (
-        <ConfirmModal id="remove-member-modal" title="Remove member?" accept="Remove">
+        <ConfirmModal id="remove-member-modal" title="Remove member?" accept="Remove" busy="Removing…">
           <span data-confirm-name>This person</span> loses this account's plan and
           goes back to their own. Their devices sign out now. They need a new
           invitation to return.
@@ -412,12 +437,20 @@ function OwnerView({
                 <Cell column="Expires">{formatDate(i.expiresAt)}</Cell>
                 <Cell column="Delivery">{i.bounced ? <Tag tone="red">bounced</Tag> : "—"}</Cell>
                 <RowActions>
-                  <form method="post" action={`/ui/team/invite/${i.id}/resend`}>
+                  <form
+                    method="post"
+                    action={`/ui/team/invite/${i.id}/resend`}
+                    onsubmit={busyOnSubmit("Resending…")}
+                  >
                     <Button kind="ghost" aria-label={`Resend invitation to ${i.email}`}>
                       Resend
                     </Button>
                   </form>
-                  <form method="post" action={`/ui/team/invite/${i.id}/revoke`}>
+                  <form
+                    method="post"
+                    action={`/ui/team/invite/${i.id}/revoke`}
+                    onsubmit={busyOnSubmit("Withdrawing…")}
+                  >
                     <Button kind="danger--ghost" aria-label={`Withdraw invitation to ${i.email}`}>
                       Withdraw
                     </Button>

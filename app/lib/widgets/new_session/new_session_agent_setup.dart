@@ -126,10 +126,11 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
                   onSubmitted: (_) => _confirmCommand(),
                 ),
                 gap,
-                // Secondary, not primary: the panel's primary is setup.
+                // Tertiary: the panel's primary is setup, which is not always
+                // on screen, and a secondary may only sit beside a primary.
                 CarbonButton(
                   label: 'Use this command',
-                  kind: CarbonButtonKind.secondary,
+                  kind: CarbonButtonKind.tertiary,
                   onPressed: _command.text.trim().isEmpty
                       ? null
                       : _confirmCommand,

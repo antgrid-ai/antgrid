@@ -210,7 +210,9 @@ void main() {
       );
       expect(find.byKey(const ValueKey('drawer-error-dot-p1')), findsOneWidget);
       expect(
-        find.bySemanticsLabel(RegExp('Config error: bad yaml')),
+        find.bySemanticsLabel(
+          RegExp("Couldn't read antgrid.yaml. Fix it and save. bad yaml"),
+        ),
         findsWidgets,
       );
 
@@ -224,7 +226,8 @@ void main() {
 
       await tester.tap(find.byType(DrawerConfigErrorMark));
       await tester.pump();
-      expect(find.text('bad yaml'), findsOneWidget);
+      expect(find.text("Couldn't read antgrid.yaml"), findsOneWidget);
+      expect(find.text('Fix it and save. bad yaml'), findsOneWidget);
       handle.dispose();
     });
 

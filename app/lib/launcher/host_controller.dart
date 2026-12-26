@@ -749,6 +749,7 @@ class HostController {
       await _bootstrapReady.future.timeout(_bootstrapWait);
     } on TimeoutException {
       // Nothing ever supplied one: a wiring fault, not a slow launch.
+      AbLog.warn('HostController', _noBootstrap);
       _setStatus(const HostStatus(HostPhase.failed, detail: _noBootstrap));
       throw StateError(_noBootstrap);
     }
@@ -779,6 +780,7 @@ class HostController {
       _setStatus(HostStatus(HostPhase.up, generation: _spawnGeneration));
       return h;
     } catch (e) {
+      AbLog.warn('HostController', 'spawn failed', fields: {'error': '$e'});
       // A restart already queued (the host died mid-boot) owns the phase —
       // reporting `failed` here would flap the banner between the two.
       if (!_restartPending) {

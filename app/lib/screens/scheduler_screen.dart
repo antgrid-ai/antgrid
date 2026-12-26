@@ -358,7 +358,11 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                           localTimezone,
                         ),
                       ),
-                    if (_error != null && !noMachine && !waiting)
+                    // With no snapshot the empty state says the error itself.
+                    if (_error != null &&
+                        snapshot != null &&
+                        !noMachine &&
+                        !waiting)
                       banner(
                         CarbonNotification(
                           kind: CarbonNotificationKind.error,
@@ -438,6 +442,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                               // screen out.
                               action: CarbonButton(
                                 label: kDemoEntryLabel,
+                                kind: CarbonButtonKind.tertiary,
                                 onPressed: () =>
                                     enterDemoScheduler(ref.container),
                               ),
@@ -465,6 +470,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                               action: isMobilePlatform
                                   ? CarbonButton(
                                       label: kDemoEntryLabel,
+                                      kind: CarbonButtonKind.tertiary,
                                       onPressed: () =>
                                           enterDemoScheduler(ref.container),
                                     )
@@ -1213,6 +1219,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
             s.name,
             () => _act('scheduler.stop', {'id': active.id}),
             display: 'Stop',
+            danger: true,
           ),
         ] else ...[
           _action(
@@ -1225,6 +1232,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
             s.name,
             () => _act('scheduler.stop', {'id': active.id}),
             display: 'Stop',
+            danger: true,
           ),
         ],
         if (needsNewTime)
@@ -1408,10 +1416,11 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     String name,
     Future<void> Function() action, {
     String? display,
+    bool danger = false,
   }) => CarbonButton(
     label: display ?? label,
     semanticLabel: '$label for $name',
-    kind: CarbonButtonKind.ghost,
+    kind: danger ? CarbonButtonKind.dangerGhost : CarbonButtonKind.ghost,
     size: CarbonButtonSize.small,
     onPressed: _guarded(action),
   );

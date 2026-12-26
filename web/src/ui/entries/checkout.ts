@@ -220,6 +220,20 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   });
   seatsInput.addEventListener("change", syncSeatSelection);
 
+  // A refusal is about the count that was sent, so it goes once that changes.
+  function clearSeatError() {
+    const field = seatsInput.closest(".cds--number")!;
+    if (!field.hasAttribute("data-invalid")) return;
+    field.removeAttribute("data-invalid");
+    seatsInput.removeAttribute("data-invalid");
+    seatsInput.removeAttribute("aria-invalid");
+    seatsInput.setAttribute("aria-describedby", "seats-input-helper");
+  }
+  for (const id of ["seats-dec", "seats-inc"]) {
+    document.getElementById(id)!.addEventListener("click", clearSeatError);
+  }
+  seatsInput.addEventListener("input", clearSeatError);
+
   seatForm.addEventListener("submit", () => {
     btnReview.disabled = true;
     btnReview.textContent = "Getting your total…";
@@ -399,8 +413,8 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
       if (session.provider === "razorpay") await openRazorpaySession(session);
       else await openPaddleSession(session);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      returnToDialog("failed", `Unexpected error: ${msg}`);
+      console.error("[checkout] could not open payment", e);
+      returnToDialog("failed", "Couldn't open the payment window. Check your connection and try again.");
     }
   }
 
@@ -425,6 +439,10 @@ function initCheckout(data: WizardData, session: CheckoutSession | null) {
   btnRetry.addEventListener("click", () => btnPay.click());
 
   showDialog();
+  // Bound after the dialog is up: opening it moves focus off the select.
+  countrySelect.addEventListener("blur", () => {
+    if (!countrySelect.value) setCountryInvalid(true);
+  });
   syncSeatSelection();
 }
 

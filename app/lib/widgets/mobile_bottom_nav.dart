@@ -114,21 +114,16 @@ class _NavItem extends StatelessWidget {
     final iconColor = active ? colors.iconPrimary : colors.iconSecondary;
     final textColor = active ? colors.textPrimary : colors.textSecondary;
 
-    return Semantics(
-      button: true,
+    return CarbonInteraction(
+      onPressed: onTap,
       selected: isActive,
       // The tag is a bare number floating over the glyph, which announces as a
       // stray digit next to the tab name; folding it into the label is what
-      // makes it read as this tab's count. A bare GestureDetector announces as
-      // nothing at all, so the role and selected state are stated here too.
+      // makes it read as this tab's count.
       label: semanticLabel,
-      // Excluding the subtree takes the GestureDetector's tap action with it,
-      // which would leave a button assistive tech can see and cannot press.
-      excludeSemantics: true,
-      onTap: onTap,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
+      excludeChildSemantics: true,
+      builder: (context, state, _) => CarbonFocusRing(
+        visible: state.focusVisible,
         child: Stack(
           children: [
             Positioned(

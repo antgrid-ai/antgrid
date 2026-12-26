@@ -37,6 +37,8 @@ const PROVIDERS = [
 
 export type LoginPageProps = {
   error?: string | null;
+  /** The refusal, when it is about the address. */
+  emailError?: string | null;
   notice?: string | null;
   /** Carried back by step 2's "change" link so returning to step 1 never costs
    *  the user the address they already typed. */
@@ -53,7 +55,7 @@ export type LoginPageProps = {
  *  address. Absent a hint the answer is the magic link, which is correct for
  *  every address: cross-device approve creates the user when there isn't one
  *  (auth/cross-device-plugin.ts), so the same button signs in and signs up. */
-export function LoginPage({ error, notice, email, apple = false }: LoginPageProps) {
+export function LoginPage({ error, emailError, notice, email, apple = false }: LoginPageProps) {
   return (
     <Layout title="Sign in">
       <Column title="Sign in to Antgrid" lead="Sign in or create an account to get started.">
@@ -74,6 +76,7 @@ export function LoginPage({ error, notice, email, apple = false }: LoginPageProp
             name="email"
             label="Email address"
             aside={<LastUsedBadge method="link" />}
+            error={emailError}
             required
             autofocus
             autocomplete="email"

@@ -415,63 +415,52 @@ void main() {
 
   group('validation', () {
     platformTest(
-      'an invalid time is an error notification announced to assistive tech',
+      'an invalid time is said under its field once the field is left',
       TargetPlatform.windows,
       (tester) async {
-        final announcements = <String>[];
-        tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
-          SystemChannels.accessibility,
-          (message) async {
-            if (message is Map && message['type'] == 'announce') {
-              announcements.add(
-                (message['data'] as Map)['message'] as String? ?? '',
-              );
-            }
-            return null;
-          },
-        );
-        addTearDown(
-          () => tester.binding.defaultBinaryMessenger
-              .setMockDecodedMessageHandler<dynamic>(
-                SystemChannels.accessibility,
-                null,
-              ),
-        );
         final semantics = tester.ensureSemantics();
         await pumpEditor(tester, Host());
         expect(find.byType(CarbonNotification), findsNothing);
         await tester.enterText(field('09:00'), '24:00');
         await tester.pumpAndSettle();
-        final notice = tester.widget<CarbonNotification>(
-          find.byType(CarbonNotification),
-        );
-        expect(notice.kind, CarbonNotificationKind.error);
-        expect(notice.subtitle, 'Enter a valid time from 00:00 to 23:59.');
+        const error = 'Enter a valid time from 00:00 to 23:59.';
+        // Not while the field is still being typed in.
+        expect(find.text(error), findsNothing);
+        await tester.tap(nameInput);
+        await tester.pumpAndSettle();
+        expect(find.text(error), findsOneWidget);
+        expect(find.byType(CarbonNotification), findsNothing);
         expect(
-          announcements.any((m) => m.contains('Enter a valid time')),
+          tester.getSemantics(find.text(error)).flagsCollection.isLiveRegion,
           isTrue,
           reason: 'the error is announced, not just painted',
         );
-        expect(saveButton(tester).onPressed, isNull);
         semantics.dispose();
       },
     );
 
     platformTest(
-      'saving without a name shows the required-fields error as a notification',
+      'Save reveals an empty name under its field and focuses it',
       TargetPlatform.windows,
       (tester) async {
         final host = Host();
         await pumpEditor(tester, host);
         await tester.enterText(nameInput, '  ');
+        await tester.enterText(field('09:00'), '24:00');
         await tester.pumpAndSettle();
+        expect(saveButton(tester).onPressed, isNotNull);
         await tester.tap(find.text('Save changes'));
         await tester.pumpAndSettle();
-        final notice = tester.widget<CarbonNotification>(
-          find.byType(CarbonNotification),
+        expect(find.text('Enter a name.'), findsOneWidget);
+        expect(
+          find.text('Enter a valid time from 00:00 to 23:59.'),
+          findsOneWidget,
         );
-        expect(notice.kind, CarbonNotificationKind.error);
-        expect(notice.subtitle, 'Name and prompt are required.');
+        final name = find.descendant(
+          of: nameInput,
+          matching: find.byType(EditableText),
+        );
+        expect(tester.widget<EditableText>(name).focusNode.hasFocus, isTrue);
         expect(
           host.calls.where((c) => c.method == 'scheduler.update'),
           isEmpty,

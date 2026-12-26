@@ -274,8 +274,8 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
         : 'Delete session and its worktree? It has uncommitted changes.',
     body: unpushed
         ? 'This session\'s worktree branch has commits that exist nowhere else. Deleting removes its worktree; the branch is kept unless you also delete it.'
-        : 'This session\'s worktree has uncommitted changes. Force deletion discards them. Its branch is preserved.',
-    confirmLabel: 'Force delete',
+        : 'This session\'s worktree has uncommitted changes. Deleting discards them. Its branch is preserved.',
+    confirmLabel: 'Delete',
     optionLabel: unpushed ? 'Also delete the branch and its commits' : null,
   );
   if (!choice.confirmed) return SessionDeleteResult.cancelled;

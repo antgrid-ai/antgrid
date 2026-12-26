@@ -25,6 +25,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -225,6 +226,32 @@ void main() {
       // The name is preselected in the field.
       expect(find.byType(EditableText), findsOneWidget);
     });
+
+    for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.space]) {
+      testWidgets('${key.keyLabel.trim().isEmpty ? 'Space' : key.keyLabel} on '
+          'the focused session renames it, Escape returns', (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.pumpWidget(_host(const TitleBarBreadcrumb()));
+        await _settle(tester);
+        expect(
+          find.bySemanticsLabel(RegExp('Rename session')),
+          findsOneWidget,
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final focused = FocusManager.instance.primaryFocus;
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+        expect(find.byType(CarbonModal), findsOneWidget);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(CarbonModal), findsNothing);
+        expect(FocusManager.instance.primaryFocus, focused);
+        handle.dispose();
+      });
+    }
 
     testWidgets('tapping the project does nothing', (tester) async {
       await tester.pumpWidget(_host(const TitleBarBreadcrumb()));

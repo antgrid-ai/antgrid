@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { TextField } from "./carbon.js";
-import { PASSWORDS_DIFFER } from "./password-errors.js";
+import { PASSWORDS_DIFFER, refusesNewPassword } from "./password-errors.js";
 
 /** A new password and its repeat, wherever one is chosen. */
 export function NewPasswordFields({
@@ -17,7 +17,7 @@ export function NewPasswordFields({
   id: string;
   confirmId: string;
   label: string;
-  /** The page's refusal, whatever it is about; only a mismatch marks a field. */
+  /** The page's refusal, whatever it is about; a mismatch or a bad password marks its field. */
   error?: string | null;
   /** Start in the first field, unless the repeat is what needs fixing. */
   autofocus?: boolean;
@@ -25,6 +25,7 @@ export function NewPasswordFields({
   maxPasswordLength: number;
 }) {
   const differ = error === PASSWORDS_DIFFER;
+  const refused = refusesNewPassword(error, minPasswordLength, maxPasswordLength);
   const rules = {
     type: "password",
     required: true,
@@ -39,7 +40,8 @@ export function NewPasswordFields({
         id={id}
         name="password"
         label={label}
-        autofocus={autofocus && !differ}
+        autofocus={refused || (autofocus && !differ)}
+        error={refused ? error : null}
         helper={
           <>
             Between {minPasswordLength} and {maxPasswordLength} characters.

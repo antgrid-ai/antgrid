@@ -310,7 +310,9 @@ describe("POST /ui/checkout/seats", () => {
     const res = await orderRequest(app, cookie, { seats: "0", country: "DE" });
 
     expect(res.status).toBe(400);
-    expect(readable(await res.text())).toContain("Choose between 1 and 5 seats.");
+    const html = await res.text();
+    expect(readable(html)).toContain("Choose between 1 and 5 seats.");
+    expect(html.match(/<input[^>]*id="seats-input"[^>]*>/)?.[0]).toContain('aria-invalid="true"');
     expect(calls).toEqual([]);
   });
 

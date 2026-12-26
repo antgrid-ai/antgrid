@@ -24,6 +24,7 @@ const _migrated = <String>[
   'lib/widgets/brand_mark.dart',
   'lib/widgets/window_title_bar.dart',
   'lib/widgets/auth_splash.dart',
+  'lib/widgets/carbon_inline_confirm.dart',
   'lib/widgets/carbon_selection_menu.dart',
   'lib/widgets/transcript/selection/transcript_selection_menu.dart',
   'lib/widgets/diff_viewer.dart',

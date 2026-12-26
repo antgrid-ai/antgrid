@@ -102,4 +102,12 @@ void main() {
     await tester.tap(find.text('Commit edits only'));
     await _settle(tester);
   });
+
+  testWidgets('Cancel beside edits commits nothing', (tester) async {
+    await ask(tester, count: 2, hasEdits: true);
+    await tester.tap(find.text('Cancel'));
+    await _settle(tester);
+    expect(closed, isTrue);
+    expect(result, isNull);
+  });
 }

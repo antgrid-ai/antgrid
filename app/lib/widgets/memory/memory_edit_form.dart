@@ -83,8 +83,33 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
 
   String? get _validationError => memorySaveValidation(_save);
 
+  /// Field keys in the order they appear, so Save focuses the first one wrong.
+  late final _fieldNodes = <String, FocusNode>{
+    for (final field in ['title', 'description', 'content', 'applicability'])
+      field: FocusNode(debugLabel: 'memory edit $field'),
+  };
+
+  /// Fields the user has left, or all of them once Save was pressed.
+  final _touched = <String>{};
+
+  /// The one field checked on its own, so the message can sit under it.
+  String? _fieldProblem(String field) => memorySaveValidation({
+    'content': 'x',
+    field: _save[field],
+  });
+
+  String? _fieldError(String field) =>
+      _touched.contains(field) ? _fieldProblem(field) : null;
+
+  /// The limit on the record as a whole, which belongs to no single field.
+  String? get _recordError => _fieldNodes.keys.any(
+    (field) => _fieldProblem(field) != null,
+  )
+      ? null
+      : _validationError;
+
   bool get _canSave {
-    if (_busy || _validationError != null) return false;
+    if (_busy) return false;
     final record = widget.record;
     return memoryOptionalText(_title.text) != record.title ||
         memoryOptionalText(_description.text) != record.description ||
@@ -101,6 +126,11 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
     _content.addListener(_changed);
     _applicability.addListener(_changed);
     _sourceInput.addListener(_changed);
+    for (final MapEntry(key: field, value: node) in _fieldNodes.entries) {
+      node.addListener(() {
+        if (!node.hasFocus && mounted && _touched.add(field)) _changed();
+      });
+    }
   }
 
   @override
@@ -110,6 +140,9 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
     _content.dispose();
     _applicability.dispose();
     _sourceInput.dispose();
+    for (final node in _fieldNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -137,6 +170,16 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
 
   Future<void> save() async {
     if (!_canSave) return;
+    if (_validationError != null) {
+      _touched.addAll(_fieldNodes.keys);
+      _changed();
+      for (final MapEntry(key: field, value: node) in _fieldNodes.entries) {
+        if (_fieldProblem(field) == null) continue;
+        node.requestFocus();
+        break;
+      }
+      return;
+    }
     final request = ref.read(memoryRequestProvider(widget.target));
     final save = _save;
     // A retry of the same payload must reuse its key, or a save whose reply was
@@ -178,18 +221,36 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
 
   /// Save and Cancel, shared by this form's own footer and the compact pane's
   /// fixed bar so the enabled rules live in one place.
-  Widget actions({required bool expand}) => memoryButtonRow([
-    CarbonButton(
-      label: 'Cancel',
-      kind: CarbonButtonKind.secondary,
-      onPressed: _busy ? null : widget.onCancel,
-    ),
-    CarbonButton(
-      label: 'Save changes',
-      busy: _busy,
-      onPressed: _canSave ? () => detached('Memory', 'save failed', save) : null,
-    ),
-  ], expand: expand);
+  Widget actions({required bool expand}) {
+    final buttons = memoryButtonRow([
+      CarbonButton(
+        label: 'Cancel',
+        kind: CarbonButtonKind.secondary,
+        onPressed: _busy ? null : widget.onCancel,
+      ),
+      CarbonButton(
+        label: 'Save changes',
+        busy: _busy,
+        onPressed: _canSave || _busy
+            ? () => detached('Memory', 'save failed', save)
+            : null,
+      ),
+    ], expand: expand);
+    final error = _recordError ?? _error;
+    if (error == null) return buttons;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: CarbonSpacing.spacing03,
+      children: [
+        CarbonNotification(
+          kind: CarbonNotificationKind.error,
+          subtitle: error,
+        ),
+        buttons,
+      ],
+    );
+  }
 
   Widget _sourceRow(String source) {
     final t = CarbonTheme.of(context);
@@ -225,14 +286,12 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: CarbonSpacing.spacing05,
         children: [
-          if ((_validationError ?? _error) case final error?)
-            CarbonNotification(
-              kind: CarbonNotificationKind.error,
-              subtitle: error,
-            ),
           CarbonTextInput(
             key: const Key('memory-edit-title'),
             controller: _title,
+            focusNode: _fieldNodes['title'],
+            errorText: _fieldError('title'),
+            announceError: true,
             label: 'Title',
             showOptional: true,
             placeholder: 'A short name for this finding',
@@ -242,6 +301,9 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
           CarbonTextInput(
             key: const Key('memory-edit-description'),
             controller: _description,
+            focusNode: _fieldNodes['description'],
+            errorText: _fieldError('description'),
+            announceError: true,
             variant: CarbonTextInputVariant.multiline,
             label: 'Description',
             showOptional: true,
@@ -254,6 +316,9 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
           CarbonTextInput(
             key: const Key('memory-edit-content'),
             controller: _content,
+            focusNode: _fieldNodes['content'],
+            errorText: _fieldError('content'),
+            announceError: true,
             variant: CarbonTextInputVariant.multiline,
             label: 'Memory',
             minLines: 4,
@@ -264,6 +329,9 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
           CarbonTextInput(
             key: const Key('memory-edit-applicability'),
             controller: _applicability,
+            focusNode: _fieldNodes['applicability'],
+            errorText: _fieldError('applicability'),
+            announceError: true,
             label: 'Applies when',
             placeholder: 'For example: Windows builds only',
             enabled: !_busy,

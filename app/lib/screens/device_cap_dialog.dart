@@ -10,8 +10,9 @@ import '../providers/device_provisioning.dart';
 import '../providers/provisioning_coordinator.dart';
 import '../services/devices_api.dart';
 import '../util/detached.dart';
+import '../services/provisioning_coordinator.dart';
+import '../util/ab_log.dart';
 import '../util/external_url.dart';
-import '../widgets/carbon_confirm.dart';
 
 /// Where the worker-cap variant sends someone who wants more machines. There is
 /// no checkout to send them to during the beta, so the ask is captured on the
@@ -68,63 +69,98 @@ class _DeviceCapDialogState extends ConsumerState<DeviceCapDialog> {
   /// remedy against the wrong device list.
   late DeviceCapInfo _info = widget.info;
   late List<CappedDevice> _devices = List.of(widget.info.devices);
-  String? _busyId;
+  /// The device the dialog is asking about. Its content becomes the question,
+  /// so no second modal is stacked on this one.
+  CappedDevice? _pending;
   String? _error;
 
-  /// Keys the modal so [_remove] can present its confirmation from beneath the
-  /// Carbon scope this dialog builds: the state's own context sits above it.
-  final _modalKey = GlobalKey();
+  /// True from the confirmed revoke until registration has answered.
+  bool _busy = false;
+
+  /// A slot was freed but registering this machine failed, which leaves nothing
+  /// in the list that would run it again.
+  bool _registrationFailed = false;
+
+  final _rowNodes = <String, FocusNode>{};
 
   bool get _isWorker => _info.kind == DeviceCapKind.worker;
 
   bool get _offersWaitlist => _isWorker && widget.offerWaitlist;
 
+  FocusNode _rowNode(String id) => _rowNodes.putIfAbsent(id, FocusNode.new);
+
+  @override
+  void dispose() {
+    for (final node in _rowNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  void _ask(CappedDevice d) => setState(() {
+    _pending = d;
+    _error = null;
+  });
+
+  void _cancel() {
+    final id = _pending?.id;
+    setState(() => _pending = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _rowNodes[id]?.requestFocus();
+    });
+  }
+
   Future<void> _remove(CappedDevice d) async {
+    if (_busy) return;
     final devicesApi = ref.read(devicesApiProvider);
     final provisioning = ref.read(provisioningCoordinatorProvider);
-    final confirmed = await showCarbonConfirm(
-      _modalKey.currentContext ?? context,
-      title: _isWorker ? 'Sign out machine?' : 'Remove device?',
-      body: _isWorker
-          ? '"${d.displayName}" will stop running agents remotely until it '
-                'registers again. This frees a machine slot so this one can '
-                'register.'
-          : '"${d.displayName}" will lose remote access until it registers '
-                'again. This frees a slot so this machine can register.',
-      confirmLabel: _isWorker ? 'Sign out' : 'Remove',
-      danger: true,
-    );
-    if (!confirmed || !mounted) return;
-
     setState(() {
-      _busyId = d.id;
+      _busy = true;
       _error = null;
     });
-    final ok = await devicesApi.revoke(d.id);
+    var ok = false;
+    try {
+      ok = await devicesApi.revoke(d.id);
+    } catch (e) {
+      AbLog.warn('DeviceCapDialog', 'revoke failed', fields: {'error': '$e'});
+    }
     if (!mounted) return;
     if (!ok) {
       setState(() {
-        _busyId = null;
+        _busy = false;
+        _pending = null;
         _error =
-            'Could not remove "${d.displayName}". '
+            "Couldn't remove \"${d.displayName}\". "
             'Check your connection and try again.';
       });
       return;
     }
-    setState(() {
-      _devices.removeWhere((x) => x.id == d.id);
-      _busyId = null;
-    });
+    _devices.removeWhere((x) => x.id == d.id);
+    await _register(provisioning);
+  }
 
-    // A slot is free — register this machine now and close on success.
+  Future<void> _retryRegistration() async {
+    if (_busy) return;
+    final provisioning = ref.read(provisioningCoordinatorProvider);
+    setState(() => _busy = true);
+    await _register(provisioning);
+  }
+
+  Future<void> _register(ProvisioningCoordinator provisioning) async {
     try {
       await provisioning.retryCurrentUser();
       if (mounted) Navigator.of(context).pop();
-    } on ProvisioningException catch (e) {
+    } catch (e) {
+      AbLog.warn(
+        'DeviceCapDialog',
+        'registration failed',
+        fields: {'error': '$e'},
+      );
       if (!mounted) return;
-      // Still capped (or transient) — keep the dialog open; the list already
-      // reflects the removal so the user can free another slot.
-      final stillCapped = e.code == 'APP_DEVICE_CAP' || e.code == 'WORKER_CAP';
+      // Still capped keeps the dialog open so another slot can be freed.
+      final stillCapped =
+          e is ProvisioningException &&
+          (e.code == 'APP_DEVICE_CAP' || e.code == 'WORKER_CAP');
       setState(() {
         // Re-seat on the cap the server just named. Removing a phone can clear
         // APP_DEVICE_CAP and leave WORKER_CAP standing (and vice versa), and
@@ -135,122 +171,179 @@ class _DeviceCapDialogState extends ConsumerState<DeviceCapDialog> {
           _info = next;
           _devices = List.of(next.devices);
         }
+        _busy = false;
+        _pending = null;
+        _registrationFailed = !stillCapped;
         _error = stillCapped
             ? null
-            : 'Removed, but registration failed: ${e.message}';
+            : "Removed, but this machine couldn't register. Try again.";
       });
-    } catch (_) {
-      // The device is already revoked; a non-provisioning failure here (e.g. a
-      // keychain/secure-storage read throwing) must not escape as an unhandled
-      // async error — keep the dialog open with actionable feedback.
-      if (!mounted) return;
-      setState(() => _error = 'Removed, but registration failed. Try again.');
     }
+  }
+
+  CarbonModal _question(BuildContext scoped, CappedDevice d) {
+    final t = CarbonTheme.of(scoped);
+    return CarbonModal(
+      key: const ValueKey('question'),
+      size: CarbonModalSize.xs,
+      title: _isWorker ? 'Sign out machine' : 'Remove device',
+      onClose: _busy ? () {} : _cancel,
+      body: Text(
+        _isWorker
+            ? '"${d.displayName}" will stop running agents remotely until it '
+                  'registers again. This frees a machine slot so this one can '
+                  'register.'
+            : '"${d.displayName}" will lose remote access until it registers '
+                  'again. This frees a slot so this machine can register.',
+        style: t.typography.body.copyWith(color: t.colors.textPrimary),
+      ),
+      actions: [
+        CarbonModalAction(
+          label: 'Cancel',
+          kind: CarbonButtonKind.secondary,
+          autofocus: true,
+          onPressed: _busy ? null : _cancel,
+        ),
+        CarbonModalAction(
+          label: _isWorker ? 'Sign out' : 'Remove',
+          kind: CarbonButtonKind.danger,
+          busy: _busy,
+          onPressed: () => detached(
+            'DeviceCapDialog',
+            'remove device',
+            () => _remove(d),
+          ),
+        ),
+      ],
+    );
+  }
+
+  CarbonModal _list(BuildContext scoped) {
+    final t = CarbonTheme.of(scoped);
+    void close() => Navigator.of(context).pop();
+    final hasPrimary = _offersWaitlist || _registrationFailed;
+    return CarbonModal(
+      key: const ValueKey('list'),
+      size: CarbonModalSize.xs,
+      title: _isWorker ? 'Machine limit reached' : 'Device limit reached',
+      // The header's close button cannot be disabled, so while a request is in
+      // flight it does nothing instead.
+      onClose: _busy ? () {} : close,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _info.message,
+            style: t.typography.body.copyWith(color: t.colors.textPrimary),
+          ),
+          if (_offersWaitlist) ...[
+            const SizedBox(height: CarbonSpacing.spacing03),
+            // The machine slot cannot be bought during the beta, so the paid
+            // path leads somewhere that works instead of standing there
+            // disabled. The line says why the button is a waitlist and not a
+            // purchase; a tooltip could not, having no hover on mobile.
+            Text(
+              'More machines aren\'t on sale yet.',
+              style: t.typography.helper.copyWith(
+                color: t.colors.textSecondary,
+              ),
+            ),
+          ],
+          if (_devices.isNotEmpty) ...[
+            const SizedBox(height: CarbonSpacing.spacing05),
+            // Bounded so a long device list scrolls instead of overflowing.
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(
+                child: CarbonContainedList(
+                  label: null,
+                  children: [
+                    for (final d in _devices)
+                      _DeviceRow(
+                        device: d,
+                        focusNode: _rowNode(d.id),
+                        isWorker: _isWorker,
+                        onRemove: _busy ? null : () => _ask(d),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: CarbonSpacing.spacing05),
+            CarbonNotification(
+              kind: CarbonNotificationKind.error,
+              subtitle: _error,
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        CarbonModalAction(
+          label: 'Close',
+          // A secondary button only stands beside a primary one.
+          kind: hasPrimary
+              ? CarbonButtonKind.secondary
+              : CarbonButtonKind.tertiary,
+          onPressed: _busy ? null : close,
+        ),
+        if (_offersWaitlist)
+          CarbonModalAction(
+            label: 'Join the waitlist',
+            kind: _registrationFailed
+                ? CarbonButtonKind.tertiary
+                : CarbonButtonKind.primary,
+            onPressed: () => detached(
+              'DeviceCapDialog',
+              'open founding-pricing waitlist',
+              () => openExternalUrl(context, _foundingPricingUrl),
+            ),
+          ),
+        if (_registrationFailed)
+          CarbonModalAction(
+            label: 'Try again',
+            busy: _busy,
+            onPressed: () => detached(
+              'DeviceCapDialog',
+              'retry registration',
+              _retryRegistration,
+            ),
+          ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final busy = _busyId != null;
     // The caller sits outside any Carbon scope and a plain dialog route gives
     // none, so the scope is built here rather than demanded of the caller.
-    return AbCarbonScope(
-      child: Builder(
-        builder: (scoped) {
-          final t = CarbonTheme.of(scoped);
-          void close() => Navigator.of(context).pop();
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              ColoredBox(color: t.colors.overlay),
-              Padding(
-                padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-                child: Center(
-                  child: CarbonModal(
-                key: _modalKey,
-                size: CarbonModalSize.xs,
-                title: _isWorker
-                    ? 'Machine limit reached'
-                    : 'Device limit reached',
-                // The header's close button cannot be disabled, so while a
-                // revoke is in flight it does nothing instead.
-                onClose: busy ? () {} : close,
-                body: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      _info.message,
-                      style: t.typography.body.copyWith(
-                        color: t.colors.textPrimary,
-                      ),
-                    ),
-                    if (_offersWaitlist) ...[
-                      const SizedBox(height: CarbonSpacing.spacing03),
-                      // The machine slot cannot be bought during the beta, so
-                      // the paid path leads somewhere that works instead of
-                      // standing there disabled. The line says why the button
-                      // is a waitlist and not a purchase; a tooltip could not,
-                      // having no hover on mobile.
-                      Text(
-                        'More machines aren\'t on sale yet.',
-                        style: t.typography.helper.copyWith(
-                          color: t.colors.textSecondary,
-                        ),
-                      ),
-                    ],
-                    if (_devices.isNotEmpty) ...[
-                      const SizedBox(height: CarbonSpacing.spacing05),
-                      // Bounded so a long device list scrolls instead of
-                      // overflowing.
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 260),
-                        child: SingleChildScrollView(
-                          child: CarbonContainedList(
-                            label: null,
-                            children: [
-                              for (final d in _devices)
-                                _DeviceRow(
-                                  device: d,
-                                  busy: busy,
-                                  isBusy: _busyId == d.id,
-                                  isWorker: _isWorker,
-                                  onRemove: () => _remove(d),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (_error != null) ...[
-                      const SizedBox(height: CarbonSpacing.spacing05),
-                      CarbonNotification(
-                        kind: CarbonNotificationKind.error,
-                        subtitle: _error,
-                      ),
-                    ],
-                  ],
-                ),
-                actions: [
-                  CarbonModalAction(
-                    label: 'Close',
-                    kind: CarbonButtonKind.secondary,
-                    onPressed: busy ? null : close,
+    return PopScope(
+      // Escape answers the question before it closes the dialog.
+      canPop: !_busy && _pending == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy && _pending != null) _cancel();
+      },
+      child: AbCarbonScope(
+        child: Builder(
+          builder: (scoped) {
+            final pending = _pending;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: CarbonTheme.of(scoped).colors.overlay),
+                Padding(
+                  padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+                  child: Center(
+                    child: pending != null
+                        ? _question(scoped, pending)
+                        : _list(scoped),
                   ),
-                  if (_offersWaitlist)
-                    CarbonModalAction(
-                      label: 'Join the waitlist',
-                      onPressed: () => detached(
-                        'DeviceCapDialog',
-                        'open founding-pricing waitlist',
-                        () => openExternalUrl(context, _foundingPricingUrl),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-            ],
-          );
-        },
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -259,32 +352,26 @@ class _DeviceCapDialogState extends ConsumerState<DeviceCapDialog> {
 class _DeviceRow extends StatelessWidget {
   const _DeviceRow({
     required this.device,
-    required this.busy,
-    required this.isBusy,
+    required this.focusNode,
     required this.isWorker,
     required this.onRemove,
   });
 
   final CappedDevice device;
-  final bool busy;
-  final bool isBusy;
+  final FocusNode focusNode;
   final bool isWorker;
-  final VoidCallback onRemove;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final level = CarbonLayer.of(context);
-    final label = switch ((isWorker, isBusy)) {
-      (true, true) => 'Signing out…',
-      (true, false) => 'Sign out',
-      (false, true) => 'Removing…',
-      (false, false) => 'Remove',
-    };
+    final label = isWorker ? 'Sign out' : 'Remove';
     final action = CarbonButton(
       label: label,
       kind: CarbonButtonKind.dangerGhost,
-      onPressed: busy ? null : onRemove,
+      focusNode: focusNode,
+      onPressed: onRemove,
     );
     // One accessible name carrying the id, which is what tells two
     // same-named devices apart.
