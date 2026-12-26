@@ -1309,7 +1309,7 @@ export const LEAD_TOOL_SPECS = [
     name: "create_task",
     area: "tasks",
     description:
-      "Proposes a draft task, which starts when the user presses Start or you call start_task. Each goal carries the user's verbatim quote and expects, what the agent's report must show. base is an existing local branch and needs the user's words that name it; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. An agent branch (orchestrator/ or antgrid-orchestrator/) may be a base or from. Set needsEvidence only when the user's words ask for proof as a file. To-do items change only through update_todos.",
+      "Proposes a draft task, which starts when the user presses Start or you call start_task. base is an existing local branch and needs the user's words that name it; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. An agent branch (orchestrator/ or antgrid-orchestrator/) may be a base or from.",
     input: S({
       title: Str(1, TITLE_MAX),
       short: ShortTitle,
@@ -1358,7 +1358,7 @@ export const LEAD_TOOL_SPECS = [
     name: "add_goal",
     area: "tasks",
     description:
-      "Adds a goal to a task, and Antgrid tells the task's agent the user's words. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is what the agent's report must show. A task that is done and not closed takes a goal too, and works again. A task may have several merge goals. Set needsEvidence only when the user's words ask for proof as a file.",
+      "Adds a goal to a task, and Antgrid tells the task's agent the user's words. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose. A task that is done and not closed takes a goal too, and works again. A task may have several merge goals.",
     input: S({
       taskId: Id,
       title: Str(1, TITLE_MAX),
@@ -1377,7 +1377,7 @@ export const LEAD_TOOL_SPECS = [
     name: "replace_goal",
     area: "tasks",
     description:
-      "Replaces a goal when the user changed what they want, or a finding calls for it within their request (pass because): the old one is dropped, its stop stays, and the task's agent is told. The quote must be a verbatim part of a user message for this task. Set needsEvidence only when the user's words ask for proof as a file.",
+      "Replaces a goal when the user changed what they want, or a finding calls for it within their request (pass because): the old one is dropped, its stop stays, and the task's agent is told. The quote must be a verbatim part of a user message for this task.",
     input: S({
       goalId: Id,
       title: Str(1, TITLE_MAX),
@@ -1394,7 +1394,7 @@ export const LEAD_TOOL_SPECS = [
     name: "change_task",
     area: "tasks",
     description:
-      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop or a finding made unnecessary to their request (pass because). The agent is told of a drop only while another goal is unfinished. set_stop sets or removes the stop after a goal. Changing or dropping an unpassed user stop needs the user's words from after it was set. The user confirms every cancel. To-do items change only through update_todos. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
+      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop or a finding made unnecessary to their request (pass because). The agent is told of a drop only while another goal is unfinished. set_stop sets or removes the stop after a goal. Changing or dropping an unpassed user stop needs the user's words from after it was set. The user confirms every cancel. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
     input: ChangeTaskInput,
   },
   {
@@ -1489,7 +1489,7 @@ export const LEAD_TOOL_SPECS = [
     name: "update_todos",
     area: "tasks",
     description:
-      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. In goals, quote is the asking words verbatim, expects is what the agent's report must show, needsEvidence is only for when the user asked for a file as proof, and stop is as in propose_todos. fromFile on add or change_scope marks an item from a file the user asked you to read again; its goals quote that file. link is the https issue link of a tracker issue the user asked for. finishedTaskId names the finished task this call answers, which lets keep going start the next item; it needs no changes when the list still fits.",
+      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. In goals, quote is the asking words verbatim; the other fields are as in propose_todos. fromFile on add or change_scope marks an item from a file the user asked you to read again; its goals quote that file. link is the https issue link of a tracker issue the user asked for. finishedTaskId names the finished task this call answers, which lets keep going start the next item; it needs no changes when the list still fits.",
     // A finish that needs no to-do change must still be able to end the re-plan wait, so finishedTaskId or nextUpTaskId alone is a call.
     input: S({
       finishedTaskId: Id.optional().describe("The finished task this call answers."),
@@ -1614,7 +1614,7 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. A confirmation the reports lack is asked from the agent first. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides; it is for when the agent has said it cannot give the proof, or no agent is left to ask or restart.",
+      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides.",
     input: S({
       goalId: Id,
       summary: Str(1, 60).describe("One line shown to the user on the goal."),

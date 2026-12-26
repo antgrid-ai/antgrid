@@ -214,7 +214,6 @@ test("create_task refuses a plan key, a research flag and a goal without expects
 test("create_task keeps the new-branch guidance in its description", () => {
   const d = LEAD_TOOL_SPECS.find((s) => s.name === "create_task")!.description;
   expect(d).toContain("newBranch asks for a new branch of exactly that name");
-  expect(d).toContain("To-do items change only through update_todos.");
 });
 
 test("a plain question needs two to four options and a recommended index inside them", () => {
@@ -450,6 +449,16 @@ test("isReadOnlyLeadTool is true for exactly the read tools", () => {
   const readOnly = LEAD_TOOL_SPECS.filter((s) => isReadOnlyLeadTool(s.name)).map((s) => s.name);
   expect(readOnly).toEqual(["get_state", "read_file", "list_files", "search", "read_agent_history"]);
   expect(isReadOnlyLeadTool("nope")).toBe(false);
+});
+
+// Two copies of a rule drift apart, and the tool list has a size budget.
+test("a goal field's own description is the only place its rule is stated", () => {
+  for (const name of ["create_task", "add_goal", "replace_goal"]) {
+    const spec = LEAD_TOOL_SPECS.find((s) => s.name === name)!;
+    const fields = JSON.stringify(z.toJSONSchema(spec.input as z.ZodType));
+    for (const rule of ["What the agent's report must show.", "only if the user asked for one."]) expect(fields).toContain(rule);
+    expect(spec.description).not.toMatch(/report must show|needsEvidence/);
+  }
 });
 
 test("the triage_message description states what it files", () => {
