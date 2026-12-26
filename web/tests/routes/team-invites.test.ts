@@ -468,6 +468,8 @@ describe("revoke and resend", () => {
     const throttled = await post(app, `/ui/team/invite/${first.id}/resend`, {}, cookie);
     expect(throttled.status).toBe(429);
     expect(Number(throttled.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(throttled.headers.get("content-type")).toContain("text/html");
+    expect(await throttled.text()).toContain("Too many invitations just now.");
     expect(sent).toHaveLength(1);
     expect(inviteLink(sent[0]!)).toEqual(first);
     await pg.db.authRateBucket.deleteMany();
@@ -513,7 +515,8 @@ describe("undeliverable invite addresses", () => {
 
     for (const email of ["bounced@example.com", "who@dead.example"]) {
       const res = await post(app, "/ui/team/invite", { email }, cookie);
-      expect(res.headers.get("location")).toBe("/team?invite=undeliverable");
+      // The address comes back so the form can keep it on the refused field.
+      expect(res.headers.get("location")).toBe("/team?invite=undeliverable&field=email");
     }
     expect(await pg.db.accountInvite.count()).toBe(0);
     expect(sent).toHaveLength(0);

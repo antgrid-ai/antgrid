@@ -71,6 +71,8 @@ export type CheckoutPageProps = {
   order: CheckoutOrder | null;
   /** Why the last submission produced no order. */
   notice: string | null;
+  /** The control `notice` is about, if it is about one. */
+  noticeField?: "seats" | "country" | null;
 };
 
 const BILLING_COUNTRIES: { code: string; name: string }[] = [
@@ -217,7 +219,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
         }
       >
         {props.notice && (
-          <InlineNotification kind="warning" id="checkout-notice">
+          <InlineNotification kind={props.noticeField ? "error" : "warning"} id="checkout-notice">
             {props.notice}
           </InlineNotification>
         )}
@@ -249,6 +251,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
               label="Country"
               helper="Used for tax calculation and invoicing"
               problem="Select your country."
+              aria-invalid={props.noticeField === "country" ? "true" : undefined}
               autofocus={props.order === null}
               options={[
                 { value: "", label: "Select your country…" },
@@ -309,6 +312,7 @@ export function CheckoutPage(props: CheckoutPageProps) {
                 max={String(ceiling)}
                 step="1"
                 value={String(props.seats)}
+                error={props.noticeField === "seats" ? props.notice : null}
               />
               <Button id="btn-review" kind="tertiary" full disabled={!props.checkoutAvailable}>
                 {props.order ? "Update total" : "Review order"}

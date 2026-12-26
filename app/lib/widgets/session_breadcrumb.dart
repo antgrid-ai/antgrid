@@ -327,23 +327,22 @@ class _EditableSessionLeafState extends ConsumerState<EditableSessionLeaf> {
             overflow: TextOverflow.ellipsis,
             style: t.typography.body.copyWith(color: t.colors.textPrimary),
           );
-          return MouseRegion(
-            // Not a click target while committing — the dialog is the only way
-            // in and a second one would race the first rename.
-            cursor: pending == null
-                ? SystemMouseCursors.click
-                : SystemMouseCursors.basic,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: pending != null
-                  ? null
-                  : () => detached(
-                      'AgentPanel',
-                      'session rename failed',
-                      () => _rename(context),
-                    ),
+          return CarbonInteraction(
+            // Not a target while committing: the dialog is the only way in and
+            // a second one would race the first rename.
+            onPressed: pending != null
+                ? null
+                : () => detached(
+                    'AgentPanel',
+                    'session rename failed',
+                    () => _rename(context),
+                  ),
+            focusableWhenDisabled: true,
+            label: 'Rename session',
+            builder: (context, state, _) => CarbonFocusRing(
+              visible: state.focusVisible,
               // The line box alone is under the touch floor; the extra height
-              // is hit-testable because the detector is opaque.
+              // is hit-testable because the region is opaque.
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: t.minTarget),
                 child: Align(

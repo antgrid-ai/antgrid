@@ -6,12 +6,14 @@ import { Layout } from "./layout.js";
 
 export type ForgotPasswordPageProps = {
   error?: string | null;
+  /** The refusal, when it is about the address. */
+  emailError?: string | null;
   /** Carried by step 2's "Forgot your password?" link so arriving here never
    *  costs the user the address they just typed. */
   email?: string | null;
 };
 
-export function ForgotPasswordPage({ error, email }: ForgotPasswordPageProps) {
+export function ForgotPasswordPage({ error, emailError, email }: ForgotPasswordPageProps) {
   return (
     <Layout title="Reset password">
       <Column
@@ -34,6 +36,7 @@ export function ForgotPasswordPage({ error, email }: ForgotPasswordPageProps) {
             required
             autofocus
             autocomplete="email"
+            error={emailError}
             value={email ?? ""}
             placeholder="you@example.com"
           />

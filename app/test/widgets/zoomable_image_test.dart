@@ -7,6 +7,7 @@ import 'dart:ui' show GestureSettings;
 import 'package:antgrid/widgets/zoomable_image.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapMinTime;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -149,5 +150,20 @@ void main() {
 
     expect(zoom(tester).scale, closeTo(1, 0.01));
     expect(page(), 1);
+  });
+
+  testWidgets('the zoom buttons work from the keyboard', (tester) async {
+    await pump(tester);
+
+    await tester.tap(find.bySemanticsLabel('Zoom in'));
+    await tester.pumpAndSettle();
+    expect(zoom(tester).scale, closeTo(ZoomableImage.buttonStep, 0.01));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(zoom(tester).scale, closeTo(1, 0.01));
+    expect(find.bySemanticsLabel('Zoom out'), findsOneWidget);
   });
 }

@@ -14,9 +14,8 @@ const int _maxListed = 5;
 /// Asks before "Commit all" sweeps in files git is not tracking yet: a scratch
 /// or log file committed by accident is the costly mistake this guards.
 ///
-/// Null means cancel. The secondary action is "Commit edits only" when there
-/// are tracked edits to fall back to, otherwise a plain Cancel (a Carbon
-/// confirmation always needs one).
+/// Null means cancel: nothing is committed. "Commit edits only" is offered only
+/// when there are tracked edits to fall back to.
 Future<GitNewFilesChoice?> confirmIncludeNewFiles(
   BuildContext context, {
   required List<GitFileStatusEntry> untracked,
@@ -27,21 +26,28 @@ Future<GitNewFilesChoice?> confirmIncludeNewFiles(
     builder: (modalContext) {
       void answer(GitNewFilesChoice? choice) =>
           Navigator.of(modalContext).pop(choice);
-      return CarbonModal.confirmation(
+      return CarbonModal(
         title: untracked.length == 1
             ? 'Include 1 new file?'
             : 'Include ${untracked.length} new files?',
         body: _Body(untracked: untracked),
-        secondary: hasEdits
-            ? CarbonModalAction(
-                label: 'Commit edits only',
-                onPressed: () => answer(GitNewFilesChoice.editsOnly),
-              )
-            : CarbonModalAction(label: 'Cancel', onPressed: () => answer(null)),
-        primary: CarbonModalAction(
-          label: 'Include and commit',
-          onPressed: () => answer(GitNewFilesChoice.includeAll),
-        ),
+        actions: [
+          CarbonModalAction(
+            label: 'Cancel',
+            kind: CarbonButtonKind.secondary,
+            onPressed: () => answer(null),
+          ),
+          if (hasEdits)
+            CarbonModalAction(
+              label: 'Commit edits only',
+              kind: CarbonButtonKind.tertiary,
+              onPressed: () => answer(GitNewFilesChoice.editsOnly),
+            ),
+          CarbonModalAction(
+            label: 'Include and commit',
+            onPressed: () => answer(GitNewFilesChoice.includeAll),
+          ),
+        ],
       );
     },
   );

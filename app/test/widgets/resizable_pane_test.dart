@@ -14,6 +14,7 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/widgets/resizable_pane.dart';
@@ -181,5 +182,49 @@ void main() {
       ),
       findsNothing,
     );
+  });
+
+  testWidgets('a focused handle moves with the keyboard, within its limits', (
+    tester,
+  ) async {
+    final reported = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: _paneWidth,
+            height: 400,
+            child: ResizablePane(
+              onRatioChanged: reported.add,
+              left: const Focus(autofocus: true, child: SizedBox.expand(key: _leftKey)),
+              right: const SizedBox.expand(key: _rightKey),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    double left() => tester.getSize(find.byKey(_leftKey)).width;
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(left(), closeTo(_available * 0.52, 0.1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(left(), closeTo(_available * 0.5, 0.1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pump();
+    expect(left(), closeTo(_available * 0.8, 0.1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pump();
+    expect(left(), closeTo(_available * 0.2, 0.1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(left(), _available * 0.5);
+    expect(reported.last, 0.5);
+    expect(find.bySemanticsLabel('Resize panes'), findsOneWidget);
   });
 }

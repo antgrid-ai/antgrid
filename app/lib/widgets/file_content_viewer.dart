@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/file_tree_models.dart';
 import '../providers/providers.dart';
+import '../util/ab_log.dart';
 import '../util/detached.dart';
 import 'carbon_code_style.dart';
 import 'carbon_empty_state.dart';
@@ -57,6 +58,8 @@ class FileContentViewer extends ConsumerStatefulWidget {
 
 class _FileContentViewerState extends ConsumerState<FileContentViewer>
     with SingleTickerProviderStateMixin {
+  /// The build that shows an error runs again; the log wants it once.
+  String? _loggedError;
   CodeLineEditingController? _controller;
   CodeScrollController? _scrollController;
   CodeFindController? _findController;
@@ -682,8 +685,32 @@ class _FileContentViewerState extends ConsumerState<FileContentViewer>
     if (errorLower.contains('not found') || errorLower.contains('deleted')) {
       return ViewerDeletedState(onClose: widget.onClose);
     }
-    return ViewerErrorNotice(message: error);
+    if (_loggedError != error) {
+      _loggedError = error;
+      AbLog.warn('FileContentViewer', 'read failed', fields: {'error': error});
+    }
+    return ViewerErrorNotice(message: _readFailureCopy(error));
   }
+}
+
+/// A read failure arrives as text alone, so the known ones are matched on it
+/// (`readFile` in `bridge/src/file-tree.ts`).
+String _readFailureCopy(String error) {
+  if (error.startsWith('File too large')) {
+    return 'This file is too large to show here. Open it on the machine that '
+        'has it.';
+  }
+  return switch (error) {
+    'Path traversal denied' =>
+      "This file is outside the project, so it can't be opened here.",
+    'Symbolic links are not followed' =>
+      'This is a symbolic link. Open the file it points to instead.',
+    'Not a file' => "This isn't a file, so there's nothing to show.",
+    'Permission denied' =>
+      "Antgrid isn't allowed to read this file. Change its permissions, then "
+          'open it again.',
+    _ => "Couldn't open this file. Try opening it again.",
+  };
 }
 
 /// Paints rather than rebuilds on a layout change: re_editor publishes line

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 /// The eight places a crop rect can be grabbed by, besides its body.
@@ -30,8 +32,22 @@ enum _Grab {
       Offset(r.center.dx + ax * r.width / 2, r.center.dy + ay * r.height / 2);
 }
 
+/// How far one arrow press moves an edge, and with Shift held, in screen
+/// pixels.
+const double _kKeyStep = CarbonSpacing.spacing03;
+const double _kKeyStepLarge = CarbonSpacing.spacing07;
+
+/// Which way each arrow key pushes.
+final Map<LogicalKeyboardKey, Offset> _arrows = {
+  LogicalKeyboardKey.arrowLeft: const Offset(-1, 0),
+  LogicalKeyboardKey.arrowRight: const Offset(1, 0),
+  LogicalKeyboardKey.arrowUp: const Offset(0, -1),
+  LogicalKeyboardKey.arrowDown: const Offset(0, 1),
+};
+
 /// The crop rectangle over a still image: eight handles, a draggable body, a
 /// dimmed surround and a rule-of-thirds grid while a drag is in progress.
+/// Handles and body also take focus and move with the arrow keys.
 ///
 /// Fills whatever it is given and draws the image's [canvas] (where the whole
 /// image sits, in this widget's own coordinates) inside it. The widget is
@@ -72,6 +88,11 @@ class CropFrame extends StatefulWidget {
 
 class _CropFrameState extends State<CropFrame> {
   _Grab? _grab;
+
+  /// The focused handle stays on screen even when its side gets too short for
+  /// it, so an arrow press cannot remove the control being used.
+  _Grab? _focused;
+  bool _bodyFocused = false;
   bool _dragging = false;
   Offset _startPointer = Offset.zero;
   Rect _startLocal = Rect.zero;
@@ -112,11 +133,10 @@ class _CropFrameState extends State<CropFrame> {
     });
   }
 
-  void _update(Offset global, double target) {
-    if (!_dragging) return;
-    final delta = global - _startPointer;
+  /// [base] with [grab] (null: the whole rect) moved by [delta], held on the
+  /// image and no smaller than a touch target.
+  Rect _moved(Rect base, _Grab? grab, Offset delta, double target) {
     final c = widget.canvas;
-    final base = _startLocal;
     // Never smaller than one touch target, or its handles would sit on top of
     // each other; and never larger than the canvas allows, for an image that
     // is itself thinner than a target.
@@ -129,7 +149,6 @@ class _CropFrameState extends State<CropFrame> {
     var t = base.top;
     var r = base.right;
     var b = base.bottom;
-    final grab = _grab;
     if (grab == null) {
       final dx = between(delta.dx, c.left - l, c.right - r);
       final dy = between(delta.dy, c.top - t, c.bottom - b);
@@ -143,7 +162,35 @@ class _CropFrameState extends State<CropFrame> {
       if (grab.ay < 0) t = between(base.top + delta.dy, c.top, b - minH);
       if (grab.ay > 0) b = between(base.bottom + delta.dy, t + minH, c.bottom);
     }
-    widget.onChanged(_toSource(Rect.fromLTRB(l, t, r, b)));
+    return Rect.fromLTRB(l, t, r, b);
+  }
+
+  void _update(Offset global, double target) {
+    if (!_dragging) return;
+    final delta = global - _startPointer;
+    widget.onChanged(_toSource(_moved(_startLocal, _grab, delta, target)));
+  }
+
+  void _nudge(_Grab? grab, Offset delta, double target) {
+    widget.onChanged(
+      _toSource(_moved(_toLocal(widget.crop), grab, delta, target)),
+    );
+  }
+
+  KeyEventResult _onKey(_Grab? grab, KeyEvent event, double target) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final way = _arrows[event.logicalKey];
+    if (way == null) return KeyEventResult.ignored;
+    // An edge handle has one axis; the other arrows stay free for the host.
+    if (grab != null &&
+        (way.dx != 0 ? grab.ax == 0 : grab.ay == 0)) {
+      return KeyEventResult.ignored;
+    }
+    final step = HardwareKeyboard.instance.isShiftPressed
+        ? _kKeyStepLarge
+        : _kKeyStep;
+    _nudge(grab, way * step, target);
+    return KeyEventResult.handled;
   }
 
   void _end() {
@@ -156,22 +203,41 @@ class _CropFrameState extends State<CropFrame> {
 
   Widget _target(Rect local, double target, _Grab grab) {
     final at = grab.pointOn(local);
+    // Increase pushes the handle away from the middle, which grows the crop.
+    final outward = Offset(grab.ax * _kKeyStep, grab.ay * _kKeyStep);
     return Positioned(
+      key: ValueKey(grab),
       left: at.dx - target / 2,
       top: at.dy - target / 2,
       width: target,
       height: target,
-      child: Semantics(
-        container: true,
-        label: grab.label,
-        child: GestureDetector(
-          key: CropFrame.handleKey(grab.name),
-          behavior: HitTestBehavior.opaque,
-          dragStartBehavior: DragStartBehavior.down,
-          onPanStart: (d) => _start(grab, d.globalPosition),
-          onPanUpdate: (d) => _update(d.globalPosition, target),
-          onPanEnd: (_) => _end(),
-          onPanCancel: _end,
+      child: Focus(
+        onFocusChange: (has) => setState(() {
+          if (has) {
+            _focused = grab;
+          } else if (_focused == grab) {
+            _focused = null;
+          }
+        }),
+        onKeyEvent: (_, event) => _onKey(grab, event, target),
+        child: Semantics(
+          container: true,
+          label: grab.label,
+          onIncrease: () => _nudge(grab, outward, target),
+          onDecrease: () => _nudge(grab, -outward, target),
+          child: CarbonFocusRing(
+            visible: _focused == grab,
+            child: GestureDetector(
+              key: CropFrame.handleKey(grab.name),
+              behavior: HitTestBehavior.opaque,
+              dragStartBehavior: DragStartBehavior.down,
+              onPanStart: (d) => _start(grab, d.globalPosition),
+              onPanUpdate: (d) => _update(d.globalPosition, target),
+              onPanEnd: (_) => _end(),
+              onPanCancel: _end,
+              child: const SizedBox.expand(),
+            ),
+          ),
         ),
       ),
     );
@@ -190,6 +256,7 @@ class _CropFrameState extends State<CropFrame> {
     final grabs = [
       for (final g in _Grab.values)
         if (g.isCorner ||
+            g == _focused ||
             (g.ax == 0 && wideEnough) ||
             (g.ay == 0 && tallEnough))
           g,
@@ -222,17 +289,35 @@ class _CropFrameState extends State<CropFrame> {
         ),
         Positioned.fromRect(
           rect: local,
-          child: Semantics(
-            container: true,
-            label: 'Move crop area',
-            child: GestureDetector(
-              key: CropFrame.bodyKey,
-              behavior: HitTestBehavior.opaque,
-              dragStartBehavior: DragStartBehavior.down,
-              onPanStart: (d) => _start(null, d.globalPosition),
-              onPanUpdate: (d) => _update(d.globalPosition, target),
-              onPanEnd: (_) => _end(),
-              onPanCancel: _end,
+          child: Focus(
+            onFocusChange: (has) => setState(() => _bodyFocused = has),
+            onKeyEvent: (_, event) => _onKey(null, event, target),
+            child: Semantics(
+              container: true,
+              label: 'Move crop area',
+              customSemanticsActions: {
+                for (final (label, way) in const [
+                  ('Move left', Offset(-1, 0)),
+                  ('Move right', Offset(1, 0)),
+                  ('Move up', Offset(0, -1)),
+                  ('Move down', Offset(0, 1)),
+                ])
+                  CustomSemanticsAction(label: label): () =>
+                      _nudge(null, way * _kKeyStep, target),
+              },
+              child: CarbonFocusRing(
+                visible: _bodyFocused,
+                child: GestureDetector(
+                  key: CropFrame.bodyKey,
+                  behavior: HitTestBehavior.opaque,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onPanStart: (d) => _start(null, d.globalPosition),
+                  onPanUpdate: (d) => _update(d.globalPosition, target),
+                  onPanEnd: (_) => _end(),
+                  onPanCancel: _end,
+                  child: const SizedBox.expand(),
+                ),
+              ),
             ),
           ),
         ),

@@ -134,6 +134,7 @@ export interface QuestionRequest {
   kind: "text" | "single_select" | "multi_select";
   prompt: string;
   isSecret?: boolean;
+  required?: boolean;
   options?: ReadonlyArray<{ id: string; label: string; description?: string }>;
 }
 
@@ -643,6 +644,7 @@ export abstract class ChatSession implements StructuredDriver {
       kind: req.kind,
       prompt: req.prompt,
       ...(req.isSecret ? { isSecret: true } : {}),
+      ...(req.required ? { required: true } : {}),
       ...(req.options ? { options: req.options as Array<{ id: string; label: string; description?: string }> } : {}),
     });
     this.pendingQuestions.set(questionId, {

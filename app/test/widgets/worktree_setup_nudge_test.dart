@@ -50,6 +50,7 @@ class _FakeSeen extends WorktreeSetupNudgeSeen {
 /// link that dropped between the read and the write would.
 class _ConfigBridge extends FakeAgentTransport {
   bool refuseWrites = false;
+  List<String>? writeErrors;
 
   @override
   Future<SendOutcome> trySend(
@@ -67,6 +68,13 @@ class _ConfigBridge extends FakeAgentTransport {
           'ok': true,
           'config': {'terminals': const [], 'commands': const []},
         }),
+      );
+    }
+    final errors = writeErrors;
+    if (errors != null && message['type'] == 'config:write') {
+      Timer(
+        Duration.zero,
+        () => emit('config:write-result', {'ok': false, 'errors': errors}),
       );
     }
     return outcome;
@@ -203,6 +211,30 @@ void main() {
 
       expect(find.text("Not sent — studio isn't connected."), findsOneWidget);
       expect(transport.sent.where((m) => m['type'] == 'config:read'), isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('a refused write says what failed and keeps the detail', (
+      tester,
+    ) async {
+      (await pumpWired(tester)).writeErrors = ['bad step', 'bad name'];
+
+      await tester.tap(find.text('Add setup steps'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump(const Duration(seconds: 10));
+      await tester.runAsync(() async {});
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump();
+
+      expect(find.text("Couldn't update antgrid.yaml"), findsOneWidget);
+      expect(
+        find.text('Fix the file, then try again. bad step bad name'),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

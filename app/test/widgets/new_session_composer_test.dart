@@ -33,6 +33,7 @@ import 'package:antgrid/services/sessions_service.dart'
 import 'package:antgrid/utils/platform_utils.dart';
 import 'package:antgrid/widgets/ab_status_helpers.dart' show friendlyErrorCopy;
 import 'package:antgrid/widgets/composer/carbon_composer_frame.dart';
+import 'package:antgrid/widgets/carbon_inline_confirm.dart';
 import 'package:antgrid/widgets/composer/composer_summary.dart';
 import 'package:antgrid/widgets/new_session/branch_menu.dart';
 import 'package:antgrid/widgets/new_session/branch_remote_advisory.dart';
@@ -1158,7 +1159,11 @@ void main() {
     await tester.tap(find.byKey(const Key('new-session-gear-button')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('new-session-gear-yolo')));
+    final toggle = find.byKey(const Key('new-session-gear-yolo'));
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NewSessionComposer)),
+    );
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -1166,13 +1171,34 @@ void main() {
       ),
       findsOneWidget,
     );
+    // Asked inside the settings modal, and nothing is on until answered.
+    expect(find.byType(CarbonModal), findsOneWidget);
+    expect(tester.widget<CarbonToggle>(toggle).value, isFalse);
+    expect(container.read(newSessionApprovalPolicyProvider), isNot('bypass'));
 
+    // Escape answers the question and leaves the settings open, with focus
+    // back on the toggle.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(CarbonInlineConfirm), findsNothing);
+    expect(find.byType(CarbonModal), findsOneWidget);
+    expect(tester.widget<CarbonToggle>(toggle).value, isFalse);
+    expect(tester.widget<CarbonToggle>(toggle).focusNode!.hasFocus, isTrue);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CarbonToggle>(toggle).focusNode!.hasFocus, isTrue);
+    expect(container.read(newSessionApprovalPolicyProvider), isNot('bypass'));
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Enable YOLO'));
     await tester.pumpAndSettle();
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(NewSessionComposer)),
-    );
     expect(container.read(newSessionApprovalPolicyProvider), 'bypass');
+    expect(tester.widget<CarbonToggle>(toggle).value, isTrue);
+    expect(find.byType(CarbonInlineConfirm), findsNothing);
   });
 
   testWidgets('custom commands cannot enable YOLO', (tester) async {
@@ -1786,9 +1812,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(submitCalls, [false]);
-        expect(find.text('Switch branch?'), findsOneWidget);
+        expect(find.text('Switch branch and start'), findsOneWidget);
 
-        await tester.tap(find.text('Switch & start'));
+        await tester.tap(find.text('Switch and start'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
@@ -1835,7 +1861,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Switch & start'));
+      await tester.tap(find.text('Switch and start'));
       await tester.pump();
 
       expect(submitCalls, [false, true]);
@@ -2106,13 +2132,9 @@ void main() {
 
       await tester.tap(find.byKey(const Key('new-session-gear-yolo')));
       await tester.pumpAndSettle();
-      expect(find.byType(CarbonModal), findsNWidgets(2));
-      for (var i = 0; i < 2; i++) {
-        expect(
-          abWidgetsInScope(tester, scope: find.byType(CarbonModal).at(i)),
-          isEmpty,
-        );
-      }
+      expect(find.byType(CarbonModal), findsOneWidget);
+      expect(find.byType(CarbonInlineConfirm), findsOneWidget);
+      expect(abWidgetsInScope(tester, scope: find.byType(CarbonModal)), isEmpty);
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();

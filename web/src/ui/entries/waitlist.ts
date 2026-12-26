@@ -38,7 +38,7 @@ function messageForStatus(status: number): string {
   if (status < 400) {
     return "The waitlist didn't answer. Submit again in a moment.";
   }
-  return `The server rejected the request (HTTP ${status}). Submit again in a moment.`;
+  return "Couldn't add you to the waitlist. Submit again in a moment.";
 }
 
 // The status line sits OUTSIDE the form, so it is reached through the card
@@ -50,7 +50,33 @@ function bind(form: HTMLFormElement): void {
   const status = form
     .closest("[data-waitlist-card]")
     ?.querySelector<HTMLElement>("[data-waitlist-status]");
-  if (!input || !button || !status) return;
+  const wrapper = input?.parentElement;
+  const problem = input && document.getElementById(`${input.id}-error`);
+  if (!input || !button || !status || !wrapper || !problem) return;
+  const idleNote = status.textContent;
+  const describedBy = input.getAttribute("aria-describedby") ?? "";
+
+  const setFieldError = (message: string | null) => {
+    if (message) {
+      wrapper.setAttribute("data-invalid", "true");
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", problem.id);
+    } else {
+      wrapper.removeAttribute("data-invalid");
+      input.removeAttribute("aria-invalid");
+      input.setAttribute("aria-describedby", describedBy);
+    }
+    input.classList.toggle("cds--text-input--invalid", message !== null);
+    problem.textContent = message ?? "";
+  };
+
+  // Judged on leaving the field, then withdrawn as soon as it reads right.
+  input.addEventListener("blur", () => {
+    if (input.value && !input.validity.valid) setFieldError("Enter an email address, such as you@example.com.");
+  });
+  input.addEventListener("input", () => {
+    if (input.validity.valid) setFieldError(null);
+  });
 
   const setStatus = (message: string, tone: Tone) => {
     status.textContent = message;
@@ -85,6 +111,9 @@ function bind(form: HTMLFormElement): void {
 
     button.disabled = true;
     button.textContent = BUSY_LABEL;
+    setFieldError(null);
+    status.textContent = idleNote;
+    delete status.dataset.tone;
 
     void (async () => {
       try {
@@ -117,10 +146,15 @@ function bind(form: HTMLFormElement): void {
           return;
         }
 
-        setStatus(messageForStatus(res.status), "error");
+        if (res.status === 400) setFieldError(messageForStatus(400));
+        else {
+          console.warn("[waitlist] join failed", res.status);
+          setStatus(messageForStatus(res.status), "error");
+        }
         toIdle();
         reclaimFocus(button);
-      } catch {
+      } catch (e) {
+        console.warn("[waitlist] join failed", e);
         setStatus(
           "The request never reached the server. Check your connection and submit again.",
           "error",

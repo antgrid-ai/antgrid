@@ -91,6 +91,7 @@ async function confirmRevoke() {
       headers: { "x-requested-with": "fetch" },
     });
     if (!res.ok) {
+      console.error("[devices] revoke failed", res.status);
       // Never fail silently — a revoke that did nothing must say so, or the
       // device looks cut off while it is still live on the account.
       // The reader may have moved on to another row's dialog, where this
@@ -99,7 +100,7 @@ async function confirmRevoke() {
         setError(
           res.status === 404
             ? "That device is already revoked. Reload the page."
-            : `Could not revoke (HTTP ${res.status}). Try again.`,
+            : "Couldn't revoke this device. Try again.",
         );
       }
       return;
@@ -118,7 +119,8 @@ async function confirmRevoke() {
       target.name,
       wasOpen ? (beside?.querySelector<HTMLElement>("[data-revoke-url]") ?? null) : null,
     );
-  } catch {
+  } catch (e) {
+    console.error("[devices] revoke failed", e);
     if (stillOpenOn(target)) {
       setError("Could not reach the server. Check your connection and try again.");
     }

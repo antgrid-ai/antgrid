@@ -572,7 +572,10 @@ void main() {
       );
       expect(host.calls, isNotEmpty);
       expect(find.text('Connecting to Laptop…'), findsNothing);
-      expect(anyError, findsOneWidget);
+      // With nothing to show, the empty state says it, and only once.
+      expect(anyError, findsNothing);
+      expect(find.text('Machine unavailable'), findsOneWidget);
+      expect(find.text('Connect Laptop to manage schedules.'), findsNothing);
     });
 
     testWidgets('neither connected nor connecting still says why it is empty', (

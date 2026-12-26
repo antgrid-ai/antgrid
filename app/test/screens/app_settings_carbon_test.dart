@@ -5,6 +5,8 @@ import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/settings_section.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/screens/app_settings_screen.dart';
+import 'package:antgrid/services/account_api.dart';
+import 'package:antgrid/widgets/carbon_inline_confirm.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/services/auth_service.dart';
 import 'package:antgrid/widgets/carbon_choice_tile.dart';
@@ -12,11 +14,25 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
+
+class _FakeAccountApi extends Fake implements AccountApi {
+  _FakeAccountApi(this.result);
+
+  final DeleteAccountResult result;
+  int calls = 0;
+
+  @override
+  Future<DeleteAccountReply> deleteAccount() async {
+    calls++;
+    return (result: result, message: null);
+  }
+}
 
 /// Pumps the screen on a desktop-density viewport and hands [body] the
 /// container. The platform override is cleared inside the body: the binding
@@ -27,6 +43,7 @@ Future<void> _withSettings(
   Size size = const Size(1000, 800),
   VoidCallback? onClose,
   bool signedIn = true,
+  AccountApi? account,
   Map<String, Object> seed = const {},
 }) async {
   try {
@@ -43,6 +60,7 @@ Future<void> _withSettings(
       ProviderScope(
         overrides: [
           appSettingsServiceProvider.overrideWith(() => service),
+          if (account != null) accountApiProvider.overrideWithValue(account),
           currentUserProvider.overrideWith(
             (ref) => signedIn
                 ? CurrentUser(userId: 'u-1', email: 'a@b.test')
@@ -240,18 +258,82 @@ void main() {
     });
   });
 
-  testWidgets('Delete account opens a modal that asks for DELETE', (
+  CarbonButton deleteButton(WidgetTester tester) => tester.widget<CarbonButton>(
+    find.widgetWithText(CarbonButton, 'Delete account'),
+  );
+
+  testWidgets('Delete account asks in place, and needs the exact word', (
     tester,
   ) async {
-    await _withSettings(tester, (_) async {
+    final api = _FakeAccountApi(DeleteAccountResult.blockedByTeam);
+    await _withSettings(tester, account: api, (_) async {
       await _tap(tester, find.text('Delete account'));
-      expect(find.byType(CarbonModal), findsOneWidget);
-      expect(find.text('Delete account?'), findsOneWidget);
-      expect(find.text('Type DELETE to confirm'), findsOneWidget);
-
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
       expect(find.byType(CarbonModal), findsNothing);
+      expect(find.byType(CarbonInlineConfirm), findsOneWidget);
+      expect(find.text('Type DELETE to confirm'), findsOneWidget);
+      final field = find.descendant(
+        of: find.byType(CarbonInlineConfirm),
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      expect(deleteButton(tester).onPressed, isNull);
+
+      await tester.enterText(field, 'delete');
+      await tester.pump();
+      expect(deleteButton(tester).onPressed, isNull);
+
+      await tester.enterText(field, 'DELETE');
+      await tester.pump();
+      await _tap(tester, find.widgetWithText(CarbonButton, 'Delete account'));
+
+      // The server's refusal is explained where the question was.
+      expect(api.calls, 1);
+      expect(find.byType(CarbonInlineConfirm), findsNothing);
+      expect(find.byType(CarbonModal), findsNothing);
+      expect(
+        find.textContaining(
+          'Remove your team members first',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Manage team'), findsOneWidget);
+    });
+  });
+
+  testWidgets('Escape leaves the delete question and refocuses its button', (
+    tester,
+  ) async {
+    final api = _FakeAccountApi(DeleteAccountResult.error);
+    await _withSettings(tester, account: api, (_) async {
+      await _tap(tester, find.text('Delete account'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(CarbonInlineConfirm), findsNothing);
+      expect(api.calls, 0);
+      expect(deleteButton(tester).focusNode!.hasFocus, isTrue);
+    });
+  });
+
+  testWidgets('a failed delete stays on the question', (tester) async {
+    final api = _FakeAccountApi(DeleteAccountResult.error);
+    await _withSettings(tester, account: api, (_) async {
+      await _tap(tester, find.text('Delete account'));
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(CarbonInlineConfirm),
+          matching: find.byType(EditableText),
+        ),
+        'DELETE',
+      );
+      await tester.pump();
+      await _tap(tester, find.widgetWithText(CarbonButton, 'Delete account'));
+      expect(
+        find.textContaining('Could not delete account', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byType(CarbonInlineConfirm), findsOneWidget);
+      expect(deleteButton(tester).onPressed, isNotNull);
     });
   });
 

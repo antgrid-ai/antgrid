@@ -159,9 +159,7 @@ Future<void> _switchMode(
         (session.running
             ? 'Switching restarts $agent. Your conversation carries over.'
             : 'Your conversation carries over the next time you start it.'),
-    // "Switch anyway" only over a warning — the label has to read as
-    // overriding something, or it stops meaning anything when it matters.
-    confirmLabel: warning == null ? 'Switch to $target' : 'Switch anyway',
+    confirmLabel: 'Switch to $target',
   );
   if (!confirmed) return;
 

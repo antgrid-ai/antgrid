@@ -8,6 +8,7 @@
 
 import 'dart:async';
 
+import 'package:antgrid/models/agent_work_status.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/session_target.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -39,7 +40,10 @@ import '../helpers/toast_host.dart';
 const _localUuid = 'local-device-uuid';
 const _leadProjectId = 'lead-proj';
 
-SessionEntry _session({String mode = 'chat'}) => SessionEntry(
+SessionEntry _session({
+  String mode = 'chat',
+  AgentWorkStatus? workStatus,
+}) => SessionEntry(
   id: 'sess-lead',
   name: 'Trace the leak',
   createdAt: 0,
@@ -47,6 +51,7 @@ SessionEntry _session({String mode = 'chat'}) => SessionEntry(
   archived: false,
   running: true,
   mode: mode,
+  workStatus: workStatus,
 );
 
 Future<void> _pump(
@@ -244,6 +249,27 @@ void main() {
       expect(find.textContaining('chat sessions'), findsOneWidget);
       // The tap did not start a flip: no confirm dialog opened.
       expect(find.text('Switch to chat?'), findsNothing);
+    });
+
+    testWidgets('the warned switch repeats the title on its button', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        session: _session(workStatus: AgentWorkStatus.working),
+        target: const LocalProject(_leadProjectId),
+        size: const Size(400, 800),
+        platform: TargetPlatform.android,
+      );
+      await _openKebab(tester);
+      await tester.tap(find.text('Switch to terminal'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.textContaining('is still replying'), findsOneWidget);
+      expect(find.text('Switch to terminal?'), findsOneWidget);
+      expect(find.text('Switch to terminal'), findsOneWidget);
+      expect(find.text('Switch anyway'), findsNothing);
     });
 
     testWidgets('a flip in flight disables the mode row with a reason', (

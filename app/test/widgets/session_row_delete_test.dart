@@ -139,7 +139,7 @@ void main() {
       find.text('Delete session and its worktree? It has uncommitted changes.'),
       findsOneWidget,
     );
-    expect(find.text('Force delete'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -161,7 +161,7 @@ void main() {
       message: 'The isolated worktree has uncommitted changes.',
     );
 
-    await tester.tap(find.text('Force delete'));
+    await tester.tap(find.text('Delete'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 

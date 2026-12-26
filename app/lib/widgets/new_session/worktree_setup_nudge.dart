@@ -18,6 +18,7 @@ import '../../providers/sessions.dart' show sessionActionMachineName;
 import '../../services/pending_reply.dart'
     show NotConnectedException, SessionDownException;
 import '../../services/sessions_service.dart' show sessionNotSentCopy;
+import '../../util/ab_log.dart';
 import '../../util/detached.dart';
 
 /// Copy sources a starter block seeds when the project shows evidence of env
@@ -297,11 +298,22 @@ Future<void> _applyStarterSetup(
     return;
   }
   if (errors != null) {
-    say(
-      errors.isEmpty
-          ? 'Could not update antgrid.yaml.'
-          : 'Could not update antgrid.yaml: ${errors.join(', ')}',
+    AbLog.warn(
+      'NEW_SESSION',
+      'antgrid.yaml save refused',
+      fields: {'entryId': entryId, 'errors': errors},
     );
+    if (context.mounted) {
+      showAppToastOverlay(
+        context,
+        toast: AppToast(
+          title: "Couldn't update antgrid.yaml",
+          subtitle: ['Fix the file, then try again.', ...errors].join(' '),
+          kind: ToastKind.error,
+        ),
+        duration: const Duration(seconds: 8),
+      );
+    }
     return;
   }
   await container

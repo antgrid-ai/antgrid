@@ -96,6 +96,9 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
   /// Deny was tapped; the card asks for an optional reason.
   bool _denying = false;
 
+  /// The decision whose request is running.
+  LeadApprovalDecision? _sending;
+
   LeadApprovalModel get approval => widget.approval;
   LeadTaskModel? get task => widget.task;
   bool get inPanel => widget.inPanel;
@@ -103,15 +106,25 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
   @override
   void didUpdateWidget(LeadApprovalCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.approval.id != widget.approval.id) _denying = false;
+    if (oldWidget.approval.id != widget.approval.id) {
+      _denying = false;
+      _sending = null;
+    }
   }
 
   Future<void> _answer(
     LeadApprovalDecision decision, {
     String? note,
   }) async {
-    await LeadActions.of(context, ref)
-        .answerApproval(approval.id, decision, note: note);
+    if (_sending != null) return;
+    final actions = LeadActions.of(context, ref);
+    final id = approval.id;
+    setState(() => _sending = decision);
+    try {
+      await actions.answerApproval(id, decision, note: note);
+    } finally {
+      if (mounted && approval.id == id) setState(() => _sending = null);
+    }
   }
 
   LeadGoalModel? get _goal {
@@ -166,13 +179,18 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
       label: kLeadDeny,
       kind: CarbonButtonKind.secondary,
       expand: phone,
-      onPressed: () => setState(() => _denying = true),
+      onPressed: _sending != null
+          ? null
+          : () => setState(() => _denying = true),
     );
     final approve = CarbonButton(
       label: kLeadApproveOnce,
       kind: CarbonButtonKind.primary,
       expand: phone,
-      onPressed: () => unawaited(_answer(LeadApprovalDecision.approveOnce)),
+      busy: _sending == LeadApprovalDecision.approveOnce,
+      onPressed: _sending == LeadApprovalDecision.deny
+          ? null
+          : () => unawaited(_answer(LeadApprovalDecision.approveOnce)),
     );
 
     return Semantics(
@@ -233,6 +251,7 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
             if (_denying)
               DenyReasonForm(
                 stacked: phone,
+                busy: _sending == LeadApprovalDecision.deny,
                 onCancel: () => setState(() => _denying = false),
                 onDeny: (note) => unawaited(
                   _answer(LeadApprovalDecision.deny, note: note),

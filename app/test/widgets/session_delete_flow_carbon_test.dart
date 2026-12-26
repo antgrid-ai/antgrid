@@ -115,7 +115,7 @@ void main() {
     );
     await tester.tap(find.text('Also delete the branch and its commits'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Force delete'));
+    await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
 
     expect(await result, SessionDeleteResult.deleted);

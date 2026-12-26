@@ -78,6 +78,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     // (no longer in the pending list). Otherwise every question ever asked
     // leaves an undisposed TextEditingController behind for the panel's life.
     final live = {for (final q in widget.questions) q.questionId};
+    _unanswered.removeWhere((id) => !live.contains(id));
     _textControllers.removeWhere((id, controller) {
       if (live.contains(id)) return false;
       controller.dispose();
@@ -93,6 +94,9 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     }
     super.dispose();
   }
+
+  /// Questions whose Answer was pressed with nothing to send.
+  final Set<String> _unanswered = <String>{};
 
   TextEditingController _textControllerFor(String questionId) =>
       _textControllers.putIfAbsent(questionId, TextEditingController.new);
@@ -320,7 +324,10 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     final controller = _textControllerFor(question.questionId);
     void submit() {
       final text = controller.text.trim();
-      if (text.isEmpty) return;
+      if (text.isEmpty) {
+        setState(() => _unanswered.add(question.questionId));
+        return;
+      }
       widget.onQuestion(question, text);
     }
 
@@ -334,6 +341,15 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
           ? CarbonTextInputVariant.password
           : CarbonTextInputVariant.text,
       semanticLabel: question.prompt,
+      errorText: _unanswered.contains(question.questionId)
+          ? 'Type an answer'
+          : null,
+      announceError: true,
+      onChanged: (_) {
+        if (_unanswered.contains(question.questionId)) {
+          setState(() => _unanswered.remove(question.questionId));
+        }
+      },
       onSubmitted: (_) => submit(),
     );
     final answer = CarbonButton(
@@ -403,10 +419,17 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     bool stacked,
   ) {
     final picks = _picksFor(question.questionId);
-    final submit = CarbonButton(
-      label: 'Submit',
+    final theme = CarbonTheme.of(context);
+    final answer = CarbonButton(
+      label: 'Answer',
       expand: stacked,
-      onPressed: () => widget.onQuestion(question, picks.toList()),
+      onPressed: () {
+        if (picks.isEmpty && question.required) {
+          setState(() => _unanswered.add(question.questionId));
+          return;
+        }
+        widget.onQuestion(question, picks.toList());
+      },
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -420,13 +443,27 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
             value: picks.contains(option.id),
             onChanged: (_) => setState(() {
               if (!picks.remove(option.id)) picks.add(option.id);
+              _unanswered.remove(question.questionId);
             }),
+          ),
+        if (_unanswered.contains(question.questionId))
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
+              child: Text(
+                'Pick at least one option',
+                style: theme.typography.helper.copyWith(
+                  color: theme.colors.textError,
+                ),
+              ),
+            ),
           ),
         const SizedBox(height: CarbonSpacing.spacing05),
         if (stacked)
-          submit
+          answer
         else
-          Align(alignment: AlignmentDirectional.centerEnd, child: submit),
+          Align(alignment: AlignmentDirectional.centerStart, child: answer),
       ],
     );
   }

@@ -5,8 +5,10 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/widgets/mobile_bottom_nav.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -105,6 +107,28 @@ void main() {
       }
     });
   }
+
+  testWidgets('a hardware keyboard reaches and presses the items', (
+    tester,
+  ) async {
+    final taps = <WorkspaceView>[];
+    await _pump(tester, onSelected: taps.add);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+
+    expect(taps, WorkspaceView.values.take(2).toList());
+    expect(
+      tester
+          .widgetList<CarbonFocusRing>(find.byType(CarbonFocusRing))
+          .where((ring) => ring.visible),
+      hasLength(1),
+    );
+  });
 
   testWidgets('a tap selects, and a re-tap on the open view still reports', (
     tester,

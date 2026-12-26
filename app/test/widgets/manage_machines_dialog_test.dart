@@ -15,6 +15,7 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart'
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -165,9 +166,11 @@ void main() {
     await tester.tap(forgetButton('Gamma'));
     await settle(tester);
 
-    expect(find.text('Forget Gamma?'), findsWidgets);
+    // The question replaces the list; no second modal is opened.
+    expect(find.byType(CarbonModal), findsOneWidget);
+    expect(find.text('Forget Gamma'), findsOneWidget);
     expect(connections.forgotten, isEmpty);
-    await tester.tap(find.text('Forget').last);
+    await tester.tap(find.widgetWithText(CarbonButton, 'Forget'));
     await settle(tester);
 
     expect(connections.forgotten, ['gamma']);
@@ -183,7 +186,7 @@ void main() {
     await tester.pump();
     await tester.tap(forgetButton('Gamma'));
     await settle(tester);
-    await tester.tap(find.text('Forget').last);
+    await tester.tap(find.widgetWithText(CarbonButton, 'Forget'));
     await settle(tester);
 
     expect(forgetButton('Gamma'), findsNothing);
@@ -209,6 +212,29 @@ void main() {
     await settle(tester);
 
     expect(connections.forgotten, isEmpty);
+    expect(forgetButton('Beta'), findsOneWidget);
+  });
+
+  windowsTest('Escape leaves the question and returns focus to its row', (
+    tester,
+  ) async {
+    await openDialog(tester);
+    await tester.tap(forgetButton('Beta'));
+    await settle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+
+    expect(find.text('Machines'), findsOneWidget);
+    expect(connections.forgotten, isEmpty);
+    expect(
+      find.descendant(
+        of: forgetButton('Beta'),
+        matching: find.byElementPredicate(
+          (e) => e == FocusManager.instance.primaryFocus?.context,
+        ),
+      ),
+      findsOneWidget,
+    );
   });
 
   windowsTest('Close dismisses the dialog', (tester) async {

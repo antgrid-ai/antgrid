@@ -115,7 +115,7 @@ void main() {
     final order = [
       y(find.text('Rate limit on relay hello')),
       y(find.text('Toggle in app settings')),
-      y(find.text('Add to this task…')),
+      y(find.text('Add to this task')),
     ];
     final sorted = [...order]..sort();
     expect(order, sorted);
@@ -502,7 +502,7 @@ void main() {
       y(find.text('Update the relay README')),
       lessThan(y(button(closed))),
     );
-    expect(y(button(closed)), lessThan(y(find.text('Add to this task\u2026'))));
+    expect(y(button(closed)), lessThan(y(find.text('Add to this task'))));
     expect(find.text('Use the existing token set'), findsNothing);
     await tester.tap(button(closed));
     await tester.pump();

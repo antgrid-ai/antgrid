@@ -493,10 +493,10 @@ void main() {
     );
     // The notification sits in the reader's own scope; the Jump to live button
     // belongs to the wrapper's.
-    _expectFillWithin(
-      _carbonButtonNamed('Jump to live'),
-      colors.buttonSecondary,
-      'Jump to live',
+    // Floating beside the pane's own primary actions, so never a second one.
+    expect(
+      tester.widget<CarbonButton>(_carbonButtonNamed('Jump to live')).kind,
+      CarbonButtonKind.tertiary,
     );
     await _unmount(tester);
   });
@@ -557,10 +557,10 @@ void main() {
         CarbonThemeData.forBrightness(brightness).colors.tagGray.background,
         'status tag',
       );
-      _expectFillWithin(
-        _carbonButtonNamed('Jump to live'),
-        CarbonThemeData.forBrightness(brightness).colors.buttonSecondary,
-        'Jump to live',
+      // Floating beside the pane's own primary actions, so never a second one.
+      expect(
+        tester.widget<CarbonButton>(_carbonButtonNamed('Jump to live')).kind,
+        CarbonButtonKind.tertiary,
       );
       await _unmount(tester);
     },

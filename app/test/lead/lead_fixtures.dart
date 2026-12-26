@@ -570,6 +570,8 @@ List<Override> leadTestOverrides({
   List<Map<String, Object?>>? sentLog,
   LeadOutcome Function(Map<String, Object?> action)? reply,
   bool supported = true,
+  // Holds every answer back until it completes, to see a request in flight.
+  Future<void>? gate,
 }) => [
   focusedLeadSupportedProvider.overrideWithValue(supported),
   focusedLeadStateProvider.overrideWithValue(supported ? state : null),
@@ -578,6 +580,7 @@ List<Override> leadTestOverrides({
   ),
   leadRequestFnProvider.overrideWithValue((action) async {
     sentLog?.add(action);
+    await gate;
     return reply?.call(action) ?? const LeadOk({});
   }),
 ];

@@ -1844,6 +1844,25 @@ void main() {
       },
     );
 
+    testWidgets('a failed request does not mark the password field', (
+      tester,
+    ) async {
+      await _openPasswordStep(
+        tester,
+        store: _FakeAuthMethodStore({'user@example.com': AuthMethod.password}),
+        respond: (req) async => throw Exception('offline'),
+      );
+
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CarbonNotification), findsOneWidget);
+      expect(
+        tester.widget<CarbonTextInput>(find.byType(CarbonTextInput)).errorText,
+        isNull,
+      );
+    });
+
     testWidgets('an empty password is refused before any request', (
       tester,
     ) async {

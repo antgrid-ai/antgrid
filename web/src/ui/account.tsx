@@ -56,7 +56,12 @@ export function AccountPage(props: AccountPageProps) {
             your account.
           </InlineNotification>
         ) : (
-          <form method="post" action="/ui/account/delete" class="ab-form">
+          <form
+            method="post"
+            action="/ui/account/delete"
+            class="ab-form"
+            onsubmit={busyOnSubmit("Deleting…")}
+          >
             <TextField
               type="text"
               id="confirm-input"

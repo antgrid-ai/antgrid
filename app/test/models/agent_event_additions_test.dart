@@ -28,6 +28,21 @@ void main() {
     expect(plain.isSecret, isFalse);
   });
 
+  test('agent:question parses required (default false)', () {
+    AgentQuestion parse(Map<String, dynamic> extra) =>
+        parseAgentEvent({
+              'type': 'agent:question',
+              'sessionId': 's1',
+              'questionId': 'q1',
+              'kind': 'multi_select',
+              'prompt': 'Which?',
+              ...extra,
+            })
+            as AgentQuestion;
+    expect(parse({'required': true}).required, isTrue);
+    expect(parse({}).required, isFalse);
+  });
+
   test('agent:updateAvailable parses tool/installed/latest', () {
     final upd =
         parseAgentEvent({

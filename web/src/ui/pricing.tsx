@@ -125,6 +125,7 @@ function WaitlistCta({ email, id }: { email?: string | null; id: string }) {
           required
           autocomplete="email"
           aria-describedby={statusId}
+          scriptedError
           value={email ?? ""}
           placeholder="you@example.com"
         />

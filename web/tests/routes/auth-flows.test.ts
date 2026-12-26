@@ -103,7 +103,9 @@ describe("authentication flow boundaries", () => {
     expect((await pg.db.user.findFirstOrThrow()).emailVerified).toBe(false);
     const fields = { token: new URL(link).searchParams.get("token")!, csrf: html.match(/name="csrf" value="([^"]+)"/)![1] };
     const submit = (cookie?: string) => app.request("/ui/verify-email/confirm", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: "http://localhost:8787", ...cookie ? { cookie } : {} }, body: new URLSearchParams(fields) });
-    expect((await submit()).status).toBe(403);
+    const refused = await submit();
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("This page has expired");
     expect((await submit(cookies(review))).status).toBe(302);
     expect((await pg.db.user.findFirstOrThrow()).emailVerified).toBe(true);
     expect(await pg.db.session.count()).toBe(0);

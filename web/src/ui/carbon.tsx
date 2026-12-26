@@ -105,6 +105,7 @@ export function TextField({
   helper,
   aside,
   error,
+  scriptedError = false,
   ...rest
 }: {
   id: string;
@@ -114,6 +115,9 @@ export function TextField({
   aside?: Child;
   /** What is wrong with this one field. Takes the helper's place. */
   error?: string | null;
+  /** Renders the empty error slot for a script to fill, with `data-invalid` on
+   *  the wrapper, `aria-invalid` and `cds--text-input--invalid` on the input. */
+  scriptedError?: boolean;
 } & Omit<Attrs<"input">, "id">) {
   const describedBy = error ? `${id}-error` : helper ? `${id}-helper` : rest["aria-describedby"];
   return (
@@ -132,11 +136,11 @@ export function TextField({
           aria-invalid={error ? "true" : undefined}
           class={`cds--text-input cds--text-input--lg cds--layout--size-lg${error ? " cds--text-input--invalid" : ""}`}
         />
-        {error && (
+        {(error || scriptedError) && (
           <InvalidIcon class="cds--text-input__invalid-icon" />
         )}
       </div>
-      {error && (
+      {(error || scriptedError) && (
         <div id={`${id}-error`} class="cds--form-requirement">
           {error}
         </div>
@@ -167,6 +171,7 @@ export function Select({
    *  `aria-describedby` at `<id>-problem`. */
   problem?: string;
 } & Omit<Attrs<"select">, "id">) {
+  const refused = rest["aria-invalid"] && problem;
   return (
     <div class="cds--form-item ab-field">
       <div class="cds--select">
@@ -179,7 +184,7 @@ export function Select({
           <select
             {...rest}
             id={id}
-            aria-describedby={helper ? `${id}-helper` : undefined}
+            aria-describedby={refused ? `${id}-problem` : helper ? `${id}-helper` : undefined}
             class="cds--select-input cds--select-input--lg cds--layout--size-lg"
           >
             {options.map((option) => (
@@ -223,22 +228,33 @@ export function NumberField({
   helper,
   decrement,
   increment,
+  error,
   ...rest
 }: {
   id: string;
   label: string;
   helper: Child;
+  /** What is wrong with the count. Takes the helper's place. */
+  error?: string | null;
   decrement: { id: string; label: string };
   increment: { id: string; label: string };
 } & Omit<Attrs<"input">, "id" | "type">) {
   return (
     <div class="cds--form-item ab-field">
-      <div class="cds--number cds--number--lg cds--layout--size-lg">
+      <div class="cds--number cds--number--lg cds--layout--size-lg" data-invalid={error ? "true" : undefined}>
         <label class="cds--label" for={id}>
           {label}
         </label>
         <div class="cds--number__input-wrapper">
-          <input {...rest} type="number" id={id} aria-describedby={`${id}-helper`} />
+          <input
+            {...rest}
+            type="number"
+            id={id}
+            aria-describedby={error ? `${id}-error` : `${id}-helper`}
+            aria-invalid={error ? "true" : undefined}
+            data-invalid={error ? "true" : undefined}
+          />
+          {error && <InvalidIcon class="cds--number__invalid" />}
           <div class="cds--number__controls">
             <button
               type="button"
@@ -260,6 +276,11 @@ export function NumberField({
             <div class="cds--number__rule-divider" />
           </div>
         </div>
+        {error && (
+          <div id={`${id}-error`} class="cds--form-requirement">
+            {error}
+          </div>
+        )}
       </div>
       <div id={`${id}-helper`} class="cds--form__helper-text">
         {helper}

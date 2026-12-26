@@ -408,6 +408,7 @@ for (const page of ["users", "accounts"]) {
       for (const query of ["page=0", "page=-1", "page=1.5", "page=word", "page=", "page=9007199254740992", "includeDeleted=perhaps", "sort=unknown"]) {
         const res = await app.request(`/internal/${page}?${query}`, { headers: { cookie } });
         expect(res.status).toBe(400);
+        expect(await res.text()).toContain("Clear filters");
       }
       expect((await app.request(`/internal/${page}?page=999`, { headers: { cookie } })).status).toBe(200);
     });

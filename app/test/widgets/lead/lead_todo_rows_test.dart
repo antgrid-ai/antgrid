@@ -282,7 +282,7 @@ void main() {
       'digest': 'dg3',
     });
     await _tap(tester, find.text('Review'));
-    await _tap(tester, find.text('OK'));
+    await _tap(tester, find.text('Confirm'));
     expect(sent.last, {
       'kind': LeadActionKind.todoOk,
       'taskId': 'b2',
@@ -329,7 +329,7 @@ void main() {
     expect(sent.last, {'kind': LeadActionKind.todoKeep, 'taskId': 'b2'});
 
     await _tap(tester, find.text('Review').at(0));
-    await _tap(tester, find.text('OK'));
+    await _tap(tester, find.text('Confirm'));
     expect(sent.last, {'kind': LeadActionKind.todoOk, 'taskId': 'b2'});
   });
 

@@ -2,6 +2,7 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/widgets/markup/crop_frame.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _canvas = Rect.fromLTWH(50, 50, 300, 200);
@@ -46,6 +47,41 @@ Future<void> _drag(WidgetTester tester, Key key, Offset by) async {
 }
 
 void main() {
+  testWidgets('a focused handle moves with the arrows and clamps like a drag', (
+    tester,
+  ) async {
+    final crop = await _pump(tester, const Rect.fromLTRB(100, 100, 400, 300));
+    Focus.of(
+      tester.element(find.byKey(CropFrame.handleKey('topLeft'))),
+    ).requestFocus();
+    await tester.pump();
+
+    // 8 canvas pixels at half a canvas pixel per source pixel.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(crop.value.left, 116);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    for (var i = 0; i < 10; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(crop.value.top, 0);
+    expect(crop.value.bottomRight, const Offset(400, 300));
+  });
+
+  testWidgets('the focused body moves the whole crop', (tester) async {
+    final crop = await _pump(tester, const Rect.fromLTRB(100, 100, 400, 300));
+    Focus.of(tester.element(find.byKey(CropFrame.bodyKey))).requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+
+    expect(crop.value, const Rect.fromLTRB(100, 116, 400, 316));
+  });
+
   testWidgets('a corner dragged past the canvas stops at its edge', (
     tester,
   ) async {

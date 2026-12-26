@@ -537,6 +537,13 @@ Future<bool> _openColdRemoteProject(
   }
 }
 
+/// What a project row says about a config it could not load. [detail] is the
+/// parser's text, kept because the user needs it to fix their own file.
+String configErrorCopy(String? detail) {
+  const lead = "Couldn't read antgrid.yaml. Fix it and save.";
+  return detail == null || detail.isEmpty ? lead : '$lead $detail';
+}
+
 /// The project's latest status carries an error. The row owns the key so
 /// widget tests can locate the mark per-project. Tapping it surfaces
 /// [message] in a toast, which works on mobile (no hover) where a tooltip
@@ -559,7 +566,15 @@ class DrawerConfigErrorMark extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
-      onTap: () => showAppToast(context, msg, kind: ToastKind.error),
+      onTap: () => showAppToastOverlay(
+        context,
+        toast: AppToast(
+          title: "Couldn't read antgrid.yaml",
+          subtitle: 'Fix it and save. $msg',
+          kind: ToastKind.error,
+        ),
+        duration: const Duration(seconds: 8),
+      ),
       child: glyph,
     );
   }

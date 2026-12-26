@@ -217,7 +217,7 @@ void main() {
         // never committed — so offering to delete it would be a second
         // destructive choice with no upside to weigh it against.
         expect(find.byType(CarbonCheckbox), findsNothing);
-        await _tap(t, 'Force delete');
+        await _tap(t, 'Delete');
       },
     );
     expect(result, SessionDeleteResult.deleted);
@@ -254,7 +254,7 @@ void main() {
         );
         await t.tap(find.byType(CarbonCheckbox));
         await t.pumpAndSettle();
-        await _tap(t, 'Force delete');
+        await _tap(t, 'Delete');
       },
     );
     expect(result, SessionDeleteResult.deleted);
@@ -278,7 +278,7 @@ void main() {
       deleter: deleter,
       drive: (t) async {
         await _tap(t, 'Delete');
-        await _tap(t, 'Force delete');
+        await _tap(t, 'Delete');
       },
     );
     expect(result, SessionDeleteResult.failed);
@@ -421,7 +421,7 @@ void main() {
         await _tap(t, 'Delete');
         await t.tap(find.byType(CarbonCheckbox));
         await t.pumpAndSettle();
-        await _tap(t, 'Force delete');
+        await _tap(t, 'Delete');
       },
     );
     await _tap(tester, 'Retry');

@@ -2,12 +2,14 @@ import 'dart:math' as math;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../design/ab_carbon.dart';
 
 /// A two-pane layout with a draggable divider between [left] and [right].
 /// On drag, the split ratio updates smoothly. Double-tap the handle to
-/// reset to 50/50.
+/// reset to 50/50. A focused handle moves with the arrow keys, goes to either
+/// limit with Home and End, and resets with Enter.
 class ResizablePane extends StatefulWidget {
   final Widget left;
   final Widget right;
@@ -45,6 +47,7 @@ class ResizablePane extends StatefulWidget {
 }
 
 const double _handleWidth = 4.0;
+const double _keyStep = 0.02;
 
 class _ResizablePaneState extends State<ResizablePane> {
   late double _ratio;
@@ -78,6 +81,18 @@ class _ResizablePaneState extends State<ResizablePane> {
     minRightWidth: widget.minRightWidth,
   );
 
+  /// Where [delta] would leave the split, held to the same limits as a drag.
+  double _stepped(double delta) {
+    final available = _available;
+    final layout = _layout;
+    return layout.clampRatio(available, layout.clampRatio(available) + delta);
+  }
+
+  void _moveTo(double ratio) {
+    setState(() => _ratio = ratio);
+    widget.onRatioChanged?.call(_layout.clampRatio(_available));
+  }
+
   @override
   Widget build(BuildContext context) {
     // Children must mount during build: a LayoutBuilder would reparent the
@@ -106,10 +121,10 @@ class _ResizablePaneState extends State<ResizablePane> {
                 _ratio = layout.clampRatio(available, current + dx / available);
               });
             },
-            onDoubleTap: () {
-              setState(() => _ratio = 0.5);
-              widget.onRatioChanged?.call(_layout.clampRatio(_available));
-            },
+            onDoubleTap: () => _moveTo(0.5),
+            percent: (_layout.clampRatio(0) * 100).round(),
+            onStep: (steps) => _moveTo(_stepped(steps * _keyStep)),
+            onLimit: (toEnd) => _moveTo(_stepped(toEnd ? 1 : -1)),
           ),
         ),
         LayoutId(id: _PaneSlot.right, child: widget.right),
@@ -187,6 +202,11 @@ class _DragHandle extends StatefulWidget {
   final ValueChanged<double> onDragUpdate;
   final VoidCallback onDoubleTap;
 
+  /// The left pane's share, for assistive technology.
+  final int percent;
+  final ValueChanged<int> onStep;
+  final ValueChanged<bool> onLimit;
+
   const _DragHandle({
     required this.width,
     required this.isDragging,
@@ -194,6 +214,9 @@ class _DragHandle extends StatefulWidget {
     required this.onDragEnd,
     required this.onDragUpdate,
     required this.onDoubleTap,
+    required this.percent,
+    required this.onStep,
+    required this.onLimit,
   });
 
   @override
@@ -202,11 +225,72 @@ class _DragHandle extends StatefulWidget {
 
 class _DragHandleState extends State<_DragHandle> {
   bool _isHovered = false;
+  bool _showFocus = false;
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    // Modified arrows are the workspace's own shortcuts.
+    if (keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.arrowLeft:
+        widget.onStep(-1);
+      case LogicalKeyboardKey.arrowRight:
+        widget.onStep(1);
+      case LogicalKeyboardKey.home:
+        widget.onLimit(false);
+      case LogicalKeyboardKey.end:
+        widget.onLimit(true);
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.numpadEnter:
+        widget.onDoubleTap();
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isActive = widget.isDragging || _isHovered;
+    final isActive = widget.isDragging || _isHovered || _showFocus;
 
+    return Focus(
+      onKeyEvent: _onKey,
+      includeSemantics: false,
+      child: Builder(
+        builder: (context) {
+          final node = Focus.of(context);
+          return Semantics(
+            container: true,
+            slider: true,
+            focusable: true,
+            focused: node.hasPrimaryFocus,
+            label: 'Resize panes',
+            value: '${widget.percent}%',
+            increasedValue: '${math.min(100, widget.percent + 2)}%',
+            decreasedValue: '${math.max(0, widget.percent - 2)}%',
+            onIncrease: () => widget.onStep(1),
+            onDecrease: () => widget.onStep(-1),
+            onFocus: node.requestFocus,
+            child: _pointerTarget(isActive),
+          );
+        },
+      ),
+      onFocusChange: (focused) => setState(
+        () => _showFocus =
+            focused &&
+            FocusManager.instance.highlightMode ==
+                FocusHighlightMode.traditional,
+      ),
+    );
+  }
+
+  Widget _pointerTarget(bool isActive) {
     return MouseRegion(
       cursor: SystemMouseCursors.resizeColumn,
       onEnter: (_) => setState(() => _isHovered = true),
@@ -217,6 +301,7 @@ class _DragHandleState extends State<_DragHandle> {
         onHorizontalDragEnd: (_) => widget.onDragEnd(),
         onHorizontalDragUpdate: (d) => widget.onDragUpdate(d.delta.dx),
         onDoubleTap: widget.onDoubleTap,
+        excludeFromSemantics: true,
         child: SizedBox(
           width: widget.width,
           child: AbCarbonScope(
@@ -226,7 +311,9 @@ class _DragHandleState extends State<_DragHandle> {
                 // The background keeps the gutter beside the 1px line the pane
                 // colour rather than the Scaffold's.
                 return ColoredBox(
-                  color: colors.background,
+                  // The handle is too narrow for an outline, so keyboard focus
+                  // fills it.
+                  color: _showFocus ? colors.focus : colors.background,
                   child: Center(
                     child: AnimatedContainer(
                       duration: CarbonMotion.resolve(

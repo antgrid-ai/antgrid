@@ -90,7 +90,14 @@ import { fetchConnections, fetchUserConnections } from "../relay/push.js";
 import { loadUsageStats, summarizeLiveRelay } from "../usage/stats.js";
 import { listUserSessions, type UserSession } from "../services/sessions.js";
 import { AccountPage, AccountDeletedPage } from "../ui/account.js";
-import { CURRENT_PASSWORD_WRONG, PASSWORDS_DIFFER } from "../ui/password-errors.js";
+import {
+  CURRENT_PASSWORD_WRONG,
+  PASSWORD_REFUSED,
+  PASSWORDS_DIFFER,
+  passwordTooLong,
+  passwordTooShort,
+} from "../ui/password-errors.js";
+import { MessagePage } from "../ui/message.js";
 import {
   deleteUserAccount,
   hasRenewingPaidSubscription,
@@ -128,7 +135,7 @@ import {
   parseInviteNotice,
   type InviteNotice,
 } from "../ui/invite.js";
-import { TeamPage } from "../ui/team.js";
+import { INVITE_EMAIL_NOTICES, TeamPage } from "../ui/team.js";
 import { parseTeamNotice, type TeamNotice } from "../ui/team-notice.js";
 
 // Internal operator pages (/internal/*) are restricted to named operators. Gate on
@@ -164,6 +171,12 @@ const CHECKOUT_NOTICE: Record<string, string> = {
   throttled: "Too many order updates. Wait a moment and try again.",
 };
 
+/** Which checkout control a refused order is about, if any. */
+function checkoutFailureField(failure: Extract<StartCheckoutResult, { ok: false }>): "seats" | "country" | null {
+  if (failure.error === "SEATS_ABOVE_PLAN_MAX") return "seats";
+  return failure.error === "COUNTRY_REQUIRED" ? "country" : null;
+}
+
 function checkoutFailureNotice(failure: Extract<StartCheckoutResult, { ok: false }>): string {
   if (failure.error === "SEATS_ABOVE_PLAN_MAX") {
     const max = failure.maxSeats;
@@ -182,6 +195,12 @@ const REFUSAL_COPY = new Map<string, string>([
   // These pages also offer another way in, which the shared wording does not.
   [ADMISSION_REFUSAL.suppressed.code, "We can't send email to that address. Check the spelling, or sign in another way."],
 ]);
+
+/** The refusals the sign-in and sign-up pages also put under the address field. */
+const ADDRESS_REFUSALS = new Set(REFUSAL_COPY.values());
+
+const RESET_DOMAIN_REFUSAL = "That email domain can't receive mail. Check the address and try again.";
+const RESET_ADDRESS_REFUSAL = "We can't send email to that address. Check the spelling.";
 
 /** Page copy for a Better-Auth refusal code decided from the address alone. */
 function refusalCopy(code: string | null): string | null {
@@ -357,10 +376,10 @@ export function uiRoutes(deps: {
 
   /** The refusal for an invite that may not be mailed to this address yet, or
    *  null. Per-recipient budget first, then DNS and suppression. */
-  async function inviteRefusal(c: import("hono").Context, email: string): Promise<Response | null> {
+  async function inviteRefusal(c: UiContext, email: string, typed: string | null): Promise<Response | null> {
     const retry = await rateDatabase.$transaction((tx) => recipientLimit(tx as DB, deps.env.BETTER_AUTH_SECRET, email));
-    if (retry) { c.header("Retry-After", String(retry)); return c.text("Please wait before requesting another email.", 429); }
-    if (await inviteUndeliverable(email)) return teamRedirect(c, "undeliverable");
+    if (retry) { c.header("Retry-After", String(retry)); return renderTeam(c, "throttled", { email: typed }, 429); }
+    if (await inviteUndeliverable(email)) return teamRedirect(c, "undeliverable", typed !== null);
     return null;
   }
 
@@ -379,10 +398,10 @@ export function uiRoutes(deps: {
    *  unenforced ceiling surfaces as a generic "try again" that never succeeds. */
   function passwordLengthError(password: string): string | null {
     if (password.length < MIN_PASSWORD_LENGTH) {
-      return `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+      return passwordTooShort(MIN_PASSWORD_LENGTH);
     }
     if (password.length > MAX_PASSWORD_LENGTH) {
-      return `Password must be at most ${MAX_PASSWORD_LENGTH} characters`;
+      return passwordTooLong(MAX_PASSWORD_LENGTH);
     }
     return null;
   }
@@ -441,6 +460,7 @@ export function uiRoutes(deps: {
     return c.html(
       <LoginPage
         error={error}
+        emailError={error && ADDRESS_REFUSALS.has(error) ? error : null}
         notice={notice}
         email={email}
         apple={appleSignInConfigured(deps.env)}
@@ -641,16 +661,18 @@ export function uiRoutes(deps: {
     return c.redirect(returnDestination(c));
   });
 
-  r.get("/signup", (c) =>
-    c.html(
+  r.get("/signup", (c) => {
+    const error = c.req.query("error") ?? null;
+    return c.html(
       <SignUpPage
         email={c.req.query("email") ?? null}
-        error={c.req.query("error") ?? null}
+        error={error}
+        emailError={error && ADDRESS_REFUSALS.has(error) ? error : null}
         minPasswordLength={MIN_PASSWORD_LENGTH}
         maxPasswordLength={MAX_PASSWORD_LENGTH}
       />
-    )
-  );
+    );
+  });
 
   r.post("/ui/signup", async (c) => {
     // Bucket ahead of the body read, as everywhere here — see
@@ -691,7 +713,7 @@ export function uiRoutes(deps: {
     if (!res.ok) {
       const code = await authErrorCode(res);
       if (code === "PASSWORD_TOO_SHORT" || code === "PASSWORD_TOO_LONG") {
-        return fail(passwordLengthError(password) ?? "Choose a different password");
+        return fail(passwordLengthError(password) ?? PASSWORD_REFUSED);
       }
       const refusal = refusalCopy(code);
       if (refusal) return fail(refusal);
@@ -780,17 +802,19 @@ export function uiRoutes(deps: {
     return c.redirect(returnDestination(c));
   });
 
-  r.get("/forgot-password", (c) =>
-    c.html(
+  r.get("/forgot-password", (c) => {
+    const error = c.req.query("error") ?? null;
+    return c.html(
       <ForgotPasswordPage
-        error={c.req.query("error") ?? null}
+        error={error}
+        emailError={error === RESET_DOMAIN_REFUSAL || error === RESET_ADDRESS_REFUSAL ? error : null}
         // Carried in from step 2's "Forgot your password?" link. A prefill only
         // — the page still sends to whatever is submitted, and still answers
         // identically for an address with no account.
         email={c.req.query("email") ?? null}
       />
-    )
-  );
+    );
+  });
 
   r.post("/ui/forgot-password", async (c) => {
 
@@ -820,8 +844,8 @@ export function uiRoutes(deps: {
     if (!response.ok) {
       const undeliverable = response.status === 429 ? null : await undeliverableKind(response);
       // The email is still not echoed: the page must not undo the account-blind answer.
-      if (undeliverable === "domain") return redirectWith(c, "/forgot-password", { error: "That email domain can't receive mail. Check the address and try again." });
-      if (undeliverable === "address") return redirectWith(c, "/forgot-password", { error: "We can't send email to that address. Check the spelling." });
+      if (undeliverable === "domain") return redirectWith(c, "/forgot-password", { error: RESET_DOMAIN_REFUSAL });
+      if (undeliverable === "address") return redirectWith(c, "/forgot-password", { error: RESET_ADDRESS_REFUSAL });
       return redirectWith(c, "/forgot-password", { error: response.status === 429 ? "Too many requests. Try again later." : "Email service unavailable. Try again." });
     }
     return c.redirect("/forgot-password/sent");
@@ -1002,7 +1026,14 @@ export function uiRoutes(deps: {
     const form = await c.req.formData();
     const id = String(form.get("id") ?? "");
     const token = String(form.get("token") ?? "");
-    if (!getCookie(c, `antgrid.approve_csrf.${String(form.get("id") ?? "")}`) || getCookie(c, `antgrid.approve_csrf.${String(form.get("id") ?? "")}`) !== form.get("csrf")) return c.text("Forbidden", 403);
+    if (!getCookie(c, `antgrid.approve_csrf.${String(form.get("id") ?? "")}`) || getCookie(c, `antgrid.approve_csrf.${String(form.get("id") ?? "")}`) !== form.get("csrf")) {
+      return c.html(
+        <MessagePage title="This approval page has expired" action={{ href: "/login", label: "Back to sign in" }}>
+          Open the link in your email again to approve the sign-in.
+        </MessagePage>,
+        403,
+      );
+    }
     try {
       await deps.auth.api.crossDeviceApprove({
         method: "POST",
@@ -1108,8 +1139,10 @@ export function uiRoutes(deps: {
   /** Every team verb reports through the team page as a closed code, so the
    *  wording stays server-side and out of a parameter anyone can hand a signed-in
    *  owner — the same contract `?cancel=` already uses on the dashboard. */
-  function teamRedirect(c: import("hono").Context, invite: TeamNotice) {
-    return redirectWith(c, "/team", { invite });
+  function teamRedirect(c: import("hono").Context, invite: TeamNotice, aboutAddress = false) {
+    // A marker, never the address: it belongs to someone else, and a URL ends
+    // up in history and access logs.
+    return redirectWith(c, "/team", { invite, ...(aboutAddress ? { field: "email" } : {}) });
   }
 
   /** Refusals `createAccountInvite` raises, in the owner's words. Anything not
@@ -1137,7 +1170,15 @@ export function uiRoutes(deps: {
    * invite verbs gate on — so a member is never shown a control the POST behind
    * it would refuse, and never shown the numbers on someone else's contract.
    */
-  r.get("/team", requireUserOrRedirect({ auth: deps.auth, db: deps.db }), async (c) => {
+  r.get("/team", requireUserOrRedirect({ auth: deps.auth, db: deps.db }), (c) =>
+    renderTeam(c, parseTeamNotice(c.req.query("invite")), { aboutAddress: c.req.query("field") === "email" }));
+
+  async function renderTeam(
+    c: UiContext,
+    notice: TeamNotice | null,
+    invite: { aboutAddress?: boolean; email?: string | null },
+    status: 200 | 429 = 200,
+  ): Promise<Response> {
     const userId = c.get("userId");
     // Ahead of every read, as on /account and /dashboard: this page reports an
     // account's entitlement, and provisioning is what guarantees there is one.
@@ -1149,7 +1190,6 @@ export function uiRoutes(deps: {
     ]);
     if (!accountId) return c.redirect("/login");
     const user = layoutUser(c);
-    const notice = parseTeamNotice(c.req.query("invite"));
     // Joining another team leaves the account you own, members and all, and
     // this page then shows the team you joined. Its people block your account's
     // deletion and none of the verbs here can reach them, so say where they are.
@@ -1180,7 +1220,8 @@ export function uiRoutes(deps: {
             // has nowhere to put them.
             canLeave: membership !== null && account?.userId !== userId && otherOwners > 0,
           }}
-        />
+        />,
+        status,
       );
     }
 
@@ -1204,6 +1245,8 @@ export function uiRoutes(deps: {
         user={user}
         notice={notice}
         hiddenTeamMembers={hiddenTeamMembers}
+        inviteEmail={invite.email}
+        inviteAddressRefused={invite.aboutAddress}
         view={{
           kind: "owner",
           seatsPurchased: sub?.seats ?? null,
@@ -1228,9 +1271,10 @@ export function uiRoutes(deps: {
             bounced: i.deliveryStatus !== null,
           })),
         }}
-      />
+      />,
+      status,
     );
-  });
+  }
 
   r.use("/ui/team/*", requireUserOrRedirect({ auth: deps.auth, db: deps.db }));
 
@@ -1280,7 +1324,7 @@ export function uiRoutes(deps: {
     if (!role) return teamRedirect(c, "failed");
     const normalized = normalizeInviteEmail(email);
     if (normalized) {
-      const refusal = await inviteRefusal(c, normalized);
+      const refusal = await inviteRefusal(c, normalized, email);
       if (refusal) return refusal;
     }
 
@@ -1295,7 +1339,10 @@ export function uiRoutes(deps: {
           invitedBy: c.get("userEmail") ?? "A team owner", baseUrl: deps.env.BETTER_AUTH_URL });
       });
     } catch (error) {
-      if (error instanceof InviteError) return teamRedirect(c, CREATE_NOTICE[error.code] ?? "failed");
+      if (error instanceof InviteError) {
+        const notice = CREATE_NOTICE[error.code] ?? "failed";
+        return teamRedirect(c, notice, INVITE_EMAIL_NOTICES.has(notice));
+      }
       return teamRedirect(c, "send_failed");
     }
     return teamRedirect(c, "sent");
@@ -1312,7 +1359,7 @@ export function uiRoutes(deps: {
 
     const pendingInvite = await findPendingInviteByIdWithHash(deps.db,id);
     if (pendingInvite?.accountId === accountId) {
-      const refusal = await inviteRefusal(c, pendingInvite.email);
+      const refusal = await inviteRefusal(c, pendingInvite.email, null);
       if (refusal) return refusal;
     }
     // Mints a new token and invalidates the one already in the invitee's inbox.
@@ -1475,7 +1522,14 @@ export function uiRoutes(deps: {
     // Honest 429 rather than the invalid-link page: telling a rate-limited
     // invitee their invitation is dead is the one answer they cannot recover
     // from, and they would ask the owner to burn a seat re-sending it.
-    if (!inviteLinkLimiter(ipKey(c))) return c.text("Too many requests", 429);
+    if (!inviteLinkLimiter(ipKey(c))) {
+      return c.html(
+        <MessagePage title="Too many attempts" user={user}>
+          Wait a minute, then open the invitation link again.
+        </MessagePage>,
+        429,
+      );
+    }
     if (!z.uuid().safeParse(id).success || !token) {
       return c.html(<InviteInvalidPage user={user} />);
     }
@@ -1547,14 +1601,23 @@ export function uiRoutes(deps: {
     return Object.fromEntries(Object.entries(params).map(([key, values]) => [key, values[0]]));
   }
 
+  function badFilters(c: UiContext, path: string) {
+    return c.html(
+      <MessagePage title="Those filters don't work" user={layoutUser(c)} action={{ href: path, label: "Clear filters" }}>
+        Change the filters, or clear them.
+      </MessagePage>,
+      400,
+    );
+  }
+
   r.get("/internal/auth", requireReadOnlyUserOrRedirect(deps), requireOperator("auth"), async (c) => {
     const filter = AuthReportQuery.safeParse(operatorQuery(c));
-    if (!filter.success) return c.text("Invalid filters", 400);
+    if (!filter.success) return badFilters(c, "/internal/auth");
     return c.html(<AuthReportPage user={layoutUser(c)} filter={filter.data} data={await loadAuthReport(deps.db, filter.data)} />);
   });
   r.get("/internal/users", requireReadOnlyUserOrRedirect(deps), requireOperator("users"), async (c) => {
     const query = OperatorUsersQuerySchema.safeParse(operatorQuery(c));
-    if (!query.success) return c.text("Invalid query parameters", 400);
+    if (!query.success) return badFilters(c, "/internal/users");
     const data = await loadOperatorUsers(deps.db, query.data);
     return c.html(<OperatorUsersPage user={layoutUser(c)} data={data} query={query.data} />);
   });
@@ -1574,7 +1637,7 @@ export function uiRoutes(deps: {
 
   r.get("/internal/accounts", requireReadOnlyUserOrRedirect(deps), requireOperator("accounts"), async (c) => {
     const query = OperatorAccountsQuerySchema.safeParse(operatorQuery(c));
-    if (!query.success) return c.text("Invalid query parameters", 400);
+    if (!query.success) return badFilters(c, "/internal/accounts");
     const data = await loadOperatorAccounts(deps.db, query.data);
     return c.html(<OperatorAccountsPage user={layoutUser(c)} data={data} query={query.data} />);
   });
@@ -1709,7 +1772,7 @@ export function uiRoutes(deps: {
   function renderCheckout(
     c: UiContext,
     ctx: CheckoutContext,
-    order: { seats: number; order: CheckoutOrder | null; notice: string | null },
+    order: { seats: number; order: CheckoutOrder | null; notice: string | null; field?: "seats" | "country" | null },
     status?: 400 | 409 | 503
   ) {
     const page = (
@@ -1725,6 +1788,7 @@ export function uiRoutes(deps: {
         maxSeats={ctx.maxSeats}
         order={order.order}
         notice={order.notice}
+        noticeField={order.field ?? null}
       />
     );
     return status ? c.html(page, status) : c.html(page);
@@ -1795,6 +1859,7 @@ export function uiRoutes(deps: {
           seats: 1,
           order: null,
           notice: `Choose between 1 and ${seatCeiling(ctx.maxSeats)} seats.`,
+          field: "seats",
         },
         400
       );
@@ -1815,7 +1880,7 @@ export function uiRoutes(deps: {
       return renderCheckout(
         c,
         ctx,
-        { seats, order: null, notice: checkoutFailureNotice(result) },
+        { seats, order: null, notice: checkoutFailureNotice(result), field: checkoutFailureField(result) },
         result.status
       );
     }

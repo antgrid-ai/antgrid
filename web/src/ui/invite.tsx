@@ -120,7 +120,7 @@ export function InvitePage(p: InvitePageProps) {
             </ButtonLink>
           </>
         ) : (
-          <form method="post" action="/logout" class="ab-form">
+          <form method="post" action="/logout" class="ab-form" onsubmit={busyOnSubmit("Signing out…")}>
             <Button full kind="tertiary">
               Sign out
             </Button>
