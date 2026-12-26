@@ -92,6 +92,9 @@ test("each renderer matches its specified text", () => {
   expect(pre).toContain("Work only in this folder (/w/x) on branch orchestrator/x.");
   expect(pre).toContain("bring development (or the branch the goal names) into this branch");
   expect(pre).toContain("The orchestrator marks a goal done only from your end-of-turn report");
+  expect(pre).toContain("Only add to history: no rebase, no amend, no deleted branches.");
+  // The Lead may pass on such a request from the user, so the agent's rule has to leave room for it.
+  expect(pre).toContain("Go past these two limits only when the user's own words ask for exactly that.");
   expect(pre).not.toContain("{");
   expect(WORKER_PREAMBLE).toContain("{checkoutPath}");
 });
@@ -367,7 +370,7 @@ test("renderUserRelay is instruction-fenced with the owner's words verbatim", ()
   const out = renderUserRelay("Dark mode", "Use the blue one.\nNot the red.");
   expect(out).toBe(
     [
-      'Antgrid passes on the user\'s own words about your task "Dark mode". They come from the user, not the orchestrator: follow them within the rules you were given at the start, in your own copy only.',
+      'Antgrid passes on the user\'s own words about your task "Dark mode". They come from the user, not the orchestrator: follow them within the rules you were given at the start.',
       fenceOpen("INSTRUCTION"),
       "Use the blue one.",
       "Not the red.",
@@ -641,7 +644,7 @@ test("a project-folder preamble says the folder is the user's, changes nothing a
 
 test("every preamble names the evidence folder before the closing lines", () => {
   const pre = renderWorkerPreamble({ checkoutPath: "/w/x", branch: "orchestrator/x", baseBranch: "development", evidenceDir: "/tmp/ev" });
-  expect(pre).toContain("save it in /tmp/ev or keep it in your folder, and name its full path in your end-of-turn report");
+  expect(pre).toContain("save it in /tmp/ev (the one place outside this folder you may save files), and name its full path in your end-of-turn report");
   expect(pre.split("\n").at(-1)).toContain("Now:");
   expect(renderWorkerPreamble({ checkoutPath: "/w/x", branch: "b", baseBranch: "d" })).not.toContain("evidence");
 });
@@ -668,7 +671,8 @@ test("goals marked as needing a file say so, and the quote is labelled by where 
 test("relays and the turn report use folder wording for a project worker", () => {
   expect(renderLeadInstruction({ taskTitle: "T", text: "x" })).toContain("in your own copy only");
   expect(renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder: true })).toContain("in the project folder, changing nothing");
-  expect(renderUserRelay("T", "x")).toContain("in your own copy only");
+  // The user may ask for more than the agent's copy, so the header sets no limit of its own.
+  expect(renderUserRelay("T", "x")).toContain("within the rules you were given at the start.");
   expect(renderUserRelay("T", "x", true)).toContain("in the project folder, changing nothing");
   const base = { taskTitle: "T", goalTitles: ["G"], workerName: "W", tool: "codex", branch: "", shortSha: "abc", ahead: 0, behind: 0, baseBranch: "", dirtyCount: 7, reportTail: "ok", outcome: "finished" };
   const report = renderLeadReport({ ...base, inProjectFolder: true });

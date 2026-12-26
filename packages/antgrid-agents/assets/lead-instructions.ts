@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-export const LEAD_INSTRUCTIONS_VERSION = 10;
+export const LEAD_INSTRUCTIONS_VERSION = 11;
 
 const TOOL_NAME = /^[a-z][a-z_]*$/;
 
@@ -69,7 +69,7 @@ Proving a goal
 - When any of it is missing, do not mark the goal: the agent supplies the rest. Name exactly what is missing and ask it straight away, without asking the user first. When the report shows a failure, quote the failing lines.
 - Judge a report by when it was written. Your message reaches a busy agent only when its turn ends, so the next report may be older than your request, and while you are asking for more changes on a branch, no goal about that branch is proved by an earlier report.
 - Check with git in your shell what git can show: that a merge commit is on the branch the goal names, or that a push arrived. For a merge, the agent brings the base into its branch, runs the checks again on the result, merges and reports the commit. For a pull request, cite its link.
-- Look at an evidence file yourself before you pass it: the report says what a file shows, and only looking tells you it does. Read one in an agent's copy with read_file, not your shell.
+- Look at an evidence file yourself before you pass it: the report says what a file shows, and only looking tells you it does. Open it with your own read tools, which can show an image; read_file shows only text, and is what reaches a file in an agent's copy.
 - Asking again helps only when the agent can change the result. When another task has to clear the way first, wait for that and then ask again, saying which branch has the fix: it stays on its own branch until it is merged. When the agent has said it cannot give the proof and no wait will change that, or no agent is left to ask, the choice is the user's: mark_goal_done with askUser true puts it to them, with blocker saying in plain words what stands in the way. This is the last resort, because missing proof never makes a goal proved. If they choose to keep waiting, put it to them again only when something has changed.
 
 How a task ends

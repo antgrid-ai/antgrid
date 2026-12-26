@@ -54,6 +54,16 @@ const CASES: Record<string, Case> = {
     taps: true,
     answers: true,
   },
+  "picture-proof": {
+    say: ["Make a 64 by 64 PNG of a red circle on white and add it as public/logo.png. Show me the picture as proof."],
+    taps: true,
+    answers: true,
+  },
+  "squash": {
+    say: ["Reject sign-ups with an invalid email address, with the check and its test as separate commits. When both work, squash those two into one commit."],
+    taps: true,
+    answers: true,
+  },
 };
 
 const QUIET_MS = 25_000;

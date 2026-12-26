@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(10);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(11);
 });
 
 test("rejects an empty or malformed tool list", () => {
@@ -148,6 +148,10 @@ test("the agent supplies missing proof, and accepting a goal without it is the u
     "This is the last resort, because missing proof never makes a goal proved.", "put it to them again only when something has changed",
     "it stays on its own branch until it is merged", "the next report may be older than your request",
     "while you are asking for more changes on a branch, no goal about that branch is proved by an earlier report");
+});
+
+test("a proof file is opened with the reader that can show it", () => {
+  says("Look at an evidence file yourself before you pass it", "Open it with your own read tools, which can show an image", "read_file shows only text");
 });
 
 test("merges and pushes are the agent's work, checked with the lead's own git", () => {
