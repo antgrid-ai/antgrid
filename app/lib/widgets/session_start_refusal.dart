@@ -52,3 +52,9 @@ void reportSessionNotice(
   kind: kind,
   duration: const Duration(seconds: 8),
 );
+
+void reportProjectNotConnected(AppToaster? toaster) => reportSessionNotice(
+  toaster,
+  kProjectNotConnectedCopy,
+  kind: ToastKind.error,
+);

@@ -53,6 +53,7 @@ class _HistoryListState extends State<_HistoryList> {
         error: true,
         action: CarbonButton(
           label: 'Retry',
+          kind: CarbonButtonKind.tertiary,
           onPressed: widget.fileService.loadHistory,
         ),
       );

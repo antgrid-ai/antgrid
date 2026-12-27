@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,8 +11,21 @@ import 'package:http/testing.dart';
 
 import 'package:antgrid/billing/pricing_visibility.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
+import 'package:antgrid/providers/provisioning_coordinator.dart';
 import 'package:antgrid/screens/device_cap_dialog.dart';
 import 'package:antgrid/services/devices_api.dart';
+import 'package:antgrid/services/keychain_device_store.dart';
+import 'package:antgrid/services/provisioning_coordinator.dart';
+
+class _FailingProvisioning extends Fake implements ProvisioningCoordinator {
+  int calls = 0;
+
+  @override
+  Future<DeviceRecord> retryCurrentUser() async {
+    calls++;
+    throw StateError('keychain');
+  }
+}
 
 DeviceCapInfo _info() => DeviceCapInfo(
   message:
@@ -106,11 +120,12 @@ void main() {
     await tester.tap(_button('Remove').first);
     await tester.pumpAndSettle();
 
-    // Confirm dialog is up; confirm the removal (its button is pushed last).
-    await tester.tap(_button('Remove').last);
+    // The dialog now asks, in place: one Remove left, and no second modal.
+    expect(find.byType(CarbonModal), findsOneWidget);
+    await tester.tap(_button('Remove'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Could not remove'), findsOneWidget);
+    expect(find.textContaining("Couldn't remove"), findsOneWidget);
     // Revoke failed, so the device stays in the list.
     expect(find.text('Old laptop'), findsOneWidget);
     // The failure reads as Carbon's inline error notification, not bare text.
@@ -120,13 +135,84 @@ void main() {
     expect(notification.kind, CarbonNotificationKind.error);
   });
 
-  testWidgets('the app-limit footer is Close alone, as a secondary button', (
+  testWidgets('Escape and Cancel answer the question, not the dialog', (
+    tester,
+  ) async {
+    // Through the real route: Escape is the route's to hand on.
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) => TextButton(
+              onPressed: () => showDeviceCapDialog(context, ref, _info()),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_button('Remove').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Remove device'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Device limit reached'), findsOneWidget);
+    expect(_button('Remove'), findsNWidgets(2));
+
+    await tester.tap(_button('Remove').first);
+    await tester.pumpAndSettle();
+    await tester.tap(_button('Cancel'));
+    await tester.pumpAndSettle();
+    expect(_button('Remove'), findsNWidgets(2));
+  });
+
+  testWidgets('a failed registration offers Try again as the one primary', (
+    tester,
+  ) async {
+    final api = DevicesApi(
+      licenseApiUrl: 'https://api.test',
+      cookieProvider: () async => 'session=v',
+      httpClient: MockClient((_) async => http.Response('', 200)),
+    );
+    final provisioning = _FailingProvisioning();
+    await _pump(
+      tester,
+      info: _workerInfo(),
+      overrides: [
+        devicesApiProvider.overrideWithValue(api),
+        provisioningCoordinatorProvider.overrideWithValue(provisioning),
+      ],
+    );
+
+    await tester.tap(_button('Sign out').first);
+    await tester.pumpAndSettle();
+    await tester.tap(_button('Sign out'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("couldn't register"), findsOneWidget);
+    expect(find.textContaining('keychain'), findsNothing);
+    expect(_buttonWidget(tester, 'Try again').kind, CarbonButtonKind.primary);
+    expect(
+      _buttonWidget(tester, 'Join the waitlist').kind,
+      CarbonButtonKind.tertiary,
+    );
+
+    await tester.tap(_button('Try again'));
+    await tester.pumpAndSettle();
+    expect(provisioning.calls, 2);
+  });
+
+  testWidgets('the app-limit footer is Close alone, as a tertiary button', (
     tester,
   ) async {
     await _pump(tester);
 
     expect(_button('Join the waitlist'), findsNothing);
-    expect(_buttonWidget(tester, 'Close').kind, CarbonButtonKind.secondary);
+    expect(_buttonWidget(tester, 'Close').kind, CarbonButtonKind.tertiary);
     // Footer buttons are flush Carbon actions: the lone Close hangs off the
     // modal's bottom edge rather than floating in a padded wrap.
     final modal = tester.getRect(find.byType(CarbonModal));
@@ -164,7 +250,7 @@ void main() {
     expect(find.text('Machine limit reached'), findsOneWidget);
     expect(_button('Join the waitlist'), findsNothing);
     expect(find.text('More machines aren\'t on sale yet.'), findsNothing);
-    expect(_buttonWidget(tester, 'Close').kind, CarbonButtonKind.secondary);
+    expect(_buttonWidget(tester, 'Close').kind, CarbonButtonKind.tertiary);
   });
 
   testWidgets('the shipped dialog offers the waitlist only with pricing on', (
@@ -283,14 +369,18 @@ void main() {
     }
   });
 
-  testWidgets('while a revoke is in flight every action is disabled', (
+  testWidgets('the confirm stays busy and cannot be pressed twice', (
     tester,
   ) async {
     final gate = Completer<http.Response>();
+    var requests = 0;
     final slowApi = DevicesApi(
       licenseApiUrl: 'https://api.test',
       cookieProvider: () async => 'session=v',
-      httpClient: MockClient((_) => gate.future),
+      httpClient: MockClient((_) {
+        requests++;
+        return gate.future;
+      }),
     );
     await _pump(
       tester,
@@ -300,18 +390,14 @@ void main() {
 
     await tester.tap(_button('Sign out').first);
     await tester.pumpAndSettle();
-    await tester.tap(_button('Sign out').last);
+    await tester.tap(_button('Sign out'));
     await tester.pump();
-    // Outlast the confirm modal's exit animation, which would otherwise leave
-    // its own Sign out button mounted beside the row's.
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(_button('Sign out'), warnIfMissed: false);
+    await tester.pump();
 
-    expect(_button('Signing out…'), findsOneWidget);
-    expect(_buttonWidget(tester, 'Signing out…').onPressed, isNull);
-    expect(_buttonWidget(tester, 'Close').onPressed, isNull);
-    expect(_buttonWidget(tester, 'Sign out').onPressed, isNull);
-    // The waitlist stays reachable: it is not part of the revoke.
-    expect(_buttonWidget(tester, 'Join the waitlist').onPressed, isNotNull);
+    expect(_buttonWidget(tester, 'Sign out').busy, isTrue);
+    expect(_buttonWidget(tester, 'Cancel').onPressed, isNull);
+    expect(requests, 1);
 
     gate.complete(http.Response('nope', 500));
     await tester.pumpAndSettle();

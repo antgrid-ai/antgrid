@@ -20,6 +20,7 @@ import '../providers/demo_mode.dart';
 import '../providers/lead.dart';
 import '../providers/lead_sidebar.dart' show leadMemberName;
 import '../providers/lead_summary.dart';
+import '../providers/link_status.dart';
 import '../providers/project_index.dart';
 import '../providers/projects.dart' show projectsProvider;
 import '../providers/ui_attention_providers.dart';
@@ -141,6 +142,8 @@ class LeadsScreen extends ConsumerWidget {
         machines[machineKey] ??
         (target == null ? kLocalMachineName : 'Remote machine');
     final connected = demo || ref.watch(machineConnectedProvider(target));
+    final connecting =
+        !connected && ref.watch(machineConnectingProvider(target));
     final supported = leadSupportedOn(
       ref.watch(machineLeadSupportProvider),
       machineKey,
@@ -219,7 +222,12 @@ class LeadsScreen extends ConsumerWidget {
               style: t.typography.body.copyWith(color: t.colors.textSecondary),
             ),
             const SizedBox(height: CarbonSpacing.spacing06),
-            if (emptyText != null)
+            if (connecting && machines.isNotEmpty)
+              CarbonInlineLoading(
+                status: CarbonInlineLoadingStatus.active,
+                description: connectingLabel(LinkPhase.connectingMachine, name),
+              )
+            else if (emptyText != null)
               Text(
                 emptyText,
                 style: t.typography.body.copyWith(

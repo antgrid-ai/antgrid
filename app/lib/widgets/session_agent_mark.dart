@@ -11,6 +11,7 @@ import '../providers/new_session_picker.dart';
 import '../providers/project_work_status.dart';
 import '../providers/sessions.dart';
 import 'carbon_status_dot.dart';
+import 'recent_sessions/recent_sessions_summary.dart' show workStatusLabel;
 
 /// Which agent is driving the focused session, as a mark beside the mode
 /// control, corner-badged with its live work status.
@@ -52,7 +53,10 @@ class SessionAgentMark extends ConsumerWidget {
     if (active == null || tool == null || tool.isEmpty) {
       return workStatus == null
           ? const SizedBox.shrink()
-          : AbCarbonScope(child: CarbonWorkStatusDot(status: workStatus));
+          : AbCarbonScope(child: CarbonWorkStatusDot(
+              status: workStatus,
+              semanticLabel: workStatusLabel(workStatus),
+            ));
     }
     // The focused machine's own label first, the merged catalog second — the
     // same resolution the mode control uses, so one session cannot be named two
@@ -66,7 +70,9 @@ class SessionAgentMark extends ConsumerWidget {
         builder: (context) {
           final t = CarbonTheme.of(context);
           final mark = CarbonTooltip(
-            message: label,
+            message: workStatus == null
+                ? label
+                : '$label, ${workStatusLabel(workStatus)}',
             child: AbAgentMark(
               key: const Key('session-agent-mark'),
               toolKey: tool,

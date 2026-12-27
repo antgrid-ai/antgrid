@@ -3915,7 +3915,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
 
   async function handleGitCommitDiff(runtime: CheckoutRuntime, projectId: string, sha: string, path: string) {
     try {
-      const { diff, additions, deletions } = await getCommitFileDiff(runtime.checkout.path, sha, path);
+      const { diff, additions, deletions, failed } = await getCommitFileDiff(runtime.checkout.path, sha, path);
       sendFromRuntime(runtime, createMessage("git:commit-diff-content", {
         projectId,
         sha,
@@ -3923,6 +3923,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         diff,
         additions,
         deletions,
+        ...(failed ? { failed } : {}),
       }));
     } catch {
       sendFromRuntime(runtime, createMessage("git:commit-diff-content", {
@@ -3932,6 +3933,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         diff: null,
         additions: 0,
         deletions: 0,
+        failed: true,
       }));
     }
   }
@@ -4128,6 +4130,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           diff: null,
           additions: 0,
           deletions: 0,
+          failed: true,
         }));
         return;
       }
@@ -4153,6 +4156,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         diff: null,
         additions: 0,
         deletions: 0,
+        failed: true,
       }));
     }
   }

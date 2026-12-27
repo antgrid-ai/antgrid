@@ -118,4 +118,33 @@ void main() {
 
     await tester.pump(const Duration(seconds: 20));
   });
+
+  testWidgets('Retry on the sessions banner asks for the list again', (
+    tester,
+  ) async {
+    final transport = FakeAgentTransport();
+    final container = await pumpWorkspaceShell(
+      tester,
+      transport: (_) => transport,
+    );
+    await tester.pump();
+    await tester.pump();
+
+    container
+        .read(relayErrorBannerProvider.notifier)
+        .set(const RelayErrorBanner('SESSIONS', 'Try again.'));
+    await tester.pump();
+    int asked() =>
+        transport.sent.where((m) => m['type'] == 'session:list').length;
+    final before = asked();
+
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(container.read(relayErrorBannerProvider), isNull);
+    expect(asked(), greaterThan(before));
+
+    await tester.pump(const Duration(seconds: 20));
+  });
 }

@@ -97,6 +97,10 @@ enum _Phase {
   submitting,
   pending,
   expired,
+
+  /// The mail provider gave up on the message, as opposed to [bounced], where
+  /// the address itself was refused.
+  undelivered,
   bounced,
   verifyEmail,
   resetSent,
@@ -687,7 +691,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
       // nothing the server won't reject anyway.
       setState(() {
         _phase = _Phase.form;
-        _error = 'Enter your password';
+        _error = _missingPasswordMessage;
       });
       return;
     }
@@ -715,7 +719,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
       case PasswordSignIn.invalidCredentials:
         setState(() {
           _phase = _Phase.form;
-          _error = 'Invalid email or password';
+          _error = _rejectedPasswordMessage;
         });
       case PasswordSignIn.emailNotVerified:
         setState(() => _phase = _Phase.verifyEmail);
@@ -822,9 +826,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
               poll.delivery == DeliveryStatus.expired)) {
         _pollTimer?.cancel();
         setState(() {
-          _phase = _Phase.expired;
-          _error =
-              'Email could not be delivered. Request a new link or use another sign-in method.';
+          _phase = _Phase.undelivered;
         });
         return;
       }
@@ -939,12 +941,39 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const BrandMark.lockup(height: _lockupHeight),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Transform.translate(
+                                  offset: Offset(
+                                    -BrandMark.lockupInset(_lockupHeight),
+                                    0,
+                                  ),
+                                  child: const BrandMark.lockup(
+                                    height: _lockupHeight,
+                                  ),
+                                ),
+                              ),
                               const SizedBox(height: CarbonSpacing.spacing04),
                               switch (_phase) {
                                 _Phase.pending => _pendingBody(scoped),
                                 _Phase.bounced => _bouncedBody(scoped),
-                                _Phase.expired => _expiredBody(scoped),
+                                _Phase.expired => _newLinkBody(
+                                  scoped,
+                                  heading: 'Link expired',
+                                  detail:
+                                      'That sign-in link is no longer valid.',
+                                  back: 'Use a different email',
+                                ),
+                                _Phase.undelivered => _newLinkBody(
+                                  scoped,
+                                  heading: 'Email not delivered',
+                                  detail:
+                                      "We couldn't deliver the link to\n"
+                                      '${_emailController.text.trim()}.\n'
+                                      'Send a new link, or go back and sign in '
+                                      'another way.',
+                                  back: 'Back to sign in',
+                                ),
                                 _Phase.verifyEmail => _verifyEmailBody(scoped),
                                 _Phase.resetSent => _resetSentBody(scoped),
                                 _Phase.form ||
@@ -983,13 +1012,11 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
 
   Widget _heading(CarbonThemeData t, String text) => Text(
     text,
-    textAlign: TextAlign.center,
     style: t.typography.heading.copyWith(color: t.colors.textPrimary),
   );
 
   Widget _detail(CarbonThemeData t, String text) => Text(
     text,
-    textAlign: TextAlign.center,
     style: t.typography.helper.copyWith(color: t.colors.textSecondary),
   );
 
@@ -1003,8 +1030,10 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
         icon: arrow ? const CarbonIcon(CarbonIcons.arrowRight) : null,
       );
 
-  Widget _link(String label, VoidCallback? onTap) =>
-      Center(child: CarbonLink(label: label, onPressed: onTap));
+  Widget _link(String label, VoidCallback? onTap) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: CarbonLink(label: label, onPressed: onTap),
+  );
 
   /// The room a field's one-line error takes under it, held while there is
   /// none. The column is centred, so an error that arrived in fresh space
@@ -1049,7 +1078,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
       children: [
         Text(
           'Sign in or create an account',
-          textAlign: TextAlign.center,
           style: t.typography.body.copyWith(color: t.colors.textSecondary),
         ),
         _gap(CarbonSpacing.spacing05),
@@ -1192,6 +1220,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
   Widget _signupBody(BuildContext context) {
     final t = CarbonTheme.of(context);
     final busy = _phase == _Phase.submitting;
+    final fieldError = _passwordFieldError;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1199,7 +1228,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
         _gap(),
         Text(
           _emailController.text.trim(),
-          textAlign: TextAlign.center,
           style: t.typography.body.copyWith(color: t.colors.textSecondary),
         ),
         _gap(),
@@ -1211,12 +1239,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
           enabled: !busy,
           autofillHints: const [AutofillHints.newPassword],
           textInputAction: TextInputAction.done,
-          errorText: _error,
+          errorText: fieldError,
           announceError: true,
           onSubmitted: (_) =>
               detached('SignInScreen', 'Create account', _signUp),
         ),
-        ?_message(t, errorInField: true),
+        ?_message(t, errorInField: fieldError != null),
         _gap(),
         _primary(
           busy ? 'Creating account…' : 'Create account',
@@ -1230,20 +1258,31 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
     );
   }
 
+  /// [_error] when it is about the password itself. A dropped connection or a
+  /// throttle is not, and marking the field for one reads as a wrong password.
+  String? get _passwordFieldError {
+    final aboutPassword = {
+      _missingPasswordMessage,
+      _rejectedPasswordMessage,
+      passwordLengthError(''),
+      passwordLengthError('x' * (kMaxPasswordLength + 1)),
+    };
+    return aboutPassword.contains(_error) ? _error : null;
+  }
+
   Widget _passwordStepBody(BuildContext context) {
     final t = CarbonTheme.of(context);
     final busy = _phase == _Phase.submitting;
+    final fieldError = _passwordFieldError;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
           'Enter your password',
-          textAlign: TextAlign.center,
           style: t.typography.body.copyWith(color: t.colors.textSecondary),
         ),
         _gap(),
         Row(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Flexible(
               child: Text(
@@ -1270,12 +1309,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
           enabled: !busy,
           textInputAction: TextInputAction.go,
           autofillHints: const [AutofillHints.password],
-          errorText: _error,
+          errorText: fieldError,
           announceError: true,
           onSubmitted: (_) => busy ? null : _signInWithPassword(),
         ),
-        if (_error == null) _reservedFieldMessage(t),
-        ?_message(t, errorInField: true),
+        if (fieldError == null) _reservedFieldMessage(t),
+        ?_message(t, errorInField: fieldError != null),
         _gap(),
         _primary(
           busy ? 'Signing in…' : 'Sign in',
@@ -1398,7 +1437,10 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
           'The link expires in ${kMagicLinkWindow.inMinutes} minutes.',
         ),
         _gap(CarbonSpacing.spacing05),
-        const Center(child: CarbonSpinner(size: 24, semanticLabel: 'Waiting')),
+        const Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: CarbonSpinner(size: 24, semanticLabel: 'Waiting'),
+        ),
         ?_message(t),
         _gap(CarbonSpacing.spacing05),
         _link(
@@ -1412,18 +1454,23 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
     );
   }
 
-  Widget _expiredBody(BuildContext context) {
+  Widget _newLinkBody(
+    BuildContext context, {
+    required String heading,
+    required String detail,
+    required String back,
+  }) {
     final t = CarbonTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _heading(t, 'Link expired'),
+        _heading(t, heading),
         _gap(),
-        _detail(t, 'That sign-in link is no longer valid.'),
+        _detail(t, detail),
         _gap(CarbonSpacing.spacing05),
         _primary('Send a new link', _sendLink),
         _gap(),
-        _link('Use a different email', _backToForm),
+        _link(back, _backToForm),
       ],
     );
   }
@@ -1448,6 +1495,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
 
 /// The messages [_SignInScreenState._continue] and its siblings raise for an
 /// address step 2 could not show; named so the field can claim them as its own.
+const _missingPasswordMessage = 'Enter your password';
+const _rejectedPasswordMessage = 'Invalid email or password';
 const _emptyEmailMessage = 'Enter your email';
 const _invalidEmailMessage = 'Enter a valid email';
 

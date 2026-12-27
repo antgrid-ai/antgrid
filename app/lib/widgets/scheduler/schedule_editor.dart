@@ -60,7 +60,14 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
       _date,
       _clock;
   bool _syncingParts = false;
+  final _nameFocus = FocusNode();
   final _promptFocus = FocusNode();
+  final _dateFocus = FocusNode();
+  final _clockFocus = FocusNode();
+  final _timeFocus = FocusNode();
+
+  /// Fields the user has left, which may now show what is wrong with them.
+  final _touched = <FocusNode>{};
   final _formScroll = ScrollController();
   final _formViewport = GlobalKey();
 
@@ -132,10 +139,21 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
   bool get _previewInputsReady =>
       (_once ? _onceIso != null : _cron.text.trim().isNotEmpty) &&
       _timezone.trim().isNotEmpty;
-  bool get _invalidTime => _once
-      ? _onceIso == null
-      : (_frequency == 'Daily' || _frequency == 'Weekdays') &&
-            schedulerPresetCron(_frequency, _time.text) == null;
+  /// What is wrong with each field on show, in the order they appear.
+  Map<FocusNode, String> get _fieldProblems => {
+    if (_name.text.trim().isEmpty) _nameFocus: 'Enter a name.',
+    if (_prompt.text.trim().isEmpty) _promptFocus: 'Enter a prompt.',
+    if (_once && schedulerWallIso('${_date.text.trim()} 00:00') == null)
+      _dateFocus: 'Enter a date like 2026-10-09.',
+    if (_once && schedulerWallIso('2000-01-01 ${_clock.text.trim()}') == null)
+      _clockFocus: 'Enter a time like 09:00.',
+    if ((_frequency == 'Daily' || _frequency == 'Weekdays') &&
+        schedulerPresetCron(_frequency, _time.text) == null)
+      _timeFocus: 'Enter a valid time from 00:00 to 23:59.',
+  };
+
+  String? _fieldError(FocusNode field) =>
+      _touched.contains(field) ? _fieldProblems[field] : null;
 
   /// The saved instant while the wall time and zone still name it, so an
   /// untouched one-off is never re-sent; any edit sends the wall-clock string.
@@ -162,15 +180,16 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
       _branch.text.trim().isEmpty;
   bool get _unsupportedClear =>
       _clearingBranch && !widget.snapshot.capabilities.supportsBaseBranchClear;
-  bool get _canSave =>
+  /// A wrong field leaves Save pressable, so that pressing it can say which.
+  bool get _canPressSave =>
       _editable &&
       !_deleted &&
       !_conflict &&
       !_unsupportedClear &&
-      !_invalidTime &&
-      _timezone.trim().isNotEmpty &&
       _executionError == null &&
-      _validated == _previewKey;
+      (_fieldProblems.isNotEmpty || _previewValid);
+  bool get _previewValid =>
+      _timezone.trim().isNotEmpty && _validated == _previewKey;
   String? get _executionError {
     final agent = widget.snapshot.capabilities.agents
         .where((a) => a.agentId == _agent)
@@ -232,6 +251,19 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
     _time.addListener(_timeChanged);
     _date.addListener(_partsChanged);
     _clock.addListener(_partsChanged);
+    for (final node in [
+      _nameFocus,
+      _promptFocus,
+      _dateFocus,
+      _clockFocus,
+      _timeFocus,
+    ]) {
+      node.addListener(() {
+        if (!node.hasFocus && mounted && !_closed && _touched.add(node)) {
+          setState(() {});
+        }
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _persist();
@@ -305,7 +337,15 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
     for (final c in [_name, _prompt, _branch, _cron, _time, _date, _clock]) {
       c.dispose();
     }
-    _promptFocus.dispose();
+    for (final node in [
+      _nameFocus,
+      _promptFocus,
+      _dateFocus,
+      _clockFocus,
+      _timeFocus,
+    ]) {
+      node.dispose();
+    }
     _cronFocus.dispose();
     _formScroll.dispose();
     super.dispose();
@@ -469,6 +509,7 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
     _timezone = v['timezone'] as String;
     _time.text = _draft.time;
     _restoreChoices();
+    _touched.clear();
     _restoring = false;
     _lastPreviewKey = _previewKey;
     _persist();
@@ -502,11 +543,14 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
   }
 
   Future<void> _save() async {
-    if (!_canSave) return;
-    if (_name.text.trim().isEmpty || _prompt.text.trim().isEmpty) {
-      setState(() => _error = 'Name and prompt are required.');
+    if (!_canPressSave) return;
+    final problems = _fieldProblems;
+    if (problems.isNotEmpty) {
+      setState(() => _touched.addAll(problems.keys));
+      problems.keys.first.requestFocus();
       return;
     }
+    if (!_previewValid) return;
     final capability = widget.snapshot.capabilities.agents
         .where((a) => a.agentId == _agent)
         .firstOrNull;
@@ -1081,7 +1125,7 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
       busy: _saving,
       // Stays enabled while saving so focus survives a failed save; the busy
       // button ignores presses itself.
-      onPressed: _canSave || _saving
+      onPressed: _canPressSave || _saving
           ? () => detached('ScheduleEditor', 'save failed', _save)
           : null,
     );
@@ -1098,23 +1142,32 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
         top: false,
         child: Padding(
           padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-          child: LayoutBuilder(
-            builder: (context, box) => box.maxWidth >= kCompactBreakpoint
-                ? Row(
-                    spacing: CarbonSpacing.spacing05,
-                    children: [
-                      Expanded(child: hint),
-                      CarbonButtonSet(children: [cancel, save]),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: CarbonSpacing.spacing04,
-                    children: [
-                      hint,
-                      CarbonButtonSet(children: [cancel, save]),
-                    ],
-                  ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: CarbonSpacing.spacing04,
+            children: [
+              // By the buttons: the form may be scrolled away from its top.
+              if (_error != null) _notice('error', _error!, error: true),
+              LayoutBuilder(
+                builder: (context, box) => box.maxWidth >= kCompactBreakpoint
+                    ? Row(
+                        spacing: CarbonSpacing.spacing05,
+                        children: [
+                          Expanded(child: hint),
+                          CarbonButtonSet(children: [cancel, save]),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: CarbonSpacing.spacing04,
+                        children: [
+                          hint,
+                          CarbonButtonSet(children: [cancel, save]),
+                        ],
+                      ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1153,12 +1206,17 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
           final task = _section('Task', [
             CarbonTextInput(
               controller: _name,
+              focusNode: _nameFocus,
+              errorText: _fieldError(_nameFocus),
+              announceError: true,
               enabled: _editable,
               label: 'Name',
               placeholder: 'Schedule name',
             ),
             CarbonTextInput(
               controller: _prompt,
+              errorText: _fieldError(_promptFocus),
+              announceError: true,
               focusNode: _promptFocus,
               variant: CarbonTextInputVariant.multiline,
               minLines: 3,
@@ -1197,13 +1255,22 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
             Wrap(
               spacing: CarbonSpacing.spacing04,
               runSpacing: CarbonSpacing.spacing04,
-              crossAxisAlignment: WrapCrossAlignment.end,
+              // An error grows its field downwards; the labels stay level.
+              crossAxisAlignment:
+                  [_dateFocus, _clockFocus, _timeFocus].any(
+                    (field) => _fieldError(field) != null,
+                  )
+                  ? WrapCrossAlignment.start
+                  : WrapCrossAlignment.end,
               children: [
                 if (_once) ...[
                   SizedBox(
                     width: fieldWidth * 4,
                     child: CarbonTextInput(
                       controller: _date,
+                      focusNode: _dateFocus,
+                      errorText: _fieldError(_dateFocus),
+                      announceError: true,
                       enabled: _editable,
                       label: 'Date',
                       autocorrect: false,
@@ -1215,6 +1282,9 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
                     width: fieldWidth * 3,
                     child: CarbonTextInput(
                       controller: _clock,
+                      focusNode: _clockFocus,
+                      errorText: _fieldError(_clockFocus),
+                      announceError: true,
                       enabled: _editable,
                       label: 'Time',
                       autocorrect: false,
@@ -1227,6 +1297,9 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
                     width: fieldWidth * 3,
                     child: CarbonTextInput(
                       controller: _time,
+                      focusNode: _timeFocus,
+                      errorText: _fieldError(_timeFocus),
+                      announceError: true,
                       enabled: _editable,
                       label: 'At',
                       autocorrect: false,
@@ -1272,14 +1345,6 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
                 enableSuggestions: false,
                 placeholder: '0 9 * * 1-5',
                 helperText: 'minute hour day-of-month month day-of-week',
-              ),
-            if (_invalidTime)
-              _notice(
-                'time',
-                _once
-                    ? 'Enter a date and time like 2026-10-09 09:00.'
-                    : 'Enter a valid time from 00:00 to 23:59.',
-                error: true,
               ),
             if (_previewError != null) ...[
               _notice('preview', _previewError!, error: _invalidPreview),
@@ -1479,7 +1544,6 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
             localTimezone.value != null,
           );
           final notices = [
-            if (_error != null) _notice('error', _error!, error: true),
             if (!_deleted && _executionError != null)
               _notice('execution', _executionError!, error: true),
             if (!widget.writable)
@@ -1515,7 +1579,7 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
                   ),
                   CarbonButton(
                     label: 'Keep mine',
-                    kind: CarbonButtonKind.secondary,
+                    kind: CarbonButtonKind.tertiary,
                     onPressed: _saving ? null : _keepChanges,
                   ),
                 ],

@@ -127,5 +127,16 @@ describe("git-log helper", () => {
     const { commits } = await getGitLog(dir, 0, 10);
     const res = await getCommitFileDiff(dir, commits[0]!.sha, "untouched.txt");
     expect(res.diff).toBeNull();
+    expect(res.failed).toBeFalsy();
+  });
+
+  it("reports a diff git could not produce as failed, not as no changes", async () => {
+    writeFileSync(join(dir, "a.txt"), "one\n");
+    await run(dir, ["add", "."]);
+    await run(dir, ["commit", "-m", "initial"]);
+
+    for (const sha of ["0123456789012345678901234567890123456789", "not-a-sha"]) {
+      expect(await getCommitFileDiff(dir, sha, "a.txt")).toMatchObject({ diff: null, failed: true });
+    }
   });
 });

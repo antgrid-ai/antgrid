@@ -80,6 +80,10 @@ void main() {
         isSelected: true,
         hasSelectedState: true,
         hasTapAction: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        isFocusable: true,
+        hasFocusAction: true,
       ),
     );
     expect(
@@ -90,6 +94,10 @@ void main() {
         isSelected: false,
         hasSelectedState: true,
         hasTapAction: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        isFocusable: true,
+        hasFocusAction: true,
       ),
     );
     handle.dispose();
@@ -123,6 +131,10 @@ void main() {
         label: 'Back to agent',
         isButton: true,
         hasTapAction: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        isFocusable: true,
+        hasFocusAction: true,
       ),
     );
 

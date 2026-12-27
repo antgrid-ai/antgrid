@@ -18,10 +18,10 @@ import '../providers/lead.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/account_api.dart';
 import '../services/app_settings_service.dart';
+import '../util/ab_log.dart';
 import '../util/detached.dart';
 import '../widgets/carbon_choice_tile.dart';
-import '../widgets/carbon_confirm.dart';
-import '../widgets/delete_account_dialog.dart';
+import '../widgets/carbon_inline_confirm.dart';
 import '../widgets/sign_out_action.dart';
 import 'upgrade_screen.dart';
 import 'memory_screen.dart';
@@ -73,6 +73,7 @@ const _kDeleteAccountButton = 'Delete account';
 const _kDeleteAccountHelper =
     'Permanently delete your account and all associated data. '
     'This cannot be undone.';
+const _kDeleteWord = 'DELETE';
 
 String _scaleDetail(_UiScaleStep step) =>
     '${step.value.toStringAsFixed(2)}×';
@@ -168,6 +169,20 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
   bool _scrollingToSection = false;
   int _scrollTicket = 0;
 
+  // Account deletion is asked and answered in the Account section, so the
+  // settings dialog never has a second modal over it. Held here rather than in
+  // the section, which a search can filter away.
+  bool _confirmingDelete = false;
+  bool _deleting = false;
+  String? _deleteError;
+
+  /// Why the server would not delete, and where that is resolved.
+  ({String title, String body, String label, Future<void> Function() resolve})?
+  _deleteBlock;
+  final _deleteWord = TextEditingController();
+  final _deleteNode = FocusNode(debugLabel: 'delete account');
+  final _deleteConfirmKey = GlobalKey();
+
   bool get _isDialog => widget.presentation == AppSettingsPresentation.dialog;
 
   @override
@@ -177,6 +192,8 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
       ..dispose();
     _searchController.dispose();
     _current.dispose();
+    _deleteWord.dispose();
+    _deleteNode.dispose();
     super.dispose();
   }
 
@@ -296,73 +313,170 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
     }
   }
 
+  void _askDeleteAccount() {
+    _deleteWord.clear();
+    setState(() {
+      _confirmingDelete = true;
+      _deleteError = null;
+      _deleteBlock = null;
+    });
+    // The question is taller than the button it replaces.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _deleteConfirmKey.currentContext?.findRenderObject();
+      if (!mounted || target == null) return;
+      _run(
+        'show delete confirmation',
+        () => _contentController.position.ensureVisible(
+          target,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ),
+      );
+    });
+  }
+
+  void _closeDeleteConfirm() {
+    setState(() {
+      _confirmingDelete = false;
+      _deleting = false;
+      _deleteError = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _deleteNode.requestFocus();
+    });
+  }
+
   Future<void> _deleteAccount() async {
     final scoped = _scoped;
-    if (scoped == null) return;
-    final confirmed = await DeleteAccountDialog.show(scoped);
-    if (!confirmed || !mounted || !scoped.mounted) return;
+    if (scoped == null || _deleting) return;
     // Captured before the await: Escape or a scrim click can close the dialog
     // while the server is deleting, and the local sign-out must still follow.
     final container = ref.container;
     final toaster = AppToaster.maybeOf(scoped);
-    final (:result, :message) = await container
-        .read(accountApiProvider)
-        .deleteAccount();
-    if (result != DeleteAccountResult.ok && (!mounted || !scoped.mounted)) {
+    setState(() {
+      _deleting = true;
+      _deleteError = null;
+    });
+    DeleteAccountReply reply;
+    try {
+      reply = await container.read(accountApiProvider).deleteAccount();
+    } catch (e) {
+      AbLog.warn(
+        'AppSettingsScreen',
+        'delete account failed',
+        fields: {'error': '$e'},
+      );
+      reply = (result: DeleteAccountResult.error, message: null);
+    }
+    final (:result, :message) = reply;
+    if (result == DeleteAccountResult.ok) {
+      // Full local teardown + provider invalidation; the root re-renders in
+      // its signed-out state (sign-in screen on mobile).
+      await hardSignOutFromUi(container, toaster);
+      if (mounted) _closeDeleteConfirm();
       return;
     }
-    switch (result) {
-      case DeleteAccountResult.ok:
-        // Full local teardown + provider invalidation; the root re-renders in
-        // its signed-out state (sign-in screen on mobile).
-        await hardSignOutFromUi(container, toaster);
-      case DeleteAccountResult.blockedBySubscription:
-        final go = await showCarbonConfirm(
-          scoped,
-          title: 'Cancel your subscription first',
-          body:
-              'You have an active subscription. Cancel it before deleting your '
-              'account. Subscriptions billed by the App Store or Google Play must '
-              'also be cancelled in your store account.',
-          confirmLabel: 'Manage subscription',
-        );
-        if (!mounted) return;
-        if (go) await openManageSubscription(ref.container);
-      case DeleteAccountResult.blockedByTeam:
-        final go = await showCarbonConfirm(
-          scoped,
-          title: 'Remove your team members first',
-          body:
-              message ??
-              'Your account still has team members. Remove them on the Team '
-                  'page, or contact support to transfer ownership, before deleting '
-                  'your account.',
-          confirmLabel: 'Manage team',
-        );
-        if (!mounted) return;
-        if (go) await openAccountInBrowser(ref.container, path: '/team');
-      case DeleteAccountResult.blocked:
-        // The web account page renders every block the server knows, including
-        // ones newer than this build.
-        final go = await showCarbonConfirm(
-          scoped,
-          title: "Account can't be deleted yet",
-          body:
-              message ??
-              'Something on your account has to be resolved first. Your '
-                  'account page says what it is.',
-          confirmLabel: 'Open account',
-        );
-        if (!mounted) return;
-        if (go) await openAccountInBrowser(ref.container);
-      case DeleteAccountResult.error:
-        showAppToast(
-          scoped,
-          'Could not delete account. Check your connection and try again.',
-          kind: ToastKind.error,
-          clearPrevious: true,
-        );
+    if (!mounted) return;
+    if (result == DeleteAccountResult.error) {
+      setState(() {
+        _deleting = false;
+        _deleteError =
+            'Could not delete account. Check your connection and try again.';
+      });
+      return;
     }
+    _deleteBlock = switch (result) {
+      DeleteAccountResult.blockedBySubscription => (
+        title: 'Cancel your subscription first',
+        body:
+            'You have an active subscription. Cancel it before deleting your '
+            'account. Subscriptions billed by the App Store or Google Play must '
+            'also be cancelled in your store account.',
+        label: 'Manage subscription',
+        resolve: () => openManageSubscription(ref.container),
+      ),
+      DeleteAccountResult.blockedByTeam => (
+        title: 'Remove your team members first',
+        body:
+            message ??
+            'Your account still has team members. Remove them on the Team '
+                'page, or contact support to transfer ownership, before '
+                'deleting your account.',
+        label: 'Manage team',
+        resolve: () => openAccountInBrowser(ref.container, path: '/team'),
+      ),
+      // The web account page renders every block the server knows, including
+      // ones newer than this build.
+      _ => (
+        title: "Account can't be deleted yet",
+        body:
+            message ??
+            'Something on your account has to be resolved first. Your account '
+                'page says what it is.',
+        label: 'Open account',
+        resolve: () => openAccountInBrowser(ref.container),
+      ),
+    };
+    _closeDeleteConfirm();
+  }
+
+  Widget _deleteAccountControl() {
+    if (_confirmingDelete) {
+      return CarbonInlineConfirm(
+        key: _deleteConfirmKey,
+        title: _kDeleteAccountButton,
+        body:
+            'This permanently deletes your account, sessions, connected '
+            'devices, and sign-in credentials. This cannot be undone.',
+        confirmLabel: _kDeleteAccountButton,
+        danger: true,
+        busy: _deleting,
+        error: _deleteError,
+        // The field takes initial focus rather than Cancel: the button stays
+        // disabled until the word is typed, so Cancel is not what a keyboard
+        // user needs first.
+        focusCancel: false,
+        onConfirm: _deleteWord.text.trim() == _kDeleteWord
+            ? () => _run('delete account', _deleteAccount)
+            : null,
+        onCancel: _closeDeleteConfirm,
+        child: CarbonTextInput(
+          controller: _deleteWord,
+          label: 'Type $_kDeleteWord to confirm',
+          autofocus: true,
+          readOnly: _deleting,
+          onChanged: (_) => setState(() {}),
+        ),
+      );
+    }
+    return _FieldGroup(
+      helper: _kDeleteAccountHelper,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_deleteBlock case final block?) ...[
+            Semantics(
+              liveRegion: true,
+              child: CarbonNotification(
+                kind: CarbonNotificationKind.warning,
+                title: block.title,
+                subtitle: block.body,
+                action: CarbonNotificationAction(
+                  label: block.label,
+                  onPressed: () => _run('resolve delete block', block.resolve),
+                ),
+              ),
+            ),
+            const SizedBox(height: CarbonSpacing.spacing05),
+          ],
+          CarbonButton(
+            label: _kDeleteAccountButton,
+            kind: CarbonButtonKind.dangerTertiary,
+            focusNode: _deleteNode,
+            onPressed: _askDeleteAccount,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -629,17 +743,7 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
                 ),
               ),
             ),
-            _FieldGroup(
-              helper: _kDeleteAccountHelper,
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: CarbonButton(
-                  label: _kDeleteAccountButton,
-                  kind: CarbonButtonKind.dangerTertiary,
-                  onPressed: () => _run('delete account', _deleteAccount),
-                ),
-              ),
-            ),
+            _deleteAccountControl(),
           ],
         ),
     ];

@@ -98,6 +98,32 @@ void main() {
       expect(presses, 1);
     });
 
+    testWidgets('steps down to tertiary in place when it is not the primary', (
+      tester,
+    ) async {
+      for (final label in [null, 'Start']) {
+        final sizes = <Size>{};
+        for (final primary in [true, false]) {
+          await _pump(
+            tester,
+            CarbonComposerSendKey(
+              buttonKey: const Key('send'),
+              semanticLabel: 'Send message',
+              label: label,
+              primary: primary,
+              onPressed: () {},
+            ),
+          );
+          expect(
+            _button(tester, find.byKey(const Key('send'))).kind,
+            primary ? CarbonButtonKind.primary : CarbonButtonKind.tertiary,
+          );
+          sizes.add(tester.getSize(find.byKey(const Key('send'))));
+        }
+        expect(sizes, hasLength(1));
+      }
+    });
+
     testWidgets('a null onPressed leaves the key disabled', (tester) async {
       await _pump(
         tester,

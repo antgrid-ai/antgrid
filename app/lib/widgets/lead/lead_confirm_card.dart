@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
@@ -21,13 +22,22 @@ import 'lead_worker_settings.dart';
 /// Reads everything from the draft the frame carries, so it never asks the
 /// bridge for the task.
 class LeadConfirmCard extends ConsumerStatefulWidget {
-  const LeadConfirmCard({super.key, required this.task, required this.full});
+  const LeadConfirmCard({
+    super.key,
+    required this.task,
+    required this.full,
+    this.holdsPrimary = true,
+  });
 
   /// A draft: [LeadTaskModel.draft] is non-null.
   final LeadTaskModel task;
 
   /// False draws the compact card, which expands to the full one in place.
   final bool full;
+
+  /// False draws the buttons a step quieter, because something else on screen
+  /// holds the chat's one primary button.
+  final bool holdsPrimary;
 
   @override
   ConsumerState<LeadConfirmCard> createState() => _LeadConfirmCardState();
@@ -36,6 +46,8 @@ class LeadConfirmCard extends ConsumerStatefulWidget {
 class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   late bool _expanded = widget.full;
   bool _busy = false;
+  bool _starting = false;
+  bool _discarding = false;
   bool _renaming = false;
   bool _addingGoal = false;
   bool _decisionsOpen = false;
@@ -209,7 +221,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
         child: CarbonDropdown<String>(
-          semanticLabel: widget.task.reportOnly
+          label: widget.task.reportOnly
               ? kLeadWorksFromLabel
               : kLeadLandsOnLabel,
           value: current,
@@ -339,11 +351,39 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     return _InlineEdit(
       initial: draft.title,
       maxLength: 60,
-      semanticLabel: kLeadRename,
+      label: kLeadTaskTitleField,
       onSubmit: (v) => unawaited(_rename(v)),
       onCancel: () => setState(() => _renaming = false),
     );
   }
+
+  CarbonButtonKind _kind(CarbonButtonKind kind) =>
+      leadButtonKind(kind, holdsPrimary: widget.holdsPrimary);
+
+  Future<void> _start() async {
+    if (_busy) return;
+    setState(() => _starting = true);
+    await _run(
+      (a) => a.startTask(widget.task.id, digest: widget.task.digest),
+    );
+    if (mounted) setState(() => _starting = false);
+  }
+
+  Future<void> _discard() async {
+    if (_busy) return;
+    setState(() => _discarding = true);
+    await _run((a) => a.discardDraft(widget.task.id));
+    if (mounted) setState(() => _discarding = false);
+  }
+
+  Widget _startButton(LeadTaskDetailModel draft) => CarbonButton(
+    label: kLeadStart,
+    kind: _kind(CarbonButtonKind.primary),
+    busy: _starting,
+    onPressed: _starting || (!_busy && !_needsBase(draft))
+        ? () => unawaited(_start())
+        : null,
+  );
 
   Widget _compact(
     BuildContext context,
@@ -385,41 +425,21 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         _baseLine(context, draft),
         ?_workerSettings(),
         const SizedBox(height: CarbonSpacing.spacing03),
-        Row(
+        CarbonDisclosureButton(
+          label: kLeadDetails,
+          open: false,
+          onPressed: () => setState(() => _expanded = true),
+        ),
+        const SizedBox(height: CarbonSpacing.spacing03),
+        Wrap(
+          spacing: CarbonSpacing.spacing03,
+          runSpacing: CarbonSpacing.spacing03,
           children: [
-            CarbonDisclosureButton(
-              label: kLeadDetails,
-              open: false,
+            _startButton(draft),
+            CarbonButton(
+              label: kLeadEdit,
+              kind: _kind(CarbonButtonKind.ghost),
               onPressed: () => setState(() => _expanded = true),
-            ),
-            const SizedBox(width: CarbonSpacing.spacing03),
-            Expanded(
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: CarbonSpacing.spacing03,
-                runSpacing: CarbonSpacing.spacing03,
-                children: [
-                  CarbonButton(
-                    label: kLeadEdit,
-                    kind: CarbonButtonKind.secondary,
-                    onPressed: () => setState(() => _expanded = true),
-                  ),
-                  CarbonButton(
-                    label: kLeadStart,
-                    kind: CarbonButtonKind.primary,
-                    onPressed: _busy || _needsBase(draft)
-                        ? null
-                        : () => unawaited(
-                            _run(
-                              (a) => a.startTask(
-                                widget.task.id,
-                                digest: widget.task.digest,
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
@@ -466,7 +486,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           _InlineEdit(
             initial: '',
             maxLength: 500,
-            semanticLabel: kLeadAddGoalAria,
+            label: kLeadNewGoalField,
             onSubmit: (v) => unawaited(_addGoal(v)),
             onCancel: () => setState(() => _addingGoal = false),
           )
@@ -509,32 +529,17 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         SizedBox(
           width: double.infinity,
           child: Wrap(
-            alignment: WrapAlignment.end,
             spacing: CarbonSpacing.spacing03,
             runSpacing: CarbonSpacing.spacing03,
             children: [
+              _startButton(draft),
               CarbonButton(
                 label: kLeadCancel,
-                kind: CarbonButtonKind.secondary,
-                onPressed: _busy
-                    ? null
-                    : () => unawaited(
-                        _run((a) => a.discardDraft(widget.task.id)),
-                      ),
-              ),
-              CarbonButton(
-                label: kLeadStart,
-                kind: CarbonButtonKind.primary,
-                onPressed: _busy || _needsBase(draft)
-                    ? null
-                    : () => unawaited(
-                        _run(
-                          (a) => a.startTask(
-                            widget.task.id,
-                            digest: widget.task.digest,
-                          ),
-                        ),
-                      ),
+                kind: _kind(CarbonButtonKind.secondary),
+                busy: _discarding,
+                onPressed: _discarding || !_busy
+                    ? () => unawaited(_discard())
+                    : null,
               ),
             ],
           ),
@@ -565,7 +570,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
       text = _InlineEdit(
         initial: g.title,
         maxLength: 60,
-        semanticLabel: leadEditGoalAria(i),
+        label: leadGoalFieldLabel(i),
         onSubmit: (v) => unawaited(_editGoal(g, v)),
         onCancel: () => setState(() => _editingGoalId = null),
       );
@@ -718,14 +723,14 @@ class _InlineEdit extends StatefulWidget {
   const _InlineEdit({
     required this.initial,
     required this.maxLength,
-    required this.semanticLabel,
+    required this.label,
     required this.onSubmit,
     required this.onCancel,
   });
 
   final String initial;
   final int maxLength;
-  final String semanticLabel;
+  final String label;
   final ValueChanged<String> onSubmit;
   final VoidCallback onCancel;
 
@@ -772,7 +777,7 @@ class _InlineEditState extends State<_InlineEdit> {
       child: CarbonTextInput(
         controller: _controller,
         focusNode: _focus,
-        semanticLabel: widget.semanticLabel,
+        label: widget.label,
         maxLength: widget.maxLength,
         autofocus: true,
         textInputAction: TextInputAction.done,

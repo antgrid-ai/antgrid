@@ -1,5 +1,5 @@
 // The local-bridge banner: a warning while the host restarts, an error with a
-// Restart bridge action once it gave up, a disabled "Restarting…" while the
+// Restart action once it gave up, a disabled "Restarting…" while the
 // manual retry is in flight, and nothing the rest of the time.
 import 'dart:async';
 
@@ -95,42 +95,44 @@ void main() {
     await _pump(tester, const HostStatus(HostPhase.restarting, attempt: 2));
     final n = _notification(tester);
     expect(n.kind, CarbonNotificationKind.warning);
-    expect(n.title, 'Local bridge stopped — restarting (attempt 2)…');
+    expect(n.title, "Antgrid's local service stopped — restarting (attempt 2)…");
     expect(n.action, isNull);
     expect(abWidgetsInScope(tester), isEmpty);
   });
 
   _desktopTest('restarting omits the attempt when it is zero', (tester) async {
     await _pump(tester, const HostStatus(HostPhase.restarting));
-    expect(_notification(tester).title, 'Local bridge stopped — restarting…');
+    expect(
+      _notification(tester).title,
+      "Antgrid's local service stopped — restarting…",
+    );
   });
 
-  _desktopTest('failed is an error that offers Restart bridge', (tester) async {
+  _desktopTest('failed is an error that offers Restart', (tester) async {
     await _pump(
       tester,
       const HostStatus(HostPhase.failed, detail: 'crash loop'),
     );
     final n = _notification(tester);
     expect(n.kind, CarbonNotificationKind.error);
-    expect(n.title, 'crash loop');
-    expect(n.action?.label, 'Restart bridge');
+    expect(n.title, "Antgrid's local service stopped");
+    expect(find.textContaining('crash loop', findRichText: true), findsNothing);
+    expect(n.action?.label, 'Restart');
   });
 
-  _desktopTest('failed without a detail uses the fallback sentence', (
-    tester,
-  ) async {
+  _desktopTest('failed without a detail reads the same', (tester) async {
     await _pump(tester, const HostStatus(HostPhase.failed));
-    expect(_notification(tester).title, 'The local bridge stopped.');
+    expect(_notification(tester).title, "Antgrid's local service stopped");
   });
 
   _desktopTest(
-    'Restart bridge calls retryNow and stays up, disabled, while pending',
+    'Restart calls retryNow and stays up, disabled, while pending',
     (tester) async {
       final rig = await _pump(
         tester,
         const HostStatus(HostPhase.failed, detail: 'crash loop'),
       );
-      await tester.tap(find.text('Restart bridge'));
+      await tester.tap(find.text('Restart'));
       await tester.pump();
 
       expect(rig.host.retries, 1);
@@ -156,12 +158,12 @@ void main() {
       tester,
       const HostStatus(HostPhase.failed, detail: 'crash loop'),
     );
-    await tester.tap(find.text('Restart bridge'));
+    await tester.tap(find.text('Restart'));
     await tester.pump();
     rig.host.pending!.completeError(StateError('nope'));
     await tester.pump();
     await tester.pump();
-    expect(_notification(tester).action?.label, 'Restart bridge');
+    expect(_notification(tester).action?.label, 'Restart');
   });
 
   testWidgets('is hidden on a mobile platform', (tester) async {

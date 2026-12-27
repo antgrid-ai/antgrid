@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart' show openLeadTasks;
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -20,10 +21,15 @@ class LeadTodosChangesCard extends ConsumerStatefulWidget {
     super.key,
     required this.changeSet,
     required this.state,
+    this.holdsPrimary = true,
   });
 
   final LeadChangeSetModel changeSet;
   final LeadStateModel state;
+
+  /// False draws the buttons a step quieter, because something else on screen
+  /// holds the chat's one primary button.
+  final bool holdsPrimary;
 
   @override
   ConsumerState<LeadTodosChangesCard> createState() =>
@@ -54,16 +60,9 @@ class _LeadTodosChangesCardState
     _ => false,
   };
 
-  LeadTodoItemModel? _item(String taskId) {
-    for (final i in widget.state.todos.items) {
-      if (i.id == taskId) return i;
-    }
-    return null;
-  }
-
   String? _taskTitle(String? taskId) {
     if (taskId == null) return null;
-    return widget.state.taskById(taskId)?.title ?? _item(taskId)?.title;
+    return widget.state.taskById(taskId)?.title ?? widget.state.todoById(taskId)?.title;
   }
 
   @override
@@ -77,10 +76,9 @@ class _LeadTodosChangesCardState
     ];
     final finished = _taskTitle(set.finishedTaskId);
     final next = set.nextUpTaskId;
-    final nextOffered =
-        set.nextUp == LeadNextUp.offered && next != null && _item(next) != null;
+    final offer = leadNextUpOffer(widget.state, set);
     final nextStarted = set.nextUp == LeadNextUp.started && next != null;
-    if (changes.isEmpty && !nextOffered && !nextStarted) {
+    if (changes.isEmpty && offer == null && !nextStarted) {
       return const SizedBox.shrink();
     }
 
@@ -109,7 +107,7 @@ class _LeadTodosChangesCardState
               ),
             if (changes.isNotEmpty) const SizedBox(height: CarbonSpacing.spacing03),
             for (final l in changes) _changeRow(context, l),
-            if (nextOffered) _nextUp(context, next, finished),
+            if (offer != null) _nextUp(context, offer, finished),
             if (nextStarted)
               Padding(
                 padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
@@ -127,7 +125,7 @@ class _LeadTodosChangesCardState
   Widget _changeRow(BuildContext context, LeadChangeLine l) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    final item = _item(l.taskId);
+    final item = widget.state.todoById(l.taskId);
     final (tag, color) = switch (l.kind) {
       LeadChangeKind.ready => (kLeadChangeReady, CarbonTagColor.green),
       LeadChangeKind.moved => (kLeadChangeMovedUp, CarbonTagColor.blue),
@@ -219,31 +217,40 @@ class _LeadTodosChangesCardState
     );
   }
 
-  Widget _nextUp(BuildContext context, String taskId, String? finished) {
+  Widget _nextUp(
+    BuildContext context,
+    LeadTodoItemModel item,
+    String? finished,
+  ) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final set = widget.changeSet;
-    final item = _item(taskId)!;
     final waited =
         finished != null &&
         (set.finishedTaskId != null &&
                 item.afterTaskIds.contains(set.finishedTaskId) ||
             set.changes.any(
-              (l) => l.kind == LeadChangeKind.ready && l.taskId == taskId,
+              (l) => l.kind == LeadChangeKind.ready && l.taskId == item.id,
             ));
     final phone = leadIsPhone(context);
 
     final start = CarbonButton(
       label: kLeadStartTask,
-      kind: CarbonButtonKind.primary,
+      kind: leadButtonKind(
+        CarbonButtonKind.primary,
+        holdsPrimary: widget.holdsPrimary,
+      ),
       expand: phone,
       onPressed: _busy
           ? null
-          : () => unawaited(_run((a) => a.startTask(taskId, digest: item.digest))),
+          : () => unawaited(_run((a) => a.startTask(item.id, digest: item.digest))),
     );
     final notNow = CarbonButton(
       label: kLeadNotNow,
-      kind: CarbonButtonKind.secondary,
+      kind: leadButtonKind(
+        CarbonButtonKind.secondary,
+        holdsPrimary: widget.holdsPrimary,
+      ),
       expand: phone,
       onPressed: _busy
           ? null

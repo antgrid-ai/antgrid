@@ -248,9 +248,9 @@ void main() {
           expect(find.text('Starting Claude Code'), findsOneWidget);
           expect(find.text(r'$'), findsNothing);
           for (final label in [
-            'Relay',
-            'Authenticate',
-            'Agent link',
+            'Connect to server',
+            'Sign in',
+            'Reach machine',
             'Opening session',
             'Loading terminal',
           ]) {
@@ -267,7 +267,7 @@ void main() {
           // indicator, and every label shares one left edge.
           final left = tester.getTopLeft(find.text('Opening session')).dx;
           expect(tester.getTopLeft(find.text('Loading terminal')).dx, left);
-          expect(tester.getTopLeft(find.text('Relay')).dx, left);
+          expect(tester.getTopLeft(find.text('Connect to server')).dx, left);
           final spinner = tester.getTopLeft(
             find.descendant(
               of: _row('Opening session'),
@@ -295,17 +295,17 @@ void main() {
       tester,
       (container, terminal) async {
         final detail = tester.widget<RichText>(
-          find.textContaining('ws://', findRichText: true),
+          find.textContaining('build-server', findRichText: true),
         );
         TextStyle? detailStyle;
         detail.text.visitChildren((s) {
-          if (s is TextSpan && s.text == 'ws://…') detailStyle = s.style;
+          if (s is TextSpan && s.text == 'build-server') detailStyle = s.style;
           return true;
         });
-        final t = CarbonTheme.of(tester.element(find.text('Relay')));
+        final t = CarbonTheme.of(tester.element(find.text('Connect to server')));
         expect(detailStyle!.fontFamily, t.typography.code.fontFamily);
         expect(
-          tester.widget<Text>(find.text('Relay')).style!.fontFamily,
+          tester.widget<Text>(find.text('Connect to server')).style!.fontFamily,
           isNot(t.typography.code.fontFamily),
         );
       },
@@ -314,6 +314,7 @@ void main() {
         supervisorStatusProvider(
           testAgentDeviceId,
         ).overrideWith((ref) => Stream.value(const Connected())),
+        focusedMachineNameProvider.overrideWithValue('build-server'),
       ],
     );
   });

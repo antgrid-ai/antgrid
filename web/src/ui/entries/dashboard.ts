@@ -64,10 +64,14 @@ async function pollUntilTier(targetTier: string): Promise<boolean> {
 async function pollUntilNotFree(): Promise<boolean> {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    const res = await fetch("/subscriptions/me");
-    if (res.ok) {
-      const body = (await res.json()) as { tier?: string };
-      if (body.tier && body.tier !== FREE_TIER) return true;
+    try {
+      const res = await fetch("/subscriptions/me");
+      if (res.ok) {
+        const body = (await res.json()) as { tier?: string };
+        if (body.tier && body.tier !== FREE_TIER) return true;
+      }
+    } catch (e) {
+      console.warn("[dashboard] subscription check failed", e);
     }
     await new Promise((r) => window.setTimeout(r, POLL_INTERVAL_MS));
   }

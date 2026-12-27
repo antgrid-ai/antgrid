@@ -172,6 +172,8 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
       selectedText: text,
       sourceLabel: sourceLabel,
       anchorLink: link,
+      // This panel is docked at the bottom of its pane.
+      above: true,
     );
 
     if (message == null || !mounted) return;
@@ -274,6 +276,9 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      // The title button carries this action for assistive
+                      // technology; the bare bar is a pointer shortcut.
+                      excludeFromSemantics: true,
                       onTap: _toggleExpanded,
                       child: SizedBox(
                         // The hairline above takes its pixel out of the
@@ -334,7 +339,7 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
     // crowd a phone's header out of its title.
     final labelled = !theme.isTouch;
 
-    return Row(
+    final title = Row(
       children: [
         glyph,
         const SizedBox(width: CarbonSpacing.spacing03),
@@ -363,6 +368,27 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
                 ),
               ],
             ],
+          ),
+        ),
+        const SizedBox(width: CarbonSpacing.spacing03),
+        CarbonIcon(
+          _expanded ? CarbonIcons.chevronDown : CarbonIcons.chevronUp,
+          color: colors.iconSecondary,
+        ),
+      ],
+    );
+
+    return Row(
+      children: [
+        Expanded(
+          child: CarbonInteraction(
+            key: const ValueKey<String>('command-output-toggle'),
+            expanded: _expanded,
+            hint: _expanded ? 'Collapse output' : 'Expand output',
+            onPressed: _toggleExpanded,
+            builder: (context, state, child) =>
+                CarbonFocusRing(visible: state.focusVisible, child: child!),
+            child: SizedBox(height: theme.minTarget, child: title),
           ),
         ),
         const SizedBox(width: CarbonSpacing.spacing03),

@@ -675,6 +675,8 @@ export class CodexDriver extends ChatSession {
     await this.ep.request("thread/compact/start", { threadId: this.threadId });
   }
 
+  protected get canRevert() { return true; }
+
   // Drops the target turn and every later one from codex's stored history;
   // files the agent changed stay as they are.
   async revert(target: { turnId?: string }): Promise<void> {

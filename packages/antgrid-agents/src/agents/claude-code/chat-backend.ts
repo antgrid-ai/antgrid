@@ -1104,6 +1104,7 @@ export class ClaudeDriver extends ChatSession {
 
   // The Claude Agent SDK exposes no revert/rollback API (unlike codex's
   // thread/rollback), so this driver has nothing to call — documented no-op.
+  protected get canRevert() { return false; }
   async revert(_t: { turnId?: string; itemId?: string; messageId?: string }): Promise<void> {}
 
   protected async transcriptSnapshot(): Promise<AbMessage[]> {

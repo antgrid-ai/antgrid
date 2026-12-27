@@ -134,6 +134,7 @@ export interface QuestionRequest {
   kind: "text" | "single_select" | "multi_select";
   prompt: string;
   isSecret?: boolean;
+  required?: boolean;
   options?: ReadonlyArray<{ id: string; label: string; description?: string }>;
 }
 
@@ -229,6 +230,9 @@ export abstract class ChatSession implements StructuredDriver {
   protected abstract disposeBackend(): void | Promise<void>;
 
   abstract compact(): Promise<void>;
+  /** Whether [revert] can cut the conversation back. An adapter answers true
+   *  only if its files stay untouched, which is what the app promises. */
+  protected abstract get canRevert(): boolean;
   abstract revert(target: { turnId?: string; itemId?: string; messageId?: string; partId?: string }): Promise<void>;
 
   /** Runs before the compact/turn-open handling of prompt(): claude refuses a
@@ -640,6 +644,7 @@ export abstract class ChatSession implements StructuredDriver {
       kind: req.kind,
       prompt: req.prompt,
       ...(req.isSecret ? { isSecret: true } : {}),
+      ...(req.required ? { required: true } : {}),
       ...(req.options ? { options: req.options as Array<{ id: string; label: string; description?: string }> } : {}),
     });
     this.pendingQuestions.set(questionId, {
@@ -726,6 +731,7 @@ export abstract class ChatSession implements StructuredDriver {
       // Not-ready until a real catalog lands, so the app renders a loading
       // state rather than an empty selector row.
       ready: this.capsDiscovered,
+      canRevert: this.canRevert,
       commands: this.capCommands,
       modes: this.capModes,
       models: this.capModels,

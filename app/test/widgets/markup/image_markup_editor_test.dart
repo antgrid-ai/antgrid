@@ -426,7 +426,7 @@ void main() {
       await tester.tap(_button('Close'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Discard edits?'), findsNothing);
+      expect(find.text('Discard edits'), findsNothing);
       expect(host.done, isTrue);
       expect(host.value, isNull);
     });
@@ -445,13 +445,21 @@ void main() {
       expect(_enabled('Undo'), isTrue);
       await tester.tap(_button('Close'));
       await tester.pumpAndSettle();
-      expect(find.text('Discard edits?'), findsOneWidget);
+      expect(find.text('Discard edits'), findsOneWidget);
       expect(find.text('The image stays attached as it was.'), findsOneWidget);
 
       await tester.tap(find.text('Keep editing'));
       await tester.pumpAndSettle();
       expect(host.done, isFalse);
       expect(find.text('Edit image'), findsOneWidget);
+
+      await tester.tap(_button('Close'));
+      await tester.pumpAndSettle();
+      // Asked in place: Escape answers it by going back to editing.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard edits'), findsNothing);
+      expect(host.done, isFalse);
 
       await tester.tap(_button('Close'));
       await tester.pumpAndSettle();
@@ -479,12 +487,12 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(_button('Blue'), findsNothing);
-        expect(find.text('Discard edits?'), findsNothing);
+        expect(find.text('Discard edits'), findsNothing);
         expect(host.done, isFalse);
 
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        expect(find.text('Discard edits?'), findsOneWidget);
+        expect(find.text('Discard edits'), findsOneWidget);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );

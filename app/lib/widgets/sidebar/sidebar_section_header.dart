@@ -1,10 +1,6 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-/// How a [SidebarSectionHeader] is coloured. Neutral (null) is the quiet
-/// section label; a tone is for the one section that asks for the user.
-enum SidebarSectionTone { warning }
-
 /// The label above a sidebar section ("Sessions", "Needs you · 2"), with an
 /// optional control at its end.
 ///
@@ -19,7 +15,7 @@ class SidebarSectionHeader extends StatelessWidget {
     super.key,
     required this.label,
     this.count,
-    this.tone,
+    this.emphasized = false,
     this.trailing,
   });
 
@@ -27,17 +23,18 @@ class SidebarSectionHeader extends StatelessWidget {
 
   /// Shown after the label, in the same style.
   final int? count;
-  final SidebarSectionTone? tone;
+
+  /// Full-strength text for the one section that asks for the user. The rows'
+  /// own dots carry the warning colour, which is too pale for text on a light
+  /// theme.
+  final bool emphasized;
   final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final scope = CarbonSideNavScope.of(context);
-    final color = switch (tone) {
-      SidebarSectionTone.warning => t.colors.supportWarning,
-      null => t.colors.textSecondary,
-    };
+    final color = emphasized ? t.colors.textPrimary : t.colors.textSecondary;
     final text = count == null ? label : '$label · $count';
     return Padding(
       padding: EdgeInsetsDirectional.only(

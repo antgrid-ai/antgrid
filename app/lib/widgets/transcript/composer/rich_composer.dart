@@ -163,40 +163,50 @@ class _RichComposerState extends State<RichComposer> {
                     // Same body role and zero inset as the editor's first
                     // line, so the hint sits on the baseline of the first
                     // typed character.
-                    child: Text(
-                      widget.hintText!,
-                      style: t.typography.body.copyWith(
-                        color: c.textPlaceholder,
+                    child: ExcludeSemantics(
+                      child: Text(
+                        widget.hintText!,
+                        style: t.typography.body.copyWith(
+                          color: c.textPlaceholder,
+                        ),
                       ),
                     ),
                   )
                 : const SizedBox.shrink(),
           ),
-        TextSelectionTheme(
-          data: TextSelectionThemeData(
-            cursorColor: c.textPrimary,
-            selectionColor: c.highlight,
-            selectionHandleColor: c.textPrimary,
-          ),
-          child: FleatherTheme(
-            data: buildComposerTheme(context),
-            // The cap is applied here because FleatherEditor drops its own
-            // maxHeight whenever scrollable is true, and then grows with the
-            // text until the composer's control row, send key included, is
-            // pushed off screen.
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: _maxEditorHeight),
-              child: FleatherEditor(
-                controller: widget.controller.fleather,
-                focusNode: _focus,
-                clipboardManager: _clipboardManager,
-                // Insets come from the parent surface; the prompt marker
-                // beside the editor is seated against the first line's top
-                // edge.
-                padding: EdgeInsets.zero,
-                scrollable: true,
-                expands: false,
-                textCapitalization: TextCapitalization.sentences,
+        // The hint is a separate text that goes once something is typed, so
+        // the editor carries the name itself.
+        Semantics(
+          container: true,
+          textField: true,
+          multiline: true,
+          label: widget.hintText?.replaceAll('…', '') ?? 'Message',
+          child: TextSelectionTheme(
+            data: TextSelectionThemeData(
+              cursorColor: c.textPrimary,
+              selectionColor: c.highlight,
+              selectionHandleColor: c.textPrimary,
+            ),
+            child: FleatherTheme(
+              data: buildComposerTheme(context),
+              // The cap is applied here because FleatherEditor drops its own
+              // maxHeight whenever scrollable is true, and then grows with the
+              // text until the composer's control row, send key included, is
+              // pushed off screen.
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: _maxEditorHeight),
+                child: FleatherEditor(
+                  controller: widget.controller.fleather,
+                  focusNode: _focus,
+                  clipboardManager: _clipboardManager,
+                  // Insets come from the parent surface; the prompt marker
+                  // beside the editor is seated against the first line's top
+                  // edge.
+                  padding: EdgeInsets.zero,
+                  scrollable: true,
+                  expands: false,
+                  textCapitalization: TextCapitalization.sentences,
+                ),
               ),
             ),
           ),

@@ -69,6 +69,10 @@ abstract class ComposerOverride {
   /// [draftEmpty] is true with no text and no attachments in the box.
   bool showStopKey({required bool draftEmpty}) => stopKey;
 
+  /// False where something else on screen holds the one primary button, so the
+  /// send key steps down.
+  bool sendIsPrimary(BuildContext context) => true;
+
   /// Commands for the context meter; empty keeps the meter a tooltip.
   List<ComposerContextAction> contextActions({required bool turnRunning}) =>
       const [];

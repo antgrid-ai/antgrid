@@ -37,6 +37,7 @@ AgentItem harnessItem(String id, String role, String text) =>
 
 /// Turns whose user messages carry the Lead's prefix line, ids 1..[turns].
 AgentSessionState harnessTranscript(int turns) => AgentSessionState(
+  capabilities: const AgentCapabilities(sessionId: 'plain'),
   turns: [
     for (var i = 1; i <= turns; i++)
       AgentTurn(

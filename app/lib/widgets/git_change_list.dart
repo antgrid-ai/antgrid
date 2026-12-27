@@ -334,7 +334,7 @@ class GitStatusLetter extends StatelessWidget {
 
 /// One file in a change list or an expanded commit: a status letter, the path
 /// title and a trailing mark, with [hoverActions] taking the mark's place while
-/// the pointer or keyboard focus is on the row.
+/// the pointer or keyboard focus is on the row, or a persistent [menu] after it.
 ///
 /// Hand-rolled instead of a contained-list row because that row always draws a
 /// hairline, and this list is separated by space alone. The actions are a
@@ -353,6 +353,7 @@ class GitFileRow extends StatefulWidget {
     this.selected = false,
     this.onPressed,
     this.hoverActions = const <Widget>[],
+    this.menu,
     this.tooltip,
     this.indent = 0,
   });
@@ -369,12 +370,28 @@ class GitFileRow extends StatefulWidget {
   final bool selected;
   final VoidCallback? onPressed;
   final List<Widget> hoverActions;
+
+  /// An always-visible control at the trailing edge, for touch rows, which have
+  /// no hover to reveal [hoverActions].
+  final Widget? menu;
   final String? tooltip;
   final double indent;
 
   @override
   State<GitFileRow> createState() => _GitFileRowState();
 }
+
+/// The width a row's menu button takes. Its end inset puts the dots under the
+/// section header's action icons.
+double _menuSlotWidth(CarbonThemeData theme) =>
+    theme.minTarget + CarbonSpacing.spacing02;
+
+/// Text scale past which a row with a menu moves its diff stat under the name:
+/// beside it, the two would leave each other no legible width on a phone.
+const double _stackedStatTextScale = 1.3;
+
+/// The most of a menu row its diff stat may take before it scales down.
+const double _maxMarkFraction = 0.4;
 
 class _GitFileRowState extends State<GitFileRow> {
   bool _hovered = false;
@@ -384,6 +401,26 @@ class _GitFileRowState extends State<GitFileRow> {
   void _set(VoidCallback change) {
     if (mounted) setState(change);
   }
+
+  /// Everything the row draws, since its content is excluded from semantics.
+  String _spokenName() {
+    final folder = widget.folder ?? '';
+    return [
+      widget.name,
+      if (folder.isNotEmpty) folder,
+      ?widget.subtitle,
+      if (widget.conflict)
+        gitStatusWord('!')
+      else if (widget.status.isNotEmpty)
+        gitStatusWord(widget.status),
+      if (_hasStat)
+        CarbonDiffStat.describe(widget.additions, widget.deletions),
+    ].join(', ');
+  }
+
+  /// Whether [_mark] is a line count rather than a dot.
+  bool get _hasStat =>
+      !widget.conflict && (widget.additions > 0 || widget.deletions > 0);
 
   Widget _mark(CarbonThemeData theme) {
     final colors = theme.colors;
@@ -411,10 +448,23 @@ class _GitFileRowState extends State<GitFileRow> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.menu == null) return _buildRow(context, double.infinity);
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _buildRow(context, constraints.maxWidth * _maxMarkFraction),
+    );
+  }
+
+  Widget _buildRow(BuildContext context, double maxMarkWidth) {
     final theme = CarbonTheme.of(context);
     final colors = theme.colors;
     final type = theme.typography;
     final touch = theme.isTouch;
+    final menu = widget.menu;
+    final stacked =
+        menu != null &&
+        _hasStat &&
+        MediaQuery.textScalerOf(context).scale(1) > _stackedStatTextScale;
     final hasActions = !touch && widget.hoverActions.isNotEmpty;
     final show = hasActions && (_hovered || _focusWithin);
     final subtitle = widget.subtitle;
@@ -425,7 +475,7 @@ class _GitFileRowState extends State<GitFileRow> {
       onPressedChange: (v) => _set(() => _pressed = v),
       button: true,
       selected: widget.selected,
-      label: subtitle == null ? widget.name : '${widget.name}\n$subtitle',
+      label: _spokenName(),
       excludeChildSemantics: true,
       // The size and start inset live in the builder so the press target is
       // the whole row, not just the text.
@@ -460,6 +510,8 @@ class _GitFileRowState extends State<GitFileRow> {
                       overflow: TextOverflow.ellipsis,
                       style: type.helper.copyWith(color: colors.textHelper),
                     ),
+                  if (stacked)
+                    FittedBox(fit: BoxFit.scaleDown, child: _mark(theme)),
                 ],
               ),
             ),
@@ -475,13 +527,20 @@ class _GitFileRowState extends State<GitFileRow> {
       target = CarbonTooltip(message: tooltip, child: target);
     }
 
+    Widget mark = _mark(theme);
+    if (menu != null) {
+      mark = ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxMarkWidth),
+        child: FittedBox(fit: BoxFit.scaleDown, child: mark),
+      );
+    }
     final restMark = ExcludeSemantics(
       child: Visibility(
         visible: !show,
         maintainSize: true,
         maintainState: true,
         maintainAnimation: true,
-        child: _mark(theme),
+        child: mark,
       ),
     );
 
@@ -509,15 +568,15 @@ class _GitFileRowState extends State<GitFileRow> {
               Expanded(child: target),
               // Marks are part of the row: a tap on the trailing cell, its end
               // inset included, is a tap on the row.
-              GestureDetector(
+              if (!stacked) GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 excludeFromSemantics: true,
                 onTap: widget.onPressed,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: theme.minTarget),
                   child: Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      end: CarbonSpacing.spacing05,
+                    padding: EdgeInsetsDirectional.only(
+                      end: menu == null ? CarbonSpacing.spacing05 : 0,
                     ),
                     child: Stack(
                       alignment: AlignmentDirectional.centerEnd,
@@ -541,6 +600,14 @@ class _GitFileRowState extends State<GitFileRow> {
                   ),
                 ),
               ),
+              if (menu != null)
+                SizedBox(
+                  width: _menuSlotWidth(theme),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: menu,
+                  ),
+                ),
             ],
           ),
         ),
@@ -549,7 +616,7 @@ class _GitFileRowState extends State<GitFileRow> {
   }
 }
 
-class _GitChangeRow extends StatelessWidget {
+class _GitChangeRow extends StatefulWidget {
   const _GitChangeRow({
     super.key,
     required this.path,
@@ -580,7 +647,28 @@ class _GitChangeRow extends StatelessWidget {
   final VoidCallback? onPeeked;
 
   @override
+  State<_GitChangeRow> createState() => _GitChangeRowState();
+}
+
+class _GitChangeRowState extends State<_GitChangeRow> {
+  bool _menuOpen = false;
+
+  @override
   Widget build(BuildContext context) {
+    final _GitChangeRow(
+      :path,
+      :name,
+      :folder,
+      :entries,
+      :selected,
+      :onOpen,
+      :onStage,
+      :onUnstage,
+      :onDiscard,
+      :onResolve,
+      :peek,
+      :onPeeked,
+    ) = widget;
     final theme = CarbonTheme.of(context);
     final colors = theme.colors;
     final touch = theme.isTouch;
@@ -606,10 +694,6 @@ class _GitChangeRow extends StatelessWidget {
 
     final entry = entries.isEmpty ? null : entries.first;
     final status = entry?.status ?? '';
-    // Touch rows carry no action buttons at all: the swipe tray is the whole
-    // affordance there, and a row of always-visible targets (there is no hover
-    // to hide them behind) would crowd out the diff stat the row exists to
-    // show on the narrowest pane in the app.
     final hoverActions = [
       if (onResolvePath != null)
         GitIconAction(
@@ -637,6 +721,50 @@ class _GitChangeRow extends StatelessWidget {
         ),
     ];
 
+    final menuEntries = <CarbonMenuEntry>[
+      if (onResolvePath != null)
+        CarbonMenuItem(
+          label: 'Mark resolved',
+          icon: const CarbonIcon(CarbonIcons.checkmark),
+          onPressed: onResolvePath,
+        ),
+      if (onStagePath != null)
+        CarbonMenuItem(
+          label: 'Stage changes',
+          icon: const CarbonIcon(CarbonIcons.add),
+          onPressed: onStagePath,
+        ),
+      if (onUnstagePath != null)
+        CarbonMenuItem(
+          label: 'Unstage changes',
+          icon: const CarbonIcon(CarbonIcons.subtract),
+          onPressed: onUnstagePath,
+        ),
+      if (onDiscardPath != null)
+        CarbonMenuItem(
+          label: 'Discard changes',
+          icon: const CarbonIcon(CarbonIcons.undo),
+          kind: CarbonMenuItemKind.danger,
+          onPressed: onDiscardPath,
+        ),
+      if (onResolvePath != null ||
+          onStagePath != null ||
+          onUnstagePath != null ||
+          onDiscardPath != null)
+        const CarbonMenuDivider(),
+      CarbonMenuItem(
+        label: 'Copy path',
+        icon: const CarbonIcon(CarbonIcons.copy),
+        // The path is project-relative — what an agent prompt or a terminal
+        // in the checkout wants, and the one form a remote project can
+        // answer too. A void callback discards the future it starts.
+        onPressed: () => detached('GitChangeRow', 'copy path failed', () async {
+          if (!context.mounted) return;
+          await copyPathWithToast(context, path);
+        }),
+      ),
+    ];
+
     Widget row = GitFileRow(
       status: status,
       name: name,
@@ -647,6 +775,16 @@ class _GitChangeRow extends StatelessWidget {
       selected: selected,
       tooltip: path,
       hoverActions: hoverActions,
+      menu: touch
+          ? CarbonOverflowMenu(
+              semanticLabel: 'Actions for $name',
+              entries: menuEntries,
+              onOpenChanged: (open) {
+                if (open) closeOpenGitSwipeTray();
+                if (mounted) setState(() => _menuOpen = open);
+              },
+            )
+          : null,
       onPressed: () {
         closeOpenGitSwipeTray();
         onOpen(path);
@@ -658,6 +796,8 @@ class _GitChangeRow extends StatelessWidget {
       row = _SwipeTray(
         peek: peek,
         onPeeked: onPeeked,
+        coveredWidth: _menuSlotWidth(theme),
+        menuOpen: _menuOpen,
         actions: [
           // First is the trailing-edge cell and the full-swipe action — the
           // reversible one, never Discard. A conflicted row has only Resolve to
@@ -691,52 +831,7 @@ class _GitChangeRow extends StatelessWidget {
       );
     }
 
-    return CarbonContextMenu(
-      entries: [
-        if (onResolvePath != null)
-          CarbonMenuItem(
-            label: 'Mark resolved',
-            icon: const CarbonIcon(CarbonIcons.checkmark),
-            onPressed: onResolvePath,
-          ),
-        if (onStagePath != null)
-          CarbonMenuItem(
-            label: 'Stage changes',
-            icon: const CarbonIcon(CarbonIcons.add),
-            onPressed: onStagePath,
-          ),
-        if (onUnstagePath != null)
-          CarbonMenuItem(
-            label: 'Unstage changes',
-            icon: const CarbonIcon(CarbonIcons.subtract),
-            onPressed: onUnstagePath,
-          ),
-        if (onDiscardPath != null)
-          CarbonMenuItem(
-            label: 'Discard changes',
-            icon: const CarbonIcon(CarbonIcons.undo),
-            kind: CarbonMenuItemKind.danger,
-            onPressed: onDiscardPath,
-          ),
-        if (onResolvePath != null ||
-            onStagePath != null ||
-            onUnstagePath != null ||
-            onDiscardPath != null)
-          const CarbonMenuDivider(),
-        CarbonMenuItem(
-          label: 'Copy path',
-          icon: const CarbonIcon(CarbonIcons.copy),
-          // The path is project-relative — what an agent prompt or a terminal
-          // in the checkout wants, and the one form a remote project can
-          // answer too. A void callback discards the future it starts.
-          onPressed: () => detached('GitChangeRow', 'copy path failed', () async {
-            if (!context.mounted) return;
-            await copyPathWithToast(context, path);
-          }),
-        ),
-      ],
-      child: row,
-    );
+    return CarbonContextMenu(entries: menuEntries, child: row);
   }
 }
 
@@ -860,9 +955,21 @@ class _SwipeTray extends StatefulWidget {
   const _SwipeTray({
     required this.actions,
     required this.child,
+    required this.coveredWidth,
+    required this.menuOpen,
     this.peek = false,
     this.onPeeked,
   });
+
+  /// Width at [child]'s trailing edge, its menu button, that the tray slides
+  /// over before it narrows the row: the tray shows the same actions, and the
+  /// name needs the room.
+  final double coveredWidth;
+
+  /// Whether [child]'s menu is open. A swipe is then swallowed: the tray would
+  /// repeat the menu's actions over its button. It is still claimed, so the
+  /// pane behind does not page away under the menu.
+  final bool menuOpen;
 
   /// In priority order. The first is rendered at the trailing edge.
   final List<_TrayAction> actions;
@@ -895,6 +1002,10 @@ class _SwipeTrayState extends State<_SwipeTray>
   /// full-swipe threshold is judged on since [_offset] is held back past the
   /// tray.
   double _travel = 0;
+
+  /// Latched at the start, so a menu that closes mid-drag cannot let the rest
+  /// of that drag move the tray.
+  bool _dragSwallowed = false;
 
   /// Last tray width the layout produced, which a post-frame peek needs
   /// because it runs outside the LayoutBuilder.
@@ -973,6 +1084,7 @@ class _SwipeTrayState extends State<_SwipeTray>
     if (_peeked ||
         !mounted ||
         widget.actions.isEmpty ||
+        widget.menuOpen ||
         extent == null ||
         CarbonMotion.reduced(context)) {
       return;
@@ -1022,6 +1134,8 @@ class _SwipeTrayState extends State<_SwipeTray>
   }
 
   void _onDragStart(DragStartDetails _) {
+    _dragSwallowed = widget.menuOpen;
+    if (_dragSwallowed) return;
     _peekTimer?.cancel();
     _settle.stop();
     _travel = _offset;
@@ -1030,6 +1144,7 @@ class _SwipeTrayState extends State<_SwipeTray>
   }
 
   void _onDragUpdate(DragUpdateDetails details, double rowWidth, double cell) {
+    if (_dragSwallowed) return;
     final delta = -details.primaryDelta!;
     final tray = _trayExtent(rowWidth, cell);
     final next = _offset > tray && delta > 0
@@ -1042,6 +1157,7 @@ class _SwipeTrayState extends State<_SwipeTray>
   }
 
   void _onDragEnd(DragEndDetails details, double rowWidth, double cell) {
+    if (_dragSwallowed) return;
     final velocity = -(details.primaryVelocity ?? 0);
     final fullSwipeAt = _fullSwipeAt(rowWidth, cell);
     if (fullSwipeAt != null && _travel >= fullSwipeAt) {
@@ -1098,6 +1214,36 @@ class _SwipeTrayState extends State<_SwipeTray>
           },
           child: Stack(
             children: [
+              // The tray narrows the row rather than pushing it: a row's name
+              // leads it, so sliding the row by a tray that may take half its
+              // width pushed the name off screen and left the actions saying
+              // nothing about which file they act on. Only past the tray, where
+              // a full swipe is committing, does the row itself travel.
+              Transform.translate(
+                offset: Offset(-math.max(0.0, _offset - extent), 0),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: math.max(
+                      0.0,
+                      math.min(_offset, extent) - widget.coveredWidth,
+                    ),
+                  ),
+                  child: Stack(
+                    children: [
+                      widget.child,
+                      // An open tray takes the row's own tap: the first tap
+                      // after a swipe means "never mind", not "open this file".
+                      if (_isOpen)
+                        Positioned.fill(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _close,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
               if (_offset > 0)
                 Positioned(
                   top: 0,
@@ -1125,31 +1271,6 @@ class _SwipeTrayState extends State<_SwipeTray>
                     ),
                   ),
                 ),
-              // The tray narrows the row rather than pushing it: a row's name
-              // leads it, so sliding the row by a tray that may take half its
-              // width pushed the name off screen and left the actions saying
-              // nothing about which file they act on. Only past the tray, where
-              // a full swipe is committing, does the row itself travel.
-              Transform.translate(
-                offset: Offset(-math.max(0.0, _offset - extent), 0),
-                child: Padding(
-                  padding: EdgeInsets.only(right: math.min(_offset, extent)),
-                  child: Stack(
-                    children: [
-                      widget.child,
-                      // An open tray takes the row's own tap: the first tap
-                      // after a swipe means "never mind", not "open this file".
-                      if (_isOpen)
-                        Positioned.fill(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _close,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
             ],
           ),
         );

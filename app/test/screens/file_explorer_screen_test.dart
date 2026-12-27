@@ -171,13 +171,13 @@ void main() {
       expect(find.textContaining('Connection failed'), findsNothing);
     });
 
-    testWidgets('shows empty state when root is null', (tester) async {
+    testWidgets('shows loading while the root has not arrived', (tester) async {
       await tester.pumpWidget(
         await buildTestWidget(treeState: const AsyncData(FileTreeState())),
       );
       await tester.pump();
 
-      expect(find.text('No files available'), findsOneWidget);
+      expect(find.byType(CarbonLoading), findsOneWidget);
     });
   });
 

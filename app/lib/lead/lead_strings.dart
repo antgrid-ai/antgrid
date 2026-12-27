@@ -108,12 +108,20 @@ const String kLeadAlreadyFinished = "That's already finished.";
 const String kLeadTaskNotRunning = "That task isn't running.";
 const String kLeadNotRunning = "The orchestrator isn't running.";
 const String kLeadStoreUnreadable = "The orchestrator's data couldn't be read.";
-const String kLeadReset = 'Reset';
+const String kLeadReset = 'Reset orchestrator data';
+const String kLeadResetConfirm = 'Reset';
+const String kLeadResetBody =
+    'The orchestrator starts again with no tasks. The old file is kept on the '
+    'computer.';
 
 // ---- Shared words ----------------------------------------------------------
 
 const String kLeadNewTask = 'New task';
 const String kLeadRename = 'Rename';
+const String kLeadTaskTitleField = 'Task title';
+const String kLeadNewGoalField = 'New goal';
+const String kLeadFollowUpField = 'Follow-up';
+String leadGoalFieldLabel(int i) => 'Goal $i';
 const String kLeadEdit = 'Edit';
 const String kLeadRemove = 'Remove';
 const String kLeadCancel = 'Cancel';
@@ -225,33 +233,18 @@ String leadWorkerStoppedTitle(String goal) => '$goal stopped unexpectedly';
 /// The body split around the command the worker was running, which renders in
 /// mono: `lead` + `during` + `tail`.
 ({String lead, String? during, String tail}) leadWorkerExitParts(
-  int? code,
-  String? during,
-) {
-  if (code == null) {
-    return (
-      lead: 'It stopped unexpectedly.',
-      during: null,
-      tail: ' Its work is kept.',
-    );
-  }
+  String? during, {
+  required bool hasTerminal,
+}) {
+  final next = hasTerminal ? ' Open its terminal to see why.' : '';
   if (during == null || during.isEmpty) {
-    return (
-      lead: 'It stopped with exit $code.',
-      during: null,
-      tail: ' Its work is kept.',
-    );
+    return (lead: 'Its work is kept.', during: null, tail: next);
   }
   return (
-    lead: 'It stopped with exit $code during ',
+    lead: 'It stopped during ',
     during: during,
-    tail: '. Its work is kept.',
+    tail: '. Its work is kept.$next',
   );
-}
-
-String leadWorkerExitBody(int? code, String? during) {
-  final p = leadWorkerExitParts(code, during);
-  return '${p.lead}${p.during ?? ''}${p.tail}';
 }
 
 
@@ -292,6 +285,15 @@ String? leadStoppedReasonBody(String? reason, String tool) => switch (reason) {
 };
 
 
+
+/// [reason] is the code the computer reports for a copy it could not remove.
+String leadCleanupHeldBody(String? reason) => switch (reason) {
+  'WORKTREE_MISSING' =>
+    "The task's copy isn't where it should be. Press Retry to check again.",
+  _ =>
+    "The task's copy couldn't be removed. Close any program or terminal "
+        'using it, then press Retry.',
+};
 
 String leadCleanupHeldTitle(String task) => "Couldn't clean up $task";
 
@@ -919,7 +921,7 @@ String leadAfterTask(String t) => 'After $t';
 String leadFoundIn(String t) => 'Found in $t';
 String leadNeedsOkReason(String r) => 'Needs your OK · $r';
 const String kLeadAgentFoundReady = 'Agent found · ready';
-const String kLeadOk = 'OK';
+const String kLeadTodoConfirm = 'Confirm';
 const String kLeadKeepAsIs = 'Keep as it was';
 String leadMoreFor(String t) => 'More for $t';
 const String kLeadMoveToTop = 'Move to top';

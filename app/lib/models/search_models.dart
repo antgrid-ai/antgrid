@@ -44,6 +44,10 @@ class SearchState {
   final String? engine;
   final String? error;
 
+  /// Whether [error] only reports a wait for the machine, which re-runs the
+  /// search on its own.
+  final bool awaitingUp;
+
   const SearchState({
     this.query = '',
     this.caseSensitive = false,
@@ -57,6 +61,7 @@ class SearchState {
     this.duration,
     this.engine,
     this.error,
+    this.awaitingUp = false,
   });
 
   SearchState copyWith({
@@ -76,6 +81,7 @@ class SearchState {
     bool clearEngine = false,
     String? error,
     bool clearError = false,
+    bool? awaitingUp,
   }) {
     return SearchState(
       query: query ?? this.query,
@@ -92,6 +98,7 @@ class SearchState {
       duration: clearDuration ? null : (duration ?? this.duration),
       engine: clearEngine ? null : (engine ?? this.engine),
       error: clearError ? null : (error ?? this.error),
+      awaitingUp: awaitingUp ?? this.awaitingUp,
     );
   }
 }

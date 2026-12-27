@@ -9,6 +9,7 @@ import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
+import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/first_run.dart';
 import 'package:antgrid/providers/machine_tags.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
@@ -170,6 +171,7 @@ void main() {
       ...stores.overrides,
       projectViewsProvider.overrideWithValue(const []),
       sidebarGroupByProvider.overrideWithValue(SidebarGroupBy.date),
+      accountAgentsProvider.overrideWith((_) async => const []),
       firstRunChecklistVisibleProvider.overrideWithValue(false),
       newSessionHasValidTargetProvider.overrideWithValue(true),
     ]);

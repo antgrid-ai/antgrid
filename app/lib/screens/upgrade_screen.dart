@@ -12,6 +12,8 @@ import '../providers/analytics.dart';
 import '../providers/auth.dart';
 import '../providers/subscription.dart';
 import '../dialogs/remote_upgrade_dialog.dart';
+import '../util/ab_log.dart';
+import '../widgets/ab_status_helpers.dart' show caughtErrorCopy;
 
 const _proYearlyFeatures = [
   'Up to {workers} — per person',
@@ -70,6 +72,14 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     // Fire the view event once per mount — build() can run many times per frame
     // and must stay side-effect free.
     ref.read(analyticsServiceProvider)?.track(AnalyticsEvents.pricingViewed);
+    ref.listenManual(pricingCatalogProvider, (_, next) {
+      if (!next.hasError || next.isLoading) return;
+      AbLog.warn(
+        'UpgradeScreen',
+        'pricing load failed',
+        fields: {'error': '${next.error}'},
+      );
+    }, fireImmediately: true);
   }
 
   @override
@@ -95,7 +105,11 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                         child: CarbonLoading(size: CarbonLoadingSize.small),
                       ),
                       error: (e, _) => _ErrorState(
-                        message: e.toString(),
+                        message: caughtErrorCopy(
+                          e,
+                          "Couldn't load pricing. Check your connection and "
+                          'try again.',
+                        ),
                         onRetry: () => ref.invalidate(pricingCatalogProvider),
                       ),
                       data: (catalog) => _PricingBody(catalog: catalog),

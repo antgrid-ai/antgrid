@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_drafts.dart';
 import '../../lead/lead_open_task.dart';
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_transcript_overlay.dart';
 import '../../lead/lead_ui_api.dart';
@@ -123,8 +124,14 @@ Widget _band(Widget child) => Padding(
 );
 
 Widget _confirmRow(BuildContext context, String sessionId, Object payload) {
-  final p = payload as ({LeadTaskModel task, bool full});
-  return _band(LeadConfirmCard(task: p.task, full: p.full));
+  final p = payload as LeadConfirmPayload;
+  return _band(
+    LeadConfirmCard(
+      task: p.task,
+      full: p.full,
+      holdsPrimary: p.holdsPrimary,
+    ),
+  );
 }
 
 Widget _triageRow(BuildContext context, String sessionId, Object payload) {
@@ -164,8 +171,14 @@ Widget _decisionRow(BuildContext context, String sessionId, Object payload) {
 }
 
 Widget _planRow(BuildContext context, String sessionId, Object payload) {
-  final p = payload as ({LeadPlanHeaderModel plan, LeadStateModel state});
-  return _band(LeadPlanCard(plan: p.plan, state: p.state));
+  final p = payload as LeadPlanPayload;
+  return _band(
+    LeadPlanCard(
+      plan: p.plan,
+      state: p.state,
+      holdsPrimary: p.holdsPrimary,
+    ),
+  );
 }
 
 Widget _todosChangesRow(
@@ -173,8 +186,14 @@ Widget _todosChangesRow(
   String sessionId,
   Object payload,
 ) {
-  final p = payload as ({LeadChangeSetModel changeSet, LeadStateModel state});
-  return _band(LeadTodosChangesCard(changeSet: p.changeSet, state: p.state));
+  final p = payload as LeadTodosChangesPayload;
+  return _band(
+    LeadTodosChangesCard(
+      changeSet: p.changeSet,
+      state: p.state,
+      holdsPrimary: p.holdsPrimary,
+    ),
+  );
 }
 
 Widget _cancelConfirmRow(
@@ -182,8 +201,14 @@ Widget _cancelConfirmRow(
   String sessionId,
   Object payload,
 ) {
-  final p = payload as ({LeadNeedsYouModel needsYou, LeadTaskModel task});
-  return _band(LeadCancelConfirmCard(needsYou: p.needsYou, task: p.task));
+  final p = payload as LeadCancelConfirmPayload;
+  return _band(
+    LeadCancelConfirmCard(
+      needsYou: p.needsYou,
+      task: p.task,
+      holdsPrimary: p.holdsPrimary,
+    ),
+  );
 }
 
 Widget _storeUnreadableRow(
@@ -407,6 +432,8 @@ TranscriptSessionExtras? _extras(
     );
   }
   final phone = leadIsPhone(context);
+  final foldedIds = ref.watch(leadNeedsYouFoldedProvider);
+  final pinnedShown = leadPinnedShown(state, foldedIds, phone: phone);
   final entryId = ref.watch(selectedRegistrationIdProvider);
   final container = ref.container;
   VoidCallback? closeLeadFor(BuildContext context) => entryId == null
@@ -434,10 +461,7 @@ TranscriptSessionExtras? _extras(
       closeLeadFor: closeLeadFor,
     );
   } else {
-    final folded = leadNeedsYouFolded(
-      ref.watch(leadNeedsYouFoldedProvider),
-      state,
-    );
+    final folded = leadNeedsYouFolded(foldedIds, state);
     cardsAndBar = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -466,7 +490,11 @@ TranscriptSessionExtras? _extras(
   return TranscriptSessionExtras(
     rows: (base) => _withMarks(
       sessionId,
-      _withReady(sessionId, merger.merge(base, state, raw: raw), state),
+      _withReady(
+        sessionId,
+        merger.merge(base, state, raw: raw, pinnedShown: pinnedShown),
+        state,
+      ),
       marks,
     ),
     // The composer's own inset, so the cards and the bar share its edges.

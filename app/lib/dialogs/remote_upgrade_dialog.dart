@@ -56,14 +56,15 @@ class _CrossPlatformBillingDialog extends StatelessWidget {
           ),
           const SizedBox(height: CarbonSpacing.spacing05),
           Text(
-            'Please visit $manageUrl in a browser to modify your subscription.',
+            'Go to $manageUrl in a browser to change your subscription.',
             style: body,
           ),
         ],
       ),
       actions: [
         CarbonModalAction(
-          label: 'OK',
+          label: 'Close',
+          kind: CarbonButtonKind.tertiary,
           autofocus: true,
           onPressed: () => Navigator.of(context).pop(),
         ),

@@ -15,7 +15,7 @@ import '../models/session_target.dart';
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
 import '../demo/demo_identity.dart';
-import '../connection/supervisor_state.dart';
+import '../providers/supervisor_status.dart' show machineKnownOfflineProvider;
 import '../providers/account_machines.dart';
 import '../providers/demo_mode.dart';
 import '../providers/scheduler.dart';
@@ -23,7 +23,6 @@ import '../providers/agent_catalog.dart' show agentLabelsProvider;
 import '../providers/scheduler_drafts.dart';
 import '../providers/scheduler_timezone.dart';
 import '../providers/sessions.dart';
-import '../providers/supervisor_status.dart';
 import '../providers/ui_attention_providers.dart';
 import '../util/detached.dart';
 import '../utils/platform_utils.dart';
@@ -315,14 +314,10 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     ref.watch(schedulerDraftsProvider.select((drafts) => drafts.length));
     final machineName = machines[machine ?? kLocalMachineKey] ?? 'this machine';
     final noMachine = machines.isEmpty;
-    final status = machine == null
-        ? null
-        : ref.watch(supervisorStatusProvider(machine)).value;
     final knownOffline =
         machine != null && ref.watch(machineKnownOfflineProvider(machine));
-    // Climbing, not merely not connected: an unknown or blocked machine has no
-    // connection coming that a "Connecting" label could honestly promise.
-    final waiting = status is Climbing && !knownOffline;
+    final waiting =
+        machine != null && ref.watch(machineConnectingProvider(machine));
     return AbCarbonScope(
       child: Builder(
         builder: (scoped) {
@@ -363,7 +358,11 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                           localTimezone,
                         ),
                       ),
-                    if (_error != null && !noMachine && !waiting)
+                    // With no snapshot the empty state says the error itself.
+                    if (_error != null &&
+                        snapshot != null &&
+                        !noMachine &&
+                        !waiting)
                       banner(
                         CarbonNotification(
                           kind: CarbonNotificationKind.error,
@@ -443,6 +442,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                               // screen out.
                               action: CarbonButton(
                                 label: kDemoEntryLabel,
+                                kind: CarbonButtonKind.tertiary,
                                 onPressed: () =>
                                     enterDemoScheduler(ref.container),
                               ),
@@ -470,6 +470,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                               action: isMobilePlatform
                                   ? CarbonButton(
                                       label: kDemoEntryLabel,
+                                      kind: CarbonButtonKind.tertiary,
                                       onPressed: () =>
                                           enterDemoScheduler(ref.container),
                                     )
@@ -1218,6 +1219,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
             s.name,
             () => _act('scheduler.stop', {'id': active.id}),
             display: 'Stop',
+            danger: true,
           ),
         ] else ...[
           _action(
@@ -1230,6 +1232,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
             s.name,
             () => _act('scheduler.stop', {'id': active.id}),
             display: 'Stop',
+            danger: true,
           ),
         ],
         if (needsNewTime)
@@ -1413,10 +1416,11 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     String name,
     Future<void> Function() action, {
     String? display,
+    bool danger = false,
   }) => CarbonButton(
     label: display ?? label,
     semanticLabel: '$label for $name',
-    kind: CarbonButtonKind.ghost,
+    kind: danger ? CarbonButtonKind.dangerGhost : CarbonButtonKind.ghost,
     size: CarbonButtonSize.small,
     onPressed: _guarded(action),
   );

@@ -2,9 +2,11 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/memory.dart';
 import 'package:antgrid/providers/memory.dart';
+import 'package:antgrid/providers/provider_retry.dart';
 import 'package:antgrid/widgets/memory/memory_settings_dialog.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide Fake;
 
@@ -48,6 +50,7 @@ Future<void> _mount(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     ProviderScope(
+      retry: noProviderRetry,
       overrides: [memoryRequestProvider(_machine).overrideWithValue(fake.call)],
       child: MaterialApp(
         theme: buildAbTheme(),
@@ -158,10 +161,19 @@ void main() {
     await _mount(tester, fake);
     await tester.tap(find.text('Turn off Memory'));
     await tester.pumpAndSettle();
-    expect(find.text('Turn off Memory?'), findsOneWidget);
+    // The question replaces the settings; no second modal is opened.
+    expect(find.byType(CarbonModal), findsOneWidget);
+    expect(find.text('Turn off Memory'), findsOneWidget);
+    expect(find.text('Export all memories'), findsNothing);
     expect(_settings(fake), isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Export all memories'), findsOneWidget);
+    await tester.tap(find.text('Turn off Memory'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
+    expect(find.text('Export all memories'), findsOneWidget);
     expect(_settings(fake), isEmpty);
 
     await tester.tap(find.text('Turn off Memory'));
@@ -169,6 +181,24 @@ void main() {
     await tester.tap(find.text('Turn off'));
     await tester.pumpAndSettle();
     expect(_settings(fake).single, {'op': 'settings', 'enabled': false});
+    expect(find.byType(CarbonModal), findsNothing);
+  });
+
+  testWidgets('a failed turn off stays on the question', (tester) async {
+    final fake = _fake()
+      ..hook = (request) {
+        if (request['op'] == 'settings') {
+          throw const MemoryException('BUSY', 'x');
+        }
+        return null;
+      };
+    await _mount(tester, fake);
+    await tester.tap(find.text('Turn off Memory'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn off'));
+    await tester.pumpAndSettle();
+    expect(find.text('Memory is busy. Try again in a moment.'), findsOneWidget);
+    expect(find.text('Turn off'), findsOneWidget);
   });
 
   testWidgets('a local dialog says "this machine" in the footer and confirm', (
@@ -272,5 +302,25 @@ void main() {
       tester.getCenter(find.text('Turn off Memory')).dy,
       inInclusiveRange(0, size.height),
     );
+  });
+
+  testWidgets('a failed read says so, and Retry reads again', (tester) async {
+    final fake = _fake();
+    var down = true;
+    fake.hook = (_) => down ? throw StateError('down') : null;
+    await _mount(tester, fake);
+    // The notification sets its title and body in one rich text.
+    final failed = find.textContaining(
+      "Couldn't load these settings",
+      findRichText: true,
+    );
+    expect(failed, findsOneWidget);
+    expect(find.textContaining('StateError'), findsNothing);
+
+    down = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(failed, findsNothing);
+    expect(find.text('antgrid'), findsOneWidget);
   });
 }

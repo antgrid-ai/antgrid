@@ -14,6 +14,7 @@ import {
   Panel,
   PanelAction,
   Tag,
+  busyOnSubmit,
 } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { PageData, PageScript } from "./page-script.js";
@@ -39,6 +40,8 @@ export type DashboardPageProps = {
   activeWorkers: number;
   sessions: UserSession[] | null;
   now: number;
+  /** Only the owner may cancel or resume; the routes refuse everyone else. */
+  isOwner: boolean;
   purchaseSuccess?: boolean;
   cancelNotice?: "immediate" | "pending" | "failed" | null;
   resumeNotice?: "success" | "failed" | null;
@@ -198,14 +201,17 @@ function SubscriptionCard({
   activeAppDevices,
   workerLimit,
   activeWorkers,
+  isOwner,
 }: DashboardPageProps) {
   const pendingCancel = isPendingCancellation(subscription);
   const canCancel =
+    isOwner &&
     plan.recurring &&
     subscription.status === "active" &&
     !pendingCancel &&
     (subscription.providerSubscriptionId !== null || subscription.provider === "dev");
   const canResume =
+    isOwner &&
     pendingCancel &&
     plan.recurring &&
     (subscription.providerSubscriptionId !== null || subscription.provider === "dev");
@@ -316,14 +322,14 @@ function SubscriptionCard({
       {canResume ? (
         <Modal
           id="resume-subscription-modal"
-          title="Resume subscription?"
+          title="Resume subscription"
           actions={
             <>
               <Button type="button" kind="secondary" data-dialog-close>
                 Keep cancellation
               </Button>
-              <form method="post" action="/ui/subscription/resume">
-                <Button autofocus>Yes, resume</Button>
+              <form method="post" action="/ui/subscription/resume" onsubmit={busyOnSubmit("Resuming…")}>
+                <Button autofocus>Resume subscription</Button>
               </form>
             </>
           }
@@ -337,14 +343,14 @@ function SubscriptionCard({
       {canCancel ? (
         <Modal
           id="cancel-subscription-modal"
-          title="Cancel subscription?"
+          title="Cancel subscription"
           actions={
             <>
               <Button type="button" kind="secondary" data-dialog-close autofocus>
                 Keep subscription
               </Button>
-              <form method="post" action="/ui/subscription/cancel">
-                <Button kind="danger">Yes, cancel</Button>
+              <form method="post" action="/ui/subscription/cancel" onsubmit={busyOnSubmit("Canceling…")}>
+                <Button kind="danger">Cancel subscription</Button>
               </form>
             </>
           }

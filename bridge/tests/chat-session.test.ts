@@ -19,6 +19,7 @@ import type { ClaudeQueryLike, PromptStreamController } from "../../packages/ant
 // three real backends used to carry a private copy of.
 class TestSession extends ChatSession {
   protected readonly profile: ChatSessionProfile;
+  protected readonly canRevert = true;
   readonly calls: string[] = [];
   snapshot: AgentMessage[] | (() => never) = [];
   liveModel?: string;

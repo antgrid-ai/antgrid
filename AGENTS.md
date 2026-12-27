@@ -48,7 +48,7 @@ Shared packages in `packages/`: **`antgrid-agents`** (MPL-2.0 TypeScript agent c
 - **Git commits via the Bash tool: use `-m` flags (repeat per paragraph), never PowerShell `@'...'@` here-strings** — the Bash tool is bash, so `@'...'@` leaves a stray `@` in the subject (has shipped to remote more than once). For the same reason a message quoting an identifier in backticks needs `-F <file>`: inside a double-quoted `-m` bash substitutes the backticked word away and the commit lands with a hole where the name was.
 - **Bun workspace filter names ≠ directory names**: `antgrid-bridge`/`-relay`/`-web`/`-wire`/`-evals`, not `bridge`/`relay`/etc. `bridge/integrations` breaks even that pattern — it is `@antgrid/integrations`. One root `bun install` covers every workspace — but **not** `aspire/`, a separate Bun project with its own lockfile that needs its own install.
 - **NEVER run `flutter analyze` (or `dart analyze`) concurrently — it deadlocks silently.** `flutter/bin/internal/shared.bat` takes a startup lock in a sleepless `GOTO` retry loop with stderr sent to `NUL`, so the second invocation spins forever emitting nothing and never times out; `dart.bat` calls the same script. Two agents analyzing at once is enough, and **starting a `dart mcp-server` counts**: `.mcp.json` resolves `dart` to `flutter/bin/dart.bat`, which `CALL`s the same `shared.bat`, so a session coming up while an analyze runs can hang on that lock. Only calls into an already-running server are exempt — its analyzer is also per-session and retained, not shared (see Test, typecheck, lint).
-- **No Material visual artifacts in the app.** Use the Antgrid design system (`app/lib/design/`) exclusively — see Design Rules.
+- **No Material visual artifacts in the app.** Use `packages/carbon_flutter` components inside an `AbCarbonScope` — see Design Rules.
 - **`copyWith`: never combine `clearX: true` with an explicit value for the same field.** It's ambiguous and bug-prone.
 - **Run tests via `bun run test` / `npm run test` (per-workspace), NEVER bare `bun test` from repo root** — root recurses stale worktree copies + the E2E `evals/` (real agents/relays/PTYs) into one port space → flaky, minutes-long runs. Evals run explicitly: `bun run --filter antgrid-evals test:evals`.
 - **`flutter_launcher_icons` corrupts `app/ios/Runner.xcodeproj/project.pbxproj` on every run** — it writes `ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = AppIcon` into the Runner target's Release and Profile configs. The setting is a boolean; it is confusing it with `ASSETCATALOG_COMPILER_APPICON_NAME`. Reset the two lines to `YES` after `npm run gen:icons` — the wrong value has already been committed once, and neither `flutter analyze` nor `flutter test` sees it.
@@ -126,14 +126,18 @@ analyzer is per-session and retained, where `flutter analyze` is transient.
 - **Platform-aware code** — port scanning, shell detection, clipboard all branch per OS (Linux/macOS/Windows). Keep all three branches working.
 - **Eval harness** — E2E tests use `setupTestEnv()`: it starts an in-process control relay with a fake license gate, spawns a real bridge with an explicit loopback Iroh endpoint, enrolls an account-trusted app endpoint, and establishes the native payload session with its plaintext hello (no pairing frame or WebSocket payload fallback). `createTestProject()` makes temporary projects with antgrid.yaml and sample files. Project verbs run on the host-owned project stream (`openProjectStream`/`sendOnStream`, helpers in `evals/support/`), and state comes from `pullStateSnapshot()`; never race a live `agent:projects` push. Central authentication tests may use the WebSocket alone. The merge-gate suites live at `evals/tests/gate-*.test.ts`; `test:evals` runs the self-contained `scenarios/` + `tests/` sweep, while native-DLL and Rust-relay gates stay explicit in `evals/package.json`.
 
-## Design Rules (app UI)
+## Design Rules (app and web UI)
 
-Full rules live in `app/AGENTS.md`, which auto-loads whenever you work under
-`app/` — all Flutter UI is there. The two that must never be violated, restated
-here because they are easy to break from outside that tree:
+**Read `DESIGN.md` before adding or changing any UI in `app/` or `web/`.** The
+product follows the Carbon Design System; that file condenses Carbon's rules and
+lists the only places we differ on purpose. Where it is silent, Carbon's own
+page decides. An existing screen that disagrees with it is a defect, not a
+precedent.
 
-- **NEVER use raw Material widgets, `Icons.*`, or inline color/spacing literals.** Use `app/lib/design/` — `AbIcons.*`, `AbTokens`, and the existing `AbX` widgets. The one exception is a surface migrated to `packages/carbon_flutter`, which follows the Carbon rules in `app/AGENTS.md`.
-- **Sans for chrome, mono for code/data.** Not machine-checked — `npm run check:font-tokens` only bans raw `fontSize:` literals, so the family rule is on you.
+- A new difference from Carbon needs the user's agreement and an entry in that
+  file's "Where we differ from Carbon", in the same change.
+- How the app and the web implement it lives in `app/AGENTS.md` (Design Rules)
+  and `web/AGENTS.md`.
 
 ## Public roadmap maintenance
 

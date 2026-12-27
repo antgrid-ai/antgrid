@@ -152,6 +152,7 @@ void main() {
           _wrapRecent([
             ...stores.overrides,
             recentSessionsProvider.overrideWith((_) => const []),
+            accountAgentsProvider.overrideWith((_) async => const []),
             firstRunChecklistVisibleProvider.overrideWithValue(false),
             newSessionHasValidTargetProvider.overrideWithValue(false),
           ]),
@@ -179,6 +180,7 @@ void main() {
         _wrapRecent([
           ...stores.overrides,
           recentSessionsProvider.overrideWith((_) => const []),
+          accountAgentsProvider.overrideWith((_) async => const []),
           firstRunChecklistVisibleProvider.overrideWithValue(false),
           newSessionHasValidTargetProvider.overrideWithValue(true),
         ]),

@@ -461,6 +461,7 @@ class _FileExplorerBody extends ConsumerWidget {
             },
             child: FileTreeView(
               root: state.root,
+              onRetry: fileService.requestFullTree,
               expandedPaths: state.expandedPaths,
               selectedFilePath: state.files.selectedFilePath,
               revealedDirectoryPath: state.files.revealedDirectoryPath,
@@ -835,6 +836,8 @@ class _SearchPanelState extends State<_SearchPanel> {
     final searchService = widget.searchService;
     final theme = CarbonTheme.of(context);
     final error = state.error;
+    final awaitingUp = state.awaitingUp;
+    void retry() => searchService.search(state.query);
 
     return Column(
       children: [
@@ -877,16 +880,15 @@ class _SearchPanelState extends State<_SearchPanel> {
                     onPressed: searchService.toggleWholeWord,
                   ),
                   const Spacer(),
-                  if (!state.isSearching && state.query.isNotEmpty)
+                  if (!state.isSearching &&
+                      state.query.isNotEmpty &&
+                      (error == null || state.results.isNotEmpty))
                     Flexible(
                       child: CarbonTag(
                         label:
-                            error ??
                             '${_counted(state.totalMatches, 'match', 'matches')} '
-                                'in ${_counted(state.totalFiles, 'file', 'files')}',
-                        color: error != null
-                            ? CarbonTagColor.red
-                            : CarbonTagColor.gray,
+                            'in ${_counted(state.totalFiles, 'file', 'files')}',
+                        color: CarbonTagColor.gray,
                         size: CarbonTagSize.small,
                       ),
                     ),
@@ -901,12 +903,40 @@ class _SearchPanelState extends State<_SearchPanel> {
           width: double.infinity,
           child: ColoredBox(color: theme.borderSubtle(CarbonLayer.of(context))),
         ),
+        // Matches found before the failure stay useful, so they keep the pane.
+        if (error != null && state.results.isNotEmpty)
+          CarbonNotification(
+            kind: awaitingUp
+                ? CarbonNotificationKind.info
+                : CarbonNotificationKind.error,
+            subtitle: error,
+            action: awaitingUp
+                ? null
+                : CarbonNotificationAction(label: 'Retry', onPressed: retry),
+          ),
         Expanded(
           child: state.query.isEmpty
               ? const CarbonEmptyState(
                   icon: CarbonIcons.search,
                   heading: 'Search across all files',
                 )
+              : error != null && state.results.isEmpty
+              ? awaitingUp
+                    ? CarbonEmptyState(
+                        icon: CarbonIcons.search,
+                        heading: 'Waiting for the machine',
+                        body: error,
+                      )
+                    : CarbonEmptyState(
+                        error: true,
+                        heading: "Couldn't finish the search",
+                        body: error,
+                        action: CarbonButton(
+                          label: 'Retry',
+                          kind: CarbonButtonKind.tertiary,
+                          onPressed: retry,
+                        ),
+                      )
               : state.results.isEmpty && !state.isSearching
               ? CarbonEmptyState(
                   icon: CarbonIcons.search,

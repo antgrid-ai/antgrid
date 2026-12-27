@@ -563,6 +563,12 @@ void main() {
       expect(find.text('Open session'), findsOneWidget);
       expect(find.text('Stop'), findsOneWidget);
       expect(
+        tester
+            .widget<CarbonButton>(find.widgetWithText(CarbonButton, 'Stop'))
+            .kind,
+        CarbonButtonKind.dangerGhost,
+      );
+      expect(
         find.bySemanticsLabel('Open session for Daily review'),
         findsOneWidget,
       );
@@ -1351,8 +1357,12 @@ void main() {
       await tester.pump();
       await tester.enterText(field('09:00'), '24:00');
       await tester.pumpAndSettle();
-      expect(saveButton(tester).onPressed, isNull);
+      // Save stays pressable so that it can say what is wrong.
+      final sent = host.calls.length;
+      await tester.tap(find.text('Save changes'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('Enter a valid time'), findsOneWidget);
+      expect(host.calls.length, sent);
       await tester.enterText(field('09:00'), '07:30');
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
