@@ -412,7 +412,7 @@ class _LeadForkCaption extends ConsumerWidget {
 
 /// The in-chat decision for a cancel the lead raised: cancelling a task with
 /// unmerged commits always asks the user first.
-class LeadCancelConfirmCard extends ConsumerWidget {
+class LeadCancelConfirmCard extends ConsumerStatefulWidget {
   const LeadCancelConfirmCard({
     super.key,
     required this.needsYou,
@@ -428,7 +428,30 @@ class LeadCancelConfirmCard extends ConsumerWidget {
   final bool holdsPrimary;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LeadCancelConfirmCard> createState() =>
+      _LeadCancelConfirmCardState();
+}
+
+class _LeadCancelConfirmCardState extends ConsumerState<LeadCancelConfirmCard> {
+  /// The choice whose request is running.
+  String? _pending;
+
+  Future<void> _choose(String choice) async {
+    if (_pending != null) return;
+    final actions = LeadActions.of(context, ref);
+    setState(() => _pending = choice);
+    try {
+      await actions.answerNeedsYou(widget.needsYou.id, choice);
+    } finally {
+      if (mounted) setState(() => _pending = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final needsYou = widget.needsYou;
+    final task = widget.task;
+    final holdsPrimary = widget.holdsPrimary;
     final theme = CarbonTheme.of(context);
     final colors = theme.colors;
     final detail = needsYou.detail;
@@ -444,7 +467,6 @@ class LeadCancelConfirmCard extends ConsumerWidget {
       ],
       base: base is String && base.isNotEmpty ? base : null,
     );
-    final actions = LeadActions.of(context, ref);
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -479,9 +501,10 @@ class LeadCancelConfirmCard extends ConsumerWidget {
                     holdsPrimary: holdsPrimary,
                   ),
                   label: kLeadCancelTask,
-                  onPressed: () => unawaited(
-                    actions.answerNeedsYou(needsYou.id, 'cancel_task'),
-                  ),
+                  busy: _pending == 'cancel_task',
+                  onPressed: _pending == null || _pending == 'cancel_task'
+                      ? () => unawaited(_choose('cancel_task'))
+                      : null,
                 ),
                 CarbonButton(
                   kind: leadButtonKind(
@@ -489,9 +512,10 @@ class LeadCancelConfirmCard extends ConsumerWidget {
                     holdsPrimary: holdsPrimary,
                   ),
                   label: kLeadKeepWorking,
-                  onPressed: () => unawaited(
-                    actions.answerNeedsYou(needsYou.id, 'keep_working'),
-                  ),
+                  busy: _pending == 'keep_working',
+                  onPressed: _pending == null || _pending == 'keep_working'
+                      ? () => unawaited(_choose('keep_working'))
+                      : null,
                 ),
               ],
             ),

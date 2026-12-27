@@ -23,6 +23,7 @@ import '../../services/agent_session_service.dart';
 import '../../services/clipboard_image_reader.dart';
 import '../../services/file_service.dart';
 import '../../services/upload_service.dart';
+import '../../util/ab_log.dart';
 import '../../util/detached.dart';
 import '../../util/image_probe.dart';
 import '../../util/image_thumbnail.dart';
@@ -717,16 +718,28 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
           });
         }
         return;
-      } catch (_) {
+      } catch (e) {
+        AbLog.warn(
+          'TranscriptComposer',
+          'file mention search failed',
+          fields: {'error': '$e'},
+        );
         if (mounted && gen == _mentionRequestGen) {
           setState(() {
             _mentionLoading = false;
-            _mentionError = 'Search failed';
+            _mentionError = '$e';
           });
         }
         return;
       }
       if (!mounted || gen != _mentionRequestGen) return;
+      if (result.error case final error?) {
+        AbLog.warn(
+          'TranscriptComposer',
+          'file mention search failed',
+          fields: {'error': error},
+        );
+      }
       setState(() {
         _mentionLoading = false;
         // A killed or timed-out listing answers with zero entries too, so

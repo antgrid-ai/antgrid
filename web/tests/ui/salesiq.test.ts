@@ -90,7 +90,9 @@ test("clicking while the chat window is open closes it instead of reopening", ()
 
   click?.(event);
   expect(attrs["aria-expanded"]).toBe("true");
+  expect(attrs["aria-label"]).toBe("Close support chat");
   click?.(event);
+  expect(attrs["aria-label"]).toBe("Chat with support");
 
   expect(calls).toEqual(["show", "hide"]);
   expect(attrs["aria-expanded"]).toBe("false");

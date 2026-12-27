@@ -53,34 +53,36 @@ class _MemorySettingsDialogState extends ConsumerState<MemorySettingsDialog>
 
   String get _machine => widget.machineName ?? 'this machine';
 
+  /// The dialog's content becomes the question, so no second modal is stacked
+  /// on this one.
+  bool _confirmingOff = false;
+  final _turnOffNode = FocusNode(debugLabel: 'memory turn off');
+
+  @override
+  void dispose() {
+    _turnOffNode.dispose();
+    super.dispose();
+  }
+
+  void _askTurnOff() => setState(() {
+    mutationError = null;
+    _confirmingOff = true;
+  });
+
+  void _cancelTurnOff() {
+    if (busy) return;
+    setState(() {
+      mutationError = null;
+      _confirmingOff = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _turnOffNode.requestFocus();
+    });
+  }
+
   Future<void> _turnOff() async {
-    final confirmed =
-        await showCarbonModal<bool>(
-          context,
-          presentation: const CarbonModalPresentation.centered(),
-          builder: (dialog) {
-            final t = CarbonTheme.of(dialog);
-            return CarbonModal.confirmation(
-              title: 'Turn off Memory?',
-              body: Text(
-                'Agents stop saving and recalling memories. Everything saved stays on $_machine, and you can turn Memory back on here.',
-                style: t.typography.body.copyWith(color: t.colors.textPrimary),
-              ),
-              danger: true,
-              secondary: CarbonModalAction(
-                label: 'Cancel',
-                onPressed: () => Navigator.of(dialog).pop(false),
-              ),
-              primary: CarbonModalAction(
-                label: 'Turn off',
-                onPressed: () => Navigator.of(dialog).pop(true),
-              ),
-            );
-          },
-        ) ??
-        false;
-    if (!confirmed || !mounted) return;
     if (await sendMutation({'op': 'settings', 'enabled': false}) && mounted) {
+      // Not maybePop: the question still being shown would veto it.
       Navigator.of(context).pop();
     }
   }
@@ -215,7 +217,63 @@ class _MemorySettingsDialogState extends ConsumerState<MemorySettingsDialog>
   Widget build(BuildContext context) {
     final status = ref.watch(memoryStatusProvider(widget.target));
     final projects = ref.watch(memoryProjectsProvider(widget.target));
+    return PopScope(
+      // Escape answers the question before it closes the dialog.
+      canPop: !_confirmingOff,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _cancelTurnOff();
+      },
+      child: _confirmingOff ? _question() : _settings(status, projects),
+    );
+  }
+
+  Widget _question() {
+    final t = CarbonTheme.of(context);
     return CarbonModal(
+      key: const ValueKey('turn-off'),
+      title: 'Turn off Memory',
+      onClose: _cancelTurnOff,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Agents stop saving and recalling memories. Everything saved stays on $_machine, and you can turn Memory back on here.',
+            style: t.typography.body.copyWith(color: t.colors.textPrimary),
+          ),
+          if (mutationError case final error?) ...[
+            const SizedBox(height: CarbonSpacing.spacing05),
+            CarbonNotification(
+              key: ValueKey(error),
+              kind: CarbonNotificationKind.error,
+              subtitle: error,
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        CarbonModalAction(
+          label: 'Cancel',
+          kind: CarbonButtonKind.secondary,
+          autofocus: true,
+          onPressed: busy ? null : _cancelTurnOff,
+        ),
+        CarbonModalAction(
+          label: 'Turn off',
+          kind: CarbonButtonKind.danger,
+          busy: busy,
+          onPressed: () => detached('Memory', 'turn off failed', _turnOff),
+        ),
+      ],
+    );
+  }
+
+  Widget _settings(
+    AsyncValue<MemoryStatus> status,
+    AsyncValue<MemoryProjects> projects,
+  ) {
+    return CarbonModal(
+      key: const ValueKey('settings'),
       title: 'Memory settings',
       body: _body(status, projects),
       actions: [
@@ -231,9 +289,8 @@ class _MemorySettingsDialogState extends ConsumerState<MemorySettingsDialog>
         CarbonModalAction(
           label: 'Turn off Memory',
           kind: CarbonButtonKind.danger,
-          onPressed: busy
-              ? null
-              : () => detached('Memory', 'turn off failed', _turnOff),
+          focusNode: _turnOffNode,
+          onPressed: busy ? null : _askTurnOff,
         ),
       ],
     );

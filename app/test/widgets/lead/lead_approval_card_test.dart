@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_strings.dart';
@@ -20,6 +22,7 @@ Future<void> _pump(
   bool phone = false,
   bool inPanel = false,
   List<Map<String, Object?>>? sent,
+  Future<void>? gate,
 }) async {
   useInMemoryPrefs();
   final prefs = await openAppSettingsPrefs();
@@ -45,7 +48,7 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         appSettingsServiceProvider.overrideWith(() => service),
-        ...leadTestOverrides(state: state, sentLog: sent),
+        ...leadTestOverrides(state: state, sentLog: sent, gate: gate),
       ],
       child: MaterialApp(
         theme: buildAbTheme(),
@@ -72,6 +75,29 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets('Approve once spins while sending and sends once', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    final gate = Completer<void>();
+    await _pump(tester, sent: sent, gate: gate.future);
+    Finder button(String label) => find.byWidgetPredicate(
+      (w) => w is CarbonButton && w.label == label,
+    );
+    CarbonButton widget(String label) =>
+        tester.widget<CarbonButton>(button(label));
+
+    await tester.tap(button(kLeadApproveOnce));
+    await tester.pump();
+    expect(widget(kLeadApproveOnce).busy, isTrue);
+    expect(widget(kLeadDeny).onPressed, isNull);
+    await tester.tap(button(kLeadApproveOnce));
+    await tester.pump();
+    expect(sent, hasLength(1));
+
+    gate.complete();
+    await tester.pump();
+    expect(widget(kLeadApproveOnce).busy, isFalse);
+  });
+
   testWidgets("the orchestrator's own request names the orchestrator and the project folder", (
     tester,
   ) async {

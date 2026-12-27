@@ -121,6 +121,29 @@ void main() {
     },
   );
 
+  testWidgets('a failed load says so without the raw error', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          pricingCatalogProvider.overrideWith(
+            (ref) async => throw StateError('socket-detail'),
+          ),
+        ],
+        child: MaterialApp(theme: buildAbTheme(), home: const UpgradeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining("Couldn't load pricing", findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('socket-detail', findRichText: true),
+      findsNothing,
+    );
+  });
+
   testWidgets('the screen draws no Ab widget inside its Carbon scope', (
     tester,
   ) async {

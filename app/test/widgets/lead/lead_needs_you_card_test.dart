@@ -127,13 +127,13 @@ void main() {
   testWidgets('worker_exited card', (tester) async {
     await _card(tester, _ny('worker_exited', detail: {'exitCode': 1, 'during': 'bun test'}));
     expect(find.text('Toggle in app settings stopped unexpectedly'), findsOneWidget);
-    expect(find.textContaining('It stopped with exit 1 during', findRichText: true), findsOneWidget);
+    expect(find.textContaining('It stopped during bun test. Its work is kept.', findRichText: true), findsOneWidget);
     expect(_buttons(tester), ['Restart', 'Hand to a fresh agent', 'Open its terminal']);
   });
 
   testWidgets('worker exited with null code uses the plain sentence', (tester) async {
     await _card(tester, _ny('worker_exited'));
-    expect(find.textContaining('It stopped unexpectedly. Its work is kept.', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Its work is kept.', findRichText: true), findsOneWidget);
   });
 
   testWidgets('no_proof card', (tester) async {
@@ -223,6 +223,12 @@ void main() {
     await _card(tester, item);
     expect(find.text('Close orchestrator'), findsNothing);
     expect(find.text('Restart orchestrator'), findsNothing);
+  });
+
+  testWidgets('cleanup held says why in plain words', (tester) async {
+    await _card(tester, _ny('cleanup_held', detail: {'reason': 'EBUSY'}));
+    expect(find.textContaining('EBUSY'), findsNothing);
+    expect(find.text(leadCleanupHeldBody('EBUSY')), findsOneWidget);
   });
 
   testWidgets('cleanup held Retry answers retry', (tester) async {
@@ -938,13 +944,19 @@ void main() {
     final size = phone ? const Size(390, 844) : const Size(1000, 800);
     final at = phone ? 'phone' : 'desktop';
 
-    testWidgets('single select answers at once ($at)', (tester) async {
+    testWidgets('single select picks, then Send answers ($at)', (tester) async {
       final sent = <Map<String, Object?>>[];
       await _card(tester, question('single_select', options: pgOptions), sent: sent, size: size);
       expect(find.text('The agent asks'), findsOneWidget);
       expect(find.text('Which database?'), findsOneWidget);
       expect(find.text('Hosted'), findsOneWidget);
+      expect(find.bySemanticsLabel('Postgres. Hosted'), findsOneWidget);
+      expect(tester.widget<CarbonButton>(sendBtn()).onPressed, isNull);
       await tester.tap(find.text('Postgres'));
+      await tester.pump();
+      expect(sent, isEmpty);
+      await tester.ensureVisible(sendBtn());
+      await tester.tap(sendBtn());
       await tester.pump();
       expect(sent.single['choice'], 'answer');
       expect(sent.single['optionIds'], ['a']);
@@ -968,9 +980,9 @@ void main() {
   ) async {
     const send = {kLeadQuestionSend};
     await _card(tester, question('single_select', options: pgOptions));
-    expect(buttonLooks(tester, send), ['Send: tertiary']);
+    expect(buttonLooks(tester, send), ['Send: primary']);
     await _card(tester, question('multi_select', options: pgOptions));
-    expect(buttonLooks(tester, send), ['Send: primary', 'Send: tertiary']);
+    expect(buttonLooks(tester, send), ['Send: primary']);
     await _card(tester, question('text'));
     expect(buttonLooks(tester, send), ['Send: primary']);
   });
@@ -1014,6 +1026,28 @@ void main() {
     await tester.tap(sendBtn().first);
     await tester.pump();
     expect(sent.single['optionIds'], ['a', 'b']);
+  });
+
+  testWidgets('typing clears the pick and a pick wins over typed words', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _card(tester, question('single_select', options: pgOptions), sent: sent);
+    await tester.tap(find.text('Postgres'));
+    await tester.pump();
+    await tester.enterText(find.byType(EditableText), 'DuckDB');
+    await tester.pump();
+    await tester.tap(sendBtn());
+    await tester.pump();
+    expect(sent.single['text'], 'DuckDB');
+    expect(sent.single.containsKey('optionIds'), isFalse);
+    sent.clear();
+    await tester.tap(find.text('SQLite'));
+    await tester.pump();
+    await tester.tap(sendBtn());
+    await tester.pump();
+    expect(sent.single['optionIds'], ['b']);
+    expect(sent.single.containsKey('text'), isFalse);
   });
 
   testWidgets('text question sends the typed answer', (tester) async {
@@ -1252,6 +1286,13 @@ void main() {
       final ty = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography;
       expect(prompt.style?.fontFamily, ty.code.fontFamily);
       await tester.tap(find.text('Preserve'));
+      await tester.pump();
+      final send = find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.label == 'Send',
+      );
+      // The original's Send sits above the rewrite's, which is in the footer.
+      await tester.ensureVisible(send.first);
+      await tester.tap(send.first);
       await tester.pump();
       expect(sent.single['optionIds'], ['b']);
       expect(sent.single.containsKey('plainOptionIndex'), isFalse);

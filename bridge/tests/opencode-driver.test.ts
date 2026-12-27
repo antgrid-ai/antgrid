@@ -121,6 +121,25 @@ describe("OpencodeDriver", () => {
     await driver.dispose();
   });
 
+  it("marks a multi-select required only when the form needs a pick, and forwards an empty answer", async () => {
+    const { driver, sent, push, calls } = await startedDriver();
+    const options = [{ value: "a", label: "A" }, { value: "b", label: "B" }];
+    push({ type: "form.created", properties: { id: "form", sessionID: "ses_root", title: "Pick", fields: [
+      { key: "optional", type: "multiselect", options },
+      { key: "zero", type: "multiselect", options, minItems: 0 },
+      { key: "required", type: "multiselect", options, required: true },
+      { key: "minimum", type: "multiselect", options, minItems: 1 },
+    ] } });
+    await tick();
+    const questions = sent.filter((message) => message.type === "agent:question");
+    expect(questions.map((question) => question.required)).toEqual([undefined, undefined, true, true]);
+    for (const [index, answer] of [[], [], ["a"], ["b"]].entries()) driver.resolveQuestion(questions[index]!.questionId, answer);
+    await tick();
+    expect(calls.find((call) => call.m === "replyForm")?.args)
+      .toEqual(["ses_root", "form", { optional: [], zero: [], required: ["a"], minimum: ["b"] }]);
+    await driver.dispose();
+  });
+
   it("cancelling an external form withdraws its other fields immediately", async () => {
     const { driver, sent, push, calls } = await startedDriver();
     push({ type: "form.created", properties: { id: "form", sessionID: "global", title: "Authenticate", fields: [

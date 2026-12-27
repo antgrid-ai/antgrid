@@ -45,6 +45,7 @@ AgentQuestion _question({
   String prompt = 'What is your name?',
   List<AgentQuestionOption> options = const [],
   bool isSecret = false,
+  bool required = false,
 }) => AgentQuestion(
   sessionId: _sessionId,
   questionId: questionId,
@@ -52,6 +53,7 @@ AgentQuestion _question({
   prompt: prompt,
   options: options,
   isSecret: isSecret,
+  required: required,
 );
 
 Widget _wrap(
@@ -586,8 +588,11 @@ void main() {
       await tester.tap(_button('Answer'));
       await tester.pump();
       expect(answers, isEmpty);
+      expect(find.text('Type an answer'), findsOneWidget);
 
       await tester.enterText(find.byType(EditableText), '  Ada  ');
+      await tester.pump();
+      expect(find.text('Type an answer'), findsNothing);
       await tester.tap(_button('Answer'));
       await tester.pump();
       expect(answers, ['Ada']);
@@ -714,6 +719,7 @@ void main() {
       (tester) async {
         final multi = _question(
           kind: 'multi_select',
+          required: true,
           options: const [
             AgentQuestionOption(id: 'a', label: 'Alpha'),
             AgentQuestionOption(id: 'b', label: 'Beta'),
@@ -741,15 +747,41 @@ void main() {
         await tester.pump();
 
         // The earlier Alpha pick must not survive the resolve.
-        await tester.tap(find.text('Submit'));
+        await tester.tap(find.text('Answer'));
         await tester.pump();
-        expect(gotAnswer, isA<List<String>>());
-        expect((gotAnswer as List<String>), isEmpty);
+        expect(gotAnswer, isNull);
+        expect(find.text('Pick at least one option'), findsOneWidget);
       },
     );
 
+    testWidgets('an optional multi_select can be answered with no picks', (
+      tester,
+    ) async {
+      Object? gotAnswer;
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: const [],
+            questions: [
+              _question(
+                kind: 'multi_select',
+                options: const [AgentQuestionOption(id: 'a', label: 'Alpha')],
+              ),
+            ],
+            onPermission: (req, opt, {note}) {},
+            onQuestion: (q, answer) => gotAnswer = answer,
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Answer'));
+      await tester.pump();
+      expect(gotAnswer, isEmpty);
+      expect(find.text('Pick at least one option'), findsNothing);
+    });
+
     testWidgets(
-      'multi_select toggles checkboxes then Submit fires onQuestion with a List<String>',
+      'multi_select toggles checkboxes then Answer fires onQuestion with a List<String>',
       (tester) async {
         final question = _question(
           kind: 'multi_select',
@@ -776,7 +808,7 @@ void main() {
         );
 
         expect(find.byType(CarbonCheckbox), findsNWidgets(3));
-        expect(_buttonWidget(tester, 'Submit').kind, CarbonButtonKind.primary);
+        expect(_buttonWidget(tester, 'Answer').kind, CarbonButtonKind.primary);
 
         await tester.tap(find.text('Alpha'));
         await tester.pump();
@@ -789,7 +821,7 @@ void main() {
             .toList();
         expect(boxes, [true, false, true]);
 
-        await tester.tap(find.text('Submit'));
+        await tester.tap(find.text('Answer'));
         await tester.pump();
 
         expect(gotQuestion, same(question));

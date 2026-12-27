@@ -1234,14 +1234,19 @@ class _JumpToLatest extends StatelessWidget {
         left: 0,
         right: 0,
         child: Center(
-          child: CarbonButton(
-            label: newMessages
-                ? 'New messages · Jump to latest'
-                : 'Jump to latest',
-            kind: CarbonButtonKind.secondary,
-            size: CarbonButtonSize.small,
-            icon: const CarbonIcon(CarbonIcons.arrowDown),
-            onPressed: onPressed,
+          // A tertiary button has no fill of its own, and this one floats
+          // over the text.
+          child: ColoredBox(
+            color: theme.colors.background,
+            child: CarbonButton(
+              label: newMessages
+                  ? 'New messages · Jump to latest'
+                  : 'Jump to latest',
+              kind: CarbonButtonKind.tertiary,
+              size: CarbonButtonSize.small,
+              icon: const CarbonIcon(CarbonIcons.arrowDown),
+              onPressed: onPressed,
+            ),
           ),
         ),
       );

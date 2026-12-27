@@ -300,7 +300,10 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
               holdsPrimary: widget.holdsPrimary,
             ),
             expand: phone,
-            onPressed: canConfirm ? () => unawaited(_confirm()) : null,
+            busy: _busy,
+            onPressed: _busy || canConfirm
+                ? () => unawaited(_confirm())
+                : null,
           ),
         ),
         const SizedBox(height: CarbonSpacing.spacing03),

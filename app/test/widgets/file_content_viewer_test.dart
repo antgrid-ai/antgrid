@@ -132,12 +132,18 @@ void main() {
           fileContent: const FileContent(
             path: 'binary.bin',
             size: 1024,
-            error: 'Binary file cannot be displayed',
+            error: 'Path traversal denied',
           ),
         ),
       );
 
-      expect(find.text('Binary file cannot be displayed'), findsOneWidget);
+      expect(
+        find.text(
+          "This file is outside the project, so it can't be opened here.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('traversal'), findsNothing);
       expect(find.byType(CarbonNotification), findsOneWidget);
     });
 

@@ -19,7 +19,9 @@ for (const id of DIALOGS) {
   dialog?.querySelector("[data-confirm-accept]")?.addEventListener("click", (ev) => {
     if (!asking) return;
     // The reply is a new page, so nothing re-enables this.
-    (ev.currentTarget as HTMLButtonElement).disabled = true;
+    const accept = ev.currentTarget as HTMLButtonElement;
+    accept.disabled = true;
+    accept.textContent = accept.dataset.busy ?? accept.textContent;
     // Not requestSubmit(): that would raise the event below and ask again.
     asking.submit();
   });

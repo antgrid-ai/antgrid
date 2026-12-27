@@ -12,7 +12,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../design/widgets/ab_agent_mark.dart';
 import '../../design/app_toast.dart';
 import '../../launcher/host_control_client.dart' show HostControlException;
-import '../../models/agent_descriptor.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/agent_setup.dart';
 import '../../providers/demo_mode.dart';
@@ -30,6 +29,7 @@ import '../ab_status_helpers.dart'
     show agentsCheckingCopy, agentsUnlistedCopy, sessionRefusalCopy;
 import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
+import '../carbon_inline_confirm.dart';
 import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
 import '../composer/composer_summary.dart';
@@ -597,10 +597,10 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
           if (_endedByCancel) return;
           final confirm = await showCarbonConfirm(
             context,
-            title: 'Switch branch?',
+            title: 'Switch branch and start',
             body:
                 'One or more sessions in this folder are working or need you. Switching to "${e.branch}" changes the working tree for all of them.',
-            confirmLabel: 'Switch & start',
+            confirmLabel: 'Switch and start',
           );
           if (!confirm || !mounted) return;
 
@@ -2232,6 +2232,9 @@ class _SessionSettingsModalState extends ConsumerState<_SessionSettingsModal> {
   late final TextEditingController _name;
   late final TextEditingController _cliArgs;
   late final TextEditingController _customCmd;
+  final _bypassFocus = FocusNode(debugLabel: 'session settings bypass');
+  final _bypassQuestionKey = GlobalKey();
+  bool _askingBypass = false;
 
   @override
   void initState() {
@@ -2248,30 +2251,30 @@ class _SessionSettingsModalState extends ConsumerState<_SessionSettingsModal> {
     _name.dispose();
     _cliArgs.dispose();
     _customCmd.dispose();
+    _bypassFocus.dispose();
     super.dispose();
   }
 
-  void _confirmBypass(AgentDescriptor descriptor) {
-    detached('new-session', 'confirm YOLO mode', () async {
-      // Captured before the await: the confirmation is a route of its own,
-      // and whatever is mounted under it when it answers, the provider
-      // container is what the answer belongs to.
-      final container = ref.container;
-      final disablesSandbox =
-          descriptor.approvalPolicyRisk == 'bypasses-approvals-and-sandbox';
-      final confirmed = await showCarbonConfirm(
-        context,
-        title: 'Enable YOLO mode?',
-        body: disablesSandbox
-            ? 'This agent will bypass approval prompts and disable sandboxing for this session.'
-            : 'This agent will bypass approval prompts for this session.',
-        confirmLabel: 'Enable YOLO',
-        danger: true,
+  void _askBypass() {
+    setState(() => _askingBypass = true);
+    // The question grows the body below the toggle; on a short screen its
+    // buttons would otherwise open out of view.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final question = _bypassQuestionKey.currentContext;
+      if (question == null) return;
+      Scrollable.ensureVisible(
+        question,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
       );
-      if (confirmed) {
-        container.read(newSessionApprovalPolicyProvider.notifier).set('bypass');
-      }
     });
+  }
+
+  void _answerBypass({required bool enable}) {
+    if (enable) {
+      ref.read(newSessionApprovalPolicyProvider.notifier).set('bypass');
+    }
+    setState(() => _askingBypass = false);
+    _bypassFocus.requestFocus();
   }
 
   @override
@@ -2313,6 +2316,7 @@ class _SessionSettingsModalState extends ConsumerState<_SessionSettingsModal> {
             child: CarbonToggle(
               key: const Key('new-session-gear-yolo'),
               labelText: 'YOLO / Skip approvals',
+              focusNode: _bypassFocus,
               value: bypass && bypassDescriptor != null,
               onChanged: bypassDescriptor == null
                   ? null
@@ -2323,7 +2327,7 @@ class _SessionSettingsModalState extends ConsumerState<_SessionSettingsModal> {
                             .set('default');
                         return;
                       }
-                      _confirmBypass(bypassDescriptor);
+                      _askBypass();
                     },
             ),
           ),
@@ -2334,6 +2338,22 @@ class _SessionSettingsModalState extends ConsumerState<_SessionSettingsModal> {
                 : 'Launch this session without approval prompts',
             style: t.typography.helper.copyWith(color: t.colors.textHelper),
           ),
+          if (_askingBypass && bypassDescriptor != null) ...[
+            fieldGap,
+            CarbonInlineConfirm(
+              key: _bypassQuestionKey,
+              title: 'Enable YOLO mode',
+              body:
+                  bypassDescriptor.approvalPolicyRisk ==
+                      'bypasses-approvals-and-sandbox'
+                  ? 'This agent will bypass approval prompts and disable sandboxing for this session.'
+                  : 'This agent will bypass approval prompts for this session.',
+              confirmLabel: 'Enable YOLO',
+              danger: true,
+              onConfirm: () => _answerBypass(enable: true),
+              onCancel: () => _answerBypass(enable: false),
+            ),
+          ],
           fieldGap,
           CarbonTextInput(
             key: const Key('new-session-gear-cli-args'),

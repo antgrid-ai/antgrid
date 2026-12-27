@@ -45,8 +45,8 @@ void main() {
 
     expect(find.byType(CarbonModal), findsOneWidget);
     expect(find.text('Manage subscription on the web'), findsWidgets);
-    final ok = find.widgetWithText(CarbonButton, 'OK');
-    expect(tester.widget<CarbonButton>(ok).kind, CarbonButtonKind.primary);
+    final ok = find.widgetWithText(CarbonButton, 'Close');
+    expect(tester.widget<CarbonButton>(ok).kind, CarbonButtonKind.tertiary);
     final theme = CarbonTheme.of(tester.element(ok));
     expect(theme.scheme, CarbonThemeScheme.gray90);
     expect(

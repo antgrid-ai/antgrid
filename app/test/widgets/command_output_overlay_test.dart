@@ -10,6 +10,7 @@ import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/widgets/carbon_code_style.dart';
 import 'package:antgrid/widgets/command_output_overlay.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -357,6 +358,29 @@ void main() {
     );
 
     expect(commandOutputForAgent(CommandOutput()..append('boom')), 'boom');
+  });
+
+  testWidgets('the output collapses and expands from the keyboard', (
+    tester,
+  ) async {
+    final controller = await _pumpOverlay(tester);
+    await _show(tester, controller, _state(CommandStatus.running, 'output'));
+    final toggle = find.byKey(const ValueKey<String>('command-output-toggle'));
+    expect(tester.widget<CarbonInteraction>(toggle).expanded, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(tester.widget<CarbonInteraction>(toggle).expanded, isFalse);
+    expect(find.text('output', skipOffstage: false), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<CarbonInteraction>(toggle).expanded, isTrue);
   });
 }
 

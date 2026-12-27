@@ -17,6 +17,7 @@ class DenyReasonForm extends StatefulWidget {
     required this.onDeny,
     required this.onCancel,
     this.stacked = false,
+    this.busy = false,
   });
 
   /// Called with the trimmed reason, or null when the field is empty.
@@ -25,6 +26,9 @@ class DenyReasonForm extends StatefulWidget {
 
   /// One full-width button per line, for a phone or a narrow pane.
   final bool stacked;
+
+  /// The refusal is being sent: Deny spins and neither button acts again.
+  final bool busy;
 
   @override
   State<DenyReasonForm> createState() => _DenyReasonFormState();
@@ -40,6 +44,7 @@ class _DenyReasonFormState extends State<DenyReasonForm> {
   }
 
   void _deny() {
+    if (widget.busy) return;
     final note = _controller.text.trim();
     widget.onDeny(note.isEmpty ? null : note);
   }
@@ -50,12 +55,13 @@ class _DenyReasonFormState extends State<DenyReasonForm> {
       label: kDenyReasonCancel,
       kind: CarbonButtonKind.ghost,
       expand: widget.stacked,
-      onPressed: widget.onCancel,
+      onPressed: widget.busy ? null : widget.onCancel,
     );
     final deny = CarbonButton(
       label: kDenyReasonDeny,
       kind: CarbonButtonKind.danger,
       expand: widget.stacked,
+      busy: widget.busy,
       onPressed: _deny,
     );
     return Column(

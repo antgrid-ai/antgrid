@@ -48,16 +48,19 @@ class FileMentionSuggestions extends StatelessWidget {
 
   /// Set when the search itself failed (a killed or timed-out engine, a
   /// dropped reply). [entries] is empty in that case too, which is why the
-  /// third state has to be carried rather than inferred.
+  /// third state has to be carried rather than inferred. The detail is for the
+  /// log, not the user.
   final String? error;
 
   @override
   Widget build(BuildContext context) {
     if (!visible) return const SizedBox.shrink();
     if (entries.isEmpty) {
-      final failure = error;
-      if (failure != null && !loading) {
-        return _StatusRow(text: 'Search failed: $failure', isError: true);
+      if (error != null && !loading) {
+        return const _StatusRow(
+          text: "Couldn't search files. Keep typing to try again.",
+          isError: true,
+        );
       }
       return loading
           ? const _StatusRow(text: 'Searching…', loading: true)

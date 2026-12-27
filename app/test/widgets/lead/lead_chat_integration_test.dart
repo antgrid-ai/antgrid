@@ -548,7 +548,7 @@ void main() {
           tasks: [task, leadDraftJson()],
           approvals: pinned ? approval : const [],
         ),
-        ['$kLeadStart: primary', '$kLeadEdit: secondary'],
+        ['$kLeadStart: primary', '$kLeadEdit: ghost'],
         ['$kLeadStart: tertiary', '$kLeadEdit: ghost'],
       ),
       'full draft': (
@@ -715,7 +715,7 @@ void main() {
         '$kLeadStart: tertiary',
         '$kLeadEdit: ghost',
         '$kLeadStart: primary',
-        '$kLeadEdit: secondary',
+        '$kLeadEdit: ghost',
         '$send: tertiary',
       ]);
 
@@ -724,7 +724,7 @@ void main() {
       await tester.pump();
       expect(buttonLooks(tester, labels), [
         '$kLeadStart: primary',
-        '$kLeadEdit: secondary',
+        '$kLeadEdit: ghost',
         '$send: tertiary',
       ]);
 

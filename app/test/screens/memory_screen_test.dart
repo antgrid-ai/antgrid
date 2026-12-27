@@ -958,15 +958,15 @@ void main() {
     expect(fake.ops('get').last['id'], 'm1');
     await tester.tap(find.text('Forget'));
     await tester.pumpAndSettle();
-    expect(find.text('Forget this memory?'), findsWidgets);
+    expect(find.text('Forget this memory'), findsWidgets);
     await tester.tap(find.text('Forget').last);
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Forget this memory?'), findsNothing);
+    expect(find.text('Forget this memory'), findsNothing);
     expect(find.text('This memory was forgotten.'), findsNothing);
     await tester.pumpAndSettle();
-    expect(find.text('Forget this memory?'), findsNothing);
+    expect(find.text('Forget this memory'), findsNothing);
     expect(find.text('This memory was forgotten.'), findsNothing);
     expect(find.text('Content of m1'), findsNothing);
     expect(fake.ops('get').last['id'], 'm2');

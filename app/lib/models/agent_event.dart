@@ -420,6 +420,9 @@ class AgentQuestion implements AgentEvent {
   final String prompt;
   final List<AgentQuestionOption> options;
   final bool isSecret;
+
+  /// Whether a multi_select refuses an empty answer.
+  final bool required;
   const AgentQuestion({
     required this.sessionId,
     required this.questionId,
@@ -428,6 +431,7 @@ class AgentQuestion implements AgentEvent {
     this.itemId,
     this.options = const [],
     this.isSecret = false,
+    this.required = false,
   });
 }
 
@@ -722,6 +726,7 @@ AgentEvent? parseAgentEvent(Map<String, dynamic> json) {
                   .toList()
             : const [],
         isSecret: json['isSecret'] as bool? ?? false,
+        required: json['required'] as bool? ?? false,
       );
     case 'agent:error':
       final err = AgentError.fromJson(json['error']);

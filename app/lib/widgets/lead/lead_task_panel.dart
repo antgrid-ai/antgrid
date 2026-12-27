@@ -791,15 +791,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           if (leadTaskTakesMessages(task)) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
                   child: CarbonTextInput(
                     controller: _add,
-                    placeholder: done ? kLeadAskOnFinished : kLeadAddToTask,
-                    semanticLabel: done
-                        ? kLeadAskOnFinished
-                        : kLeadAddToTaskAria,
+                    label: done ? kLeadFollowUpField : kLeadAddToTaskAria,
+                    placeholder: done ? kLeadAskOnFinished : null,
                     maxLines: 4,
                     minLines: 1,
                     textCapitalization: TextCapitalization.sentences,
@@ -1014,7 +1012,7 @@ class _CloseActions extends StatelessWidget {
       key: reopenKey,
       child: CarbonButton(
         label: kLeadReopenGoal,
-        kind: CarbonButtonKind.secondary,
+        kind: CarbonButtonKind.tertiary,
         size: size,
         expand: fill,
         onPressed: onReopen,
@@ -1190,7 +1188,7 @@ class _TopBar extends StatelessWidget {
               child: CarbonTextInput(
                 controller: renameController,
                 focusNode: renameFocus,
-                semanticLabel: kLeadRename,
+                label: kLeadTaskTitleField,
                 autofocus: true,
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => onSubmitRename(),

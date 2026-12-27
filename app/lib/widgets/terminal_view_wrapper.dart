@@ -3337,6 +3337,24 @@ class _ReaderCluster extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onJump;
 
+  /// A tertiary button has no fill of its own, and these float over output.
+  Widget _floating(
+    BuildContext context,
+    String label,
+    CarbonIcons icon,
+    VoidCallback onPressed,
+  ) => ColoredBox(
+    color: CarbonTheme.of(context).colors.background,
+    child: CarbonButton(
+      label: label,
+      kind: CarbonButtonKind.tertiary,
+      size: CarbonButtonSize.small,
+      icon: CarbonIcon(icon),
+      maxLines: 1,
+      onPressed: onPressed,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     return Positioned(
@@ -3353,23 +3371,8 @@ class _ReaderCluster extends StatelessWidget {
             spacing: CarbonSpacing.spacing03,
             runSpacing: CarbonSpacing.spacing03,
             children: [
-              if (has)
-                CarbonButton(
-                  label: 'Copy',
-                  kind: CarbonButtonKind.secondary,
-                  size: CarbonButtonSize.small,
-                  icon: const CarbonIcon(CarbonIcons.copy),
-                  maxLines: 1,
-                  onPressed: onCopy,
-                ),
-              CarbonButton(
-                label: 'Jump to live',
-                kind: CarbonButtonKind.secondary,
-                size: CarbonButtonSize.small,
-                icon: const CarbonIcon(CarbonIcons.arrowDown),
-                maxLines: 1,
-                onPressed: onJump,
-              ),
+              if (has) _floating(context, 'Copy', CarbonIcons.copy, onCopy),
+              _floating(context, 'Jump to live', CarbonIcons.arrowDown, onJump),
             ],
           ),
         ),
