@@ -7,6 +7,10 @@
  * sweep ever runs it.
  *
  *   bun run lead-baseline.ts --vendor claude-code --case why-slow --repeat 1 --out <dir>
+ *
+ * --plan-only ends each message at the Orchestrator's first finished turn. Its
+ * task, goals, stops and questions are set by then, and an agent's work is most
+ * of a run's time, so a request can be repeated often enough to count.
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,12 +81,13 @@ const { values: opt } = parseArgs({
     repeat: { type: "string", default: "1" },
     out: { type: "string" },
     "codex-model": { type: "string" },
+    "plan-only": { type: "boolean", default: false },
   },
 });
 const name = opt.case ?? "";
 const scenario = CASES[name];
 if (!scenario || !opt.out) {
-  console.error(`usage: --vendor claude-code|codex --case ${Object.keys(CASES).join("|")} --repeat <n> --out <dir>`);
+  console.error(`usage: --vendor claude-code|codex --case ${Object.keys(CASES).join("|")} --repeat <n> --out <dir> [--plan-only]`);
   process.exit(2);
 }
 
@@ -275,6 +280,7 @@ try {
       if (state.lead?.status !== "running") { outcome = `orchestrator ${state.lead?.status ?? "gone"}`; break; }
       const unavailable = state.needsYou.find((n: any) => n.kind === "lead_unavailable" && !n.resolvedAt);
       if (unavailable) { outcome = `error: ${unavailable.detail?.message ?? "the Orchestrator could not reach its model"}`; break; }
+      if (opt["plan-only"] && chats.turns(leadId) > turnsBefore) break;
       const working = chats.busy() || chats.turns(leadId) === turnsBefore || state.tasks.some((t: any) => t.busy);
       if (working || seen.size + timeline.length !== before) { quietSince = Date.now(); continue; }
       // A few seconds of calm first: a tap must not race the turn that is about to make it unnecessary.
@@ -316,6 +322,6 @@ const lines = [
 ];
 if (!existsSync(opt.out)) mkdirSync(opt.out, { recursive: true });
 writeFileSync(join(opt.out, `${id}.md`), lines.join("\n"));
-writeFileSync(join(opt.out, `${id}.json`), JSON.stringify({ id, vendor: opt.vendor, case: name, outcome, seconds, timeline, state, details, git: git_, chat }, null, 1));
+writeFileSync(join(opt.out, `${id}.json`), JSON.stringify({ id, vendor: opt.vendor, case: name, planOnly: opt["plan-only"], outcome, seconds, timeline, state, details, git: git_, chat }, null, 1));
 console.log(`${id}: ${outcome}, ${seconds}s, ${details.length} task(s), ${state?.workers?.length ?? 0} agent(s)`);
 process.exit(outcome.startsWith("error") ? 1 : 0);
