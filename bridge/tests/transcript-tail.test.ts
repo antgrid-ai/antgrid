@@ -316,7 +316,7 @@ test("an oversized typed prompt is still read", async () => {
 
 // Field order as Claude Code writes it: the record's own type and the prompt's
 // origin trail the prompt, so neither is in an oversized line's head.
-function queued(prompt: string, origin: object, commandMode = "prompt"): string {
+function queued(prompt: string | object[], origin: object, commandMode = "prompt"): string {
   return JSON.stringify({
     parentUuid: "c16a3437-680a-477f-b431-ad3834e82178",
     isSidechain: false,
@@ -338,6 +338,17 @@ test("a prompt typed mid-turn is a message; a queued task notification or peer h
   ]);
   expect(await readLastClaudeMessages(path, 20))
     .toEqual(["fix the parser", "running the tests", "also cover the empty file", "covered"]);
+});
+
+// A pasted image makes the prompt a list of content parts, and its base64 data
+// makes the line oversized.
+test("a prompt typed mid-turn with a large image is still read", async () => {
+  const parts = [
+    { type: "text", text: "[Image #1] match this picture" },
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(OVERSIZED_LINE_BYTES + 100_000) } },
+  ];
+  const path = fixture([assistant("before"), queued(parts, { kind: "human" }), assistant("after")]);
+  expect(await readLastClaudeMessages(path, 20)).toEqual(["before", "[Image #1] match this picture", "after"]);
 });
 
 test("an oversized prompt typed mid-turn is still read", async () => {

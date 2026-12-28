@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { claudeResumeReplay } from "../../packages/antgrid-agents/src/agents/claude-code/resume-replay";
 import { claudeProjectSlug, readClaudeTranscript } from "../../packages/antgrid-agents/src/agents/claude-code/transcript-read";
 
 // The reader targets ~/.claude/projects/<cwd-slug>/<session-id>.jsonl; tests
@@ -54,6 +55,26 @@ describe("readClaudeTranscript", () => {
     const out = await readClaudeTranscript(cwd, "s1", root);
     expect(out).toHaveLength(1);
     expect(out[0].message.content).toBe("main");
+  });
+
+  it("keeps a prompt sent mid-turn, which is written only as an attachment", async () => {
+    const queued = (uuid: string, prompt: unknown, origin: object, commandMode = "prompt") =>
+      ({ type: "attachment", uuid, isSidechain: false, timestamp: "2026-01-05T10:00:01.000Z", attachment: { type: "queued_command", prompt, commandMode, origin } });
+    seed("s1", [
+      { type: "user", uuid: "u1", origin: { kind: "human" }, message: { role: "user", content: "run the tests" } },
+      { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }] } },
+      { type: "user", uuid: "u2", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
+      queued("q1", "also check the docs", { kind: "human" }),
+      queued("q2", "<task-notification>done</task-notification>", { kind: "task-notification" }, "task-notification"),
+      queued("q3", "[Subagent hand-back] report", { kind: "peer", from: "a3a0" }),
+      queued("q4", [{ type: "text", text: "[Image #1] like this" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }], { kind: "human" }),
+      { type: "assistant", uuid: "a2", message: { role: "assistant", content: [{ type: "text", text: "done" }] } },
+    ]);
+    const out = await readClaudeTranscript(cwd, "s1", root);
+    expect(out.map((e) => e.uuid)).toEqual(["u1", "a1", "u2", "q1", "q4", "a2"]);
+    const prompts = claudeResumeReplay("s", out).filter((m: any) => m.item?.role === "user");
+    expect(prompts.map((m: any) => m.item.text)).toEqual(["run the tests", "also check the docs", "[Image #1] like this"]);
+    expect(prompts[1]!.timestamp).toBe(Date.parse("2026-01-05T10:00:01.000Z"));
   });
 
   it("drops local-command wrapper entries but keeps the surrounding conversation", async () => {
