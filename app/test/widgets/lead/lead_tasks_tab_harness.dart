@@ -31,6 +31,7 @@ Future<LeadTasksTabRig> pumpLeadTasksTab(
   WorkspaceView visible = WorkspaceView.tasks,
   Future<LeadOutcome> Function(Map<String, Object?> action)? request,
   List<Override> overrides = const [],
+  LeadTaskDetailModel? detail,
   Widget? above,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -44,7 +45,8 @@ Future<LeadTasksTabRig> pumpLeadTasksTab(
       focusedLeadSupportedProvider.overrideWithValue(true),
       focusedLeadStateProvider.overrideWith((ref) => ref.watch(frame)),
       focusedLeadTaskDetailProvider.overrideWith(
-        (ref, id) => const AsyncData(null),
+        // The real one answers from the frame, so it has nothing without one.
+        (ref, id) => AsyncData(ref.watch(frame) == null ? null : detail),
       ),
       leadRequestFnProvider.overrideWithValue(
         request ?? (_) async => const LeadOk({}),

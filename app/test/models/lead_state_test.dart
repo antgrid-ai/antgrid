@@ -1068,6 +1068,43 @@ void main() {
     expect(LeadDonePage.fromJson({'rows': 1, 'total': 1}), isNull);
   });
 
+  test('a folder task that finished with an answer is answered', () {
+    LeadTaskModel task({
+      String state = 'done',
+      bool noBranch = true,
+      Object? answeredAt = 5,
+    }) => LeadTaskModel.fromJson({
+      ...leadTaskJson('a', state: state, noBranch: noBranch),
+      'answeredAt': ?answeredAt,
+    })!;
+    expect(task().answeredAt, 5);
+    expect(task().isAnswered, isTrue);
+    // A follow-up reopened it; the earlier answer is still there to read.
+    expect(task(state: 'working').isAnswered, isFalse);
+    expect(task(state: 'working').hasAnswer, isTrue);
+    expect(task(noBranch: false).isAnswered, isFalse);
+    expect(task(answeredAt: null).isAnswered, isFalse);
+    expect(task(answeredAt: 'soon').isAnswered, isFalse);
+  });
+
+  test('the task detail reads answeredAt', () {
+    LeadTaskDetailModel detail(Map<String, Object?> patch) =>
+        LeadTaskDetailModel.fromJson({...leadDetailJson(), ...patch})!;
+    expect(detail({'answeredAt': 7}).answeredAt, 7);
+    expect(detail(const {}).answeredAt, isNull);
+  });
+
+  test('a done record says whether its answer is kept', () {
+    LeadDoneRecord record(Object? answer) => LeadDoneRecord.fromJson({
+      ...leadDoneRecordJson('a'),
+      'answer': ?answer,
+    })!;
+    expect(record(true).answer, isTrue);
+    expect(record(true).withCopiesKept(2).answer, isTrue);
+    expect(record(null).answer, isFalse);
+    expect(record('yes').answer, isFalse);
+  });
+
   test('a finished task reads closesAt; absent is null', () {
     final done = LeadTaskModel.fromJson(
       _task(

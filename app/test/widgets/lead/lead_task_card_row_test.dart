@@ -92,6 +92,27 @@ void main() {
     expect(tester.getTopLeft(now).dy, greaterThan(title.dy));
   });
 
+  testWidgets('an answered row says Answered and offers Read', (tester) async {
+    final handle = tester.ensureSemantics();
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson('a', state: 'done', noBranch: true, answeredAt: 5, n: 1),
+      ],
+    );
+    final opened = <String>[];
+    await _pump(
+      tester,
+      _row(s, _task(s, 'a'), LeadTaskRowKind.ready, onOpen: opened.add),
+      state: s,
+    );
+    expect(find.text('Answered'), findsOneWidget);
+    expect(find.text('Review'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Ready for review')), findsNothing);
+    await tester.tap(find.text('Read'));
+    expect(opened, ['a']);
+    handle.dispose();
+  });
+
   testWidgets('needs-you card shows the approval question', (tester) async {
     final s = leadStateFixture();
     await _pump(

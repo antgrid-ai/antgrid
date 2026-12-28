@@ -71,6 +71,7 @@ LeadAdvertSummary _summary({
   int tasks = 2,
   int unfinished = 1,
   int drafts = 0,
+  int answered = 0,
   int needsYou = 0,
   List<LeadAdvertNeedsYouItem> items = const [],
 }) => LeadAdvertSummary(
@@ -80,6 +81,7 @@ LeadAdvertSummary _summary({
   tasks: tasks,
   unfinished: unfinished,
   drafts: drafts,
+  answered: answered,
   needsYou: needsYou,
   needsYouItems: items,
 );
@@ -237,6 +239,14 @@ void main() {
       'p1': _summary(open: false, tasks: 0, unfinished: 0),
     });
     expect(c.read(leadRowsProvider), isEmpty);
+  });
+
+  test('a closed orchestrator with an answer to read keeps its row', () {
+    final c = make(rows: const [], views: [_view([local])]);
+    c.read(leadSummaryProvider.notifier).setLocal({
+      'p1': _summary(open: false, tasks: 0, unfinished: 0, answered: 1),
+    });
+    expect(c.read(leadRowsProvider).map((r) => r.entryId), ['p1']);
   });
 
   test('leadNeedsYouProvider names the task and the orchestrator-level item', () {

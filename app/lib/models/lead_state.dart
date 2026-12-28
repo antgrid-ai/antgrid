@@ -2195,6 +2195,7 @@ class LeadTaskDetailModel {
     this.noBranch = false,
     this.waitingOn,
     this.waitingOnTaskId,
+    this.answeredAt,
   });
 
   final String id;
@@ -2250,6 +2251,9 @@ class LeadTaskDetailModel {
 
   /// The task this paused task waits for, when one was named.
   final String? waitingOnTaskId;
+
+  /// When the task's answer was last written; see [LeadTaskModel.hasAnswer].
+  final int? answeredAt;
 
   /// The issue the task's to-do came from.
   LeadTodoLink? get link => todos?.link;
@@ -2319,6 +2323,7 @@ class LeadTaskDetailModel {
       noBranch: json['noBranch'] == true,
       waitingOn: _str(json['waitingOn']),
       waitingOnTaskId: _str(json['waitingOnTaskId']),
+      answeredAt: _int(json['answeredAt']),
     );
   }
 }
@@ -2365,6 +2370,7 @@ class LeadTaskModel {
     this.draft,
     this.digest,
     this.summaryHash = 0,
+    this.answeredAt,
   });
 
   final String id;
@@ -2442,6 +2448,16 @@ class LeadTaskModel {
   /// task's summary changed rather than on every state frame.
   final int summaryHash;
 
+  /// When the answer the bridge keeps for this task was last written.
+  final int? answeredAt;
+
+  /// An answer is kept for this task. A follow-up reopens the task and leaves
+  /// the earlier answer readable meanwhile.
+  bool get hasAnswer => noBranch && answeredAt != null;
+
+  /// Finished with an answer to read rather than work to review.
+  bool get isAnswered => state == LeadTaskState.done && hasAnswer;
+
   /// The branch a draft's agent will work from; a started task's frame does
   /// not carry it.
   String? get baseBranch => draft?.base?.branch;
@@ -2507,6 +2523,7 @@ class LeadTaskModel {
         draft: draft,
         digest: _str(json['digest']),
         summaryHash: summaryHash,
+        answeredAt: draft.answeredAt,
       );
     }
 
@@ -2557,6 +2574,7 @@ class LeadTaskModel {
       routineCount: _int(json['routineCount']) ?? 0,
       reportOnly: _bool(json['reportOnly']),
       summaryHash: summaryHash,
+      answeredAt: _int(json['answeredAt']),
     );
   }
 }
@@ -3103,6 +3121,7 @@ class LeadDoneRecord {
     this.mergedInto = const [],
     this.pr,
     this.noBranch = false,
+    this.answer = false,
   });
 
   final String id;
@@ -3132,6 +3151,9 @@ class LeadDoneRecord {
   /// The task worked in the user's own project folder and never had a copy.
   final bool noBranch;
 
+  /// The bridge still keeps the task's answer.
+  final bool answer;
+
   LeadDoneRecord withCopiesKept(int copiesKept) => LeadDoneRecord(
     id: id,
     title: title,
@@ -3147,6 +3169,7 @@ class LeadDoneRecord {
     mergedInto: mergedInto,
     pr: pr,
     noBranch: noBranch,
+    answer: answer,
   );
 
   static LeadDoneRecord? fromJson(Map<String, dynamic> json) {
@@ -3177,6 +3200,7 @@ class LeadDoneRecord {
       mergedInto: _strings(json['mergedInto']),
       pr: _str(json['pr']),
       noBranch: json['noBranch'] == true,
+      answer: json['answer'] == true,
     );
   }
 }

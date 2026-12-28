@@ -225,6 +225,7 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
       open: summary.unfinished,
       toReview: summary.toReview,
       drafts: summary.drafts,
+      answered: summary.answered,
     );
     final needsYou = summary.needsYou > 0;
     final paused = summary.status == LeadRunStatus.paused;
@@ -523,8 +524,11 @@ class _LeadTaskChildren extends ConsumerWidget {
             .where(
               (t) =>
                   t.state != LeadTaskState.draft &&
-                  leadTaskGroupOf(t) != LeadTaskGroup.ready &&
-                  leadTaskGroupOf(t) != LeadTaskGroup.closed,
+                  !const {
+                    LeadTaskGroup.ready,
+                    LeadTaskGroup.research,
+                    LeadTaskGroup.closed,
+                  }.contains(leadTaskGroupOf(t)),
             )
             .toList()
           ..sort((a, b) => a.order.compareTo(b.order));
@@ -548,8 +552,8 @@ class _LeadTaskChildren extends ConsumerWidget {
         for (final task in tasks)
           CarbonSideNavLink(
             key: ValueKey('lead-task:$entryId:${task.id}'),
-            label: '${task.title}, ${leadStateWord(task.state)}',
-            leading: LeadGlyph(state: task.state),
+            label: '${task.title}, ${leadTaskStateWord(task)}',
+            leading: LeadGlyph.task(task),
             content: Text(
               task.title,
               maxLines: 1,

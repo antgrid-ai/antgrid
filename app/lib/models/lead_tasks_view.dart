@@ -12,6 +12,7 @@ enum LeadTaskGroup {
   waiting,
   upNext,
   ready,
+  research,
   suggested,
   closed,
   dropped,
@@ -68,8 +69,9 @@ LeadTaskGroup? leadTaskGroupOf(LeadTaskModel t) => switch (t.state) {
   LeadTaskState.working ||
   LeadTaskState.inControl => LeadTaskGroup.working,
   LeadTaskState.queued || LeadTaskState.paused => LeadTaskGroup.waiting,
+  LeadTaskState.done when t.needsYouIds.isNotEmpty => LeadTaskGroup.needsYou,
   LeadTaskState.done =>
-    t.needsYouIds.isEmpty ? LeadTaskGroup.ready : LeadTaskGroup.needsYou,
+    t.isAnswered ? LeadTaskGroup.research : LeadTaskGroup.ready,
   LeadTaskState.cancelled => LeadTaskGroup.closed,
   LeadTaskState.draft || LeadTaskState.unknown => null,
 };
@@ -176,6 +178,9 @@ class LeadTasksView {
   /// Finished tasks the user has not marked done.
   int get toReview => count(LeadTaskGroup.ready);
 
+  /// Tasks that ended in an answer. There is nothing to review in one.
+  int get answered => count(LeadTaskGroup.research);
+
   /// Waiting work is open work but never needs the user, so it is not added to
   /// [needsYouCards].
   bool get hasOpenWork => needsYouCards + working + waiting > 0;
@@ -190,7 +195,11 @@ LeadTasksView leadTasksView(LeadStateModel s) {
     final g = leadTaskGroupOf(t);
     if (g != null) groups[g]!.add(t);
   }
-  for (final g in [LeadTaskGroup.ready, LeadTaskGroup.closed]) {
+  for (final g in [
+    LeadTaskGroup.ready,
+    LeadTaskGroup.research,
+    LeadTaskGroup.closed,
+  ]) {
     groups[g]!.sort((a, b) => (b.finishedAt ?? 0).compareTo(a.finishedAt ?? 0));
   }
   return LeadTasksView(

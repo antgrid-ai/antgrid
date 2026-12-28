@@ -14,12 +14,14 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
+import '../../providers/lead_answer.dart';
 import '../../providers/lead_done.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_confirm.dart';
 import '../carbon_disclosure_button.dart';
 import '../composer/composer_summary.dart' show measureTextWidth;
+import 'lead_answer_section.dart';
 import 'lead_approval_card.dart';
 import 'lead_decision_list.dart';
 import 'lead_done_page.dart';
@@ -100,6 +102,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   /// The task's title while it was still in the state, so its page keeps a
   /// heading while the record of its close loads.
   ({String taskId, String title})? _lastTitle;
+
+  /// What the page was last built from. A reconnect briefly yields no state,
+  /// and dropping the page then would lose the reader's place in it.
+  LeadStateModel? _lastState;
+  LeadTaskDetailModel? _lastDetail;
 
   /// The last answered preview. A change on the task asks again, and dropping
   /// the text meanwhile would move the buttons under the pointer.
@@ -272,26 +279,33 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(focusedLeadStateProvider);
-    final task = state?.taskById(widget.taskId);
-    // A reconnect briefly yields no state at all; going back then would drop
-    // the page under a user who is reading or typing in it.
+    final live = ref.watch(focusedLeadStateProvider);
+    final state = live ?? _lastState;
     if (state == null) {
       return const Center(
         child: CarbonLoading(size: CarbonLoadingSize.small),
       );
     }
+    _lastState = state;
+    final task = state.taskById(widget.taskId);
     if (task == null) return _closedTask();
     _lastTitle = (taskId: task.id, title: task.title);
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final phone = leadIsPhone(context);
     final detailAsync = ref.watch(focusedLeadTaskDetailProvider(task.id));
-    final detail = detailAsync.value;
+    final held = _lastDetail?.id == task.id ? _lastDetail : null;
+    final detail =
+        detailAsync.value ??
+        (live == null || detailAsync.isLoading ? held : null);
+    _lastDetail = detail;
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
     final finished = leadTaskFinished(task);
     final done = task.state == LeadTaskState.done;
     final preview = finished ? _preview(state, task.id) : null;
+    final answer = task.hasAnswer
+        ? ref.watch(leadAnswerProvider(task.id))
+        : null;
 
     final allGoals = detail?.goals ?? task.goals;
     final liveGoals = [
@@ -345,7 +359,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     );
 
     final statusLine = leadPanelStatus(
-      leadStateWord(task.state),
+      leadTaskStateWord(task),
       task.n,
       task.m,
     );
@@ -360,7 +374,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       switch (g.state) {
         case LeadGoalState.done:
           final line = g.proofLine;
-          return line == null || line.isEmpty
+          // The line sums up what the answer says in full. That the user waived
+          // the proof is in no answer.
+          return line == null ||
+                  line.isEmpty ||
+                  (!g.waived &&
+                      answer != null &&
+                      leadAnswerCovers(answer, goal: g.title))
               ? const SizedBox.shrink()
               : Text(line, style: _mono(t));
         case LeadGoalState.active:
@@ -625,7 +645,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           // A working task's goal glyphs already say how far it is.
           if (finished) ...[
             LeadStatusHeading(
-              glyph: LeadGlyph(state: task.state),
+              glyph: LeadGlyph.task(task),
               text: statusLine,
             ),
             if (task.finishedAt case final at?)
@@ -717,6 +737,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                         ],
                       ),
               ),
+          ],
+          if (task.hasAnswer) ...[
+            const SizedBox(height: CarbonSpacing.spacing06),
+            LeadAnswerSection(
+              taskId: task.id,
+              goals: [for (final g in allGoals) g.title],
+            ),
+            const SizedBox(height: CarbonSpacing.spacing03),
           ],
           const SizedBox(height: CarbonSpacing.spacing04),
           Semantics(
@@ -824,7 +852,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                   child: CarbonTextInput(
                     controller: _add,
                     label: done ? kLeadFollowUpField : kLeadAddToTaskAria,
-                    placeholder: done ? kLeadAskOnFinished : null,
+                    placeholder: done && !task.isAnswered
+                        ? kLeadAskOnFinished
+                        : null,
                     maxLines: 4,
                     minLines: 1,
                     textCapitalization: TextCapitalization.sentences,

@@ -3,6 +3,7 @@ import 'lead_strings.dart';
 
 const String kLeadGroupWaiting = 'Waiting';
 const String kLeadGroupUpNext = 'Up next';
+const String kLeadGroupResearch = 'Research';
 const String kLeadGroupSuggested = 'Suggested';
 const String kLeadGroupClosed = 'Done and cancelled';
 const String kLeadGroupDropped = 'Dropped';
@@ -17,6 +18,7 @@ String leadGroupTitle(LeadTaskGroup g) => switch (g) {
   LeadTaskGroup.waiting => kLeadGroupWaiting,
   LeadTaskGroup.upNext => kLeadGroupUpNext,
   LeadTaskGroup.ready => kLeadStateReady,
+  LeadTaskGroup.research => kLeadGroupResearch,
   LeadTaskGroup.suggested => kLeadGroupSuggested,
   LeadTaskGroup.closed => kLeadGroupClosed,
   LeadTaskGroup.dropped => kLeadGroupDropped,

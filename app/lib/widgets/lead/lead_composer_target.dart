@@ -65,11 +65,11 @@ class LeadTaskPickerPanel extends StatelessWidget {
         rowBuilder: (context, task, selected) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            LeadGlyph(state: task.state),
+            LeadGlyph.task(task),
             const SizedBox(width: CarbonSpacing.spacing03),
             Flexible(
               child: Text(
-                leadPickerRow(task.title, leadStateWord(task.state)),
+                leadPickerRow(task.title, leadTaskStateWord(task)),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: t.typography.body.copyWith(color: t.colors.textPrimary),

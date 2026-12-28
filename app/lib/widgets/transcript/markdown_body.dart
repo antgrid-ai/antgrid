@@ -20,9 +20,12 @@ const double _fenceHeight = 1.5;
 /// transcript ListView scrolls), on Carbon roles, code fences get a copy
 /// button. Same family and palette as `markdown_document_config.dart`, the
 /// file viewer's own config, on a tighter scale.
+///
+/// [prose] replaces the transcript's reading size on a page outside the chat.
 class TranscriptMarkdown extends ConsumerWidget {
   final String data;
-  const TranscriptMarkdown({super.key, required this.data});
+  final TextStyle? prose;
+  const TranscriptMarkdown({super.key, required this.data, this.prose});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -31,7 +34,7 @@ class TranscriptMarkdown extends ConsumerWidget {
     final type = theme.typography;
     final codeStyle = CarbonCodeStyle.of(context);
     final touch = theme.isTouch;
-    final prose = transcriptProseStyle(context);
+    final prose = this.prose ?? transcriptProseStyle(context);
     final body = markdownMergingStyle(prose);
     // Footnote leading on touch is what tightens the 13 code to its 18 line;
     // desktop keeps its own 1.5 and only takes the shared fence size.
@@ -84,16 +87,17 @@ class TranscriptMarkdown extends ConsumerWidget {
             onTap: open,
           ),
           // A run of code sits a step under its sentence (the code role on
-          // touch, the compact body on desktop) on that role's own line. The
-          // baselines of a smaller and a larger run share one line, and only
-          // a role line shorter than the prose line keeps the smaller run's
-          // box inside the prose box; the prose's own line (24) would put
-          // the run's box off-centre and grow the line by a pixel. Its tint
-          // box and selection highlight are shorter than the words beside
-          // it, which on a phone is what keeps a sentence with code readable.
+          // touch and under [prose], the compact body on desktop) on that
+          // role's own line. The baselines of a smaller and a larger run share
+          // one line, and only a role line shorter than the prose line keeps
+          // the smaller run's box inside the prose box; the prose's own line
+          // (24) would put the run's box off-centre and grow the line by a
+          // pixel. Its tint box and selection highlight are shorter than the
+          // words beside it, which on a phone is what keeps a sentence with
+          // code readable.
           CodeConfig(
             style: markdownMergingStyle(
-              (touch
+              (touch || this.prose != null
                       ? type.code
                       : type.code.copyWith(
                           fontSize: type.body.fontSize,

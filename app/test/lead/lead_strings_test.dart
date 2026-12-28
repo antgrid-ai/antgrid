@@ -17,6 +17,7 @@ void main() {
   test('a group header is its title and count, with no glyph', () {
     expect(leadGroupHeader(LeadTaskGroup.needsYou, 2), 'Needs you · 2');
     expect(leadGroupHeader(LeadTaskGroup.ready, 3), 'Ready for review · 3');
+    expect(leadGroupHeader(LeadTaskGroup.research, 3), 'Research · 3');
     expect(leadGroupHeader(LeadTaskGroup.closed, 1), 'Done and cancelled · 1');
     expect(leadGroupHeader(LeadTaskGroup.upNext, 2), 'Up next · 2');
     expect(leadGroupHeader(LeadTaskGroup.suggested, 1), 'Suggested · 1');
@@ -43,6 +44,30 @@ void main() {
     expect(leadStateWord(LeadTaskState.cancelled), 'Cancelled');
     expect(leadStateWord(LeadTaskState.draft), '');
     expect(leadStateWord(LeadTaskState.unknown), 'Working');
+  });
+
+  test('a new chat does not promise that work waits for a tap', () {
+    expect(kLeadReadyBody, isNot(contains('nothing starts')));
+    expect(kLeadReadyBody, contains('starts the work you ask for'));
+  });
+
+  test('an answered task says so', () {
+    LeadTaskModel task(int? answeredAt) => LeadTaskModel.fromJson(
+      leadTaskJson('a', state: 'done', noBranch: true, answeredAt: answeredAt),
+    )!;
+    expect(leadTaskStateWord(task(1)), 'Answered');
+    expect(leadTaskStateWord(task(null)), 'Ready for review');
+    expect(leadErrorText('ANSWER_NOT_FOUND'), kLeadAnswerNotFound);
+    expect(kLeadNotifyDone, 'When a task finishes');
+    String line({required bool closesToday}) => leadReadyRowLine(
+      answered: true,
+      n: 1,
+      m: 1,
+      prOpened: false,
+      closesToday: closesToday,
+    );
+    expect(line(closesToday: false), 'Answered');
+    expect(line(closesToday: true), 'Answered · ${leadMarkedDoneAfter('today')}');
   });
 
   test('error codes map to fixed text and never echo a message', () {
@@ -213,6 +238,14 @@ void main() {
     expect(c(0, 2, 0), '2 to review');
     expect(c(0, 2, 1), '2 to review · 1 draft');
     expect(c(0, 0, 0), 'No open tasks');
+    expect(
+      leadRowCount(open: 0, toReview: 0, drafts: 0, answered: 2),
+      '2 answered',
+    );
+    expect(
+      leadRowCount(open: 1, toReview: 0, drafts: 0, answered: 2),
+      '1 open',
+    );
   });
 
   test('worker modes read Auto, Default and Full (YOLO) with a help line each', () {
@@ -304,11 +337,11 @@ void main() {
 
   test('a ready row says goals, a pull request, and a close due today', () {
     expect(
-      leadReadyRowLine(n: 3, m: 3, prOpened: false, closesToday: false),
+      leadReadyRowLine(answered: false, n: 3, m: 3, prOpened: false, closesToday: false),
       '3 of 3 goals done',
     );
     expect(
-      leadReadyRowLine(n: 3, m: 3, prOpened: true, closesToday: true),
+      leadReadyRowLine(answered: false, n: 3, m: 3, prOpened: true, closesToday: true),
       '3 of 3 goals done · PR opened · Marked done automatically after today',
     );
   });

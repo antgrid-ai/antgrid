@@ -6,6 +6,7 @@ String leadStatusNeedYou(int n) => n == 1 ? '1 needs you' : '$n need you';
 String leadStatusWorking(int n) => '$n working';
 String leadStatusWaiting(int n) => '$n waiting';
 String leadStatusToReview(int n) => '$n to review';
+String leadStatusAnswered(int n) => '$n answered';
 
 String leadStatusShowNeedYouAria(int n) =>
     n == 1 ? 'Show the card that needs you' : 'Show the $n cards that need you';

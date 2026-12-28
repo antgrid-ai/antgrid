@@ -22,7 +22,7 @@ String leadByline(int? at) =>
 enum LeadTaskRowKind { card, ready, cancelled }
 
 /// A task in the Tasks tab: a tile while it is live, a row once it is ready for
-/// review or cancelled.
+/// review, answered or cancelled.
 class LeadTaskCardRow extends ConsumerWidget {
   const LeadTaskCardRow({
     super.key,
@@ -180,7 +180,7 @@ class _CardTile extends ConsumerWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                LeadGlyph(state: task.state),
+                LeadGlyph.task(task),
                 const SizedBox(width: CarbonSpacing.spacing03),
                 Expanded(
                   child: Align(
@@ -310,6 +310,7 @@ class _ReadyRow extends ConsumerWidget {
     final closes = task.closesAt;
     final day = finished == null ? null : leadDayLabel(leadTime(finished), now);
     final line = leadReadyRowLine(
+      answered: task.isAnswered,
       n: task.n,
       m: task.m,
       prOpened: task.pr != null,
@@ -329,7 +330,8 @@ class _ReadyRow extends ConsumerWidget {
       onPressed: open,
       label: [
         task.title,
-        kLeadStateReady,
+        // The answered row's line says its state itself.
+        if (!task.isAnswered) kLeadStateReady,
         if (line.isNotEmpty) line,
         ?day,
       ].join(', '),
@@ -362,7 +364,7 @@ class _ReadyRow extends ConsumerWidget {
                 ? CrossAxisAlignment.start
                 : CrossAxisAlignment.center,
             children: [
-              LeadGlyph(state: task.state),
+              LeadGlyph.task(task),
               const SizedBox(width: CarbonSpacing.spacing03),
               Expanded(
                 child: Column(
@@ -387,14 +389,17 @@ class _ReadyRow extends ConsumerWidget {
               ),
               if (!t.isTouch) ...[
                 const SizedBox(width: CarbonSpacing.spacing04),
-                CarbonLink(label: kLeadReview, onPressed: open),
+                CarbonLink(
+                  label: task.isAnswered ? kLeadRead : kLeadReview,
+                  onPressed: open,
+                ),
               ],
               if (dayText != null) ...[
                 const SizedBox(width: CarbonSpacing.spacing04),
                 if (t.isTouch)
                   dayText
                 else
-                  // A fixed column keeps the Review links under each other.
+                  // A fixed column keeps the links under each other.
                   ConstrainedBox(
                     constraints: const BoxConstraints(
                       minWidth: CarbonSpacing.spacing10,
