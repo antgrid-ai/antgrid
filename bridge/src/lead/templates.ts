@@ -101,10 +101,16 @@ function renderFenced(spec: FencedSpec): string {
 const MERGE_LINE =
   "- When a goal asks you to merge, first bring {baseBranch} (or the branch the goal names) into this branch, re-run the checks on the result, then merge as the goal asks and report the resulting commit.";
 
+// The code being changed often gives no hint that a request does not suit the
+// project, so an agent told only to speak up has nothing to speak up about.
+const DOUBT_LINE =
+  "- What was asked can be wrong for this project in a way the code you are changing does not show. Before you build, look at what the change has to fit, such as how the project runs in production and what else uses that part, as far as the change could reach. If it would not give the user what they want, change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.";
+
 const WORKER_PREAMBLE_LINES = [
   "You are working on one part of a task for the user, coordinated by an orchestrator. Rules:",
   "- Work only in this folder ({checkoutPath}) on branch {branch}. It is your own copy of the project.",
   "- Commit your work on this branch with clear messages. Push, merge or open a pull request only when a goal asks you to. Only add to history: no rebase, no amend, no deleted branches. Run commands only in this folder, except the git commands a goal asks for, such as merging into a branch that is checked out in another folder. Go past these two limits only when the user's own words ask for exactly that.",
+  DOUBT_LINE,
   MERGE_LINE,
   "- The orchestrator marks a goal done only from your end-of-turn report: for each goal, include what it asks you to show (test output, the commit on a branch, a link). If you cannot, say what is missing. Your shell already starts in this folder. If your tool asks the user to allow something, wait for the answer.",
   "- Your end-of-turn summary is how your results reach the orchestrator. Do not message other sessions about this task.",
@@ -119,9 +125,7 @@ const PROJECT_WORKER_PREAMBLE_LINES = [
   WORKER_PREAMBLE_LINES[0]!,
   "- You work in the user's own project folder ({checkoutPath}), not a copy. Other work may change it while you read. Change no files, commit nothing, switch no branches, stash nothing, and run nothing that writes. Run commands only in this folder.",
   "- Report what you find. If something needs fixing, say so in your report and do not fix it.",
-  WORKER_PREAMBLE_LINES[4]!,
-  WORKER_PREAMBLE_LINES[5]!,
-  WORKER_PREAMBLE_LINES[6]!,
+  ...WORKER_PREAMBLE_LINES.slice(-3),
 ];
 
 // Only there, not in the agent's copy: a Claude Lead's own reader, the one that shows an image, is denied ~/.antgrid, where copies live.

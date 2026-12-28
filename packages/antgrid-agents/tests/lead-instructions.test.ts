@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(12);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(13);
 });
 
 test("rejects an empty or malformed tool list", () => {
@@ -64,7 +64,9 @@ test("a stop goes where later work would be costly to redo, and belongs to whoev
     "A stop belongs where the user wants to go step by step or to be asked first, or where later work would be costly to redo if this goal turns out wrong.",
     "they asked to be asked, or the result could lead to something they did not ask for",
     "Otherwise it is yours to check.",
-    "update the goals yourself if the user's request still covers them, saying why in because. If it does not, ask first.",
+    "update the goals yourself if the user's request still covers them, saying why in because.",
+    "When a finding or an agent's doubt changes the work",
+    "If it does not, or the doubt is about what they asked for, take it to them first, with the reason and the suggestion.",
   );
 });
 

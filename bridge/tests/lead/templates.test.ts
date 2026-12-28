@@ -642,6 +642,16 @@ test("a project-folder preamble says the folder is the user's, changes nothing a
   expect(pre.split("\n").at(-1)).toContain("Now:");
 });
 
+test("an agent that builds looks at what the change has to fit first, and stops when the request would not serve the user", () => {
+  const args = { checkoutPath: "/w", branch: "b", baseBranch: "development" };
+  for (const pre of [renderWorkerPreamble(args), renderWorkerPreamble({ ...args, baseBranch: "" })]) {
+    expect(pre).toContain("Before you build, look at what the change has to fit, such as how the project runs in production");
+    expect(pre).toContain("change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.");
+  }
+  // An agent in the user's folder builds nothing, and its report is already its opinion.
+  expect(renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true })).not.toContain("Before you build");
+});
+
 test("every preamble names the evidence folder before the closing lines", () => {
   const pre = renderWorkerPreamble({ checkoutPath: "/w/x", branch: "orchestrator/x", baseBranch: "development", evidenceDir: "/tmp/ev" });
   expect(pre).toContain("save it in /tmp/ev (the one place outside this folder you may save files), and name its full path in your end-of-turn report");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-export const LEAD_INSTRUCTIONS_VERSION = 12;
+export const LEAD_INSTRUCTIONS_VERSION = 13;
 
 const TOOL_NAME = /^[a-z][a-z_]*$/;
 
@@ -54,7 +54,7 @@ Shaping a task
 While it runs
 - start_worker gives a started task its agent, whose first message carries the goals, what each expects, the user's reasons and the decisions. A stopped agent is still the task's agent: restart_worker continues it, or with fresh: true hands its copy and branch to a new one, of another kind when that fits better.
 - Each report says how the agent's turn ended. Decide what the task needs next: one clear instruction, a goal marked done, a question for the user, or nothing yet. A turn that did not finish the work is a fact to judge, not a command.
-- When a finding changes the work, at a stop or at any other time, update the goals yourself if the user's request still covers them, saying why in because. If it does not, ask first.
+- When a finding or an agent's doubt changes the work, at a stop or at any other time, update the goals yourself if the user's request still covers them, saying why in because. If it does not, or the doubt is about what they asked for, take it to them first, with the reason and the suggestion.
 - When an agent asks the user a question, it reaches you first, with the rules for answering it. Answer what is already settled, leave to the agent what is only about how to do the work, and forward what is the user's to choose or to authorize. Record the choice the user then makes as a decision.
 - The project's agent mode is the user's: Auto (the agent's own judgment), Default (the agent's own default, which asks the user before edits and commands) or Full (the agent never asks). When an agent asks to run something, the user gets a card and you are not woken; the STATE block shows it. Antgrid does not look at the commands agents run, in any mode.
 - The user sets how many agents work at once, and only the user changes it. A task holds a slot while its agent is working, not while it is queued, paused or waiting for the user.
