@@ -1,0 +1,13 @@
+{
+  "name": "parcel-shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "test": "bun test",
+    "bench:login": "bun run scripts/bench-login.ts"
+  },
+  "dependencies": {
+    "jose": "^5.9.6"
+  }
+}

@@ -217,7 +217,7 @@ describe("lead mcp advertised schemas", () => {
   });
 
   test("keeps required lists and the operation unions, and requires no field that has a default", async () => {
-    expect(ops((await tool("change_task")).inputSchema)).toEqual(["move", "pause", "resume", "cancel", "rename", "drop_goal"]);
+    expect(ops((await tool("change_task")).inputSchema)).toEqual(["move", "pause", "resume", "cancel", "rename", "drop_goal", "set_stop"]);
     expect(ops((await tool("wake_me")).inputSchema)).toEqual(["set", "clear"]);
     const update = (await tool("update_todos")).inputSchema;
     const changes = update.properties.changes.items as Schema;
@@ -288,6 +288,6 @@ describe("lead mcp advertised schemas", () => {
   });
 
   test("the tool list stays within its context budget", async () => {
-    expect(JSON.stringify(await listed()).length).toBeLessThan(33_300);
+    expect(JSON.stringify(await listed()).length).toBeLessThan(35_200);
   });
 });

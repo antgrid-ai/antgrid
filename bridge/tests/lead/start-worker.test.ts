@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { MAX_WORKERS_STORED } from "../../src/lead/contracts";
 import { LOCAL, draftTask, makeRig, openLeadRow, type Rig } from "./support";
 
@@ -376,4 +377,58 @@ test("a fresh restart that cannot be recorded puts its new session away", async 
   expect(made).not.toBe("");
   expect(rig.rows.get(made)!.archived).toBe(true);
   expect(rig.svc.state().tasks[0]!.busy).toBeUndefined();
+});
+
+/** Gives the task a second goal, "Docs", that is not started. */
+async function addDocs(): Promise<string> {
+  const docsId = randomUUID();
+  await mutateOf(rig)((d) => { d.tasks[0].goals.push({ ...d.tasks[0].goals[0], id: docsId, title: "Docs", ref: "G2" }); });
+  return docsId;
+}
+
+/** The user drops these goals while the next session is being created. */
+function dropDuringCreate(...goalIds: string[]): void {
+  const real = rig.sessions.create;
+  rig.sessions.create = async (name, spec) => {
+    const row = await real(name, spec);
+    for (const goalId of goalIds) await rig.svc.request({ kind: "drop_goal", goalId } as never, LOCAL);
+    return row;
+  };
+}
+
+const toldTo = (sessionId: string) => rig.injected.filter((l) => l.sessionId === sessionId).map((l) => l.text).join("\n");
+
+test("a goal dropped while the agent is being created is left out of its first message", async () => {
+  const { start } = await startedTask();
+  dropDuringCreate(await addDocs());
+  const out = await start();
+  expect(out.ok).toBe(true);
+  const text = toldTo(rig.svc.state().workers[0]!.sessionId);
+  expect(text).toContain("G1: Fix it");
+  expect(text).not.toContain("Docs");
+});
+
+test("a fresh agent is not given a goal dropped while it was being created", async () => {
+  const { id, start } = await startedTask();
+  const docsId = await addDocs();
+  await start();
+  const old = rig.svc.state().workers[0]!.sessionId;
+  await rig.call(id, "stop_worker", { workerId: old });
+  dropDuringCreate(docsId);
+  const out = await rig.call(id, "restart_worker", { workerId: old, fresh: true });
+  if (!out.ok) throw new Error(JSON.stringify(out));
+  const text = toldTo(String((out.result as { workerId: string }).workerId));
+  expect(text).toContain("G1: Fix it");
+  expect(text).not.toContain("Docs");
+});
+
+test("an agent whose goals were all dropped while it was being created is told to wait", async () => {
+  const { start } = await startedTask();
+  dropDuringCreate(rig.svc.state().tasks[0]!.goals[0]!.id);
+  const out = await start();
+  if (!out.ok) throw new Error(JSON.stringify(out));
+  expect((out.result as { note?: string }).note).toContain("told to wait");
+  const text = toldTo(rig.svc.state().workers[0]!.sessionId);
+  expect(text).toContain("Do no work yet");
+  expect(text).not.toContain("Fix the bug.");
 });

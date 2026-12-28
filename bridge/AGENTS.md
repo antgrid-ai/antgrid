@@ -486,6 +486,10 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   worker's instruction and the vendor mode keeps it from writing there, so it is a documented limit
   like the rest of containment; the bridge refuses only a base, a new branch or a merge or pull
   request goal on it (`NO_BRANCH_TASK`), and closing it never removes the folder.
+- **A stop after a goal is told to the agent, not forced on it.** Nothing pauses an agent that works
+  on past one. A `user` stop is the user's: the Lead passes, weakens, removes or drops it only with
+  their words from a message recorded after the stop was set (`userStopWords`,
+  `src/lead/commands/tasks.ts`), because the message that asked for the stop would otherwise do.
 - **Evidence is a path the report named, copied by the bridge.** `mark_goal_done` evidence passes
   only when each cited string occurs verbatim in a report of the task and resolves, without
   symlinks, inside a worker's folder or the task's evidence inbox (`src/lead/evidence.ts`). The app

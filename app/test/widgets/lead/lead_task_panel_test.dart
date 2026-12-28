@@ -8,6 +8,7 @@ import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/lead/lead_decision_list.dart';
+import 'package:antgrid/widgets/lead/lead_stop_line.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -626,6 +627,97 @@ void main() {
   });
 
   for (final phone in [false, true]) {
+    final where = phone ? 'phone' : 'desktop';
+
+    testWidgets('$where: a goal the lead changed says why', (tester) async {
+      await _pump(
+        tester,
+        phone: phone,
+        detailLoaded: false,
+        tasks: t1With({
+          'goals': [
+            {
+              ...leadGoalJson('g1', title: 'New one', state: 'active'),
+              'changedBecause': 'a second cause',
+            },
+            {
+              ...leadGoalJson('g2', title: 'Old wording', state: 'dropped'),
+              'replacedBy': 'g3',
+              'changedBecause': 'an earlier reason',
+            },
+            {
+              ...leadGoalJson('g3', title: 'New wording'),
+              'replaces': 'g2',
+              'changedBecause': 'the API moved',
+            },
+            {
+              ...leadGoalJson('g4', title: 'Not needed', state: 'dropped'),
+              'changedBecause': 'already fixed',
+            },
+            leadGoalJson('g5', title: 'Gone for good', state: 'dropped'),
+          ],
+        }),
+      );
+      void under(String line, String title) {
+        expect(
+          tester.getTopLeft(find.text(line)).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(find.text(title)).dy),
+        );
+      }
+
+      under('Added: a second cause', 'New one');
+      under('Changed: the API moved', 'New wording');
+      under('Dropped: already fixed', 'Not needed');
+      expect(find.textContaining('an earlier reason'), findsNothing);
+      expect(
+        tester.widget<Text>(find.text('Not needed')).style?.decoration,
+        TextDecoration.lineThrough,
+      );
+      expect(find.text('Gone for good'), findsNothing);
+    });
+
+    testWidgets('$where: a dropped goal that says why is not counted', (
+      tester,
+    ) async {
+      final goals = [
+        leadGoalJson('g1', title: 'First', state: 'done'),
+        leadGoalJson('g2', title: 'Second', state: 'active'),
+      ];
+      List<String> texts() => [
+        for (final w in tester.widgetList<Text>(find.byType(Text)))
+          w.data ?? w.textSpan?.toPlainText() ?? '',
+      ];
+      Future<List<String>> pumped(List<Map<String, Object?>> goals) async {
+        await _pump(
+          tester,
+          phone: phone,
+          detailLoaded: false,
+          tasks: t1With({'n': 1, 'm': 2, 'goals': goals}),
+        );
+        return texts();
+      }
+
+      final before = await pumped(goals);
+      await tester.pumpWidget(const SizedBox.shrink());
+      final after = await pumped([
+        ...goals,
+        {
+          ...leadGoalJson('g3', title: 'Third', state: 'dropped'),
+          'changedBecause': 'already fixed',
+        },
+      ]);
+      expect(after.where((s) => !before.contains(s)), [
+        'Third',
+        'Dropped: already fixed',
+      ]);
+      expect(
+        after.where((s) => s != 'Third' && s != 'Dropped: already fixed'),
+        before,
+      );
+    });
+  }
+
+  for (final phone in [false, true]) {
     testWidgets('${phone ? 'phone' : 'desktop'}: a wake shows its line and note '
         'under Now', (tester) async {
       await _pump(
@@ -1013,6 +1105,161 @@ void main() {
       await pumpFinished(tester, 'done', reply: closing);
       await tester.pump();
       expect(find.textContaining('automatically'), findsNothing);
+    });
+  });
+
+  group('stop line', () {
+    const check = 'Stops here to check';
+    const ok = 'Stops here for your OK';
+    Map<String, Object?> goal(
+      String id, {
+      String state = 'open',
+      Object? stop,
+    }) => {...leadGoalJson(id, state: state), 'stop': ?stop};
+
+    for (final phone in [false, true]) {
+      final where = phone ? 'phone' : 'desktop';
+      Future<void> pumpGoals(
+        WidgetTester tester,
+        List<Map<String, Object?>> goals,
+      ) => _pump(
+        tester,
+        phone: phone,
+        detailLoaded: false,
+        tasks: t1With({'goals': goals}),
+      );
+      void between(WidgetTester tester, String line, String a, String b) {
+        final box = tester.getRect(find.text(line));
+        expect(
+          box.top,
+          greaterThanOrEqualTo(tester.getRect(find.text(a)).bottom),
+        );
+        expect(box.bottom, lessThanOrEqualTo(tester.getRect(find.text(b)).top));
+      }
+
+      testWidgets('$where: sits right after the goal that carries it', (
+        tester,
+      ) async {
+        await pumpGoals(tester, [
+          goal('g1', state: 'active', stop: {'kind': 'check'}),
+          goal('g2', stop: {'kind': 'user'}),
+          goal('g3'),
+        ]);
+        between(tester, check, 'Goal g1', 'Goal g2');
+        between(tester, ok, 'Goal g2', 'Goal g3');
+      });
+
+      testWidgets('$where: is read out between the two goals', (tester) async {
+        final handle = tester.ensureSemantics();
+        await pumpGoals(tester, [
+          goal('g1', state: 'active', stop: {'kind': 'user'}),
+          goal('g2'),
+        ]);
+        final read = tester.semantics
+            .simulatedAccessibilityTraversal()
+            .map((n) => n.label)
+            .join('\n');
+        final at = [
+          for (final s in ['Goal g1', ok, 'Goal g2']) read.indexOf(s),
+        ];
+        expect(at, isNot(contains(-1)));
+        expect(at, [...at]..sort());
+        handle.dispose();
+      });
+
+      testWidgets('$where: is absent on a cancelled task', (tester) async {
+        await _pump(
+          tester,
+          phone: phone,
+          detailLoaded: false,
+          tasks: t1With({
+            'state': 'cancelled',
+            'goals': [
+              goal('g1', state: 'done', stop: {'kind': 'user'}),
+              goal('g2'),
+            ],
+          }),
+        );
+        expect(find.text('Goal g2'), findsOneWidget);
+        expect(find.textContaining('Stops here'), findsNothing);
+      });
+
+      testWidgets('$where: is absent once it holds nothing back', (
+        tester,
+      ) async {
+        for (final goals in [
+          [
+            goal('g1', state: 'done', stop: {'kind': 'user', 'passed': true}),
+            goal('g2'),
+          ],
+          [
+            goal('g1', stop: {'kind': 'check'}),
+          ],
+          [
+            goal('g1', state: 'active', stop: {'kind': 'check'}),
+            goal('g2', state: 'done'),
+          ],
+          [
+            goal('g1', state: 'active', stop: {'kind': 'check'}),
+            goal('g2', state: 'dropped'),
+          ],
+          [
+            {
+              ...goal('g1', state: 'dropped', stop: {'kind': 'check'}),
+              'replacedBy': 'g2',
+            },
+            goal('g2'),
+          ],
+        ]) {
+          await pumpGoals(tester, goals);
+          expect(find.textContaining('Stops here'), findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      });
+    }
+
+    testWidgets('phone: stays when its done goal is folded away', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        phone: true,
+        detailLoaded: false,
+        tasks: t1With({
+          'goals': [
+            goal('g1', state: 'done', stop: {'kind': 'user'}),
+            goal('g2'),
+          ],
+        }),
+      );
+      expect(find.text('Goal g1'), findsNothing);
+      expect(
+        tester.getRect(find.text(ok)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Goal g2')).top),
+      );
+    });
+
+    testWidgets('phone: wraps instead of overflowing at large text', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AbCarbonScope(
+            density: CarbonDensity.touch,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 280,
+                child: LeadStopLine(stop: LeadStopKind.user),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.text(ok)).width, lessThan(280));
     });
   });
 }

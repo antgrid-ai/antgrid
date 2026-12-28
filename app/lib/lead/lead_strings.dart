@@ -892,6 +892,12 @@ const String kLeadAskNote =
     'Your answer counts as your own words. Only the work that depends on it waits.';
 String leadAnswerTo(String q) => 'Answer to: $q';
 String leadReplacedBy(String t) => 'Replaced by $t';
+String leadGoalAdded(String why) => 'Added: $why';
+String leadGoalChanged(String why) => 'Changed: $why';
+String leadGoalDropped(String why) => 'Dropped: $why';
+const String kLeadStopCheck = 'Stops here to check';
+const String kLeadStopUser = 'Stops here for your OK';
+String leadStopRemovedAria(String line) => 'Removed: $line';
 
 // ---- To-do ---------------------------------------------------------------
 

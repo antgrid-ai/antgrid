@@ -19,6 +19,7 @@ import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
 import { openUserWaits } from "../lead-advert";
 import type { LeadCtx } from "../service";
 import { lastReportAt, queuedCause, slotUsage } from "../slots";
+import { stopAt } from "../stops";
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, openTodoItems, positionOf } from "../todo-order";
 import { inProjectFolder, isUntriaged, type Result } from "./tasks";
 
@@ -105,6 +106,7 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
       .map((w) => workerFacts(ctx, task, w)),
   );
   const closesAt = autoCloseDueAt(state, task);
+  const stopped = stopAt(task);
   return {
     id: task.id,
     title: task.title,
@@ -127,8 +129,10 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
       // The report itself goes with its agent, so this can be the only record of what was found.
       ...(g.state === "done" && g.citation !== undefined ? { provedBy: g.citation } : {}),
       ...(g.needsEvidence ? { needsEvidence: true } : {}),
+      ...(g.stop && g.state !== "dropped" ? { stop: { kind: g.stop.kind, ...(g.stop.passedAt !== undefined ? { passed: true } : {}) } } : {}),
       ...(g.evidence && g.evidence.length > 0 ? { evidence: g.evidence.map((e) => ({ name: e.name, bytes: e.bytes })) } : {}),
     })),
+    ...(stopped ? { atStop: { goalId: stopped.id, kind: stopped.stop!.kind } } : {}),
     ...(task.noBranch ? { noBranch: true, folder: "works in the user's project folder, no branch, changes nothing" } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
@@ -200,7 +204,7 @@ const stripDoneGoals = (goals: Row[]): number => {
   for (let i = 0; i < goals.length; i++) {
     const g = goals[i]!;
     if (g.state !== "done" || g.expects === undefined) continue;
-    goals[i] = { id: g.id, title: g.title, state: g.state };
+    goals[i] = { id: g.id, title: g.title, state: g.state, ...(g.stop ? { stop: g.stop } : {}) };
     n++;
   }
   return n;

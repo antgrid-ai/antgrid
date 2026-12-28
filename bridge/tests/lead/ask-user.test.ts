@@ -158,12 +158,28 @@ describe("answering a lead question", () => {
     }
     expect(answers[0]!.answerTo).toMatchObject({ needsYouId: row.id, question: "Which login do you mean?" });
     await until(() => rig.injected.some((l) => l.text.includes("answer to your question 2")), "the answers");
-    const first = rig.injected.find((l) => l.text.includes("answer to your question 1"))!;
-    expect(first.text).toContain(`on card ${row.id}`);
-    expect(first.text).toContain('asked "Which login do you mean?"');
+    const sent = rig.injected.filter((l) => l.text.includes("answer to your question"));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain(`on card ${row.id}`);
+    expect(sent[0]!.text).toContain('asked "Which login do you mean?"');
+    expect(sent[0]!.text).toMatch(new RegExp(`message ${answers[0]!.id}[^\\n]*\\]\\nThe web login\\n\\n\\[Antgrid · message ${answers[1]!.id}[^\\n]*\\]\\nrelease$`));
     await expect(
       answerLeadQuestion(ctxOf(), "user", { needsYouId: row.id, answers: [{ questionId: "q1", optionId: "a" }, { questionId: "q2", optionId: "a" }] }),
     ).rejects.toMatchObject({ code: "ALREADY_ANSWERED" });
+  });
+
+  test("answers too long for one line go one by one", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const m = await say("fix the login");
+    await rig.call(id, "ask_user", ask([m], { questions: [question(), question({ text: "Which branch?" })] }));
+    const row = rows()[0]!;
+    const long = "x".repeat(9_000);
+    await answerLeadQuestion(ctxOf(), "user", { needsYouId: row.id, answers: [{ questionId: "q1", text: long }, { questionId: "q2", text: long }] });
+    await until(() => rig.injected.some((l) => l.text.includes("answer to your question 2")), "the answers");
+    const sent = rig.injected.filter((l) => l.text.includes("answer to your question"));
+    expect(sent).toHaveLength(2);
+    for (const l of sent) expect(l.text.endsWith(long)).toBe(true);
   });
 
   test("the card is answered through answer_needs_you, and only this card takes answers", async () => {

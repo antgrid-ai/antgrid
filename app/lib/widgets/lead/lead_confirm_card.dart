@@ -12,6 +12,7 @@ import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../carbon_disclosure_button.dart';
 import 'lead_decision_list.dart';
+import 'lead_stop_line.dart';
 import 'lead_task_card_row.dart' show leadByline;
 import 'lead_worker_settings.dart';
 
@@ -475,8 +476,11 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           style: t.typography.label.copyWith(color: c.textSecondary),
         ),
         const SizedBox(height: CarbonSpacing.spacing02),
-        for (var i = 0; i < goals.length; i++)
+        for (var i = 0; i < goals.length; i++) ...[
           _goalRow(context, goals[i], i + 1, indexOf),
+          if (leadStopAfter(goals, goals[i]) case final stop?)
+            LeadStopLine(stop: stop),
+        ],
         const SizedBox(height: CarbonSpacing.spacing02),
         if (_addingGoal)
           _InlineEdit(

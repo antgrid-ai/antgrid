@@ -29,6 +29,7 @@ import 'lead_issue_link.dart';
 import 'lead_mark_done_dialog.dart';
 import 'lead_pause_task_dialog.dart';
 import 'lead_selectable.dart';
+import 'lead_stop_line.dart';
 import 'lead_task_ledger.dart' show showLeadHowItsDone;
 
 TextStyle _body(CarbonThemeData t, {Color? color}) =>
@@ -36,6 +37,17 @@ TextStyle _body(CarbonThemeData t, {Color? color}) =>
 
 TextStyle _mono(CarbonThemeData t, {Color? color}) =>
     t.typography.code.copyWith(color: color ?? t.colors.textSecondary);
+
+/// Why the Lead itself changed [g], or null. A swapped goal has none of its
+/// own: its successor says why, and what it still carries is an earlier reason.
+String? _goalChange(LeadGoalModel g) {
+  final why = g.changedBecause;
+  if (why == null || why.isEmpty) return null;
+  if (g.state == LeadGoalState.dropped) {
+    return g.replacedBy == null ? leadGoalDropped(why) : null;
+  }
+  return g.replaces == null ? leadGoalAdded(why) : leadGoalChanged(why);
+}
 
 /// One task in full: its goals, what it is doing now, and the controls for it;
 /// or, once it is closed, what the done record keeps of it. It shows in the
@@ -287,10 +299,15 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         if (g.state != LeadGoalState.dropped) g,
     ];
     // A goal the lead swapped for another stays visible, struck through, so
-    // the swap can be followed; any other dropped goal is gone.
+    // the swap can be followed, and so does one the lead dropped for its own
+    // reason, which the user is told nowhere else; any other dropped goal is
+    // gone.
     final listedGoals = [
       for (final g in allGoals)
-        if (g.state != LeadGoalState.dropped || g.replacedBy != null) g,
+        if (g.state != LeadGoalState.dropped ||
+            g.replacedBy != null ||
+            _goalChange(g) != null)
+          g,
     ];
     final waitReason = leadWaitReason(state, task);
     final sessionWorker = leadWorkerForTask(state, task.id);
@@ -463,6 +480,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           ? goalByIdAll[g.replacedBy]
           : null;
       final struck = g.state == LeadGoalState.dropped;
+      final change = _goalChange(g);
       final row = Padding(
         padding: EdgeInsets.symmetric(
           vertical: CarbonSpacing.spacing03,
@@ -507,6 +525,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                         color: c.textHelper,
                       ),
                     ),
+                  if (change != null)
+                    Text(
+                      change,
+                      style: t.typography.helper.copyWith(
+                        color: c.textHelper,
+                      ),
+                    ),
                   goalTrailing(g),
                   if (g.needsEvidence &&
                       (g.state == LeadGoalState.open ||
@@ -539,12 +564,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     ];
     // The goals are what a finished task is reviewed by, so they stay open.
     final foldDone = phone && !done;
-    final shownGoals = foldDone && !_doneOpen
-        ? [
-            for (final g in listedGoals)
-              if (g.state != LeadGoalState.done) g,
-          ]
-        : listedGoals;
+    bool folded(LeadGoalModel g) =>
+        foldDone && !_doneOpen && g.state == LeadGoalState.done;
 
     final openSession = sessionWorker == null
         ? null
@@ -714,7 +735,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                       onPressed: () => setState(() => _doneOpen = !_doneOpen),
                     ),
                   ),
-                for (final g in shownGoals) goalRow(g),
+                for (final g in listedGoals) ...[
+                  if (!folded(g)) goalRow(g),
+                  // Outlives the fold of its goal: the task waits here
+                  // exactly once that goal is done.
+                  if (leadStopAfter(allGoals, g) case final stop? when !finished)
+                    LeadStopLine(stop: stop),
+                ],
               ],
             ),
           ),

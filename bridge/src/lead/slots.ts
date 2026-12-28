@@ -1,4 +1,5 @@
 import { LeadRefusal, type LeadNeedsYou, type LeadStoreState, type LeadTask } from "./contracts";
+import { stopAt } from "./stops";
 import { firstUnfinishedDep } from "./todo-order";
 
 /** Open cards that stop a task's agents until the user answers. A question the
@@ -13,6 +14,10 @@ export const BLOCKING_NEEDS_YOU: ReadonlySet<LeadNeedsYou["kind"]> = new Set([
 /** The one definition of a taken slot, shared by slot assignment and anything that reports on slots. */
 export function holdsSlot(d: LeadStoreState, t: LeadTask): boolean {
   if (t.state !== "working" || t.hold) return false;
+  // At a stop only the user can end, or one the Lead asked them about, the agent waits for them as it does on a card.
+  const stop = stopAt(t)?.stop;
+  if (stop?.kind === "user") return false;
+  if (stop && d.needsYou.some((n) => n.resolvedAt === undefined && n.taskId === t.id && n.kind === "lead_question")) return false;
   return !d.needsYou.some(
     (n) =>
       n.resolvedAt === undefined &&

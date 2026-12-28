@@ -11,6 +11,7 @@ import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../util/relative_time.dart';
 import 'lead_issue_link.dart';
+import 'lead_stop_line.dart';
 
 TextStyle _body(CarbonThemeData t, {Color? color}) =>
     t.typography.body.copyWith(color: color ?? t.colors.textPrimary);
@@ -707,10 +708,6 @@ class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
     final why = meta?.why ?? item.why;
     final reason = meta?.needsOk?.reason ?? item.needsOkReason;
 
-    final goalsChange = pending?.goals != null;
-    final pendingTitles = {
-      for (final g in pending?.goals ?? const <LeadTodosPendingGoal>[]) g.title,
-    };
     final newTitle = pending?.title;
     final retitled = newTitle != null && newTitle != item.title;
     final currentGoals = [
@@ -730,6 +727,45 @@ class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
             ),
       ),
     );
+
+    final goalLines = <Widget>[];
+    final proposed = pending?.goals;
+    if (proposed == null) {
+      for (final g in currentGoals) {
+        goalLines.add(goalLine(leadPlanGoal(g.title)));
+        if (leadStopAfter(currentGoals, g) case final stop?) {
+          goalLines.add(LeadStopLine(stop: stop));
+        }
+      }
+    } else {
+      // In the proposed order, which is the order of work a stop divides; a
+      // goal or a stop the proposal removes stays where it was.
+      final kept = {for (final g in proposed) g.title};
+      final rest = [...currentGoals];
+      void strikeStop(LeadGoalModel g, LeadStopKind? now) {
+        if (leadStopAfter(currentGoals, g) case final stop? when stop != now) {
+          goalLines.add(LeadStopLine(stop: stop, removed: true));
+        }
+      }
+
+      void strikeRemoved() {
+        while (rest.isNotEmpty && !kept.contains(rest.first.title)) {
+          final gone = rest.removeAt(0);
+          goalLines.add(goalLine(leadPlanGoal(gone.title), struck: true));
+          strikeStop(gone, null);
+        }
+      }
+
+      strikeRemoved();
+      for (final g in proposed) {
+        final stop = g == proposed.last ? null : g.stop;
+        goalLines.add(goalLine(leadPlanGoal(g.title)));
+        final was = rest.indexWhere((o) => o.title == g.title);
+        if (was >= 0) strikeStop(rest.removeAt(was), stop);
+        if (stop != null) goalLines.add(LeadStopLine(stop: stop));
+        strikeRemoved();
+      }
+    }
 
     final canKeep = pending != null;
     final unconfirmed = item.confirmedAt == null && item.needsOkReason == null;
@@ -771,14 +807,7 @@ class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
           goalLine(item.title, struck: true),
           goalLine(newTitle),
         ],
-        for (final g in currentGoals)
-          goalLine(
-            leadPlanGoal(g.title),
-            struck: goalsChange && !pendingTitles.contains(g.title),
-          ),
-        for (final g in pending?.goals ?? const <LeadTodosPendingGoal>[])
-          if (!currentGoals.any((o) => o.title == g.title))
-            goalLine(leadPlanGoal(g.title)),
+        ...goalLines,
         const SizedBox(height: CarbonSpacing.spacing03),
         Wrap(
           spacing: CarbonSpacing.spacing03,

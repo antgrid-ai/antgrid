@@ -20,4 +20,12 @@ void main() {
     expect(leadUserMessageIdOf(text), id);
     expect(stripLeadUserPrefix(text), 'hello');
   });
+
+  test('only a row of answers is split', () {
+    const answer = '[Antgrid · message $id · answer to your question 1]\nyes';
+    const pasted = '[Antgrid · message $id]\nlook at this:\n\n$answer';
+    expect(leadUserMessagesIn('$answer\n\n$answer'), [answer, answer]);
+    expect(leadUserMessagesIn(pasted), [pasted]);
+    expect(leadUserMessagesIn('hello'), ['hello']);
+  });
 }

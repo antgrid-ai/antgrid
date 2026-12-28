@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { LeadCtx } from "../../src/lead/service";
 import { fenceClose, fenceOpen } from "../../src/session-bus/delivery";
-import { LEAD_INSTRUCTION_HEAD } from "../../src/lead/templates";
+import { LEAD_INSTRUCTION_HEAD, renderLeadInstruction, renderUserRelay } from "../../src/lead/templates";
 import { makeRig, working, type Rig } from "./support";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -82,6 +82,16 @@ test("the agent's rules preamble is replaced, the checkout path is hidden and a 
   expect(text).not.toContain("characters left out");
   expect(JSON.stringify(rig.svc.state())).toBe(before);
   void first;
+});
+
+test("messages that reached the agent together are labelled apart", async () => {
+  const lead = renderLeadInstruction({ taskTitle: "T", text: `Build it.\n\n${LEAD_INSTRUCTION_HEAD} "T" is only quoted here.` });
+  withTranscript([added("t1", "a", msg("user", [lead, renderUserRelay("T", "Use tabs."), renderLeadInstruction({ taskTitle: "T", text: "Then stop." })].join("\n\n")))]);
+  const { id, workerId } = await working(rig);
+  const text = textOf(await read(id, workerId));
+  expect(text.match(/^(lead|user): .*/gm)).toEqual(["lead: Build it.", `user: ${renderUserRelay("T", "").split("\n")[0]}`, "lead: Then stop."]);
+  expect(text).toContain("  Use tabs.");
+  expect(text).toContain("is only quoted here.");
 });
 
 test("an unknown agent is refused before any transcript is read", async () => {

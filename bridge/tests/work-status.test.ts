@@ -542,7 +542,7 @@ test("turn-activity does not reopen a turn a StopFailure already ended in error 
   // reopening the turn here would only flip busDeliverable false and confirm a
   // session-bus line against a turn nobody is reading, with nothing left to
   // close it again.
-  const errored = fold([sessions(1), turnStartFrame("r0"), push("error", "r0")]);
+  const errored = fold([push("error", "r0")], turnStart(fold([sessions(1)]), "r0"));
   expect(errored.status).toBe("error");
   expect(busDeliverable(errored, "r0")).toBe(true);
   const after = turnActivity(errored, "r0");
@@ -1449,6 +1449,45 @@ test("the unattributed key survives the release diff, because it is a boundary f
   // produce. `ProjectCore.commitWork` turns it into a drainAll.
   const anon = turnStart(fold([sessions(1)]));
   expect(becameDeliverable(anon, closeTurn(anon, UNATTRIBUTED_TURN))).toEqual([UNATTRIBUTED_TURN]);
+});
+
+// ── a chat driver's own turn ────────────────────────────────────────────────
+
+test("a Stop hook ahead of the driver's turn-end shows done but releases no line", () => {
+  const working = fold([sessions(1, { mode: "chat" }), turnStartFrame("r0")]);
+  const hooked = fold([push("task_complete", "r0")], working);
+  expect(hooked.sessionStatuses.get("r0")).toBe("done");
+  expect(busDeliverable(hooked, "r0")).toBe(false);
+  expect(becameDeliverable(working, hooked)).toEqual([]);
+
+  const ended = fold([turnEndFrame("r0")], hooked);
+  expect(busDeliverable(ended, "r0")).toBe(true);
+  expect(becameDeliverable(hooked, ended)).toEqual(["r0"]);
+});
+
+test("a turn the agent opened itself, which no driver frame ends, is released by its hook", () => {
+  const own = turnActivity(fold([sessions(1, { mode: "chat" })]), "r0", 1);
+  expect(busDeliverable(own, "r0")).toBe(false);
+  expect(becameDeliverable(own, fold([push("task_complete", "r0")], own))).toEqual(["r0"]);
+});
+
+test("a driver turn that never ends is released by a reset, a stop, a switch to terminal mode or the idle limit", () => {
+  const stuck = fold([sessions(1, { mode: "chat" }), turnStartFrame("r0"), push("task_complete", "r0")]);
+  const reset = fold([{ id: "m", timestamp: 0, type: "agent:session-reset", sessionId: "r0" } as any], stuck);
+  expect(busDeliverable(reset, "r0")).toBe(true);
+  expect(busDeliverable(fold([sessions(1, { mode: "chat" })], stuck), "r0")).toBe(false);
+  expect(fold([sessions(0)], stuck).driverTurns.size).toBe(0);
+  expect(busDeliverable(fold([sessions(1, { mode: "terminal" })], stuck), "r0")).toBe(true);
+  expect(expireTurns(stuck, DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_IDLE_MS)).toBe(stuck);
+  const expired = expireTurns(stuck, DEFAULT_TURN_IDLE_MS + 1, DEFAULT_TURN_IDLE_MS);
+  expect(becameDeliverable(stuck, expired)).toEqual(["r0"]);
+});
+
+test("a turn still open for display expires with its driver turn", () => {
+  const open = fold([sessions(1, { mode: "chat" }), turnStartFrame("r0")]);
+  const active = turnActivity(open, "r0", DEFAULT_TURN_IDLE_MS);
+  expect(expireTurns(active, DEFAULT_TURN_IDLE_MS + 1, DEFAULT_TURN_IDLE_MS)).toBe(active);
+  expect(busDeliverable(expireTurns(open, DEFAULT_TURN_IDLE_MS + 1, DEFAULT_TURN_IDLE_MS), "r0")).toBe(true);
 });
 
 test("a block that lifts without a turn to close is still a release edge", () => {

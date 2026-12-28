@@ -182,10 +182,12 @@ export const MAX_AREAS = 4;
 export const USER_TEXT_MAX = MAX_DELIVERY_CHARS;
 /** An alias of the shared reply cap, not a second value. */
 export const LEAD_LINE_MAX = MAX_LINE_CHARS;
+export const STOP_PASSED_MAX = 200;
 export const MAX_TASKS_STORED = 300;
 export const MAX_WORKERS_STORED = 200;
 export const MAX_FINISHED_TASKS_KEPT = 100;
 export const MAX_GOALS_PER_TASK = 30;
+export const CHANGED_BECAUSE_MAX = 200;
 export const MAX_HISTORY_PER_TASK = 200;
 export const MAX_SAFEGUARDS_PER_TASK = 50;
 export const MAX_USER_MESSAGES = 500;
@@ -324,6 +326,23 @@ export type ProofSpec = z.infer<typeof ProofSpecSchema>;
 
 export const GoalStateSchema = z.enum(["open", "active", "done", "dropped"]);
 
+export const LeadStopKindSchema = z.enum(["check", "user"]);
+export type LeadStopKind = z.infer<typeof LeadStopKindSchema>;
+
+/** A stop after a goal: the agent is told to end its turn there, not forced to. `check` waits for the Lead to read
+ *  the report, `user` for words the user gave after `setAt`. */
+const LeadGoalStopSchema = z.object({
+  kind: LeadStopKindSchema,
+  setAt: Ms,
+  passedAt: Ms.optional(),
+  /** The user's message that agreed to go on. */
+  sourceMessageId: Id.optional(),
+});
+
+/** How a stop is shown to the app, and kept on goals that are only proposed. */
+export const LeadGoalStopWire = z.object({ kind: LeadStopKindSchema, passed: z.literal(true).optional() });
+
+/** Stored in the order the work is done in. */
 export const LeadGoalSchema = z.object({
   id: Id,
   title: z.string().min(1).max(TITLE_MAX),
@@ -351,6 +370,9 @@ export const LeadGoalSchema = z.object({
   replaces: Id.optional(),
   /** Display only: never quoted and never authorizes. */
   assumed: Str(1, 120).optional(),
+  /** Why the Lead itself added, replaced or dropped this goal after a finding. Display only: never quoted and never authorizes. */
+  changedBecause: Str(1, CHANGED_BECAUSE_MAX).optional(),
+  stop: LeadGoalStopSchema.optional(),
 });
 export type LeadGoal = z.infer<typeof LeadGoalSchema>;
 
@@ -446,7 +468,8 @@ export const LeadApprovalSchema = z.object({
       rejectOptionId: z.string().max(100),
     })
     .optional(),
-  lineText: z.string().max(LEAD_LINE_MAX).optional(),
+  /** Longer than what the Lead may write by the sentence Antgrid puts before a message that passes a stop. */
+  lineText: z.string().max(LEAD_LINE_MAX + STOP_PASSED_MAX).optional(),
   createdAt: Ms,
   state: z.enum(["open", "approved_once", "denied", "withdrawn"]),
   answeredAt: Ms.optional(),
@@ -615,7 +638,7 @@ export const HistoryEventSchema = z.object({
     "question_asked", "question_answered", "question_withdrawn", "worker_failed", "worker_retried",
     "question_answered_by_lead", "question_forwarded", "question_to_user",
     "lead_question_asked", "lead_question_answered", "lead_question_withdrawn",
-    "goal_replaced", "words_forwarded", "triage_undone",
+    "goal_replaced", "goal_stop", "words_forwarded", "triage_undone",
     "wake_set", "wake_cleared", "wake_fired",
   ]),
   goalId: Id.optional(),
@@ -698,6 +721,7 @@ export const LeadTodosMetaSchema = z.object({
             expects: Str(1, 300),
             needsEvidence: z.literal(true).optional(),
             fromIssue: z.literal(true).optional(),
+            stop: LeadGoalStopWire.optional(),
           }),
         )
         .max(10)
@@ -927,6 +951,7 @@ export const TodosPlanSchema = z.object({
               proof: ProofSpecSchema,
               expects: Str(1, 300),
               needsEvidence: z.literal(true).optional(),
+              stop: LeadGoalStopWire.optional(),
             }),
           )
           .min(1)
@@ -1131,6 +1156,10 @@ const GoalRef = Str(1, GOAL_REF_MAX).optional().describe('Short noun for the goa
 const GoalQuote = Str(1, 500).describe("Verbatim words from that message.");
 const Expects = Str(1, 300).describe("What the agent's report must show.");
 const NeedsEvidence = z.literal(true).optional().describe("Proof is a file; only if the user asked for one.");
+const Stop = LeadStopKindSchema.optional().describe("The agent stops after this goal until you (check) or the user (user) agree.");
+const Because = Str(1, CHANGED_BECAUSE_MAX)
+  .optional()
+  .describe("Only when a finding, not the user, is behind it; shown to the user, never quoted.");
 const ShortTitle = Str(1, SHORT_TITLE_MAX).describe("Task strip label, one or two words.");
 
 const TodosGoalInput = S({
@@ -1140,6 +1169,7 @@ const TodosGoalInput = S({
   proof: ToolProof,
   expects: Str(1, 300),
   needsEvidence: z.literal(true).optional(),
+  stop: LeadStopKindSchema.optional(),
 });
 const TodoItemBody = S({
   title: Str(1, TITLE_MAX),
@@ -1153,7 +1183,15 @@ const ChangeTaskInput = z.discriminatedUnion("op", [
   S({ taskId: Id, op: z.literal("resume") }),
   S({ taskId: Id, op: z.literal("cancel") }),
   S({ taskId: Id, op: z.literal("rename"), title: Str(1, TITLE_MAX), short: Str(1, SHORT_TITLE_MAX).optional() }),
-  S({ taskId: Id, op: z.literal("drop_goal"), goalId: Id }),
+  S({ taskId: Id, op: z.literal("drop_goal"), goalId: Id, because: Because, userMessageId: Id.optional(), quote: Str(1, 500).optional() }),
+  S({
+    taskId: Id,
+    op: z.literal("set_stop"),
+    goalId: Id,
+    stop: LeadStopKindSchema.nullable().describe("null removes it."),
+    userMessageId: Id.optional(),
+    quote: Str(1, 500).optional(),
+  }),
 ]);
 
 const UpdateTodosOp = z.discriminatedUnion("op", [
@@ -1271,7 +1309,7 @@ export const LEAD_TOOL_SPECS = [
     name: "create_task",
     area: "tasks",
     description:
-      "Proposes a draft task, which starts when the user presses Start or you call start_task. Each goal carries the user's verbatim quote and expects, what the agent's report must show. base is an existing local branch and needs the user's words that name it; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. An agent branch (orchestrator/ or antgrid-orchestrator/) may be a base or from. Set needsEvidence only when the user's words ask for proof as a file. To-do items change only through update_todos.",
+      "Proposes a draft task, which starts when the user presses Start or you call start_task. base is an existing local branch and needs the user's words that name it; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. An agent branch (orchestrator/ or antgrid-orchestrator/) may be a base or from.",
     input: S({
       title: Str(1, TITLE_MAX),
       short: ShortTitle,
@@ -1289,6 +1327,7 @@ export const LEAD_TOOL_SPECS = [
             proof: ToolProof,
             expects: Expects,
             needsEvidence: NeedsEvidence,
+            stop: Stop,
             assumed: Str(1, 120).optional().describe("A reading you assumed; shown, never quoted."),
           }),
         )
@@ -1319,7 +1358,7 @@ export const LEAD_TOOL_SPECS = [
     name: "add_goal",
     area: "tasks",
     description:
-      "Adds a goal to a task, and Antgrid tells the task's agent the user's words. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is what the agent's report must show. A task that is done and not closed takes a goal too, and works again. A task may have several merge goals. Set needsEvidence only when the user's words ask for proof as a file.",
+      "Adds a goal to a task, and Antgrid tells the task's agent the user's words. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose. A task that is done and not closed takes a goal too, and works again. A task may have several merge goals.",
     input: S({
       taskId: Id,
       title: Str(1, TITLE_MAX),
@@ -1330,13 +1369,15 @@ export const LEAD_TOOL_SPECS = [
       proof: ToolProof,
       expects: Expects,
       needsEvidence: NeedsEvidence,
+      stop: Stop,
+      because: Because,
     }),
   },
   {
     name: "replace_goal",
     area: "tasks",
     description:
-      "Replaces a goal when the user changed what they want: the old one is dropped and the task's agent is told. The quote must be a verbatim part of a user message for this task. Set needsEvidence only when the user's words ask for proof as a file.",
+      "Replaces a goal when the user changed what they want, or a finding calls for it within their request (pass because): the old one is dropped, its stop stays, and the task's agent is told. The quote must be a verbatim part of a user message for this task.",
     input: S({
       goalId: Id,
       title: Str(1, TITLE_MAX),
@@ -1346,13 +1387,14 @@ export const LEAD_TOOL_SPECS = [
       proof: ToolProof,
       expects: Expects,
       needsEvidence: NeedsEvidence,
+      because: Because,
     }),
   },
   {
     name: "change_task",
     area: "tasks",
     description:
-      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop. The user confirms every cancel. To-do items change only through update_todos. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
+      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop or a finding made unnecessary to their request (pass because). The agent is told of a drop only while another goal is unfinished. set_stop sets or removes the stop after a goal. Changing or dropping an unpassed user stop needs the user's words from after it was set. The user confirms every cancel. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
     input: ChangeTaskInput,
   },
   {
@@ -1411,7 +1453,7 @@ export const LEAD_TOOL_SPECS = [
     name: "propose_todos",
     area: "tasks",
     description:
-      "Proposes an ordered to-do list, from a file you read or from chat messages, as one plan card. Nothing runs or is authorized until the user's OK, which starts the first item; the others start by themselves only while Keep going is on. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show; needsEvidence only when the user asked for a file as proof. An item's decisionIds carry decisions made in the discussion onto its task. For a tracker import the user asked for, use source kind tracker with the tracker's name, askedBy and askedQuote (their words that ask), each item's https issue link, and the issue's own words in the goals. A plan still waiting is replaced by this one; the result lists it. questionIds are your open question cards about the plan; when one is about a single item, name it in questionItems with that item's 0-based index. After the OK, the first item is held while an open question is about it or the whole plan.",
+      "Proposes an ordered to-do list, from a file you read or from chat messages, as one plan card. Nothing runs or is authorized until the user's OK, which starts the first item; the others start by themselves only while Keep going is on. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show; needsEvidence only when the user asked for a file as proof. stop makes the agent stop after that goal until you (check) or the user (user) agree. An item's decisionIds carry decisions made in the discussion onto its task. For a tracker import the user asked for, use source kind tracker with the tracker's name, askedBy and askedQuote (their words that ask), each item's https issue link, and the issue's own words in the goals. A plan still waiting is replaced by this one; the result lists it. questionIds are your open question cards about the plan; when one is about a single item, name it in questionItems with that item's 0-based index. After the OK, the first item is held while an open question is about it or the whole plan.",
     input: S({
       source: z.discriminatedUnion("kind", [
         S({ kind: z.literal("file"), path: Str(1, 1000) }),
@@ -1447,7 +1489,7 @@ export const LEAD_TOOL_SPECS = [
     name: "update_todos",
     area: "tasks",
     description:
-      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. In goals, quote is the asking words verbatim, expects is what the agent's report must show, and needsEvidence is only for when the user asked for a file as proof. fromFile on add or change_scope marks an item from a file the user asked you to read again; its goals quote that file. link is the https issue link of a tracker issue the user asked for. finishedTaskId names the finished task this call answers, which lets keep going start the next item; it needs no changes when the list still fits.",
+      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. In goals, quote is the asking words verbatim; the other fields are as in propose_todos. fromFile on add or change_scope marks an item from a file the user asked you to read again; its goals quote that file. link is the https issue link of a tracker issue the user asked for. finishedTaskId names the finished task this call answers, which lets keep going start the next item; it needs no changes when the list still fits.",
     // A finish that needs no to-do change must still be able to end the re-plan wait, so finishedTaskId or nextUpTaskId alone is a call.
     input: S({
       finishedTaskId: Id.optional().describe("The finished task this call answers."),
@@ -1505,8 +1547,14 @@ export const LEAD_TOOL_SPECS = [
     name: "send_to_worker",
     area: "workers",
     description:
-      "Sends a message to a running worker. It is queued until the worker finishes its current turn and is refused while the user is in control of that worker.",
-    input: S({ workerId: Id, text: Str(1, LEAD_LINE_MAX) }),
+      "Sends a message to a running worker. It is queued until the worker finishes its current turn and is refused while the user is in control of that worker. pastStop lets the agent go on past the stop after that goal; a user stop needs the user's words about it, from after it was set.",
+    input: S({
+      workerId: Id,
+      text: Str(1, LEAD_LINE_MAX),
+      pastStop: Id.optional().describe("Goal id."),
+      userMessageId: Id.optional(),
+      quote: Str(1, 500).optional(),
+    }),
   },
   {
     name: "stop_worker",
@@ -1566,7 +1614,7 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. A confirmation the reports lack is asked from the agent first. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides; it is for when the agent has said it cannot give the proof, or no agent is left to ask or restart.",
+      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides.",
     input: S({
       goalId: Id,
       summary: Str(1, 60).describe("One line shown to the user on the goal."),
@@ -1628,7 +1676,10 @@ export const LeadTaskWire = z.object({
         replacedBy: Id.optional(),
         replaces: Id.optional(),
         assumed: Str(1, 120).optional(),
+        /** Left out before any goal row is when the task is over its share of the frame; get_task still has it. */
+        changedBecause: Str(1, CHANGED_BECAUSE_MAX).optional(),
         needsEvidence: z.literal(true).optional(),
+        stop: LeadGoalStopWire.optional(),
         /** Only when above zero; the files themselves come with get_task. */
         evidenceCount: z.number().int().positive().optional(),
       }),

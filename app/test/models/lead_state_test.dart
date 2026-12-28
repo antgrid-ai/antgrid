@@ -835,6 +835,65 @@ void main() {
     expect(g.assumed, 'meant the toggle');
   });
 
+  test('a goal carries why the lead changed it, when it did', () {
+    final g = LeadGoalModel.fromJson({
+      ...leadGoalJson('g1'),
+      'changedBecause': 'the log shows a second cause',
+    })!;
+    expect(g.changedBecause, 'the log shows a second cause');
+    expect(
+      LeadGoalModel.fromJson(leadGoalJson('g1'))!.changedBecause,
+      isNull,
+    );
+    expect(
+      LeadGoalModel.fromJson({
+        ...leadGoalJson('g1'),
+        'changedBecause': 7,
+      })!.changedBecause,
+      isNull,
+    );
+  });
+
+  test('a stop reads the same on a task, plan and proposed goal', () {
+    final cases = <Object?, LeadStopKind?>{
+      null: null,
+      'check': null,
+      const {'kind': 'check'}: LeadStopKind.check,
+      const {'kind': 'user'}: LeadStopKind.user,
+      const {'kind': 'user', 'setAt': 1}: LeadStopKind.user,
+      const {'kind': 'user', 'passed': true}: null,
+      const {'kind': 'check', 'setAt': 1, 'passedAt': 2}: null,
+      const {'kind': 'later'}: null,
+      const {'kind': 7}: null,
+    };
+    for (final MapEntry(key: stop, value: want) in cases.entries) {
+      Map<String, dynamic> goal(Map<String, Object?> json) => {
+        ...json,
+        'stop': ?stop,
+      };
+      const proof = {'kind': 'report'};
+      expect(
+        LeadGoalModel.fromJson(goal(leadGoalJson('g1')))!.stop,
+        want,
+        reason: '$stop',
+      );
+      expect(
+        LeadPlanGoal.fromJson(
+          goal({'title': 'a', 'quote': 'b', 'proof': proof}),
+        )!.stop,
+        want,
+        reason: '$stop',
+      );
+      expect(
+        LeadTodosPendingGoal.fromJson(
+          goal({'title': 'a', 'text': 'b', 'proof': proof}),
+        )!.stop,
+        want,
+        reason: '$stop',
+      );
+    }
+  });
+
   test('a plan parses its items, goals, branches and left-out notes', () {
     final p = LeadPlanModel.fromJson(leadPlanJson())!;
     expect(p.status, LeadPlanStatus.waiting);

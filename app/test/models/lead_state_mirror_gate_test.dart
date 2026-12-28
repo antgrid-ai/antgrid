@@ -251,7 +251,7 @@ void main() {
       'approval kind',
     );
     _expectEnum(
-      _enumAfter('lineText: z.string().max(LEAD_LINE_MAX)'),
+      _enumAfter('lineText: z.string().max('),
       LeadApprovalState.values.map((e) => e.wire),
       'approval state',
     );
@@ -264,6 +264,11 @@ void main() {
       _enumAfter('proofKind:'),
       LeadProofKind.values.map((e) => e.wire),
       'proof kind',
+    );
+    _expectEnum(
+      _enumAfter('const LeadStopKindSchema'),
+      LeadStopKind.values.map((e) => e.name),
+      'stop kind',
     );
   });
 

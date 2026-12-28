@@ -616,4 +616,125 @@ void main() {
 
     expect(find.text('Keep going'), findsNothing);
   });
+
+  group('stop line in a review', () {
+    List<String> lines(WidgetTester tester) => [
+      for (final w in tester.widgetList<Text>(
+        find.descendant(
+          of: find.byType(LeadTodosReview),
+          matching: find.byType(Text),
+        ),
+      ))
+        if (w.data case final s?
+            when s.startsWith('Goal:') || s.startsWith('Stops here'))
+          w.style?.decoration == TextDecoration.lineThrough ? '~$s' : s,
+    ];
+    LeadTaskDetailModel detail({
+      List<Map<String, Object?>>? pending,
+      Object? stop,
+    }) {
+      final json = leadDraftJson(id: 'b4');
+      final goals = json['goals'] as List;
+      return LeadTaskDetailModel.fromJson({
+        ...json,
+        'goals': [
+          {...(goals.first as Map<String, Object?>), 'stop': ?stop},
+          ...goals.skip(1),
+        ],
+        if (pending != null)
+          'todos': {
+            'source': 'user',
+            'pending': {'goals': pending},
+          },
+      })!;
+    }
+
+    Map<String, Object?> proposed(String title, {String? stop}) => {
+      'title': title,
+      'text': title,
+      'proof': {'kind': 'report'},
+      if (stop != null) 'stop': {'kind': stop},
+    };
+
+    for (final phone in [false, true]) {
+      testWidgets('follows the item goal that carries it (phone: $phone)', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          phone: phone,
+          details: {
+            'b4': detail(stop: {'kind': 'check'}),
+          },
+        );
+        await _tap(tester, find.text('Review').at(1));
+        expect(lines(tester), [
+          'Goal: “Add the toggle”',
+          'Stops here to check',
+          'Goal: “Merge into development”',
+        ]);
+      });
+    }
+
+    testWidgets('follows the proposed order and strikes the replaced stop', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        details: {
+          'b4': detail(
+            stop: {'kind': 'check'},
+            pending: [
+              proposed('Find the cause', stop: 'user'),
+              proposed('Add the toggle'),
+            ],
+          ),
+        },
+      );
+      await _tap(tester, find.text('Review').at(1));
+      expect(lines(tester), [
+        'Goal: “Find the cause”',
+        'Stops here for your OK',
+        'Goal: “Add the toggle”',
+        '~Stops here to check',
+        '~Goal: “Merge into development”',
+      ]);
+    });
+
+    testWidgets('strikes a stop the change only removes or weakens', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      for (final (stop, after) in [
+        (null, const <String>[]),
+        ('check', const ['Stops here to check']),
+      ]) {
+        await _pump(
+          tester,
+          details: {
+            'b4': detail(
+              stop: {'kind': 'user'},
+              pending: [
+                proposed('Add the toggle', stop: stop),
+                proposed('Merge into development'),
+              ],
+            ),
+          },
+        );
+        await _tap(tester, find.text('Review').at(1));
+        expect(lines(tester), [
+          'Goal: “Add the toggle”',
+          '~Stops here for your OK',
+          ...after,
+          'Goal: “Merge into development”',
+        ]);
+        expect(
+          find.bySemanticsLabel(RegExp('Removed: Stops here for your OK')),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      handle.dispose();
+    });
+  });
 }

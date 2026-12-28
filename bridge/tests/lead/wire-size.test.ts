@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AREA_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, MAX_GOALS_PER_TASK, NOW_TEXT_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_LABEL_MAX, QUESTION_OPTION_ID_MAX, QUESTION_OPTIONS_MAX, QUESTION_PROMPT_MAX, TASK_WIRE_TARGET_BYTES, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
+import { AREA_MAX, CHANGED_BECAUSE_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, MAX_GOALS_PER_TASK, NOW_TEXT_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_LABEL_MAX, QUESTION_OPTION_ID_MAX, QUESTION_OPTIONS_MAX, QUESTION_PROMPT_MAX, TASK_WIRE_TARGET_BYTES, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
 import { buildLeadStateWire } from "../../src/lead/wire";
 import { goal, message, needsYou, store, task } from "./wire-fixtures";
 
@@ -22,7 +22,8 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         id: `22222222-2222-4222-8222-${String(i * 100 + g).padStart(12, "0")}`,
         title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
         state: g % 2 ? "done" : "active",
-        quote: "Q".repeat(500), citation: "C".repeat(2000), expects: "E".repeat(300),
+        quote: "Q".repeat(500), citation: "C".repeat(2000), expects: "E".repeat(300), assumed: "A".repeat(120), changedBecause: "B".repeat(CHANGED_BECAUSE_MAX),
+        stop: { kind: "user", setAt: 1_700_000_000_000, sourceMessageId: mid },
         needsEvidence: true,
         evidence: Array.from({ length: 5 }, (_, e) => ({ id: `abcdef0${e}`, name: "n".repeat(200), cited: "c".repeat(1000), bytes: 1, mediaType: "m".repeat(100), at: 1 })),
       })),
@@ -51,6 +52,18 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
   expect(w.tasks[0]).toMatchObject({ m: GOALS_AT_CAP });
 });
 
+test("a task over its share gives up the reasons for its goal changes before any goal row", () => {
+  const withGoals = (over: object) => build(store({ tasks: [task({
+    goals: Array.from({ length: 7 }, (_, g) => goal({ id: uuid("22222222", g), state: g === 0 ? "dropped" : "open", ...over })),
+  })] })).tasks[0] as { goals: { id: string; changedBecause?: string }[] };
+  const kept = withGoals({ changedBecause: "short" });
+  expect(kept.goals.every((g) => g.changedBecause === "short")).toBe(true);
+  const shed = withGoals({ changedBecause: "B".repeat(CHANGED_BECAUSE_MAX) });
+  expect(shed.goals).toHaveLength(7);
+  expect(shed.goals.every((g) => g.changedBecause === undefined)).toBe(true);
+  expect(bytes(shed)).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
+});
+
 test("fifty maximum-size worker questions beside twenty full tasks still fit the frame", () => {
   const tasks: ReturnType<typeof task>[] = [];
   for (let i = 0; i < 20; i++) {
@@ -59,6 +72,7 @@ test("fifty maximum-size worker questions beside twenty full tasks still fit the
       id, order: i, title: "T".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
       goals: Array.from({ length: GOALS_AT_CAP }, (_, g) => goal({
         id: `22222222-2222-4222-8222-${String(i * 100 + g).padStart(12, "0")}`, title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
+        changedBecause: "B".repeat(CHANGED_BECAUSE_MAX),
       })),
     }));
   }
@@ -127,6 +141,7 @@ function fullTasks(count = 20) {
     id: uuid("00000000", i), order: i + 10, title: "T".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
     goals: Array.from({ length: GOALS_AT_CAP }, (_, g) => goal({
       id: uuid("22222222", i * 100 + g), title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
+      changedBecause: "B".repeat(CHANGED_BECAUSE_MAX),
     })),
   }));
 }

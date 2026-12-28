@@ -115,7 +115,9 @@ function startedTaskWire(
       ...(g.replacedBy ? { replacedBy: g.replacedBy } : {}),
       ...(g.replaces ? { replaces: g.replaces } : {}),
       ...(g.assumed ? { assumed: g.assumed } : {}),
+      ...(g.changedBecause ? { changedBecause: g.changedBecause } : {}),
       ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
+      ...(g.stop ? { stop: { kind: g.stop.kind, ...(g.stop.passedAt !== undefined ? { passed: true as const } : {}) } } : {}),
       ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
     ...(task.noBranch ? { noBranch: true as const } : {}),
@@ -166,8 +168,13 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
     task = rest;
     if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   }
+  if (task.goals.some((g) => g.changedBecause !== undefined)) {
+    task = { ...task, goals: task.goals.map(({ changedBecause: _c, ...g }) => g) };
+    if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
+  }
   const base = task;
-  let goals = base.goals.filter((g) => g.state === "open" || g.state === "active");
+  // A done goal whose stop is not passed may be what the task waits at.
+  let goals = base.goals.filter((g) => g.state === "open" || g.state === "active" || (g.state === "done" && g.stop !== undefined && !g.stop.passed));
   const withGoals = (): LeadTaskWire => ({ ...base, goals });
   if (byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
     goals = goals.map((g) => (g.title.length > SHORT_TITLE_MAX ? { ...g, title: `${g.title.slice(0, SHORT_TITLE_MAX - 1)}…` } : g));
