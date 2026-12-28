@@ -78,6 +78,9 @@ const CASES: Record<string, Case> = {
 const PROJECT_CASES: Record<string, Case> = {
   "why-reconnect": { say: ["Why does a phone sometimes take long to reconnect?"], taps: true, answers: false },
   "restart-mid-turn": { say: ["What happens to an agent's work if the bridge restarts mid-turn?"], taps: true, answers: false },
+  "phone-to-agent": { say: ["How does a prompt typed on the phone reach the agent?"], taps: true, answers: false },
+  "logs-user-text": { say: ["Do we write anything the user types to a log?"], taps: true, answers: false },
+  "retry-delay": { say: ["What is the longest wait between two reconnect attempts in the app?"], taps: false, answers: false },
   "which-database": { say: ["Which database does web use?"], taps: false, answers: false },
   "wonder-relay": { say: ["I wonder if we should drop the relay."], taps: false, answers: false },
   "reconnect-then-fix": {
