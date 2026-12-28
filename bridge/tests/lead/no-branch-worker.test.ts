@@ -44,9 +44,12 @@ const firstText = () => rig.injected.filter((l) => l.kind === "lead-instruction"
 
 test("a task with no branch starts its worker shared, in the project folder, with no copy and no branch", async () => {
   const { taskId, start, specs } = await folderTask();
+  writeFileSync(join(rig.repo, "users-own-edit.txt"), "x\n");
   const out = await start();
   expect(out.ok).toBe(true);
-  expect((out as { result: Record<string, unknown> }).result).not.toHaveProperty("branch");
+  const result = (out as { result: Record<string, unknown> }).result;
+  expect(result).not.toHaveProperty("branch");
+  expect(result.folder).toMatchObject({ commit: expect.any(String), uncommittedFiles: 1, newCopiesStartFrom: expect.any(String) });
   expect(specs.at(-1)).toEqual({ tool: "claude-code", mode: "chat", isolation: "shared", approvalPolicy: "default", leadWorker: { taskId } });
   expect(rig.records.size).toBe(0);
   const w = rig.svc.state().workers[0]!;

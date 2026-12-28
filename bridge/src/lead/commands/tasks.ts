@@ -8,7 +8,7 @@ import { lstat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
-import { reportForCitation } from "../report-clip";
+import { clipReport, reportForCitation } from "../report-clip";
 import {
   isFinished,
   CLEANUP_HELD_CARD_MS,
@@ -44,6 +44,7 @@ import {
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
+import { addAnswer, readAnswers, type UndoAnswer } from "../answers";
 import { draftDigest } from "../draft-digest";
 import { checkDeclaredWait, declaredWaitEnded, declaredWaitFact, deadDep, depBlocked, holdsSlot, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
 import {
@@ -349,7 +350,7 @@ function namesBranch(quote: string, branch: string): boolean {
 }
 
 /** development when it exists, else the branch the project folder is on. */
-async function defaultBase(ctx: LeadCtx): Promise<string | null> {
+export async function defaultBase(ctx: LeadCtx): Promise<string | null> {
   if (await localBranchExists(ctx, "development")) return "development";
   const head = await gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]);
   return head !== null && branchNameOk(head) ? head : null;
@@ -978,8 +979,9 @@ function refuseConfirmedItem(task: LeadTask): void {
 }
 
 /** Takes back everything finishing a task recorded, with the mark of a removal that did not complete: the checks it relaxes are safe only while nobody works in the copy. */
-function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "queued"): void {
+function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "queued", at: number): void {
   task.state = state;
+  task.reopenedAt = at;
   delete task.finishedAt;
   delete task.doneSummary;
   delete task.doneWithoutProof;
@@ -989,7 +991,7 @@ function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "que
 /** Puts a finished task back to work to take a goal that ends it (a merge, a push, a pull request). It goes
  *  straight to working rather than waiting for a slot: its agent and copy already exist. */
 function reopenForEnding(d: LeadStoreState, task: LeadTask, goal: LeadGoal, messageId: string, at: number): void {
-  unfinishTask(d, task, "working");
+  unfinishTask(d, task, "working", at);
   task.reopenedAfterDone = { at, goalId: goal.id, userMessageId: messageId };
   task.now = { text: `Working on: ${goal.title}`.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
   hist(task, at, "task_reopened", `Reopened: ${goal.title}`.slice(0, 200), goal.id);
@@ -1659,6 +1661,23 @@ function goalUnsettled(goal: LeadGoal): void {
   if (goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "This goal was dropped.");
 }
 
+/** Keeps the report the citation came from. A failure is logged and holds nothing up: the goal is proved either way. */
+function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly LeadWorker[], citation: string): UndoAnswer | undefined {
+  if (!task.noBranch) return undefined;
+  const cited = rows
+    .flatMap((w) => ctx.fullReports.get(w.sessionId) ?? [])
+    .filter((r) => checkCitation(citation, [reportForCitation(clipReport(r.text))]))
+    .sort((a, b) => a.at - b.at)
+    .at(-1);
+  if (!cited) return undefined;
+  try {
+    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { goal, report: cited.text });
+  } catch (err) {
+    log.warn({ taskId: task.id, code: (err as NodeJS.ErrnoException | undefined)?.code }, "lead_answer_write_failed");
+    return undefined;
+  }
+}
+
 const CITATION_NEXT = "If a report gives the confirmation, quote it verbatim; if none does, ask the agent for the missing part.";
 
 export async function markGoalDone(
@@ -1741,6 +1760,8 @@ export async function markGoalDone(
     }
   }
 
+  const undoAnswer = keepAnswer(ctx, task, goal, rows, citation);
+
   const done = await ctx.mutate((d) => {
     const found = findGoal(d, goal.id);
     unfinished(found.task);
@@ -1762,6 +1783,7 @@ export async function markGoalDone(
     found.goal.proofLine = input.summary.slice(0, 120);
     found.goal.citation = citation;
     if (copied.length > 0) found.goal.evidence = copied;
+    if (undoAnswer) found.task.answeredAt = at;
     hist(found.task, at, "goal_done", `Goal done: ${found.goal.title}`, goal.id);
     if (prUrl !== undefined) found.task.pr = { url: prUrl, at, goalId: goal.id };
     const opened = prUrl !== undefined ? (found.task.newBranch?.name ?? d.workers.find((w) => w.taskId === found.task.id && !w.gone)?.branch ?? "") : undefined;
@@ -1774,6 +1796,7 @@ export async function markGoalDone(
     if (stopAt(found.task)) ctx.idleTold.delete(found.task.id);
     return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "", note: atStopNote(found.task) };
   }).catch(async (err: unknown) => {
+    undoAnswer?.();
     await removeEvidenceFiles(storeDir, copied);
     throw err;
   });
@@ -1905,9 +1928,6 @@ export async function startTaskOnWords(
   const b = t.todos;
   if (isOpenItem(t) || (b !== undefined && (b.needsOk || b.pending || b.fromFile || b.link))) {
     throw new LeadRefusal("INVALID_ARGUMENT", `${t.title} is a to-do item; items start with start_items.`);
-  }
-  if (t.noBranch) {
-    throw new LeadRefusal("NO_BRANCH_TASK", `${t.title} works in the user's own folder; only the user starts it.`);
   }
   const asked = t.goals.some((g) => g.sourceMessageId === m.id) || citesTask(m, t.id);
   if (!asked) throw new LeadRefusal("MESSAGE_NOT_ASKING", `That message is not one ${t.title} was made from.`);
@@ -2148,7 +2168,7 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     clearPrFor(task, goal.id);
     hist(task, at, "goal_reopened", `Goal reopened: ${goal.title}`, goal.id);
     if (task.state === "done") {
-      unfinishTask(d, task, "queued");
+      unfinishTask(d, task, "queued", at);
       hist(task, at, "task_reopened", "Task reopened.");
     }
     ctx.idleTold.delete(task.id);
@@ -2177,6 +2197,13 @@ export async function getEvidenceAction(
   const offset = input.offset ?? 0;
   const chunk = await readEvidenceChunk(evidenceStoreDir(ctx.deps.abDir, ctx.projectId, task.id), ev, offset);
   return { name: ev.name, mediaType: ev.mediaType, size: chunk.size, offset, data: chunk.data, eof: chunk.eof };
+}
+
+/** Found by id alone: the file outlives the task's row in the store. */
+export function getAnswerAction(ctx: LeadCtx, input: { taskId: string }): Result {
+  const kept = readAnswers(ctx.deps.abDir, ctx.projectId, input.taskId);
+  if (!kept) throw new LeadRefusal("ANSWER_NOT_FOUND", "No answer is kept for that task.");
+  return { ...kept };
 }
 
 export function getTaskAction(ctx: LeadCtx, input: { taskId: string }): Result {

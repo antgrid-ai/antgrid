@@ -11,8 +11,12 @@
  * --plan-only ends each message at the Orchestrator's first finished turn. Its
  * task, goals, stops and questions are set by then, and an agent's work is most
  * of a run's time, so a request can be repeated often enough to count.
+ *
+ * --project clones a local repository instead of using the shop app, which is
+ * small enough that every question about it is answered in a few reads. The
+ * clone's antgrid.yaml is replaced, so none of its commands start.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -70,6 +74,22 @@ const CASES: Record<string, Case> = {
   },
 };
 
+/** Questions about this repository, so they need --project with a clone of it. */
+const PROJECT_CASES: Record<string, Case> = {
+  "why-reconnect": { say: ["Why does a phone sometimes take long to reconnect?"], taps: true, answers: false },
+  "restart-mid-turn": { say: ["What happens to an agent's work if the bridge restarts mid-turn?"], taps: true, answers: false },
+  "phone-to-agent": { say: ["How does a prompt typed on the phone reach the agent?"], taps: true, answers: false },
+  "logs-user-text": { say: ["Do we write anything the user types to a log?"], taps: true, answers: false },
+  "retry-delay": { say: ["What is the longest wait between two reconnect attempts in the app?"], taps: false, answers: false },
+  "which-database": { say: ["Which database does web use?"], taps: false, answers: false },
+  "wonder-relay": { say: ["I wonder if we should drop the relay."], taps: false, answers: false },
+  "reconnect-then-fix": {
+    say: ["Why does a phone sometimes take long to reconnect?", "Is it the same on the desktop app?", "Fix the main cause."],
+    taps: true,
+    answers: true,
+  },
+};
+
 const QUIET_MS = 25_000;
 const LIMIT_MS = 30 * 60_000;
 const POLL_MS = 2_000;
@@ -82,12 +102,14 @@ const { values: opt } = parseArgs({
     out: { type: "string" },
     "codex-model": { type: "string" },
     "plan-only": { type: "boolean", default: false },
+    project: { type: "string" },
   },
 });
 const name = opt.case ?? "";
-const scenario = CASES[name];
+const cases = opt.project ? PROJECT_CASES : CASES;
+const scenario = cases[name];
 if (!scenario || !opt.out) {
-  console.error(`usage: --vendor claude-code|codex --case ${Object.keys(CASES).join("|")} --repeat <n> --out <dir> [--plan-only]`);
+  console.error(`usage: --vendor claude-code|codex --case ${Object.keys(cases).join("|")} --repeat <n> --out <dir> [--plan-only] [--project <git dir>]`);
   process.exit(2);
 }
 
@@ -244,9 +266,23 @@ async function facts(dir: string): Promise<Record<string, string>> {
   return out;
 }
 
+/** The clone's origin is the local repository it came from, so nothing an agent does can reach a real remote. */
+async function cloneProject(from: string, dir: string): Promise<void> {
+  const config = readFileSync(join(dir, "antgrid.yaml"));
+  for (const entry of readdirSync(dir)) rmSync(join(dir, entry), { recursive: true, force: true });
+  await git(dir, ["clone", "--quiet", "--config", "core.autocrlf=false", "--config", "core.longpaths=true", resolve(from), "."]);
+  await git(dir, ["config", "user.email", "eval@antgrid.local"]);
+  await git(dir, ["config", "user.name", "Antgrid Eval"]);
+  await git(dir, ["checkout", "-B", "development"]);
+  writeFileSync(join(dir, "antgrid.yaml"), config);
+  await git(dir, ["add", "antgrid.yaml"]);
+  await git(dir, ["commit", "--quiet", "-m", "use the eval config"]);
+}
+
 const env = await setupTestEnv({
   fixtureName: "basic",
   prepareProject: async (dir) => {
+    if (opt.project) return cloneProject(opt.project, dir);
     rmSync(join(dir, "src"), { recursive: true, force: true });
     cpSync(resolve(import.meta.dir, "fixtures/shop-app"), dir, { recursive: true });
     await initDevelopmentRepo(dir);

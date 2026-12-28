@@ -101,6 +101,7 @@ export const LEAD_ERRORS = {
   EVIDENCE_NOT_FOUND: 404,
   EVIDENCE_TOO_LARGE: 413,
   NO_BRANCH_TASK: 422,
+  ANSWER_NOT_FOUND: 404,
   // new branches
   BRANCH_EXISTS: 409,
   BRANCH_NAME_INVALID: 400,
@@ -790,6 +791,8 @@ export const LeadTaskSchema = z.object({
   waitingOnTaskId: Id.optional(),
   /** The one worker runs in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
+  /** When what the task found was last kept (answers.ts); it stays set while a follow-up is worked on. */
+  answeredAt: Ms.optional(),
   /** The branch the task's work starts from. */
   base: LeadTaskBaseSchema.optional(),
   /** The branch the user asked the task's agent to work on; one task per name. */
@@ -811,6 +814,8 @@ export const LeadTaskSchema = z.object({
   doneWithoutProof: z.boolean().optional(),
   /** Set when a finished task was reopened to take an ending goal (a merge, a pull request, a push). */
   reopenedAfterDone: z.object({ at: Ms, goalId: Id, userMessageId: Id }).optional(),
+  /** When a finished task last went back to work, for a new goal or for one the user reopened. */
+  reopenedAt: Ms.optional(),
   /** Set when the Lead proves a pull request goal with the link from the agent's report. */
   pr: z.object({ url: Str(1, 500), at: Ms, goalId: Id }).optional(),
   history: z.array(HistoryEventSchema).max(MAX_HISTORY_PER_TASK),
@@ -821,6 +826,14 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 
 /** Nothing more will be done on it, whether or not it is closed yet. */
 export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
+
+/** Finished with a kept answer, so there is something to read and nothing to review. */
+export const isAnswered = (t: Pick<LeadTask, "answeredAt"> & { state: string }): boolean =>
+  t.state === "done" && t.answeredAt !== undefined;
+
+/** False when the answer is from before the task was last reopened, so what finished it now left none. */
+export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAt">): boolean =>
+  t.answeredAt !== undefined && t.answeredAt > (t.reopenedAt ?? 0);
 
 /** The branch the task's work starts from. */
 export function taskBaseBranch(task: Pick<LeadTask, "base">): string | undefined {
@@ -1257,7 +1270,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report and what proved each done goal. With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review until they or the timer mark it Done; closesAt is when the timer will.",
+      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answers, oldest first, each with the goals it settled (answerKept elsewhere says there are some). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review, or as Answered when its answer is kept, until they or the timer mark it Done; closesAt is when the timer will.",
     input: S({
       taskIds: z.array(Id).min(1).max(GET_STATE_TASK_IDS_MAX).optional().describe("Tasks to read in full."),
       messageIds: z.array(Id).min(1).max(GET_STATE_MESSAGE_IDS_MAX).optional().describe("The user's messages to read in full."),
@@ -1513,7 +1526,7 @@ export const LEAD_TOOL_SPECS = [
     name: "start_task",
     area: "tasks",
     description:
-      "Starts a draft because the user's message asks for the work. Cite the message and quote the words that ask. Refused for a task that works in the user's own folder (only the user starts it) and for a to-do item (start_items).",
+      "Starts a draft because the user's message asks for the work. Cite the message and quote the words that ask. Refused for a to-do item (start_items).",
     input: S({ taskId: Id, userMessageId: Id, quote: Str(3, 500) }),
   },
   {
@@ -1535,7 +1548,7 @@ export const LEAD_TOOL_SPECS = [
     name: "start_worker",
     area: "workers",
     description:
-      `Starts the task's one agent in its own copy of the project and sends it the instruction with every goal of the task and what each expects. The task must be started and not on hold. A second start is refused while the task still has an agent: send_to_worker reaches the running one, and restart_worker continues a stopped one. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
+      `Starts the task's one agent, in its own copy of the project or, for a task without a branch, in the user's folder, and sends it the instruction with every goal of the task and what each expects. The task must be started and not on hold. A second start is refused while the task still has an agent: send_to_worker reaches the running one, and restart_worker continues a stopped one. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
     input: S({
       taskId: Id,
       tool: WorkerToolInput,
@@ -1614,7 +1627,7 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides.",
+      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. On a task without a branch, the whole report the citation is in is kept, and it is what the user reads as the answer. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides.",
     input: S({
       goalId: Id,
       summary: Str(1, 60).describe("One line shown to the user on the goal."),
@@ -1695,6 +1708,8 @@ export const LeadTaskWire = z.object({
   newBranch: z.string().max(200).optional(),
   /** The agent works in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
+  /** Set when `get_answer` has something to give; the task is answered once it is also done. */
+  answeredAt: Ms.optional(),
   /** The issue this task's to-do item came from. */
   link: LeadTodoLinkSchema.optional(),
   /** Set when the Lead proved the pull request goal with the agent's link. */
@@ -1953,6 +1968,8 @@ export const LeadDoneRecordSchema = z.object({
   mergedInto: z.array(z.string().max(200)).max(5),
   pr: z.string().max(500).optional(),
   noBranch: z.literal(true).optional(),
+  /** `get_answer` still has what the task found. */
+  answer: z.literal(true).optional(),
   /** Copies still on disk after the close. Only when above zero. */
   copiesKept: z.number().int().positive().optional(),
 });
@@ -1964,6 +1981,24 @@ export const LeadDonePageSchema = z.object({
 });
 export type LeadDonePage = z.infer<typeof LeadDonePageSchema>;
 
+/** One report that proved goals of a task without a branch. */
+export const LeadAnswerSchema = z.object({
+  /** The goals it settled, titled as they were then: the record of a task the store has dropped names none. */
+  goals: z.array(z.object({ id: Id, title: z.string() })).min(1),
+  /** The agent's own Markdown. */
+  text: z.string().min(1),
+  /** The end was too long to keep. */
+  endCut: z.literal(true).optional(),
+});
+export type LeadAnswer = z.infer<typeof LeadAnswerSchema>;
+/** `get_answer`, and the file it reads (answers.ts): oldest first. */
+export const LeadAnswersSchema = z.object({
+  answers: z.array(LeadAnswerSchema).min(1),
+  /** Older answers went to make room. */
+  olderDropped: z.literal(true).optional(),
+});
+export type LeadAnswers = z.infer<typeof LeadAnswersSchema>;
+
 export const LeadAdvertSummarySchema = z.object({
   open: z.boolean(),
   status: z.enum(["running", "paused", "stopped", "closed"]),
@@ -1973,6 +2008,8 @@ export const LeadAdvertSummarySchema = z.object({
   tasks: z.number().int().nonnegative(),
   /** Tasks proposed but not started. */
   drafts: z.number().int().nonnegative(),
+  /** Finished tasks that ended in an answer; not in `tasks`. */
+  answered: z.number().int().positive().optional(),
   unfinished: z.number().int().nonnegative(),
   needsYou: z.number().int().nonnegative(),
   needsYouItems: z
@@ -2081,6 +2118,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     evidenceId: Str(8, 40),
     offset: z.number().int().nonnegative().optional(),
   }),
+  S({ kind: z.literal("get_answer"), taskId: Id }),
   S({ kind: z.literal("todo_move"), taskId: Id, toPosition: z.number().int().min(1) }),
   S({ kind: z.literal("todo_drop"), taskId: Id }),
   S({ kind: z.literal("todo_ok"), taskId: Id, digest: z.string().min(1).max(64).optional() }),

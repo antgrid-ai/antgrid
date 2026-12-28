@@ -3,7 +3,8 @@
 
 import '../models/device_stats.dart' show formatBytes;
 import '../models/lead_state.dart';
-import 'lead_status_bar_strings.dart' show leadStatusToReview;
+import 'lead_status_bar_strings.dart'
+    show leadStatusAnswered, leadStatusToReview;
 
 const String kLeadStateQueued = 'Queued';
 const String kLeadStateWorking = 'Working';
@@ -11,6 +12,7 @@ const String kLeadStateNeedsYou = 'Needs you';
 const String kLeadStateInControl = "You're in control";
 const String kLeadStatePaused = 'Paused';
 const String kLeadStateReady = 'Ready for review';
+const String kLeadStateAnswered = 'Answered';
 const String kLeadStateDone = 'Done';
 const String kLeadStateCancelled = 'Cancelled';
 
@@ -29,6 +31,10 @@ String leadStateWord(LeadTaskState s) => switch (s) {
   LeadTaskState.cancelled => kLeadStateCancelled,
   LeadTaskState.unknown => kLeadStateWorking,
 };
+
+/// [leadStateWord], except that a task finished with an answer says so.
+String leadTaskStateWord(LeadTaskModel t) =>
+    t.isAnswered ? kLeadStateAnswered : leadStateWord(t.state);
 
 /// State word for a goal, which is done as soon as it is proven: only a task
 /// waits for review.
@@ -86,6 +92,7 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_NOT_ALLOWED' => kLeadEvidenceNotAllowed,
   'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
+  'ANSWER_NOT_FOUND' => kLeadAnswerNotFound,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
   'COPY_NOT_FOUND' => kLeadGone,
   'COPY_NOT_OWNED' => "That copy isn't this task's to remove.",
@@ -348,6 +355,7 @@ String leadOwnCopy(String branch) => 'its own copy · $branch';
 // ---- Finished task ---------------------------------------------------------
 
 const String kLeadReview = 'Review';
+const String kLeadRead = 'Read';
 const String kLeadMarkDone = 'Mark done';
 const String kLeadRemoveCopy = 'Remove copy';
 const String kLeadRemoveFromList = 'Remove from list';
@@ -418,14 +426,15 @@ String leadFinishedAt(String at) => 'Finished $at';
 
 const String kLeadPrOpened = 'PR opened';
 
-/// The second line of a "Ready for review" row.
+/// The second line of a "Ready for review" or "Research" row.
 String leadReadyRowLine({
+  required bool answered,
   required int n,
   required int m,
   required bool prOpened,
   required bool closesToday,
 }) => [
-  if (m > 0) _goalsDone(n, m),
+  if (answered) kLeadStateAnswered else if (m > 0) _goalsDone(n, m),
   if (prOpened) kLeadPrOpened,
   if (closesToday) leadMarkedDoneAfter('today'),
 ].join(' · ');
@@ -451,6 +460,14 @@ String leadBranchStays(List<String> branches, {required bool unmerged}) {
       : 'The branches $names stay as they are';
   return unmerged ? '$stays, not merged.' : '$stays.';
 }
+
+// ---- Answer ----------------------------------------------------------------
+
+const String kLeadAnswerHeading = 'Answer';
+const String kLeadAnswerNotFound = 'This answer is no longer on your computer.';
+const String kLeadAnswersDropped =
+    'Older answers were left out to save space.';
+const String kLeadAnswerEndCut = 'The rest of this answer was too long to keep.';
 
 // ---- Done record -----------------------------------------------------------
 
@@ -654,7 +671,7 @@ const String kLeadUnavailableNoReadOnly =
 
 const String kLeadReadyHeading = 'The orchestrator is ready';
 const String kLeadReadyBody =
-    'Tell it what you want done. It drafts tasks with goals for you to confirm, and nothing starts until you do.';
+    'Ask a question or say what you want done. It starts the work you ask for and leaves the rest as drafts for you to start.';
 const String kLeadSuggestionLeft = "What's left to do here?";
 const String kLeadSuggestionIssues = 'Suggest tasks from the open issues';
 const String kLeadConcurrencyField = 'Agents at once';
@@ -701,11 +718,13 @@ String leadRowOpen(int n) => '$n open';
 String leadRowDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
 
 /// The sidebar row's count: open tasks, else what waits for review, and the
-/// drafts waiting on the user. Finished work beside open work is left out.
+/// drafts waiting on the user. Finished work beside open work is left out, and
+/// answers show only when nothing else does.
 String leadRowCount({
   required int open,
   required int toReview,
   required int drafts,
+  int answered = 0,
 }) {
   final parts = [
     if (open > 0)
@@ -714,7 +733,8 @@ String leadRowCount({
       leadStatusToReview(toReview),
     if (drafts > 0) leadRowDrafts(drafts),
   ];
-  return parts.isEmpty ? kLeadRowNoOpenTasks : parts.join(' · ');
+  if (parts.isNotEmpty) return parts.join(' · ');
+  return answered > 0 ? leadStatusAnswered(answered) : kLeadRowNoOpenTasks;
 }
 const String kLeadRowNoOpenTasks = 'No open tasks';
 const String kLeadRowNeedsYouTitle = 'A task needs you';
@@ -1140,7 +1160,7 @@ const String kLeadCancelWakeAria = "Cancel the orchestrator's check-back";
 // ---- Notifications ---------------------------------------------------------------
 
 const String kLeadNotifyMe = 'Notify me';
-const String kLeadNotifyDone = 'When a task is ready for review';
+const String kLeadNotifyDone = 'When a task finishes';
 const String kLeadNotifyAgentExit = 'When an agent exits';
 const String kLeadNotifyAlwaysNote =
     'Approvals and questions always notify you.';

@@ -484,7 +484,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
 - **A folder task shares the user's folder.** A task made with `noBranch` runs its one worker in the
   project folder itself (checkout kind `project`, no gitRoots, no worktree). Nothing but the
   worker's instruction and the vendor mode keeps it from writing there, so it is a documented limit
-  like the rest of containment; the bridge refuses only a base, a new branch or a merge or pull
+  like the rest of containment. The Lead starts one on the user's words like any other task, a direct
+  question included; the bridge refuses only a base, a new branch or a merge or pull
   request goal on it (`NO_BRANCH_TASK`), and closing it never removes the folder.
 - **A stop after a goal is told to the agent, not forced on it.** Nothing pauses an agent that works
   on past one. A `user` stop is the user's: the Lead passes, weakens, removes or drops it only with
@@ -495,6 +496,10 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   symlinks, inside a worker's folder or the task's evidence inbox (`src/lead/evidence.ts`). The app
   reads the copy by evidence id through `get_evidence`; a path never crosses the wire and the reply
   is never cached by the request replay.
+- **What a folder task finds is kept as a file.** The report that proves a goal goes to
+  `lead-answers/<taskId>.json` beside the store (`src/lead/answers.ts`) as the agent's own Markdown,
+  with the ids of the goals it proved; which goal it settles is read from those, never from the text. `isAnswered`
+  (`src/lead/contracts.ts`) is mirrored by hand in the app's `LeadTaskModel`.
 - **A tracker is written only on the user's words.** `propose_todos` with a tracker source needs
   `askedBy` and `askedQuote` from an authorizing user message (`NOT_ASKED` otherwise); an update to
   the tracker is a worker goal, or the Lead's own call through the user's connectors when the user
@@ -528,8 +533,9 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   before the task can close), on the hourly tick and once at start-up, whether or not the Lead is
   open. `cleanup-rules.ts` owns the period and the grace given after a long absence or a shorter
   period. Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
-- **Ready for review is not Done.** A `done` task that is not closed is shown as Ready for review;
-  only the user or the cleanup timer closes it, and only a closed one is Done. A closed done or
+- **Ready for review is not Done.** A `done` task that is not closed is shown as Ready for review,
+  or as Answered when `isAnswered` says so; the timer treats both alike. Only the user or the cleanup
+  timer closes it, and only a closed one is Done. A closed done or
   cancelled task that had started is also written to the done record beside the store (`done-log.ts`),
   which outlives pruning; `list_done` pages it with or without an open Lead.
 - **At the agent limit an idle finished agent gives way.** Starting one stops the agent of a done or

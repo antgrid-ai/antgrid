@@ -17,9 +17,11 @@ class _Web {
   final refused = <String>{};
   var refusal = 401;
   var rateLimited = false;
+  var offline = false;
   var now = DateTime.utc(2026);
 
   late final _client = MockClient((request) async {
+    if (offline) throw http.ClientException('Failed host lookup');
     if (request.url.path == '/api/auth/oauth2/token') {
       minted++;
       if (rateLimited) return http.Response('', 429);
@@ -90,6 +92,14 @@ void main() {
     expect(lease.lastRefreshFailure, isA<PeerAuthorizationDenied>());
     expect(web.presented, ['tok-1', 'tok-1']);
     expect(web.minter.getToken(), 'tok-1');
+  });
+
+  test('a lease refresh succeeds as soon as the network returns', () async {
+    web.offline = true;
+    expect(await lease.refresh(), isFalse);
+    web.offline = false;
+    expect(await lease.refresh(), isTrue);
+    expect(lease.permits(leasePeerId), isTrue);
   });
 
   test(

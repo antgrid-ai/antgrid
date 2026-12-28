@@ -18,6 +18,13 @@ export function nowFromReport(tail: string): string | undefined {
   return clean(last) || undefined;
 }
 
+/** The report without its closing "Now:" line; one further up is part of what it says. */
+export function withoutClosingNow(report: string): string {
+  const text = report.trimEnd();
+  const start = text.lastIndexOf("\n") + 1;
+  return text.slice(start).search(NOW_RE) < 0 ? report : text.slice(0, start);
+}
+
 export function nowFromPlan(entries: readonly { text: string; status: string }[]): string | undefined {
   const running = entries.find((e) => e.status === "running");
   return running ? clean(running.text) || undefined : undefined;

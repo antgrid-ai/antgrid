@@ -15,6 +15,11 @@ class LeadGlyph extends StatelessWidget {
     this.semanticLabel,
   });
 
+  /// The mark of [task], named by its own state word.
+  LeadGlyph.task(LeadTaskModel task, {super.key, this.size})
+    : state = task.state,
+      semanticLabel = leadTaskStateWord(task);
+
   final LeadTaskState state;
 
   /// Diameter of a dot or ring; icons follow the surrounding IconTheme.

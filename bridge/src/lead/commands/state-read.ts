@@ -8,11 +8,14 @@ import {
   GET_STATE_RESULT_CHARS,
   LeadRefusal,
   type LeadDoneRecord,
+  type LeadAnswer,
+  type LeadAnswers,
   type LeadStoreState,
   type LeadTask,
   type LeadWorker,
   type UserMessage,
 } from "../contracts";
+import { holdsReport, readAnswers } from "../answers";
 import { autoCloseDueAt } from "../cleanup-rules";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions } from "../decisions";
 import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
@@ -28,6 +31,11 @@ const DIRTY_FILES_MAX = 50;
 const UNKNOWN_CHANGES = ["?"];
 const MESSAGES_SHOWN_MAX = 30;
 const SEARCH_MATCHES_MAX = 100;
+/** Every search reads the files again, on the thread that also carries the terminals. */
+const SEARCH_ANSWERS_MAX = 100;
+const SEARCH_ANSWERS_CHARS = 4_000_000;
+/** The first sizes the kept answers of a task are cut to, together; the rest of the record gives way before the smaller ones. */
+const ANSWER_CHARS = [20_000, 10_000, 4_000];
 /** Room kept for the `omitted` sentences while the rest is being cut. */
 const NOTE_RESERVE = 4_000;
 const LIMIT = GET_STATE_RESULT_CHARS - NOTE_RESERVE;
@@ -133,6 +141,7 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
       ...(g.evidence && g.evidence.length > 0 ? { evidence: g.evidence.map((e) => ({ name: e.name, bytes: e.bytes })) } : {}),
     })),
     ...(stopped ? { atStop: { goalId: stopped.id, kind: stopped.stop!.kind } } : {}),
+    ...(task.answeredAt !== undefined ? { answerKept: true } : {}),
     ...(task.noBranch ? { noBranch: true, folder: "works in the user's project folder, no branch, changes nothing" } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
@@ -161,6 +170,18 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
 }
 
 type TaskRecord = Awaited<ReturnType<typeof taskRecord>>;
+
+const doneRecords = (ctx: LeadCtx): LeadDoneRecord[] =>
+  new LeadDoneLog(ctx.deps.abDir, ctx.projectId).page(0, Number.MAX_SAFE_INTEGER).rows;
+
+/** Undefined also when the file cannot be read, which must not fail the rest of a read. */
+function keptAnswers(ctx: LeadCtx, taskId: string): LeadAnswers | undefined {
+  try {
+    return readAnswers(ctx.deps.abDir, ctx.projectId, taskId);
+  } catch {
+    return undefined;
+  }
+}
 
 function decisionView(d: LeadStoreState["decisions"][number]) {
   return {
@@ -192,11 +213,11 @@ const clipped = (text: string, max: number, what: string): string =>
   text.length <= max ? text : `${text.slice(0, max)} [cut: ${text.length - max} more characters of this ${what} are not shown]`;
 
 /** Keeps both ends: a report leads with its claim and ends with what was not done. */
-function clipMiddle(text: string, max: number): string {
+function clipMiddle(text: string, max: number, what = "report", rest = "read_agent_history reads the agent's chat"): string {
   if (text.length <= max) return text;
   const head = Math.ceil(max * 0.4);
   const tail = max - head;
-  return `${text.slice(0, head)}\n[cut: ${text.length - max} characters of this report left out here; read_agent_history reads the agent's chat]\n${text.slice(-tail)}`;
+  return `${text.slice(0, head)}\n[cut: ${text.length - max} characters of this ${what} left out here; ${rest}]\n${text.slice(-tail)}`;
 }
 
 const stripDoneGoals = (goals: Row[]): number => {
@@ -284,6 +305,7 @@ function finishedEntry(state: LeadStoreState, task: LeadTask): { row: Row; open:
       id: task.id,
       title: task.title,
       finishedAt: task.finishedAt,
+      ...(task.answeredAt !== undefined ? { answerKept: true } : {}),
       ...(closesAt !== undefined ? { closesAt } : {}),
       ...(task.pr ? { pr: task.pr.url } : {}),
       ...(branches.length === 1 ? { branch: branches[0] } : branches.length > 1 ? { branches } : {}),
@@ -600,13 +622,40 @@ async function overview(ctx: LeadCtx): Promise<Result> {
 // taskIds
 // ---------------------------------------------------------------------------
 
+/** The most each text may take of `max` together; what a short one leaves goes to the longer ones. */
+function evenShare(texts: readonly string[], max: number): number {
+  const lengths = texts.map((t) => t.length).sort((a, b) => a - b);
+  let left = max;
+  for (const [i, n] of lengths.entries()) {
+    const share = Math.floor(left / (lengths.length - i));
+    if (n > share) return share;
+    left -= n;
+  }
+  return max;
+}
+
+/** Cuts the kept answers to each size in turn, together, until the result fits. */
+function cutAnswers(row: Row, full: readonly LeadAnswer[] | undefined, body: Row, sizes: readonly number[]): void {
+  if (!full) return;
+  for (const max of sizes) {
+    if (sizeOf(body) <= LIMIT) return;
+    const share = evenShare(full.map((a) => a.text), max);
+    row.answers = full.map((a) => ({ ...a, text: clipMiddle(a.text, share, "answer", "the user can read all of it in the app") }));
+  }
+}
+
 /** Makes one record that is too large on its own fit, reports first. */
-function shrinkRecord(record: TaskRecord, body: Row, notes: string[]): void {
+function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answers: readonly LeadAnswer[] | undefined): void {
   const goals = record.goals as Row[];
   const workers = record.workers as Row[];
   const over = () => sizeOf(body) > LIMIT;
-  const reports = workers.flatMap((w) => (w.lastReport ? [w.lastReport as { text: string }] : []));
+  const reports = workers.flatMap((w) => {
+    const last = w.lastReport as { text?: string } | undefined;
+    return last?.text !== undefined ? [last as { text: string }] : [];
+  });
   const full = reports.map((r) => r.text);
+  // Answers over this size are what is too large, and cutting the reports first would lose them for nothing.
+  cutAnswers(record, answers, body, ANSWER_CHARS.slice(0, 1));
   for (const max of [3_000, 1_500, 600, 200]) {
     if (!over()) break;
     reports.forEach((r, i) => (r.text = clipMiddle(full[i]!, max)));
@@ -614,6 +663,7 @@ function shrinkRecord(record: TaskRecord, body: Row, notes: string[]): void {
   if (reports.some((r, i) => r.text !== full[i])) {
     notes.push("The agents' reports on this task are cut where marked; read_agent_history reads an agent's chat.");
   }
+  cutAnswers(record, answers, body, ANSWER_CHARS.slice(1));
   if (over() && stripDoneGoals(goals) > 0) notes.push("Done goals are listed without what they expected and their evidence.");
   if (over() && countDirtyFiles(workers) > 0) notes.push("Changed file names are given as a count.");
   if (over()) {
@@ -645,24 +695,48 @@ async function readTasks(ctx: LeadCtx, ids: readonly string[]): Promise<Result> 
   const state = ctx.read();
   const waits = openUserWaits(state);
   const asked = [...new Set(ids)];
-  const found = asked.flatMap((id) => state.tasks.find((t) => t.id === id) ?? []);
-  const notFound = asked.filter((id) => !found.some((t) => t.id === id));
+  const stored = new Map(state.tasks.map((t) => [t.id, t]));
+  // All that is left of a task the store dropped is its done record, worth reading here only for its answer.
+  const recorded = new Map((asked.every((id) => stored.has(id)) ? [] : doneRecords(ctx)).filter((r) => r.answer).map((r) => [r.id, r]));
+  const found = asked.filter((id) => stored.has(id) || recorded.has(id));
+  const notFound = asked.filter((id) => !found.includes(id));
   if (found.length === 0) {
     throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${notFound.join(", ")}. Call get_state to see the current ids.`);
   }
-  const tasks: TaskRecord[] = [];
+  const tasks: Row[] = [];
   const body = { nowMs: ctx.now(), tasks, ...(notFound.length > 0 ? { notFound } : {}) };
   const notes: string[] = [];
   for (let i = 0; i < found.length; i++) {
-    const record = await taskRecord(ctx, state, waits, found[i]!);
-    tasks.push(record);
+    const id = found[i]!;
+    const task = stored.get(id);
+    const record = task ? await taskRecord(ctx, state, waits, task) : undefined;
+    const row: Row = record ?? recordRow(recorded.get(id)!);
+    const kept = row.answerKept ? keptAnswers(ctx, id) : undefined;
+    if (kept) {
+      delete row.answerKept;
+      row.answers = kept.answers;
+      if (kept.olderDropped) row.olderAnswersDropped = true;
+      for (const w of record?.workers ?? []) {
+        const last = w.lastReport as { at: number } | undefined;
+        const report = ctx.fullReports.get(w.workerId as string)?.at(-1)?.text;
+        // The whole report is in an answer, and a cut copy says to ask the agent for the rest.
+        if (last && report !== undefined && holdsReport(kept, report)) w.lastReport = { at: last.at };
+      }
+    }
+    tasks.push(row);
     if (sizeOf(body) <= LIMIT) continue;
     if (tasks.length === 1) {
-      shrinkRecord(record, body, notes);
+      if (record) shrinkRecord(record, body, notes, kept?.answers);
+      cutAnswers(row, kept?.answers, body, record ? [1_000] : [...ANSWER_CHARS, 1_000]);
+      if (kept && row.answers !== kept.answers) {
+        notes.push("The kept answers are cut where marked.");
+        const n = dropUntilFits(row.answers as LeadAnswer[], body, "start", 1);
+        if (n > 0) notes.push(`${n} older kept answers of this task are not listed.`);
+      }
       continue;
     }
     tasks.pop();
-    const rest = found.slice(i).map((t) => t.id);
+    const rest = found.slice(i);
     notes.push(`${rest.length} of the tasks asked for did not fit; call get_state again with taskIds ${rest.join(", ")}.`);
     break;
   }
@@ -735,8 +809,20 @@ function whereWork(r: LeadDoneRecord): Row {
     ...(r.mergedInto.length > 0 ? { mergedInto: r.mergedInto } : {}),
     ...(r.pr ? { pr: r.pr } : {}),
     ...(r.noBranch ? { noBranch: true } : {}),
+    ...(r.answer ? { answerKept: true } : {}),
   };
 }
+
+/** A task the store has dropped, as its done record has it. */
+const recordRow = (r: LeadDoneRecord): Row => ({
+  id: r.id,
+  title: r.title,
+  state: r.state,
+  closed: true,
+  finishedAt: r.finishedAt,
+  recordOnly: true,
+  ...whereWork(r),
+});
 
 /** The text a stored task can be found by. */
 function searchableParts(state: LeadStoreState, t: LeadTask, record: LeadDoneRecord | undefined): string[] {
@@ -761,13 +847,18 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
     const hay = parts.join("\n").toLowerCase();
     return words.every((w) => hay.includes(w));
   };
-  const records = new LeadDoneLog(ctx.deps.abDir, ctx.projectId).page(0, Number.MAX_SAFE_INTEGER).rows;
+  const records = doneRecords(ctx);
   const recordById = new Map(records.map((r) => [r.id, r]));
   const matches: Match[] = [];
+  /** Not found by anything else, so their answers have to be read. */
+  const unread: { parts: string[]; match: Match }[] = [];
+  const consider = (parts: string[], match: Match): void => {
+    if (hit(parts)) matches.push(match);
+    else if (match.row.answerKept) unread.push({ parts, match });
+  };
   for (const t of state.tasks) {
     const record = t.closedAt !== undefined ? recordById.get(t.id) : undefined;
-    if (!hit(searchableParts(state, t, record))) continue;
-    matches.push({
+    consider(searchableParts(state, t, record), {
       at: t.finishedAt ?? t.lastActivityAt ?? t.createdAt,
       row: {
         id: t.id,
@@ -775,6 +866,7 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
         state: t.state,
         closed: t.closedAt !== undefined,
         ...(t.finishedAt !== undefined ? { finishedAt: t.finishedAt } : {}),
+        ...(t.answeredAt !== undefined ? { answerKept: true } : {}),
         ...(record ? whereWork(record) : {}),
       },
     });
@@ -783,11 +875,15 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
   const stored = new Set(state.tasks.map((t) => t.id));
   const gone = records.filter((r) => !stored.has(r.id));
   for (const r of gone) {
-    if (!hit([r.title, r.summary ?? "", ...r.branches, ...r.mergedInto, r.pr ?? ""])) continue;
-    matches.push({
-      at: r.finishedAt,
-      row: { id: r.id, title: r.title, state: r.state, closed: true, finishedAt: r.finishedAt, recordOnly: true, ...whereWork(r) },
-    });
+    consider([r.title, r.summary ?? "", ...r.branches, ...r.mergedInto, r.pr ?? ""], { at: r.finishedAt, row: recordRow(r) });
+  }
+  unread.sort((a, b) => b.match.at - a.match.at);
+  let answersRead = 0;
+  for (let chars = 0; answersRead < Math.min(unread.length, SEARCH_ANSWERS_MAX) && chars < SEARCH_ANSWERS_CHARS; answersRead++) {
+    const { parts, match } = unread[answersRead]!;
+    const texts = keptAnswers(ctx, match.row.id as string)?.answers.flatMap((a) => [...a.goals.map((g) => g.title), a.text]) ?? [];
+    chars += texts.reduce((n, t) => n + t.length, 0);
+    if (hit([...parts, ...texts])) matches.push(match);
   }
   matches.sort((a, b) => b.at - a.at);
   const shown = matches.slice(0, SEARCH_MATCHES_MAX).map((m) => m.row);
@@ -797,8 +893,16 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
   if (shown.length < matches.length) {
     notes.push(`${matches.length - shown.length} more matching tasks are not shown; add words to narrow the search.`);
   }
+  if (answersRead < unread.length) {
+    notes.push(
+      `One search reads at most ${SEARCH_ANSWERS_MAX} kept answers, or ${SEARCH_ANSWERS_CHARS / 1_000_000} million characters of them, newest first; the answers of ${unread.length - answersRead} older tasks were not searched.`,
+    );
+  }
   if (shown.some((r) => r.recordOnly)) {
-    notes.push("Matches marked recordOnly are long closed: taskIds cannot read them, and what the match holds is all that is kept of them.");
+    notes.push(
+      "Matches marked recordOnly are long closed: taskIds cannot read them, and what the match holds is all that is kept of them" +
+        `${shown.some((r) => r.recordOnly && r.answerKept) ? ", except that taskIds reads the answers of one marked answerKept" : ""}.`,
+    );
   }
   return withOmitted(notes, body);
 }

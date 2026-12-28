@@ -112,7 +112,11 @@ class LeadStatusBar extends ConsumerWidget {
     final aside = needsYouAside && pinned > 0 && onShowNeedsYou != null;
     // A card held for the Lead is in the stack but not in the bridge's count;
     // folded away, the bar is still its only way back.
-    final open = view.hasOpenWork || view.toReview > 0 || aside;
+    final open =
+        view.hasOpenWork ||
+        view.toReview > 0 ||
+        view.answered > 0 ||
+        aside;
     // The chips keep the bar up for to-dos and decisions when no task is listed.
     if (!open && todoChip == null && decisions == null) {
       return const SizedBox.shrink();
@@ -135,6 +139,7 @@ class LeadStatusBar extends ConsumerWidget {
       if (view.working > 0) leadStatusWorking(view.working),
       if (view.waiting > 0) leadStatusWaiting(view.waiting),
       if (view.toReview > 0) leadStatusToReview(view.toReview),
+      if (view.answered > 0) leadStatusAnswered(view.answered),
     ];
 
     Widget fill(
@@ -209,8 +214,8 @@ class LeadStatusBar extends ConsumerWidget {
         ),
       ),
     );
-    // The edge says the most urgent thing open at a glance; waiting and review
-    // are never urgent, so they stay neutral.
+    // The edge says the most urgent thing open at a glance; waiting, review
+    // and answers are never urgent, so they stay neutral.
     final accent = needYou > 0 || aside
         ? t.colors.supportWarning
         : view.working > 0

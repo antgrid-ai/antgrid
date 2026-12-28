@@ -135,6 +135,8 @@ Map<String, Object?> leadTaskJson(
   String firstWords = 'do the thing',
   int safeguardCount = 0,
   int routineCount = 0,
+  bool noBranch = false,
+  int? answeredAt,
 }) => {
   'id': id,
   'title': title ?? 'Task $id',
@@ -164,6 +166,8 @@ Map<String, Object?> leadTaskJson(
   'safeguardCount': safeguardCount,
   'routineCount': routineCount,
   'reportOnly': false,
+  if (noBranch) 'noBranch': true,
+  'answeredAt': ?answeredAt,
 };
 
 Map<String, Object?> leadApprovalJson({
@@ -868,6 +872,7 @@ Map<String, Object?> leadDoneRecordJson(
   List<String> mergedInto = const [],
   String? pr,
   bool noBranch = false,
+  bool answer = false,
   int copiesKept = 0,
 }) => {
   'id': id,
@@ -884,6 +889,7 @@ Map<String, Object?> leadDoneRecordJson(
   'mergedInto': mergedInto,
   'pr': ?pr,
   if (noBranch) 'noBranch': true,
+  if (answer) 'answer': true,
 };
 
 /// The `lead` object of a state frame, with the slot count the bridge sends.

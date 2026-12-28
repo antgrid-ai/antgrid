@@ -55,6 +55,7 @@ import {
   atStopNote,
   citeStopWords,
   claimedNewBranches,
+  defaultBase,
   raiseCleanupHeld,
   recleanCopies,
   copyInUseRefusal,
@@ -434,7 +435,10 @@ export async function startWorker(
     });
     const work = freshWork(ctx, task, input.instruction);
     const first = firstMessage(ctx, task.id, preamble, work.text);
-    const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
+    const [outcome, folder] = await Promise.all([
+      sendThroughGate(ctx, task.id, entry.id, first.text),
+      inFolder ? folderFacts(ctx) : undefined,
+    ]);
     if (outcome.status === "refused") throw gateRefusal(outcome, { workerId: entry.id });
     await noteDecisionsSent(ctx, entry.id, first.ids);
     if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
@@ -444,7 +448,7 @@ export async function startWorker(
     ];
     return {
       workerId: entry.id,
-      ...(branch !== null ? { branch } : {}),
+      ...(branch !== null ? { branch } : { folder }),
       ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
       ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
@@ -461,6 +465,23 @@ export async function startWorker(
     }
     throw err;
   }
+}
+
+/** What the agent will read, and what a later copy would start from: the two differ when the
+ *  user is on another branch or has uncommitted work, and a finding then may not hold in the copy. */
+async function folderFacts(ctx: LeadCtx): Promise<Record<string, unknown>> {
+  const [branch, commit, status, base] = await Promise.all([
+    gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]),
+    gitOut(ctx, ctx.projectPath, ["rev-parse", "--short", "HEAD"]),
+    gitOut(ctx, ctx.projectPath, ["status", "--porcelain=v1", "-uall"]),
+    defaultBase(ctx).catch(() => null),
+  ]);
+  return {
+    branch,
+    commit,
+    ...(status !== null ? { uncommittedFiles: status.split("\n").filter((l) => l.length > 0).length } : {}),
+    ...(base !== null ? { newCopiesStartFrom: base } : {}),
+  };
 }
 
 const branchTakenText = (name: string): string =>
@@ -902,13 +923,18 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   if (!worker || !task || worker.gone) return;
 
   const outcome = turnOutcome(info);
-  const tail = clipReport(stripAnsi(info.reportTail));
+  const report = stripAnsi(info.reportTail);
+  const tail = clipReport(report);
   // A failed turn's tail is stale text from an earlier turn, so it is neither cited nor reported.
   if (!outcome.failed) {
     const ringBuf = ctx.reports.get(sessionId) ?? [];
     ringBuf.push(tail);
     if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
     ctx.reports.set(sessionId, ringBuf);
+    if (worker.checkoutKind === "project") {
+      const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: report }];
+      ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
+    }
   }
 
   const cwd = worker.profile.checkoutPath;

@@ -218,6 +218,45 @@ void main() {
       expect([for (final t in groups[LeadTaskGroup.closed]!) t.id], ['c2', 'c1']);
     });
 
+    test('answered tasks are research, newest first, never to review', () {
+      final v = leadTasksView(
+        leadStateFixture(
+          approvals: const [],
+          needsYou: const [],
+          tasks: [
+            for (final (id, at) in [('a1', 100), ('a2', 200)])
+              leadTaskJson(
+                id,
+                state: 'done',
+                noBranch: true,
+                finishedAt: at,
+                answeredAt: at,
+              ),
+            // Accepted without a kept answer.
+            leadTaskJson('r', state: 'done', noBranch: true, finishedAt: 300),
+            leadTaskJson(
+              'q',
+              state: 'done',
+              noBranch: true,
+              answeredAt: 5,
+              needsYouIds: ['ny'],
+            ),
+            leadTaskJson('again', noBranch: true, answeredAt: 5),
+          ],
+        ),
+      );
+      List<String> ids(LeadTaskGroup g) => [for (final t in v.groups[g]!) t.id];
+      expect(ids(LeadTaskGroup.research), ['a2', 'a1']);
+      expect(ids(LeadTaskGroup.ready), ['r']);
+      expect(ids(LeadTaskGroup.needsYou), ['q']);
+      expect(ids(LeadTaskGroup.working), ['again']);
+      expect((v.toReview, v.answered), (1, 2));
+      expect(
+        LeadTaskGroup.research.index,
+        LeadTaskGroup.ready.index + 1,
+      );
+    });
+
     test('the closed count adds the record, and a row the frame still has '
         'shows once', () {
       LeadStateModel s(int? count) => leadStateFixture(

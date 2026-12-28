@@ -176,7 +176,8 @@ class _LeadTasksBodyState extends ConsumerState<LeadTasksBody> {
     void open(String id) =>
         openLeadTask(context, ref, sessionId: widget.sessionId, taskId: id);
     final kind = switch (g) {
-      LeadTaskGroup.ready => LeadTaskRowKind.ready,
+      LeadTaskGroup.ready ||
+      LeadTaskGroup.research => LeadTaskRowKind.ready,
       LeadTaskGroup.closed => LeadTaskRowKind.cancelled,
       _ => LeadTaskRowKind.card,
     };

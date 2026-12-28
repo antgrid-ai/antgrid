@@ -115,7 +115,11 @@ String leadsStateWord(LeadAdvertSummary s) {
   return switch (s.status) {
     LeadRunStatus.paused => kLeadStatePaused,
     LeadRunStatus.stopped => kLeadStateStopped,
-    _ => s.finished ? kLeadStateReady : kLeadStateWorking,
+    _ when s.finished => kLeadStateReady,
+    // Tasks that ended in an answer are not in the counts.
+    _ when s.tasks == 0 && s.unfinished == 0 && s.drafts == 0 =>
+      kLeadRowNoOpenTasks,
+    _ => kLeadStateWorking,
   };
 }
 

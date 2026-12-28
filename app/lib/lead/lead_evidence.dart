@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/file_tree_models.dart';
 import '../services/lead_service.dart' show LeadActionKind;
-import 'lead_strings.dart';
 import 'lead_ui_api.dart';
 
 /// The file, or why there is none. A refused or unreachable fetch carries the
@@ -21,10 +20,8 @@ class LeadEvidenceFetch {
 }
 
 /// What to tell the user when [fetch] has no file.
-String leadEvidenceErrorText(LeadEvidenceFetch fetch) => switch (fetch.failure) {
-  LeadRefused(:final code) => leadErrorText(code),
-  _ => kLeadCouldNotReach,
-};
+String leadEvidenceErrorText(LeadEvidenceFetch fetch) =>
+    leadOutcomeErrorText(fetch.failure);
 
 /// Reads one kept file in bridge-sized pieces and joins them. The bridge
 /// answers by evidence id, never by path, and never names the chunk size, so

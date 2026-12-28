@@ -143,6 +143,7 @@ void main() {
       kLeadStatePaused,
     );
     expect(leadsStateWord(_summary()), kLeadStateWorking);
+    expect(leadsStateWord(_summary(tasks: 0)), kLeadRowNoOpenTasks);
   });
 
   testWidgets('an open orchestrator links from the name and names its tool', (

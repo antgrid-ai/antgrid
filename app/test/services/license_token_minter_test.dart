@@ -304,6 +304,7 @@ void main() {
     late Map<int, int> statusByCall;
     late Map<int, Map<String, String>> headersByCall;
     late int lifetimeSeconds;
+    late Map<int, Object> errorByCall;
     LicenseTokenMinter minter() => LicenseTokenMinter(
       licenseApiUrl: 'https://api.antgrid.test',
       clientId: 'cid',
@@ -311,6 +312,8 @@ void main() {
       now: () => now,
       httpClient: MockClient((_) async {
         calls++;
+        final error = errorByCall[calls];
+        if (error != null) throw error;
         final status = statusByCall[calls];
         if (status != null) {
           return http.Response('', status, headers: headersByCall[calls] ?? {});
@@ -330,6 +333,7 @@ void main() {
       now = DateTime.utc(2026);
       statusByCall = {};
       headersByCall = {};
+      errorByCall = {};
       lifetimeSeconds = 100;
     });
 
@@ -360,6 +364,48 @@ void main() {
       expect(calls, 1);
       now = now.add(const Duration(seconds: 65));
       expect(await m.token(), 'tok-2');
+    });
+
+    for (final error in <Object>[
+      http.ClientException('Failed host lookup'),
+      TimeoutException('no answer'),
+    ]) {
+      test('$error does not hold back the next request', () async {
+        errorByCall = {1: error, 2: error};
+        final m = minter();
+        await expectLater(m.token(), throwsA(same(error)));
+        await expectLater(m.token(), throwsA(same(error)));
+        expect(await m.token(), 'tok-3');
+      });
+    }
+
+    test('an unanswered renewal waits only while a token is usable', () async {
+      final error = http.ClientException('offline');
+      errorByCall = {2: error};
+      final m = minter();
+      expect(await m.token(), 'tok-1');
+      now = now.add(const Duration(seconds: 80));
+      expect(await m.token(), 'tok-1');
+      now = now.add(const Duration(seconds: 19));
+      expect(await m.token(), 'tok-1');
+      expect(calls, 2, reason: 'a usable token spares a request per caller');
+      now = now.add(const Duration(seconds: 1));
+      expect(await m.token(), 'tok-3');
+    });
+
+    test('unanswered requests do not lengthen a later refusal', () async {
+      final error = http.ClientException('offline');
+      errorByCall = {1: error, 2: error, 3: error};
+      statusByCall = {4: 503};
+      final m = minter();
+      for (var i = 0; i < 4; i++) {
+        await expectLater(m.token(), throwsException);
+      }
+      now = now.add(const Duration(seconds: 64));
+      await expectLater(m.token(), throwsException);
+      expect(calls, 4);
+      now = now.add(const Duration(seconds: 1));
+      expect(await m.token(), 'tok-5');
     });
 
     test('a failed renewal falls back to the unexpired token', () async {

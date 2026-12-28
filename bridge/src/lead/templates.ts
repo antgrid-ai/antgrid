@@ -101,14 +101,23 @@ function renderFenced(spec: FencedSpec): string {
 const MERGE_LINE =
   "- When a goal asks you to merge, first bring {baseBranch} (or the branch the goal names) into this branch, re-run the checks on the result, then merge as the goal asks and report the resulting commit.";
 
+// The code being changed often gives no hint that a request does not suit the
+// project, so an agent told only to speak up has nothing to speak up about.
+const DOUBT_LINE =
+  "- What was asked can be wrong for this project in a way the code you are changing does not show. Before you build, look at what the change has to fit, such as how the project runs in production and what else uses that part, as far as the change could reach. If it would not give the user what they want, change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.";
+
+const REPORT_LAST_LINES =
+  "Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.";
+
 const WORKER_PREAMBLE_LINES = [
   "You are working on one part of a task for the user, coordinated by an orchestrator. Rules:",
   "- Work only in this folder ({checkoutPath}) on branch {branch}. It is your own copy of the project.",
   "- Commit your work on this branch with clear messages. Push, merge or open a pull request only when a goal asks you to. Only add to history: no rebase, no amend, no deleted branches. Run commands only in this folder, except the git commands a goal asks for, such as merging into a branch that is checked out in another folder. Go past these two limits only when the user's own words ask for exactly that.",
+  DOUBT_LINE,
   MERGE_LINE,
   "- The orchestrator marks a goal done only from your end-of-turn report: for each goal, include what it asks you to show (test output, the commit on a branch, a link). If you cannot, say what is missing. Your shell already starts in this folder. If your tool asks the user to allow something, wait for the answer.",
   "- Your end-of-turn summary is how your results reach the orchestrator. Do not message other sessions about this task.",
-  "- End every turn with a concise report that leads with the claim (what you did or found, and any commit and whether you pushed it), then what you ran and its result. Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
+  `- End every turn with a concise report that leads with the claim (what you did or found, and any commit and whether you pushed it), then what you ran and its result. ${REPORT_LAST_LINES}`,
 ];
 
 export const WORKER_PREAMBLE = WORKER_PREAMBLE_LINES.join("\n");
@@ -118,10 +127,10 @@ export const WORKER_PREAMBLE = WORKER_PREAMBLE_LINES.join("\n");
 const PROJECT_WORKER_PREAMBLE_LINES = [
   WORKER_PREAMBLE_LINES[0]!,
   "- You work in the user's own project folder ({checkoutPath}), not a copy. Other work may change it while you read. Change no files, commit nothing, switch no branches, stash nothing, and run nothing that writes. Run commands only in this folder.",
-  "- Report what you find. If something needs fixing, say so in your report and do not fix it.",
-  WORKER_PREAMBLE_LINES[4]!,
-  WORKER_PREAMBLE_LINES[5]!,
-  WORKER_PREAMBLE_LINES[6]!,
+  // Below REPORT_HEAD_CHARS + REPORT_TAIL_CHARS, because an agent overshoots a limit it is given.
+  "- Put the whole answer in your final report, conclusion first, in under 5,000 characters: the middle of a longer one does not reach the orchestrator. The user reads one report as the answer, not the ones before it, so when you are asked to add or confirm something, give the whole answer again with it. If something needs fixing, say so there and do not fix it.",
+  ...WORKER_PREAMBLE_LINES.slice(-3, -1),
+  `- End every turn with that report, then what you ran and its result. ${REPORT_LAST_LINES}`,
 ];
 
 // Only there, not in the agent's copy: a Claude Lead's own reader, the one that shows an image, is denied ~/.antgrid, where copies live.
@@ -178,7 +187,7 @@ export function renderLeadInstruction(a: { taskTitle: string; text: string; inPr
     ],
     body: a.text,
     trailer: [
-      "When you finish this turn, end with a concise report as you were asked: lead with the claim, then what you ran and its result, then the lines \"Not verified: ...\" and \"Not done: ...\", and a last line that starts with Now: and says where the work stands.",
+      `When you finish this turn, end with ${a.inProjectFolder ? "a report as you were asked: the whole answer to the goal it is about, not only what is new, conclusion first" : "a concise report as you were asked: lead with the claim"}, then what you ran and its result, then the lines "Not verified: ..." and "Not done: ...", and a last line that starts with Now: and says where the work stands.`,
     ],
   });
 }
@@ -666,6 +675,12 @@ export type EventTaskIds<N extends LeadEventName> = N extends ProjectEventName
 /** The outbox holds the finished-task line as text, so the bridge recognizes it by this phrase: keep it in every task_done variant. */
 export const TASK_DONE_PHRASE = "is done.";
 
+function finishedAs(answered: string | number | undefined): string {
+  if (answered === "now") return " Its answer is kept, and the user sees the task as Answered";
+  if (answered === "before") return " Nothing was kept for what finished it now, so the user sees the task as Answered with its earlier answer";
+  return " The user sees it as Ready for review";
+}
+
 /** Anchored on the event's own shape, so an agent's "Alpha is done." in a batched report does not count. */
 export function isTaskDoneLine(text: string): boolean {
   return /Task "[^"\n]*" is done\./.test(text);
@@ -747,7 +762,7 @@ function startedWhere(a: EventArgs): string {
  *    itself was restarted, else it was handed to a fresh agent), `untold` (`last`: the
  *    dropped goal was the last unfinished one, with `copy`/`inTurn`), `undelivered` (quoted
  *    titles of dropped goals whose line was taken back, with `copy`/`inTurn`), `clean`/`fresh`
- *    (`1`/`0`), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
+ *    (`1`/`0`), `answered` (`now` when an answer was kept for what finished it, `before` when only an older one is), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
 export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } = {
   task_started: (a) =>
     `Task "${t(a)}" started. Its goals: ${oneLine(a.goals, 2000) || "none"}.${Number(a.agents) > 0 ? ` Its agent is still ${Number(a.folder) === 1 ? "in the project folder" : "in its copy"}; a second agent on one task is refused.` : " Its agent has not started."}${startedWhere(a)}`,
@@ -762,7 +777,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>
-    `Task "${t(a)}" ${TASK_DONE_PHRASE} The user sees it as Ready for review until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${untoldDrops(a)}${taskDoneFacts(a)}`,
+    `Task "${t(a)}" ${TASK_DONE_PHRASE}${finishedAs(a.answered)} until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${untoldDrops(a)}${taskDoneFacts(a)}`,
   no_progress: (a) =>
     `Task "${t(a)}" made no progress over several agent turns. Nothing is held, and what happens next is your call.`,
   user_stepped_in: (a) =>

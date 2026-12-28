@@ -442,6 +442,28 @@ void main() {
     });
   });
 
+  testWidgets('an answered task keeps the bar up, and is not to review', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      leadStateFixture(
+        tasks: [
+          leadTaskJson('a', state: 'done', noBranch: true, answeredAt: 5),
+        ],
+        approvals: const [],
+        needsYou: const [],
+      ),
+    );
+    expect(find.text('1 answered'), findsOneWidget);
+    expect(find.textContaining('to review'), findsNothing);
+    final theme = CarbonTheme.of(tester.element(find.byType(LeadStatusBar)));
+    expect(
+      tester.widget<ColoredBox>(find.byKey(kLeadStatusAccentKey)).color,
+      theme.colors.borderStrong01,
+    );
+  });
+
   group('ready for review', () {
     LeadStateModel finished() => leadStateFixture(
       tasks: [leadTaskJson('a', state: 'done', order: 1)],

@@ -121,6 +121,7 @@ function startedTaskWire(
       ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
     ...(task.noBranch ? { noBranch: true as const } : {}),
+    ...(task.answeredAt !== undefined ? { answeredAt: task.answeredAt } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.now ? { now: task.now } : {}),
     ...(task.hold ? { hold: task.hold } : {}),

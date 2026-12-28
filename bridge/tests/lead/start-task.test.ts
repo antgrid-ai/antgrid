@@ -51,13 +51,15 @@ describe("start_task starts a draft on the user's own words", () => {
     expect(taskState(taskId)).toBe("draft");
   });
 
-  test("a task in the user's own folder is only started by the user", async () => {
+  test("a task in the user's own folder starts on the user's words like any other", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const msg = await say("please fix the login bug");
     const taskId = await draft(id, msg, { noBranch: true });
-    const r = await rig.call(id, "start_task", { taskId, userMessageId: msg, quote: "fix the login bug" });
-    expect(code(r)).toBe("NO_BRANCH_TASK");
+    expect(code(await rig.call(id, "start_task", { taskId, userMessageId: msg, quote: "words they never wrote" }))).toBe("MESSAGE_NOT_ASKING");
     expect(taskState(taskId)).toBe("draft");
+    const r = await rig.call(id, "start_task", { taskId, userMessageId: msg, quote: "fix the login bug" });
+    expect(r.ok).toBe(true);
+    expect(taskState(taskId)).toBe("working");
   });
 });

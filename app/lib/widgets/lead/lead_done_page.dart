@@ -8,6 +8,7 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../providers/lead_answer.dart';
 import '../../providers/lead_done.dart';
 import '../../providers/now_ticker.dart';
 import '../../providers/sessions.dart';
@@ -15,6 +16,7 @@ import '../../services/sessions_service.dart' show SessionsState;
 import '../../util/detached.dart';
 import '../../util/external_url.dart';
 import '../carbon_confirm.dart';
+import 'lead_answer_section.dart';
 import 'lead_glyph.dart';
 import 'lead_selectable.dart';
 
@@ -134,7 +136,11 @@ class _LeadDoneTaskBodyState extends ConsumerState<LeadDoneTaskBody> {
         if (next != null) ref.invalidate(leadKeptCopiesProvider(r.id));
       });
     }
-    final summary = r.summary;
+    // The summary is the answer in one line.
+    final summary =
+        r.answer && leadAnswerCovers(ref.watch(leadAnswerProvider(r.id)))
+        ? null
+        : r.summary;
     final where = [
       if (r.branches.isNotEmpty)
         Text(leadDoneOnBranch(leadJoinAnd(r.branches)), style: body),
@@ -160,6 +166,10 @@ class _LeadDoneTaskBodyState extends ConsumerState<LeadDoneTaskBody> {
           if (summary != null && summary.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),
             LeadSelectable(child: Text(summary, style: body)),
+          ],
+          if (r.answer) ...[
+            const SizedBox(height: CarbonSpacing.spacing06),
+            LeadAnswerSection(taskId: r.id),
           ],
           if (where.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),

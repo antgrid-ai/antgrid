@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LeadService, type LeadServiceDeps, type LeadSessionRow, type LeadSessionsPort } from "../../src/lead/service";
+import { LeadService, type LeadCtx, type LeadServiceDeps, type LeadSessionRow, type LeadSessionsPort } from "../../src/lead/service";
 import type { LeadClientInfo, LeadToolResult } from "../../src/lead/contracts";
 import type { QueuedLine } from "../../src/session-bus/delivery-queue";
 
@@ -254,6 +254,18 @@ export function commitIn(cwd: string, file: string, content = `${file}\n`, messa
   git(cwd, "add", "-A");
   git(cwd, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-q", "-m", message);
   return git(cwd, "rev-parse", "HEAD");
+}
+
+/** A worker row in the project folder, the way a started no-branch worker is recorded. */
+export async function addProjectWorker(r: Rig, taskId: string, opts: { sessionId?: string; running?: boolean } = {}): Promise<void> {
+  const { sessionId = "pw1", running = false } = opts;
+  r.rows.set(sessionId, { id: sessionId, name: "Reader", tool: "claude-code", leadTaskId: taskId, checkoutId: "main", running } as never);
+  await (r.svc as unknown as { ctx: LeadCtx }).ctx.mutate((d) => {
+    d.workers.push({
+      sessionId, taskId, tool: "claude-code", name: "Reader", branch: null, checkoutKind: "project",
+      startedAt: 1, wantRunning: running, profile: { checkoutPath: r.repo },
+    } as never);
+  });
 }
 
 /** An open Lead with one started task: a report goal, a merge goal, and one worker. */

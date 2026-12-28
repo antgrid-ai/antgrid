@@ -1,6 +1,7 @@
 import { sanitizeProvenanceLabel } from "../session-bus/delivery";
 import {
   TITLE_MAX,
+  isAnswered,
   type LeadAdvertSummary,
   type LeadNeedsYou,
   type LeadNeedsYouKind,
@@ -184,8 +185,9 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
   const items = openUserWaits(state);
   if (!lead && counted.length === 0 && items.length === 0) return undefined;
 
-  // A cancelled task has nothing to review, so it is left out and `tasks - unfinished` is what waits for review.
-  const listed = counted.filter((t) => t.state !== "cancelled");
+  // A cancelled task has nothing to review and an answered one only something to read, so both are left out and `tasks - unfinished` is what waits for review.
+  const listed = counted.filter((t) => t.state !== "cancelled" && !isAnswered(t));
+  const answered = counted.filter((t) => isAnswered(t)).length;
 
   return {
     open: lead !== null && lead.status !== "closed",
@@ -193,6 +195,7 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
     ...(lead ? { sessionId: lead.sessionId, tool: lead.tool } : {}),
     tasks: listed.length,
     drafts: state.tasks.filter((t) => t.closedAt === undefined && t.state === "draft").length,
+    ...(answered > 0 ? { answered } : {}),
     unfinished: listed.filter((t) => t.state !== "done").length,
     needsYou: items.length,
     needsYouItems: items

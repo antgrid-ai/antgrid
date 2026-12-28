@@ -468,6 +468,13 @@ test("the triage_message description states what it files", () => {
   expect(LEAD_TOOL_SPECS.some((t) => t.name === ("describe_approval" as string))).toBe(false);
 });
 
+test("get_answer is a user action that names a task and nothing else", () => {
+  expect(LEAD_ERRORS.ANSWER_NOT_FOUND).toBe(404);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer", taskId: "t" }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer", taskId: "t", path: "/etc/passwd" }).success).toBe(false);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer" }).success).toBe(false);
+});
+
 test("the evidence and no-branch contract: codes, limits and extensions", () => {
   expect(LEAD_ERRORS).toMatchObject({
     EVIDENCE_REQUIRED: 422, EVIDENCE_NOT_IN_REPORT: 422, EVIDENCE_NOT_ALLOWED: 403,
@@ -566,6 +573,7 @@ test("the tool descriptions state the no-branch and evidence rules", () => {
   expect(text("create_task")).toContain("must change nothing");
   expect(text("create_task")).toContain("takes no base, newBranch, merge goal or pull request goal");
   expect(text("mark_goal_done")).toContain("needsEvidence");
+  expect(text("mark_goal_done")).toContain("On a task without a branch, the whole report the citation is in is kept, and it is what the user reads as the answer.");
   expect(text("propose_todos")).toContain("tracker");
 });
 

@@ -1,7 +1,8 @@
 import { REPORT_HEAD_CHARS, REPORT_TAIL_CHARS } from "./contracts";
 
 // read_agent_history caps each turn below this report's own budget, so it cannot
-// show the cut middle either; only the agent can.
+// show the cut middle either. The agent can, and so can get_state once
+// mark_goal_done has kept the report of a task without a branch.
 const markerLine = (left: number): string =>
   `[... ${left} characters left out of the middle of this report; ask the agent if you need them ...]`;
 

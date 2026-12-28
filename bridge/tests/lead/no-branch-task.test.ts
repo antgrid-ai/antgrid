@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureEvidenceInbox, evidenceInboxDir } from "../../src/lead/evidence";
-import { LOCAL, makeRig, openLeadRow, type Rig } from "./support";
+import { addProjectWorker, LOCAL, makeRig, openLeadRow, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -36,17 +36,6 @@ async function noBranchTask() {
   const taskId = String((made.result as { taskId: string }).taskId);
   const task = () => rig.svc.state().tasks.find((t) => t.id === taskId)!;
   return { id, msgId, taskId, task };
-}
-
-/** A worker row in the project folder, the way a started no-branch worker is recorded. */
-async function addProjectWorker(taskId: string, sessionId = "pw1") {
-  rig.rows.set(sessionId, { id: sessionId, name: "Reader", tool: "claude-code", leadTaskId: taskId, checkoutId: "main", running: false } as never);
-  await ctxOf().mutate((d) => {
-    d.workers.push({
-      sessionId, taskId, tool: "claude-code", name: "Reader", branch: null, checkoutKind: "project",
-      startedAt: 1, wantRunning: false, profile: { checkoutPath: rig.repo },
-    });
-  });
 }
 
 describe("a task without a branch", () => {
@@ -159,7 +148,7 @@ describe("a task without a branch", () => {
   test("get_state names the folder and leaves out ahead, behind and dirty counts", async () => {
     const { id, taskId } = await noBranchTask();
     await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-    await addProjectWorker(taskId);
+    await addProjectWorker(rig, taskId);
     writeFileSync(join(rig.repo, "mine.txt"), "the user's own edit");
     const r = await rig.call(id, "get_state");
     if (!r.ok) throw new Error("get_state refused");
@@ -179,7 +168,7 @@ describe("cancelling and closing a task whose worker is in the user's folder", (
   async function finished(how: "cancel" | "done") {
     const t = await noBranchTask();
     await rig.svc.request({ kind: "start_task", taskId: t.taskId } as never, LOCAL);
-    await addProjectWorker(t.taskId);
+    await addProjectWorker(rig, t.taskId);
     // The user's own uncommitted work in the folder.
     writeFileSync(join(rig.repo, "mine.txt"), "mine");
     if (how === "cancel") {

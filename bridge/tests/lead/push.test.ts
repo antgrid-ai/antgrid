@@ -140,6 +140,32 @@ describe("lead push planner", () => {
     expect(r.sent[0]!.c.leadEvent).toBe("done");
   });
 
+  test("an answered task's done push says the answer is ready", async () => {
+    const r = rig();
+    r.task("T1", "Slow reconnect", { noBranch: true, doneSummary: "The retry waits 30 seconds" });
+    r.task("T2", "Flaky login", { noBranch: true });
+    r.planner.seed();
+    for (const t of r.wire.tasks) Object.assign(t, { state: "done", answeredAt: 5 });
+    await r.fire();
+    expect(r.sent.map((s) => [s.c.title, s.c.body, s.c.leadEvent])).toEqual([
+      ["Slow reconnect: the answer is ready", "The retry waits 30 seconds. Tap to read it.", "done"],
+      ["Flaky login: the answer is ready", "Tap to read it.", "done"],
+    ]);
+  });
+
+  test("a follow-up that ends with nothing kept is not announced as an answer", async () => {
+    const r = rig();
+    r.task("T1", "Slow reconnect", { noBranch: true, answeredAt: 5, reopenedAt: 7 });
+    r.task("T2", "Flaky login", { noBranch: true, answeredAt: 9, reopenedAt: 7 });
+    r.planner.seed();
+    for (const t of r.wire.tasks) t.state = "done";
+    await r.fire();
+    expect(r.sent.map((s) => [s.c.title, s.c.body, s.c.leadEvent])).toEqual([
+      ["Slow reconnect is finished", "Tap to open.", "done"],
+      ["Flaky login: the answer is ready", "Tap to read it.", "done"],
+    ]);
+  });
+
   test("a done task without a summary says Tap to open.", async () => {
     const r = rig();
     r.task("T1", "Ship it", { reportOnly: false, doneSummary: "   " });

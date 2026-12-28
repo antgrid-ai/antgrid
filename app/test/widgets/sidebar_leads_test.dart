@@ -327,11 +327,20 @@ void main() {
         leadTaskJson('t1', title: 'Done task', state: 'done', order: 1),
         leadTaskJson('t2', title: 'Dropped task', state: 'cancelled', order: 2),
         leadTaskJson('t3', title: 'Open task', order: 3),
+        leadTaskJson(
+          't4',
+          title: 'Answered task',
+          state: 'done',
+          order: 4,
+          noBranch: true,
+          answeredAt: 5,
+        ),
       ],
     );
     await tester.tap(find.text('1 open'));
     await tester.pumpAndSettle();
     expect(find.text('Open task'), findsOneWidget);
+    expect(find.text('Answered task'), findsNothing);
     expect(find.text('Done task'), findsNothing);
     expect(find.text('Dropped task'), findsNothing);
     expect(find.text(kLeadRowNoOpenTasks), findsNothing);

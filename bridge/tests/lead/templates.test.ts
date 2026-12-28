@@ -635,11 +635,22 @@ test("a project-folder preamble says the folder is the user's, changes nothing a
   expect(pre.startsWith("You are working on one part of a task for the user")).toBe(true);
   expect(pre).toContain("the user's own project folder (/proj), not a copy");
   expect(pre).toContain("Change no files, commit nothing, switch no branches, stash nothing");
-  expect(pre).toContain("say so in your report and do not fix it");
+  expect(pre).toContain("Put the whole answer in your final report, conclusion first, in under 5,000 characters");
+  expect(pre).toContain("say so there and do not fix it");
   expect(pre).not.toContain("bring ");
   expect(pre).not.toContain("Commit your work");
   expect(pre).not.toContain("{");
   expect(pre.split("\n").at(-1)).toContain("Now:");
+});
+
+test("an agent that builds looks at what the change has to fit first, and stops when the request would not serve the user", () => {
+  const args = { checkoutPath: "/w", branch: "b", baseBranch: "development" };
+  for (const pre of [renderWorkerPreamble(args), renderWorkerPreamble({ ...args, baseBranch: "" })]) {
+    expect(pre).toContain("Before you build, look at what the change has to fit, such as how the project runs in production");
+    expect(pre).toContain("change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.");
+  }
+  // An agent in the user's folder builds nothing, and its report is already its opinion.
+  expect(renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true })).not.toContain("Before you build");
 });
 
 test("every preamble names the evidence folder before the closing lines", () => {
@@ -721,17 +732,18 @@ test("the worker preamble asks for a report that leads with the claim", () => {
   expect(pre).toContain("then what you ran and its result");
 });
 
-test("an agent in the user's folder, which commits nothing, is asked to lead with what it found", () => {
+test("an agent in the user's folder, which commits nothing, is asked for the whole answer in every report", () => {
   const pre = renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true });
   expect(pre).toContain("commit nothing");
-  expect(pre).toContain("leads with the claim (what you did or found,");
-  expect(pre).not.toContain("the commit, pushed or not");
+  expect(pre).toContain("when you are asked to add or confirm something, give the whole answer again with it");
+  expect(pre.split("\n").at(-1)).toStartWith("- End every turn with that report, then what you ran and its result. Put two lines last,");
+  expect(pre).not.toMatch(/concise|pushed/);
 });
 
-test("every instruction the lead relays repeats the claim-first report", () => {
-  for (const inProjectFolder of [false, true]) {
-    const text = renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder });
-    expect(text).toContain("end with a concise report as you were asked: lead with the claim");
-    expect(text).not.toContain("short summary of what changed");
-  }
+test("every instruction the lead relays repeats the report the agent was asked for", () => {
+  const copy = renderLeadInstruction({ taskTitle: "T", text: "x" });
+  expect(copy).toContain("end with a concise report as you were asked: lead with the claim, then what you ran and its result");
+  const folder = renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder: true });
+  expect(folder).toContain("end with a report as you were asked: the whole answer to the goal it is about, not only what is new, conclusion first, then what you ran and its result");
+  expect(folder).not.toContain("concise");
 });

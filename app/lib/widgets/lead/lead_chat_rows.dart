@@ -131,7 +131,7 @@ class LeadTriageLine extends ConsumerWidget {
       [
         for (final t in targets)
           CarbonMenuItem(
-            label: leadPickerRow(t.title, leadStateWord(t.state)),
+            label: leadPickerRow(t.title, leadTaskStateWord(t)),
             // The bridge drops a draft this message alone made, in the same write.
             onPressed: () =>
                 unawaited(actions.rebindMessage(userMessageId, t.id)),

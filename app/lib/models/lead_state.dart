@@ -2185,6 +2185,7 @@ class LeadTaskDetailModel {
     this.doneSummary,
     this.doneWithoutProof = false,
     this.reopenedAfterDone = false,
+    this.reopenedAt,
     this.base,
     this.newBranch,
     this.pr,
@@ -2195,6 +2196,7 @@ class LeadTaskDetailModel {
     this.noBranch = false,
     this.waitingOn,
     this.waitingOnTaskId,
+    this.answeredAt,
   });
 
   final String id;
@@ -2230,6 +2232,9 @@ class LeadTaskDetailModel {
   /// A finished task was reopened to take an ending goal.
   final bool reopenedAfterDone;
 
+  /// When a finished task last went back to work, for any reason.
+  final int? reopenedAt;
+
   /// The branch the task's agent works from.
   final LeadTaskBaseModel? base;
 
@@ -2250,6 +2255,9 @@ class LeadTaskDetailModel {
 
   /// The task this paused task waits for, when one was named.
   final String? waitingOnTaskId;
+
+  /// When the task's answer was last written; see [LeadTaskModel.hasAnswer].
+  final int? answeredAt;
 
   /// The issue the task's to-do came from.
   LeadTodoLink? get link => todos?.link;
@@ -2307,6 +2315,7 @@ class LeadTaskDetailModel {
       doneSummary: _str(json['doneSummary']),
       doneWithoutProof: _bool(json['doneWithoutProof']),
       reopenedAfterDone: json['reopenedAfterDone'] is Map,
+      reopenedAt: _int(json['reopenedAt']),
       base: base is Map<String, dynamic>
           ? LeadTaskBaseModel.fromJson(base)
           : null,
@@ -2319,6 +2328,7 @@ class LeadTaskDetailModel {
       noBranch: json['noBranch'] == true,
       waitingOn: _str(json['waitingOn']),
       waitingOnTaskId: _str(json['waitingOnTaskId']),
+      answeredAt: _int(json['answeredAt']),
     );
   }
 }
@@ -2365,6 +2375,7 @@ class LeadTaskModel {
     this.draft,
     this.digest,
     this.summaryHash = 0,
+    this.answeredAt,
   });
 
   final String id;
@@ -2442,6 +2453,16 @@ class LeadTaskModel {
   /// task's summary changed rather than on every state frame.
   final int summaryHash;
 
+  /// When the answer the bridge keeps for this task was last written.
+  final int? answeredAt;
+
+  /// An answer is kept for this task. A follow-up reopens the task and leaves
+  /// the earlier answer readable meanwhile.
+  bool get hasAnswer => answeredAt != null;
+
+  /// Finished with an answer to read rather than work to review.
+  bool get isAnswered => state == LeadTaskState.done && hasAnswer;
+
   /// The branch a draft's agent will work from; a started task's frame does
   /// not carry it.
   String? get baseBranch => draft?.base?.branch;
@@ -2507,6 +2528,7 @@ class LeadTaskModel {
         draft: draft,
         digest: _str(json['digest']),
         summaryHash: summaryHash,
+        answeredAt: draft.answeredAt,
       );
     }
 
@@ -2557,6 +2579,7 @@ class LeadTaskModel {
       routineCount: _int(json['routineCount']) ?? 0,
       reportOnly: _bool(json['reportOnly']),
       summaryHash: summaryHash,
+      answeredAt: _int(json['answeredAt']),
     );
   }
 }
@@ -3103,6 +3126,7 @@ class LeadDoneRecord {
     this.mergedInto = const [],
     this.pr,
     this.noBranch = false,
+    this.answer = false,
   });
 
   final String id;
@@ -3132,6 +3156,9 @@ class LeadDoneRecord {
   /// The task worked in the user's own project folder and never had a copy.
   final bool noBranch;
 
+  /// The bridge still keeps the task's answer.
+  final bool answer;
+
   LeadDoneRecord withCopiesKept(int copiesKept) => LeadDoneRecord(
     id: id,
     title: title,
@@ -3147,6 +3174,7 @@ class LeadDoneRecord {
     mergedInto: mergedInto,
     pr: pr,
     noBranch: noBranch,
+    answer: answer,
   );
 
   static LeadDoneRecord? fromJson(Map<String, dynamic> json) {
@@ -3177,6 +3205,7 @@ class LeadDoneRecord {
       mergedInto: _strings(json['mergedInto']),
       pr: _str(json['pr']),
       noBranch: json['noBranch'] == true,
+      answer: json['answer'] == true,
     );
   }
 }
@@ -3196,6 +3225,61 @@ class LeadDonePage {
     return LeadDonePage(
       rows: _list(rows, LeadDoneRecord.fromJson),
       total: total,
+    );
+  }
+}
+
+/// A goal an answer settled, titled as it was then.
+typedef LeadAnswerGoal = ({String id, String title});
+
+/// One report that proved goals of a task without a branch.
+@immutable
+class LeadAnswer {
+  const LeadAnswer({
+    required this.goals,
+    required this.text,
+    this.endCut = false,
+  });
+
+  final List<LeadAnswerGoal> goals;
+
+  /// The agent's own Markdown.
+  final String text;
+
+  /// The end was too long for the bridge to keep.
+  final bool endCut;
+
+  static LeadAnswer? fromJson(Map<String, dynamic> json) {
+    final text = json['text'];
+    if (text is! String || text.trim().isEmpty) return null;
+    return LeadAnswer(
+      goals: _list(json['goals'], (g) {
+        final id = g['id'];
+        final title = g['title'];
+        return id is String && title is String ? (id: id, title: title) : null;
+      }),
+      text: text,
+      endCut: json['endCut'] == true,
+    );
+  }
+}
+
+/// A `get_answer` result, oldest first.
+@immutable
+class LeadAnswers {
+  const LeadAnswers({required this.answers, this.olderDropped = false});
+
+  final List<LeadAnswer> answers;
+
+  /// Older answers went to make room.
+  final bool olderDropped;
+
+  static LeadAnswers? fromJson(Map<String, dynamic> json) {
+    final answers = json['answers'];
+    if (answers is! List) return null;
+    return LeadAnswers(
+      answers: _list(answers, LeadAnswer.fromJson),
+      olderDropped: json['olderDropped'] == true,
     );
   }
 }
