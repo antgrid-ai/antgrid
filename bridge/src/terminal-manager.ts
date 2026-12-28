@@ -773,7 +773,9 @@ export class TerminalManager {
       return;
     }
     this.drains.set(terminalId, exitCode);
-    const grace = new Promise<void>((resolve) => { setTimeout(resolve, EXIT_DRAIN_MS).unref?.(); });
+    // Never unref'd: `killAllGracefully` awaits this, and when an unref'd timer
+    // is the only work left Bun spins at full CPU without ever firing it.
+    const grace = new Promise<void>((resolve) => { setTimeout(resolve, EXIT_DRAIN_MS); });
     let finalCapture: void | Promise<void>;
     try {
       finalCapture = this.callbacks.onRunExited?.(terminalId, runId, exitCode);
