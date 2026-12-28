@@ -424,12 +424,13 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     resume: (id) => [`--resume=${id}`],
     initialPrompt: () => [],
     fork: copilotFork,
-    // Measured against 1.0.103 on Windows: one Ctrl-C only arms the quit
-    // ("ctrl+c again to exit") and the session never leaves; two, 300ms apart,
-    // exit an idle session in 1.5-2.1s with code 0. A single-press ask spent
-    // the whole grace and force-killed, which also skipped Copilot's shutdown
-    // flush of its last turn.
-    gracefulExit: { keystrokes: [ETX, ETX] },
+    // Measured against 1.0.121 and 1.0.129 on Windows: one Ctrl-C only arms the
+    // quit ("ctrl+c again to exit"), and two, 300ms apart, exit an idle session
+    // in about 1s with code 0. The third covers the press a running turn spends
+    // on being cancelled: with two, a session stopped mid-turn sat at the quit
+    // hint until the grace ran out and was force-killed, which also skipped
+    // Copilot's shutdown flush of its last turn.
+    gracefulExit: { keystrokes: [ETX, ETX, ETX] },
     // Measured against 1.0.95 and 1.0.103 in an untrusted folder: "Yes" is highlighted.
     startupPrompts: ["Confirm folder trust", "Do you trust the files in this folder?"],
     hooks: copilotHooks,
