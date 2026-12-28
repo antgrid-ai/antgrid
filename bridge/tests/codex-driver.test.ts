@@ -1347,3 +1347,132 @@ describe("CodexDriver process exit", () => {
     });
   });
 });
+
+// Codex 0.180.0 reviews approvals itself by default. Shapes recorded from its app-server.
+describe("CodexDriver with Codex's own approval review", () => {
+  const refuse = (fire: (m: string, p: any) => void, itemId: string, completed: string, exitCode: number | null = null) => {
+    const command = { type: "commandExecution", id: itemId, command: "echo probe", cwd: "/x", commandActions: [] };
+    const action = { type: "command", source: "unifiedExec", command: "echo probe", cwd: "/x" };
+    const review = { threadId: "th1", turnId: "tn1", reviewId: `r-${itemId}`, targetItemId: itemId, action };
+    fire("item/started", { turnId: "tn1", item: { ...command, status: "inProgress" } });
+    fire("item/autoApprovalReview/started", { ...review, review: { status: "inProgress", rationale: null } });
+    fire("guardianWarning", { threadId: "th1", message: "Automatic approval review denied (risk: high): writes outside the project" });
+    fire("item/autoApprovalReview/completed", {
+      ...review, decisionSource: "agent", review: { status: "denied", riskLevel: "high", rationale: "writes outside the project" },
+    });
+    fire("item/completed", { turnId: "tn1", item: { ...command, status: completed, exitCode } });
+  };
+  const stop = "Automatic approval review rejected too many approval requests for this turn (3 consecutive, 3 in the last 50 reviews); interrupting the turn.";
+  const lastItem = (sent: AbMessage[]) => {
+    const m = sent.filter((x) => x.type === "agent:item-updated").at(-1);
+    return m?.type === "agent:item-updated" ? m.item : undefined;
+  };
+  const turnEnd = (sent: AbMessage[]) => {
+    const m = sent.find((x) => x.type === "agent:turn-end");
+    return m?.type === "agent:turn-end" ? m : undefined;
+  };
+
+  it("leaves the reviewer to Codex and the user's own config", async () => {
+    const { driver, requests } = await startedDriver();
+    await driver.prompt("hello");
+    for (const method of ["thread/start", "turn/start"]) {
+      const params = requests.find((r) => r.method === method)?.params;
+      expect(params).toBeDefined();
+      expect(params).not.toHaveProperty("approvalsReviewer");
+    }
+  });
+
+  it("says why the reviewer refused a command", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    refuse(fire, "c1", "declined");
+    expect(lastItem(sent)?.error?.message).toBe("Codex's automatic review rejected this: writes outside the project");
+    fire("turn/completed", { turn: { id: "tn1", status: "completed" } });
+    expect(turnEnd(sent)?.stopReason).toBe("end_turn");
+    expect(turnEnd(sent)?.error).toBeUndefined();
+  });
+
+  it("does not mark a command that ran, when only input to it was refused", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    refuse(fire, "c1", "completed", 0);
+    expect(lastItem(sent)?.status).toBe("completed");
+    expect(lastItem(sent)?.error).toBeUndefined();
+    refuse(fire, "c2", "failed", 1);
+    expect(lastItem(sent)?.status).toBe("error");
+    expect(lastItem(sent)?.error).toBeUndefined();
+  });
+
+  it("says so when the review timed out, which leaves the command failed", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    fire("item/autoApprovalReview/completed", {
+      threadId: "th1", turnId: "tn1", targetItemId: "c1",
+      review: { status: "timedOut", rationale: "Automatic approval review timed out while evaluating the requested approval." },
+    });
+    fire("item/completed", {
+      turnId: "tn1", item: { type: "commandExecution", id: "c1", command: "echo probe", cwd: "/x", commandActions: [], status: "failed", exitCode: null },
+    });
+    expect(lastItem(sent)?.error?.message).toBe("Codex's automatic review timed out.");
+  });
+
+  it("says why the reviewer refused an MCP call, which ends failed", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    fire("item/autoApprovalReview/completed", {
+      threadId: "th1", turnId: "tn1", targetItemId: "m1", review: { status: "denied", rationale: "sends data out" },
+    });
+    fire("item/completed", { turnId: "tn1", item: { type: "mcpToolCall", id: "m1", server: "s", tool: "t", arguments: {}, status: "failed" } });
+    expect(lastItem(sent)?.error?.message).toBe("Codex's automatic review rejected this: sends data out");
+  });
+
+  it("says so when repeated refusals end the turn", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    refuse(fire, "c1", "declined");
+    fire("guardianWarning", { threadId: "th1", message: stop });
+    fire("turn/completed", { turn: { id: "tn1", status: "interrupted", error: null } });
+    expect(turnEnd(sent)?.stopReason).toBe("error");
+    expect(turnEnd(sent)?.error?.message).toBe(stop);
+  });
+
+  it("still says so when the stop cancels another review in flight", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    refuse(fire, "c1", "declined");
+    fire("guardianWarning", { threadId: "th1", message: stop });
+    fire("item/autoApprovalReview/completed", { threadId: "th1", turnId: "tn1", targetItemId: "c2", review: { status: "aborted", rationale: null } });
+    fire("turn/completed", { turn: { id: "tn1", status: "interrupted", error: null } });
+    expect(turnEnd(sent)?.stopReason).toBe("error");
+    expect(turnEnd(sent)?.error?.message).toBe(stop);
+  });
+
+  it("does not take another warning, or a subagent's stop, for this turn's", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    fire("guardianWarning", { threadId: "th1", message: "Automatic approval review approved (risk: low): reads one file" });
+    fire("guardianWarning", { threadId: "th-sub", message: stop });
+    fire("turn/completed", { turn: { id: "tn1", status: "interrupted", error: null } });
+    expect(turnEnd(sent)?.stopReason).toBe("cancelled");
+    expect(turnEnd(sent)?.error).toBeUndefined();
+  });
+
+  it("keeps the user's own stop a cancel, after a refusal or not", async () => {
+    const { driver, fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    refuse(fire, "c1", "declined");
+    fire("guardianWarning", { threadId: "th1", message: stop });
+    await driver.cancel("tn1");
+    fire("turn/completed", { turn: { id: "tn1", status: "interrupted", error: null } });
+    expect(turnEnd(sent)?.stopReason).toBe("cancelled");
+    expect(turnEnd(sent)?.error).toBeUndefined();
+  });
+
+  it("does not blame one refusal for an interrupt from elsewhere", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { turn: { id: "tn1" } });
+    refuse(fire, "c1", "declined");
+    fire("turn/completed", { turn: { id: "tn1", status: "interrupted", error: null } });
+    expect(turnEnd(sent)?.stopReason).toBe("cancelled");
+  });
+});
