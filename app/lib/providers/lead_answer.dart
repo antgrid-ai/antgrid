@@ -36,14 +36,12 @@ final leadAnswerProvider = FutureProvider.autoDispose.family<String, String>((
     if (at != null && at != read) ref.invalidateSelf();
   });
   final request = ref.watch(leadRequestFnProvider);
-  LeadOutcome outcome;
-  try {
-    outcome = request == null
-        ? const LeadUnreachable()
-        : await request({'kind': LeadActionKind.getAnswer, 'taskId': taskId});
-  } catch (_) {
-    outcome = const LeadUnreachable();
-  }
+  final LeadOutcome outcome = request == null
+      ? const LeadUnreachable()
+      : await leadRequestQuietly(request, {
+          'kind': LeadActionKind.getAnswer,
+          'taskId': taskId,
+        });
   if (outcome is! LeadOk) throw LeadAnswerFailure(outcome);
   final text = outcome.result['text'];
   if (text is! String) throw const LeadAnswerFailure(LeadRefused('INTERNAL'));

@@ -13,6 +13,10 @@ class DeviceRevokedException implements Exception {
       'DeviceRevokedException: device revoked or client deleted';
 }
 
+/// Older servers reset their OAuth bucket after 60 seconds of silence. Leave a
+/// margin so lease polling cannot keep it occupied after a failed renewal.
+const _renewalDelay = Duration(seconds: 65);
+
 /// Thin OAuth `client_credentials` minter. Mirrors `bridge/src/auth/oauth-client.ts`.
 ///
 /// In-memory only: the minter does NOT persist tokens — the
@@ -38,8 +42,7 @@ class LicenseTokenMinter {
 
   _CachedToken? _cached;
   Future<String>? _minting;
-  ({Object error, StackTrace stack, DateTime retryAt, bool refused})?
-  _renewalFailure;
+  ({Object error, StackTrace stack, DateTime retryAt})? _renewalFailure;
   int _renewalAttempts = 0;
   bool _revoked = false;
 
@@ -129,13 +132,7 @@ class LicenseTokenMinter {
     }
     try {
       final failure = _renewalFailure;
-      // With no token to serve, the callers' own pacing is backoff enough.
-      // Replaying an unanswered request to them would keep a phone that
-      // resumed before its network did offline for over a minute after the
-      // network returned.
-      if (failure != null &&
-          _now().isBefore(failure.retryAt) &&
-          (failure.refused || _isUsable(cached))) {
+      if (failure != null && _now().isBefore(failure.retryAt)) {
         Error.throwWithStackTrace(failure.error, failure.stack);
       }
       return await (_minting ??= _renewToken().whenComplete(
@@ -145,14 +142,11 @@ class LicenseTokenMinter {
       rethrow;
     } catch (_) {
       final fallback = _cached;
-      if (fallback == null || !_isUsable(fallback)) rethrow;
+      if (fallback == null || !_now().isBefore(fallback.expiresAt)) rethrow;
       fallback.reused = true;
       return fallback.value;
     }
   }
-
-  bool _isUsable(_CachedToken? token) =>
-      token != null && _now().isBefore(token.expiresAt);
 
   Future<String> _renewToken() async {
     try {
@@ -160,23 +154,25 @@ class LicenseTokenMinter {
     } on DeviceRevokedException {
       rethrow;
     } catch (error, stack) {
-      final refused = error is _TokenRequestException;
-      if (refused) _renewalAttempts = (_renewalAttempts + 1).clamp(1, 4);
-      final attempts = refused ? _renewalAttempts : 1;
-      // Older servers reset their OAuth bucket after 60 seconds of silence.
-      // Leave a margin so lease polling cannot keep it occupied after failure.
-      var delay = Duration(
-        seconds: (65 * (1 << (attempts - 1))).clamp(65, 300),
-      );
-      if (error is _TokenRequestException) {
-        final retryAfter = error.retryAfter;
-        if (retryAfter != null && retryAfter > delay) delay = retryAfter;
+      if (error is! _TokenRequestException) {
+        // Only a cached token is worth waiting on. With none, the callers' own
+        // pacing is backoff enough, and a wait recorded here would keep a phone
+        // that resumed before its network did offline for over a minute after
+        // the network returned.
+        _cached?.deferRefresh(_now().add(_renewalDelay));
+        rethrow;
       }
+      _renewalAttempts = (_renewalAttempts + 1).clamp(1, 4);
+      var delay = Duration(
+        seconds: (_renewalDelay.inSeconds * (1 << (_renewalAttempts - 1)))
+            .clamp(65, 300),
+      );
+      final retryAfter = error.retryAfter;
+      if (retryAfter != null && retryAfter > delay) delay = retryAfter;
       _renewalFailure = (
         error: error,
         stack: stack,
         retryAt: _now().add(delay),
-        refused: refused,
       );
       Error.throwWithStackTrace(error, stack);
     }
@@ -274,7 +270,11 @@ final class _CachedToken {
   _CachedToken(this.value, {required this.refreshAt, required this.expiresAt});
 
   final String value;
-  final DateTime refreshAt;
+  DateTime refreshAt;
   final DateTime expiresAt;
   bool reused = false;
+
+  /// Serves this token until [until], but never past its expiry.
+  void deferRefresh(DateTime until) =>
+      refreshAt = until.isBefore(expiresAt) ? until : expiresAt;
 }

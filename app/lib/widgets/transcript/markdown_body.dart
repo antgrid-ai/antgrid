@@ -16,6 +16,22 @@ import 'transcript_carbon_kit.dart';
 /// Desktop fence leading. Touch takes the footnote role's own line instead.
 const double _fenceHeight = 1.5;
 
+/// Hands back the identical [TranscriptMarkdown] while its arguments are
+/// unchanged. MarkdownBlock re-parses the whole text and highlights every fence
+/// line in its own build, and the rows and pages around it rebuild on every
+/// state emission; the identical instance lets Element.updateChild skip it. A
+/// theme switch still restyles it, because TranscriptMarkdown reads the Carbon
+/// theme through its own context dependency.
+class TranscriptMarkdownCache {
+  TranscriptMarkdown? _last;
+
+  TranscriptMarkdown of(String data, {TextStyle? prose}) {
+    final last = _last;
+    if (last != null && last.data == data && last.prose == prose) return last;
+    return _last = TranscriptMarkdown(data: data, prose: prose);
+  }
+}
+
 /// Markdown for assistant messages: MarkdownBlock (non-scrollable — the
 /// transcript ListView scrolls), on Carbon roles, code fences get a copy
 /// button. Same family and palette as `markdown_document_config.dart`, the

@@ -621,22 +621,16 @@ async function overview(ctx: LeadCtx): Promise<Result> {
 // ---------------------------------------------------------------------------
 
 /** Cuts the kept answer to each size in turn until the result fits. */
-function answerCutter(row: Row, body: Row): { cut(sizes: readonly number[]): void; wasCut(): boolean } {
-  const full = row.answer;
-  return {
-    cut(sizes) {
-      if (typeof full !== "string") return;
-      for (const max of sizes) {
-        if (sizeOf(body) <= LIMIT) return;
-        row.answer = clipMiddle(full, max, "answer", "the user can read all of it in the app");
-      }
-    },
-    wasCut: () => row.answer !== full,
-  };
+function cutAnswer(row: Row, full: string | undefined, body: Row, sizes: readonly number[]): void {
+  if (full === undefined) return;
+  for (const max of sizes) {
+    if (sizeOf(body) <= LIMIT) return;
+    row.answer = clipMiddle(full, max, "answer", "the user can read all of it in the app");
+  }
 }
 
 /** Makes one record that is too large on its own fit, reports first. */
-function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: ReturnType<typeof answerCutter>): void {
+function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: string | undefined): void {
   const goals = record.goals as Row[];
   const workers = record.workers as Row[];
   const over = () => sizeOf(body) > LIMIT;
@@ -646,7 +640,7 @@ function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: Re
   });
   const full = reports.map((r) => r.text);
   // An answer over this size is what is too large, and cutting the reports first would lose them for nothing.
-  answer.cut(ANSWER_CHARS.slice(0, 1));
+  cutAnswer(record, answer, body, ANSWER_CHARS.slice(0, 1));
   for (const max of [3_000, 1_500, 600, 200]) {
     if (!over()) break;
     reports.forEach((r, i) => (r.text = clipMiddle(full[i]!, max)));
@@ -654,7 +648,7 @@ function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: Re
   if (reports.some((r, i) => r.text !== full[i])) {
     notes.push("The agents' reports on this task are cut where marked; read_agent_history reads an agent's chat.");
   }
-  answer.cut(ANSWER_CHARS.slice(1));
+  cutAnswer(record, answer, body, ANSWER_CHARS.slice(1));
   if (over() && stripDoneGoals(goals) > 0) notes.push("Done goals are listed without what they expected and their evidence.");
   if (over() && countDirtyFiles(workers) > 0) notes.push("Changed file names are given as a count.");
   if (over()) {
@@ -716,10 +710,9 @@ async function readTasks(ctx: LeadCtx, ids: readonly string[]): Promise<Result> 
     tasks.push(row);
     if (sizeOf(body) <= LIMIT) continue;
     if (tasks.length === 1) {
-      const answer = answerCutter(row, body);
-      if (record) shrinkRecord(record, body, notes, answer);
-      answer.cut([...ANSWER_CHARS, 1_000]);
-      if (answer.wasCut()) notes.push("The kept answer is cut where marked.");
+      if (record) shrinkRecord(record, body, notes, text);
+      cutAnswer(row, text, body, record ? [1_000] : [...ANSWER_CHARS, 1_000]);
+      if (row.answer !== text) notes.push("The kept answer is cut where marked.");
       continue;
     }
     tasks.pop();

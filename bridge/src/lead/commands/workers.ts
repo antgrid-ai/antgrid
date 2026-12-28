@@ -435,7 +435,10 @@ export async function startWorker(
     });
     const work = freshWork(ctx, task, input.instruction);
     const first = firstMessage(ctx, task.id, preamble, work.text);
-    const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
+    const [outcome, folder] = await Promise.all([
+      sendThroughGate(ctx, task.id, entry.id, first.text),
+      inFolder ? folderFacts(ctx) : undefined,
+    ]);
     if (outcome.status === "refused") throw gateRefusal(outcome, { workerId: entry.id });
     await noteDecisionsSent(ctx, entry.id, first.ids);
     if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
@@ -445,7 +448,7 @@ export async function startWorker(
     ];
     return {
       workerId: entry.id,
-      ...(branch !== null ? { branch } : { folder: await folderFacts(ctx) }),
+      ...(branch !== null ? { branch } : { folder }),
       ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
       ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
@@ -929,7 +932,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
     ctx.reports.set(sessionId, ringBuf);
     if (worker.checkoutKind === "project") {
-      const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, clipped: tail, text: report }];
+      const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: report }];
       ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
     }
   }

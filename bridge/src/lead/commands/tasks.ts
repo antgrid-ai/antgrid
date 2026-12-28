@@ -8,7 +8,7 @@ import { lstat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
-import { reportForCitation } from "../report-clip";
+import { clipReport, reportForCitation } from "../report-clip";
 import {
   isFinished,
   CLEANUP_HELD_CARD_MS,
@@ -1666,7 +1666,7 @@ function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly
   if (!task.noBranch) return undefined;
   const cited = rows
     .flatMap((w) => ctx.fullReports.get(w.sessionId) ?? [])
-    .filter((r) => checkCitation(citation, [reportForCitation(r.clipped)]))
+    .filter((r) => checkCitation(citation, [reportForCitation(clipReport(r.text))]))
     .sort((a, b) => a.at - b.at)
     .at(-1);
   if (!cited) return undefined;

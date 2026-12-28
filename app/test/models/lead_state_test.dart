@@ -1071,10 +1071,9 @@ void main() {
   test('a folder task that finished with an answer is answered', () {
     LeadTaskModel task({
       String state = 'done',
-      bool noBranch = true,
       Object? answeredAt = 5,
     }) => LeadTaskModel.fromJson({
-      ...leadTaskJson('a', state: state, noBranch: noBranch),
+      ...leadTaskJson('a', state: state, noBranch: true),
       'answeredAt': ?answeredAt,
     })!;
     expect(task().answeredAt, 5);
@@ -1082,7 +1081,6 @@ void main() {
     // A follow-up reopened it; the earlier answer is still there to read.
     expect(task(state: 'working').isAnswered, isFalse);
     expect(task(state: 'working').hasAnswer, isTrue);
-    expect(task(noBranch: false).isAnswered, isFalse);
     expect(task(answeredAt: null).isAnswered, isFalse);
     expect(task(answeredAt: 'soon').isAnswered, isFalse);
   });

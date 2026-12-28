@@ -2458,7 +2458,7 @@ class LeadTaskModel {
 
   /// An answer is kept for this task. A follow-up reopens the task and leaves
   /// the earlier answer readable meanwhile.
-  bool get hasAnswer => noBranch && answeredAt != null;
+  bool get hasAnswer => answeredAt != null;
 
   /// Finished with an answer to read rather than work to review.
   bool get isAnswered => state == LeadTaskState.done && hasAnswer;

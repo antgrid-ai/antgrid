@@ -265,7 +265,7 @@ export interface LeadCtx {
   readonly approvedLines: Set<string>;
   readonly reports: Map<string, string[]>;
   /** The same reports whole, only for agents in the user's folder: there the report is the result. */
-  readonly fullReports: Map<string, { at: number; clipped: string; text: string }[]>;
+  readonly fullReports: Map<string, { at: number; text: string }[]>;
   readonly bridgeStopped: Set<string>;
   readonly promptOptions: Map<string, WorkerPermissionInfo["options"]>;
   /** `${sessionId}\0${questionId}` of a question answered in the agent's own session whose card is not yet resolved; it makes a card answer arriving meanwhile lose. */

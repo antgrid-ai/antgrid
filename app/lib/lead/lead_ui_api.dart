@@ -899,7 +899,7 @@ final leadClosePreviewProvider = FutureProvider.autoDispose
     ) async {
       final request = ref.watch(leadRequestFnProvider);
       if (request == null) return null;
-      final outcome = await _quietly(
+      final outcome = await leadRequestQuietly(
         request,
         {'kind': LeadActionKind.closePreview, 'taskId': key.taskId},
       );
@@ -951,7 +951,7 @@ Future<List<LeadKeptCopy>?> _readKeptCopies(
   String taskId,
 ) async {
   if (request == null) return null;
-  final outcome = await _quietly(request, {
+  final outcome = await leadRequestQuietly(request, {
     'kind': LeadActionKind.listKeptCopies,
     'taskId': taskId,
   });
@@ -961,7 +961,8 @@ Future<List<LeadKeptCopy>?> _readKeptCopies(
   )?.copies;
 }
 
-Future<LeadOutcome> _quietly(
+/// [request], with a thrown failure answered as [LeadUnreachable].
+Future<LeadOutcome> leadRequestQuietly(
   LeadRequestFn request,
   Map<String, Object?> action,
 ) async {
@@ -971,6 +972,12 @@ Future<LeadOutcome> _quietly(
     return const LeadUnreachable();
   }
 }
+
+/// What to tell the user when a read ended in [outcome] instead of its content.
+String leadOutcomeErrorText(LeadOutcome? outcome) => switch (outcome) {
+  LeadRefused(:final code) => leadErrorText(code),
+  _ => kLeadCouldNotReach,
+};
 
 // ---- UI selection state ----------------------------------------------------
 
@@ -982,7 +989,7 @@ final leadPlanProvider = FutureProvider.autoDispose
       final request = ref.watch(leadRequestFnProvider);
       if (request == null) return null;
       final keep = ref.keepAlive();
-      final outcome = await _quietly(request, {
+      final outcome = await leadRequestQuietly(request, {
         'kind': LeadActionKind.getPlan,
         'planId': planId,
       });

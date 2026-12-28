@@ -828,8 +828,8 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
 
 /** Finished with a kept answer, so there is something to read and nothing to review. */
-export const isAnswered = (t: Pick<LeadTask, "noBranch" | "answeredAt"> & { state: string }): boolean =>
-  t.noBranch === true && t.state === "done" && t.answeredAt !== undefined;
+export const isAnswered = (t: Pick<LeadTask, "answeredAt"> & { state: string }): boolean =>
+  t.state === "done" && t.answeredAt !== undefined;
 
 /** False when the answer is from before the task was last reopened, so what finished it now left none. */
 export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAt">): boolean =>

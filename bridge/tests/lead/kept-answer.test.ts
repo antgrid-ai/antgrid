@@ -7,7 +7,7 @@ import { DAY_MS, GET_STATE_RESULT_CHARS, isAnswered, isAnswerNew, type LeadStore
 import { doneLogPath, doneRecordFor } from "../../src/lead/done-log";
 import { leadAdvertSummary } from "../../src/lead/lead-advert";
 import type { LeadCtx } from "../../src/lead/service";
-import { LOCAL, REMOTE, makeRig, openLeadRow, provenTask, restartedService, type Rig } from "./support";
+import { addProjectWorker, LOCAL, REMOTE, makeRig, openLeadRow, provenTask, restartedService, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -33,13 +33,7 @@ async function folderTask(titles = ["Find the cause"]) {
   if (!made.ok) throw new Error(JSON.stringify(made));
   const taskId = String((made.result as { taskId: string }).taskId);
   await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-  rig.rows.set("pw1", { id: "pw1", name: "Reader", tool: "claude-code", leadTaskId: taskId, checkoutId: "main", running: true } as never);
-  await mutate((d) => {
-    d.workers.push({
-      sessionId: "pw1", taskId, tool: "claude-code", name: "Reader", branch: null, checkoutKind: "project",
-      startedAt: 1, wantRunning: true, profile: { checkoutPath: rig.repo },
-    } as never);
-  });
+  await addProjectWorker(rig, taskId, { running: true });
   const task = () => rig.svc.state().tasks.find((t) => t.id === taskId)!;
   const report = (text: string, at = Date.now()) =>
     rig.svc.onWorkerTurnEnd("pw1", { stopReason: "end_turn", reportTail: text, at } as never);

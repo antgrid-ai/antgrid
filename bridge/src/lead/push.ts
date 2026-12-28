@@ -179,11 +179,10 @@ export class LeadPushPlanner {
     const summary = ("doneSummary" in t ? t.doneSummary : undefined)?.trim();
     if (isAnswered(t)) {
       const stored = this.deps.api.state().tasks.find((x) => x.id === t.id);
-      if (stored && !isAnswerNew(stored)) {
-        this.send(w, "done", t.id, `${t.title} is finished`, summary ? `${finish(summary)} Tap to open.` : "Tap to open.");
-        return;
-      }
-      this.send(w, "done", t.id, `${t.title}: the answer is ready`, summary ? `${finish(summary)} Tap to read it.` : "Tap to read it.");
+      const [title, tap] = stored && !isAnswerNew(stored)
+        ? [`${t.title} is finished`, "Tap to open."]
+        : [`${t.title}: the answer is ready`, "Tap to read it."];
+      this.send(w, "done", t.id, title, summary ? `${finish(summary)} ${tap}` : tap);
       return;
     }
     // A task that works in the project folder has no branch to open: like a report-only task, its result is the report.

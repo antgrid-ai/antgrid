@@ -59,15 +59,7 @@ class LeadAnswerSection extends ConsumerStatefulWidget {
 }
 
 class _LeadAnswerSectionState extends ConsumerState<LeadAnswerSection> {
-  /// Kept while its input is the same: a new instance parses the whole answer
-  /// again, and the page rebuilds with every state frame.
-  TranscriptMarkdown? _markdown;
-
-  TranscriptMarkdown _markdownFor(String text, TextStyle prose) {
-    final last = _markdown;
-    if (last != null && last.data == text && last.prose == prose) return last;
-    return _markdown = TranscriptMarkdown(data: text, prose: prose);
-  }
+  final _markdown = TranscriptMarkdownCache();
 
   @override
   Widget build(BuildContext context) {
@@ -89,16 +81,16 @@ class _LeadAnswerSectionState extends ConsumerState<LeadAnswerSection> {
         ),
         if (text != null)
           LeadSelectable(
-            child: _markdownFor(
+            child: _markdown.of(
               leadAnswerBody(text, goals: widget.goals),
-              body,
+              prose: body,
             ),
           ),
         // A reload behind a text already shown stays quiet unless the last one
         // failed.
         if (answer.isLoading && (text == null || answer.hasError))
           const CarbonInlineLoading(status: CarbonInlineLoadingStatus.active)
-        else if (answer.hasError && !answer.isLoading)
+        else if (answer.hasError)
           _failure(t, answer.error),
       ],
     );
@@ -113,12 +105,9 @@ class _LeadAnswerSectionState extends ConsumerState<LeadAnswerSection> {
     }
     return CarbonInlineLoading(
       status: CarbonInlineLoadingStatus.error,
-      description: switch (error) {
-        LeadAnswerFailure(outcome: LeadRefused(:final code)) => leadErrorText(
-          code,
-        ),
-        _ => kLeadCouldNotReach,
-      },
+      description: leadOutcomeErrorText(
+        error is LeadAnswerFailure ? error.outcome : null,
+      ),
       retryLabel: kLeadRetry,
       onRetry: () => ref.invalidate(leadAnswerProvider(widget.taskId)),
     );
