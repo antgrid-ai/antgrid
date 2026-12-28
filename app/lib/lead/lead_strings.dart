@@ -3,16 +3,22 @@
 
 import '../models/device_stats.dart' show formatBytes;
 import '../models/lead_state.dart';
+import 'lead_status_bar_strings.dart'
+    show leadStatusAnswered, leadStatusToReview;
 
 const String kLeadStateQueued = 'Queued';
 const String kLeadStateWorking = 'Working';
 const String kLeadStateNeedsYou = 'Needs you';
 const String kLeadStateInControl = "You're in control";
 const String kLeadStatePaused = 'Paused';
+const String kLeadStateReady = 'Ready for review';
+const String kLeadStateAnswered = 'Answered';
 const String kLeadStateDone = 'Done';
 const String kLeadStateCancelled = 'Cancelled';
 
-/// State word for a task; '' for a draft. An unknown state reads as Working so
+/// State word for a task; '' for a draft. A finished task is only "Done" once
+/// the user or the timer marked it so, and then it is no longer a task here but
+/// a row of the done record. An unknown state reads as Working so
 /// a newer bridge's task still shows as live.
 String leadStateWord(LeadTaskState s) => switch (s) {
   LeadTaskState.draft => '',
@@ -21,9 +27,22 @@ String leadStateWord(LeadTaskState s) => switch (s) {
   LeadTaskState.needsYou => kLeadStateNeedsYou,
   LeadTaskState.inControl => kLeadStateInControl,
   LeadTaskState.paused => kLeadStatePaused,
-  LeadTaskState.done => kLeadStateDone,
+  LeadTaskState.done => kLeadStateReady,
   LeadTaskState.cancelled => kLeadStateCancelled,
   LeadTaskState.unknown => kLeadStateWorking,
+};
+
+/// [leadStateWord], except that a task finished with an answer says so.
+String leadTaskStateWord(LeadTaskModel t) =>
+    t.isAnswered ? kLeadStateAnswered : leadStateWord(t.state);
+
+/// State word for a goal, which is done as soon as it is proven: only a task
+/// waits for review.
+String leadGoalStateWord(LeadGoalState s) => switch (s) {
+  LeadGoalState.done => kLeadStateDone,
+  LeadGoalState.active => kLeadStateWorking,
+  LeadGoalState.dropped => 'Dropped',
+  LeadGoalState.open || LeadGoalState.unknown => 'Not done',
 };
 
 const String kLeadCouldNotReach = "Couldn't reach your computer.";
@@ -73,7 +92,13 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_NOT_ALLOWED' => kLeadEvidenceNotAllowed,
   'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
+  'ANSWER_NOT_FOUND' => kLeadAnswerNotFound,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
+  'COPY_NOT_FOUND' => kLeadGone,
+  'COPY_NOT_OWNED' => "That copy isn't this task's to remove.",
+  'COPY_IN_USE' => 'A session on this copy is still open.',
+  'COPY_CHANGED' => 'This copy changed since you looked. Check it again.',
+  'COPY_HELD' => 'Another program is using this copy. Close it, then try again.',
   'LEAD_SAME_TOOL' => 'The orchestrator already runs on that tool.',
   'LEAD_TURN_OPEN' => kLeadCompactDisabled,
   'LEAD_CANNOT_COMPACT' => kLeadCannotCompact,
@@ -83,17 +108,27 @@ String leadErrorText(String? code) => switch (code) {
 };
 
 const String kLeadGone = "That's no longer there.";
+const String kLeadRemovalUnanswered =
+    "Your computer hasn't answered yet. It may still be removing the copy.";
 const String kLeadTaskAlreadyStarted = 'That task has already started.';
 const String kLeadAlreadyFinished = "That's already finished.";
 const String kLeadTaskNotRunning = "That task isn't running.";
 const String kLeadNotRunning = "The orchestrator isn't running.";
 const String kLeadStoreUnreadable = "The orchestrator's data couldn't be read.";
-const String kLeadReset = 'Reset';
+const String kLeadReset = 'Reset orchestrator data';
+const String kLeadResetConfirm = 'Reset';
+const String kLeadResetBody =
+    'The orchestrator starts again with no tasks. The old file is kept on the '
+    'computer.';
 
 // ---- Shared words ----------------------------------------------------------
 
 const String kLeadNewTask = 'New task';
 const String kLeadRename = 'Rename';
+const String kLeadTaskTitleField = 'Task title';
+const String kLeadNewGoalField = 'New goal';
+const String kLeadFollowUpField = 'Follow-up';
+String leadGoalFieldLabel(int i) => 'Goal $i';
 const String kLeadEdit = 'Edit';
 const String kLeadRemove = 'Remove';
 const String kLeadCancel = 'Cancel';
@@ -135,6 +170,7 @@ String leadCompactGoals(int m, String firstTitle) =>
 // ---- Lead chat -------------------------------------------------------------
 
 const String kLeadClosedChat = 'This orchestrator is closed.';
+const String kLeadOpenCurrent = 'Open current orchestrator';
 const String kLeadComposerPlaceholder = 'Message the orchestrator';
 
 /// Only while a task can take a message, so `#` is offered when it works.
@@ -158,7 +194,6 @@ const String kLeadGoalsAria = 'Goals';
 const String kLeadMoreAria = 'More';
 const String kLeadTaskMenuAria =
     "Task menu: Rename, Move up, Cancel task, Show how it's done";
-const String kLeadClosePanelAria = 'Close task panel';
 const String kLeadBackToTasks = 'Back to tasks';
 const String kLeadAnswerIt = 'Answer it';
 const String kLeadAddToTask = 'Add to this task…';
@@ -170,13 +205,8 @@ const String kLeadShowHowItsDone = "Show how it's done";
 String leadCardTitle(String title, int n, int m) => '$title · $n of $m';
 String leadNowLine(String now, String ago) => 'Now: $now · $ago';
 String leadNeedsYouCard(String question) => 'Needs you: $question';
-String leadFoldedDone(String title, String? summary) =>
-    summary == null || summary.isEmpty
-    ? '$title · Done'
-    : '$title · Done · $summary';
 
 String leadChip(String short, int n, int m) => '$short $n/$m';
-String leadChipDone(String short) => '$short Done';
 String leadChipNeedsYouTitle(String task) => '$task · needs you';
 
 
@@ -210,48 +240,38 @@ String leadWorkerStoppedTitle(String goal) => '$goal stopped unexpectedly';
 /// The body split around the command the worker was running, which renders in
 /// mono: `lead` + `during` + `tail`.
 ({String lead, String? during, String tail}) leadWorkerExitParts(
-  int? code,
-  String? during,
-) {
-  if (code == null) {
-    return (
-      lead: 'It stopped unexpectedly.',
-      during: null,
-      tail: ' Its work is kept.',
-    );
-  }
+  String? during, {
+  required bool hasTerminal,
+}) {
+  final next = hasTerminal ? ' Open its terminal to see why.' : '';
   if (during == null || during.isEmpty) {
-    return (
-      lead: 'It stopped with exit $code.',
-      during: null,
-      tail: ' Its work is kept.',
-    );
+    return (lead: 'Its work is kept.', during: null, tail: next);
   }
   return (
-    lead: 'It stopped with exit $code during ',
+    lead: 'It stopped during ',
     during: during,
-    tail: '. Its work is kept.',
+    tail: '. Its work is kept.$next',
   );
 }
 
-String leadWorkerExitBody(int? code, String? during) {
-  final p = leadWorkerExitParts(code, during);
-  return '${p.lead}${p.during ?? ''}${p.tail}';
+
+const String kLeadNoProofTitle = 'No proof for this goal';
+const String kLeadNoProofNote =
+    "Accept without proof counts the goal as done. The task's summary will say so.";
+const String kLeadAcceptWithoutProof = 'Accept without proof';
+const String kLeadKeepWaitingForProof = 'Keep waiting for proof';
+
+/// Either half is null when the frame left the goal out to stay in its size.
+String leadNoProofBody(String? goalTitle, String? expects) {
+  final goal = goalTitle == null || goalTitle.isEmpty
+      ? 'The goal'
+      : leadQuoted(goalTitle);
+  return expects == null || expects.isEmpty
+      ? "$goal is not backed up by the agent's report."
+      : "$goal is not backed up by the agent's report. It should show: $expects";
 }
 
-
-const String kLeadNoProofTitle = 'Marked done without proof';
-const String kLeadNoProofNote =
-    "Mark done anyway closes it without proof. The task's summary will say so.";
-const String kLeadMarkDoneAnyway = 'Mark done anyway';
-const String kLeadAskForProof = 'Ask for proof';
-
-String leadNoProofBody(String goalRef, String? expects) =>
-    expects == null || expects.isEmpty
-    ? "The orchestrator says $goalRef is done, but the agent's report doesn't back it up."
-    : "The orchestrator says $goalRef is done, but the agent's report doesn't say $expects.";
-String leadNoProofStaysOpen(String goalRef) =>
-    '${leadGoalRefCap(goalRef)} stays open.';
+String leadNoProofBlocker(String blocker) => 'What is in the way: $blocker';
 
 const String kLeadNeedsYouLead = 'Needs you · the orchestrator';
 const String kLeadStoppedTitle = 'The orchestrator stopped';
@@ -272,6 +292,15 @@ String? leadStoppedReasonBody(String? reason, String tool) => switch (reason) {
 };
 
 
+
+/// [reason] is the code the computer reports for a copy it could not remove.
+String leadCleanupHeldBody(String? reason) => switch (reason) {
+  'WORKTREE_MISSING' =>
+    "The task's copy isn't where it should be. Press Retry to check again.",
+  _ =>
+    "The task's copy couldn't be removed. Close any program or terminal "
+        'using it, then press Retry.',
+};
 
 String leadCleanupHeldTitle(String task) => "Couldn't clean up $task";
 
@@ -323,10 +352,14 @@ String leadNeedsMerge(String base) =>
 String leadRoutineToggle(int n) => '$n routine';
 String leadOwnCopy(String branch) => 'its own copy · $branch';
 
-// ---- Done card -------------------------------------------------------------
+// ---- Finished task ---------------------------------------------------------
 
 const String kLeadReview = 'Review';
-const String kLeadCloseTask = 'Close task';
+const String kLeadRead = 'Read';
+const String kLeadMarkDone = 'Mark done';
+const String kLeadRemoveCopy = 'Remove copy';
+const String kLeadRemoveFromList = 'Remove from list';
+const String kLeadAskOnFinished = 'Ask for a change, a merge or a pull request';
 const String kLeadReopenGoal = 'Reopen a goal';
 
 String leadDoneOnBranch(String branch) => 'The work is on $branch';
@@ -336,16 +369,18 @@ String leadDoneWhere(String? branch, List<String> areas) => [
   ...areas,
 ].join(' · ');
 
-/// What closing the task removes and keeps, from `close_preview`. Null when it
-/// touches no copy: a task in the project folder, or one with no agents.
-String? leadClosePreviewLine({
+/// What pressing [action] (the button's own label) deletes and keeps, from
+/// `close_preview`. Null when it touches no copy: a task in the project
+/// folder, or one with no agents.
+String? leadDeletionText({
+  required String action,
   required int removable,
   required int branchesKept,
   required int uncommitted,
   required int notOnBranch,
 }) {
   final parts = [
-    if (removable > 0) _leadRemoves(removable, branchesKept),
+    if (removable > 0) _leadDeletes(action, removable, branchesKept),
     if (uncommitted == 1) '1 copy has uncommitted changes and is kept.',
     if (uncommitted > 1)
       '$uncommitted copies have uncommitted changes and are kept.',
@@ -355,21 +390,211 @@ String? leadClosePreviewLine({
   return parts.isEmpty ? null : parts.join(' ');
 }
 
-String _leadRemoves(int copies, int branches) {
-  final removes = copies == 1 ? 'Removes 1 copy.' : 'Removes $copies copies.';
-  if (branches <= 0) return removes;
-  if (branches >= copies) {
-    return copies == 1
-        ? '$removes Its branch is kept.'
-        : '$removes Their branches are kept.';
+/// Each copy that goes has its own branch, and the bridge deletes that branch
+/// only when it is merged, so a branch that is not kept was merged.
+String _leadDeletes(String action, int copies, int kept) {
+  final what = copies == 1 ? "this task's copy" : "this task's $copies copies";
+  final deletes =
+      '$action deletes $what, including files git ignores, such as .env.';
+  final merged = copies - kept;
+  final String branches;
+  if (merged <= 0) {
+    branches = copies == 1 ? 'The branch is kept.' : 'Their branches are kept.';
+  } else if (kept <= 0) {
+    branches = copies == 1
+        ? 'Its branch is merged, so it is deleted too.'
+        : 'Their branches are merged, so they are deleted too.';
+  } else {
+    final keeps = kept == 1 ? '1 branch is kept' : '$kept branches are kept';
+    branches = merged == 1
+        ? '$keeps. The other is merged, so it is deleted too.'
+        : '$keeps. The other $merged are merged, so they are deleted too.';
   }
-  return branches == 1
-      ? '$removes 1 branch is kept.'
-      : '$removes $branches branches are kept.';
+  return '$deletes $branches';
 }
 
-/// [day] is a date such as "Dec 28".
-String leadClosesOn(String day) => 'Closes by itself on $day';
+/// [day] is "today" or a date such as "Dec 28". "After", because the bridge
+/// marks it at its next check past that moment.
+String leadMarkedDoneAfter(String day) => 'Marked done automatically after $day';
+
+/// The same moment for a cancelled task, which is never "done".
+String leadCopyRemovedAfter(String day) =>
+    'Its copy is removed automatically after $day';
+
+/// [at] is "today at 09:12" or "Dec 22 at 09:12".
+String leadFinishedAt(String at) => 'Finished $at';
+
+const String kLeadPrOpened = 'PR opened';
+
+/// The second line of a "Ready for review" or "Research" row.
+String leadReadyRowLine({
+  required bool answered,
+  required int n,
+  required int m,
+  required bool prOpened,
+  required bool closesToday,
+}) => [
+  if (answered) kLeadStateAnswered else if (m > 0) _goalsDone(n, m),
+  if (prOpened) kLeadPrOpened,
+  if (closesToday) leadMarkedDoneAfter('today'),
+].join(' · ');
+
+/// "Mark done without answering?", for whichever button closes the task.
+String leadCloseAskTitle(String action) => '$action without answering?';
+
+String leadAskQuestions(String task, int n) => n == 1
+    ? '$task still has an open question:'
+    : '$task still has $n open questions:';
+String leadAskApprovals(String task) => '$task is waiting for your approval:';
+String leadAskMessages(String task, int n) => n == 1
+    ? '$task has a message the orchestrator has not handled:'
+    : '$task has $n messages the orchestrator has not handled:';
+String leadQuoted(String text) => '“$text”';
+
+/// [unmerged] only when the work is known not to have landed.
+String leadBranchStays(List<String> branches, {required bool unmerged}) {
+  final one = branches.length == 1;
+  final names = leadJoinAnd(branches);
+  final stays = one
+      ? 'The branch $names stays as it is'
+      : 'The branches $names stay as they are';
+  return unmerged ? '$stays, not merged.' : '$stays.';
+}
+
+// ---- Answer ----------------------------------------------------------------
+
+const String kLeadAnswerHeading = 'Answer';
+const String kLeadAnswerNotFound = 'This answer is no longer on your computer.';
+const String kLeadAnswersDropped =
+    'Older answers were left out to save space.';
+const String kLeadAnswerEndCut = 'The rest of this answer was too long to keep.';
+
+// ---- Done record -----------------------------------------------------------
+
+/// "Done · 3 of 3 goals done" / "Cancelled · 1 of 3 goals done".
+String leadDoneRecordStatus(LeadDoneRecord r) {
+  final word = r.cancelled ? kLeadStateCancelled : kLeadStateDone;
+  return r.m > 0 ? leadPanelStatus(word, r.n, r.m) : word;
+}
+
+/// A row's right label: "Done Dec 23", "Done automatically Dec 21",
+/// "Cancelled Dec 20". [day] is mid-sentence, so "today" stays lower case.
+String leadDoneRowLabel(LeadDoneRecord r, String day) => r.cancelled
+    ? leadCancelledOn(day)
+    : r.closedBy == LeadClosedBy.timer
+    ? 'Done automatically $day'
+    : 'Done $day';
+String leadCancelledOn(String day) => '$kLeadStateCancelled $day';
+
+/// The page's line on who closed the task and when; [at] is "Dec 24 at 10:42".
+String leadDoneRecordWhen(LeadDoneRecord r, String at) => r.cancelled
+    ? leadCancelledOn(at)
+    : switch (r.closedBy) {
+        LeadClosedBy.user => 'Marked done by you $at',
+        LeadClosedBy.timer => 'Marked done automatically $at',
+        null => 'Done $at',
+      };
+
+String leadMergedInto(List<String> branches) =>
+    'Merged into ${leadJoinAnd(branches)}';
+
+String leadDoneAsk(LeadDoneRecord r) {
+  const ask = 'To carry on, ask the orchestrator for a new task';
+  if (r.noBranch) return '$ask.';
+  return switch (r.branches.length) {
+    0 => '$ask.',
+    1 => '$ask from this branch.',
+    _ => '$ask from one of these branches.',
+  };
+}
+
+/// What became of the copy, and how to carry on. A record with no branch does
+/// not show whether a copy was deleted, so that one does not claim it.
+/// [copiesKept] is newer than the record's own count.
+String leadDoneCarryOn(LeadDoneRecord r, {int? copiesKept}) {
+  final carryOn = leadDoneAsk(r);
+  if (r.noBranch) return carryOn;
+  final kept = copiesKept ?? r.copiesKept;
+  if (kept == 1) return '1 copy of this task was kept. $carryOn';
+  if (kept > 1) return '$kept copies of this task were kept. $carryOn';
+  return switch (r.branches.length) {
+    0 => carryOn,
+    1 => "This task's copy was deleted. $carryOn",
+    _ => "This task's copies were deleted. $carryOn",
+  };
+}
+
+// ---- Kept copies -----------------------------------------------------------
+
+/// [one] when the task has only this copy.
+String leadKeptCopyWhy(LeadKeptCopy c, {required bool one}) {
+  final kept = '${one ? "This task's copy" : 'This copy'} was kept because';
+  final files = switch (c.changedFiles) {
+    null => 'uncommitted changes',
+    1 => '1 file with uncommitted changes',
+    final n => '$n files with uncommitted changes',
+  };
+  return switch (c.reason) {
+    LeadKeptCopyReason.uncommitted => '$kept it has $files.',
+    LeadKeptCopyReason.noBranch =>
+      c.looseCommit != null
+          ? '$kept its latest commit is not on any branch.'
+          : "$kept its latest commit is not on this task's branch.",
+    LeadKeptCopyReason.unowned =>
+      '$kept it belongs to another task or was made outside this one.',
+    LeadKeptCopyReason.unreadable =>
+      'Antgrid could not read this copy, so it was kept.',
+    LeadKeptCopyReason.missing => "This copy's folder is missing.",
+    LeadKeptCopyReason.held =>
+      'Another program was using this copy, so it could not be removed. '
+          'Antgrid keeps trying.',
+    LeadKeptCopyReason.free =>
+      'Nothing in this copy would be lost. Antgrid removes it by itself.',
+    LeadKeptCopyReason.unknown => one
+        ? "This task's copy was kept."
+        : 'This copy was kept.',
+  };
+}
+
+const String kLeadKeptCopyInUse = 'A session on it is still open.';
+
+/// A button's spoken name when the task has several copies.
+String leadRemoveCopyOn(String branch) => '$kLeadRemoveCopy on $branch';
+
+/// [several] puts the folder in the text, to say which copy goes.
+String leadRemoveCopyBody(LeadKeptCopy c, {required bool several}) {
+  final loose = c.looseCommit;
+  final files = switch (c.changedFiles) {
+    null when c.reason == LeadKeptCopyReason.uncommitted =>
+      'The uncommitted changes are lost for good.',
+    // A newer bridge's reason may mean that the folder has changes.
+    null when c.reason == LeadKeptCopyReason.unknown =>
+      'Any uncommitted changes in it are lost for good.',
+    null => null,
+    1 => 'The changes in 1 file are lost for good.',
+    final n => 'The changes in $n files are lost for good.',
+  };
+  final keepsBranch =
+      c.reason == LeadKeptCopyReason.uncommitted ||
+      c.reason == LeadKeptCopyReason.noBranch;
+  return [
+    if (c.reason == LeadKeptCopyReason.missing)
+      "This copy's folder is already missing. This removes what is left of the copy."
+    else
+      "This deletes the copy's folder, including files git ignores, such as .env.",
+    ?files,
+    if (c.reason == LeadKeptCopyReason.unreadable)
+      'Antgrid could not read this copy, so it cannot tell what would be lost.',
+    if (loose != null)
+      'Its latest commit ${loose.length > 8 ? loose.substring(0, 8) : loose} '
+          'is on no branch, so its commits can be lost.',
+    // Not that the branch stays: it may have been renamed or deleted already.
+    if (c.branch != null && keepsBranch) 'No branch is deleted.',
+    if (several) 'Folder: ${c.path}',
+  ].join(' ');
+}
+
+const String kLeadRemoveCopyTitle = 'Remove this copy?';
 
 // ---- Developer setting -----------------------------------------------------
 
@@ -387,17 +612,12 @@ String leadJoinAnd(List<String> items) => switch (items.length) {
   _ => '${items.sublist(0, items.length - 1).join(', ')} and ${items.last}',
 };
 
-/// [ref] with its first character upper-cased, for the start of a sentence.
-String leadGoalRefCap(String ref) =>
-    ref.isEmpty ? ref : '${ref[0].toUpperCase()}${ref.substring(1)}';
-
 /// [s] cut to [max] characters with "…" appended when it was cut.
 String leadCut(String s, int max) =>
     s.length <= max ? s : '${s.substring(0, max)}…';
 
 // ---- Task panel and ledger -------------------------------------------------
 
-const String kLeadClosePanelAriaPhone = "Close, back to the orchestrator's chat";
 const String kLeadTaskMenuAriaPhone =
     "Task menu: rename, move up, cancel task, show how it's done";
 const String kLeadAddToTaskAria = 'Add to this task';
@@ -412,9 +632,6 @@ String leadTaskAria(String title) => 'Task: $title';
 String _goalsDone(int n, int m) =>
     m == 1 ? '$n of 1 goal done' : '$n of $m goals done';
 String leadPanelStatus(String word, int n, int m) => '$word · ${_goalsDone(n, m)}';
-String leadPanelDoneStatus(int n, int m, String? time) => time == null
-    ? 'Done · ${_goalsDone(n, m)}'
-    : 'Done · ${_goalsDone(n, m)} · $time';
 String leadPanelApprovalLine(String? goal, String question) =>
     goal == null ? question : '$goal · $question';
 String leadProofNeedsLine(String title, String needs) => '$title · $needs';
@@ -454,7 +671,7 @@ const String kLeadUnavailableNoReadOnly =
 
 const String kLeadReadyHeading = 'The orchestrator is ready';
 const String kLeadReadyBody =
-    'Tell it what you want done. It drafts tasks with goals for you to confirm, and nothing starts until you do.';
+    'Ask a question or say what you want done. It starts the work you ask for and leaves the rest as drafts for you to start.';
 const String kLeadSuggestionLeft = "What's left to do here?";
 const String kLeadSuggestionIssues = 'Suggest tasks from the open issues';
 const String kLeadConcurrencyField = 'Agents at once';
@@ -497,21 +714,29 @@ String leadNeedsYouTaskRow(String task, String question) => '$task · $question'
 String leadNeedsYouLeadRow(String project, String question) =>
     '$project orchestrator · $question';
 const String kLeadSectionLabel = 'Orchestrators';
-String leadRowTasks(int n) => n == 1 ? '1 task' : '$n tasks';
-String leadRowDone(int n) => n == 1 ? 'Done · 1 task' : 'Done · $n tasks';
-String _leadDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
+String leadRowOpen(int n) => '$n open';
+String leadRowDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
 
-/// The sidebar row's count: tasks (or Done) and the drafts waiting on the user.
+/// The sidebar row's count: open tasks, else what waits for review, and the
+/// drafts waiting on the user. Finished work beside open work is left out, and
+/// answers show only when nothing else does.
 String leadRowCount({
-  required int tasks,
+  required int open,
+  required int toReview,
   required int drafts,
-  required bool finished,
+  int answered = 0,
 }) {
-  final taskText = finished ? leadRowDone(tasks) : leadRowTasks(tasks);
-  if (drafts == 0) return taskText;
-  if (tasks == 0) return _leadDrafts(drafts);
-  return '$taskText · ${_leadDrafts(drafts)}';
+  final parts = [
+    if (open > 0)
+      leadRowOpen(open)
+    else if (toReview > 0)
+      leadStatusToReview(toReview),
+    if (drafts > 0) leadRowDrafts(drafts),
+  ];
+  if (parts.isNotEmpty) return parts.join(' · ');
+  return answered > 0 ? leadStatusAnswered(answered) : kLeadRowNoOpenTasks;
 }
+const String kLeadRowNoOpenTasks = 'No open tasks';
 const String kLeadRowNeedsYouTitle = 'A task needs you';
 const String kLeadMenuOpen = 'Open orchestrator';
 const String kLeadMenuPause = 'Pause the orchestrator';
@@ -687,10 +912,14 @@ const String kLeadAskNote =
     'Your answer counts as your own words. Only the work that depends on it waits.';
 String leadAnswerTo(String q) => 'Answer to: $q';
 String leadReplacedBy(String t) => 'Replaced by $t';
+String leadGoalAdded(String why) => 'Added: $why';
+String leadGoalChanged(String why) => 'Changed: $why';
+String leadGoalDropped(String why) => 'Dropped: $why';
+const String kLeadStopCheck = 'Stops here to check';
+const String kLeadStopUser = 'Stops here for your OK';
+String leadStopRemovedAria(String line) => 'Removed: $line';
 
 // ---- To-do ---------------------------------------------------------------
-
-const String kLeadTodosTitle = 'To-do';
 
 /// Null with no [file]: the section headings already carry the counts. The
 /// phone also drops the import time.
@@ -700,16 +929,11 @@ String? leadTodosSub({String? file, String? time, bool phone = false}) {
   return 'From $file, imported $time';
 }
 
-const String kLeadCloseTodosAria = 'Close to-do list';
 const String kLeadKeepGoing = 'Keep going';
 const String kLeadKeepGoingHelp =
     'Start confirmed items in order. Stops when something needs you.';
 const String kLeadKeepGoingHelpPhone = 'Start confirmed items in order';
 const String kLeadKeepGoingWaits = 'Keep going waits for you';
-String leadTodosRunning(int n) => 'Running · $n';
-String leadRunningPhone(String now) => 'Running · $now';
-const String kLeadOpen = 'Open';
-String leadUpNextHeading(int n) => 'Up next · $n';
 const String kLeadSourceAgentFound = 'Agent found';
 const String kLeadSourceLeadSuggested = 'Orchestrator suggested';
 const String kLeadSourceNeedsOk = 'Needs your OK';
@@ -717,16 +941,14 @@ String leadAfterTask(String t) => 'After $t';
 String leadFoundIn(String t) => 'Found in $t';
 String leadNeedsOkReason(String r) => 'Needs your OK · $r';
 const String kLeadAgentFoundReady = 'Agent found · ready';
-const String kLeadOk = 'OK';
+const String kLeadTodoConfirm = 'Confirm';
 const String kLeadKeepAsIs = 'Keep as it was';
 String leadMoreFor(String t) => 'More for $t';
 const String kLeadMoveToTop = 'Move to top';
 const String kLeadMoveDown = 'Move down';
 const String kLeadDrop = 'Drop';
-String leadSuggestsHeading(int n) => 'Orchestrator suggests · $n';
 const String kLeadAdd = 'Add';
 const String kLeadDismiss = 'Dismiss';
-String leadDroppedToggle(int n) => 'Dropped · $n';
 String leadDroppedRow(
   String title,
   String time, {
@@ -765,7 +987,7 @@ String leadPlanConfirmedHeading(String? file, int n) =>
     : 'To-do from $file · $n items';
 String leadPlanConfirmed(String time, int q) =>
     'You confirmed it at $time · $q ${q == 1 ? 'question' : 'questions'} answered';
-const String kLeadOpenTodos = 'Open to-do list';
+const String kLeadOpenTasks = 'Open Tasks';
 String leadPlanNewBranchNote(int item, String name, String from) =>
     'Item #$item is worked on a new branch, $name, made from $from when its agent starts.';
 
@@ -839,25 +1061,25 @@ String leadWorkerModeHelp(LeadWorkerMode m) => switch (m) {
   LeadWorkerMode.full => kLeadWorkerModeFullHelp,
 };
 
-// ---- Finished-task cleanup -------------------------------------------------
+// ---- When finished tasks are marked done ------------------------------------
 
-/// The cleanup menu's announced name.
-const String kLeadCleanupField = 'Clean up finished tasks';
+/// The menu's announced name.
+const String kLeadCleanupField = 'Mark finished tasks done';
 const String kLeadCleanupNever = 'Never';
-const String kLeadCleanupNeverTrigger = 'Never clean up';
+const String kLeadCleanupNeverTrigger = 'Never mark done';
 
 String leadCleanupDays(int days) => days == 1 ? '1 day' : '$days days';
 
-/// A menu option: "1 day", "3 days", "7 days", "Never".
+/// A menu option: "1 day", "3 days", "5 days", "Never".
 String leadCleanupOption(LeadCleanupAfter a) => switch (a.days) {
   null => kLeadCleanupNever,
   final int d => leadCleanupDays(d),
 };
 
-/// The trigger: "Clean up after 7 days", or "Never clean up".
+/// The trigger: "Mark done after 5 days", or "Never mark done".
 String leadCleanupTrigger(LeadCleanupAfter a) => switch (a.days) {
   null => kLeadCleanupNeverTrigger,
-  final int d => 'Clean up after ${leadCleanupDays(d)}',
+  final int d => 'Mark done after ${leadCleanupDays(d)}',
 };
 
 // ---- First run -------------------------------------------------------------
@@ -938,7 +1160,7 @@ const String kLeadCancelWakeAria = "Cancel the orchestrator's check-back";
 // ---- Notifications ---------------------------------------------------------------
 
 const String kLeadNotifyMe = 'Notify me';
-const String kLeadNotifyDone = 'When a task is done';
+const String kLeadNotifyDone = 'When a task finishes';
 const String kLeadNotifyAgentExit = 'When an agent exits';
 const String kLeadNotifyAlwaysNote =
     'Approvals and questions always notify you.';

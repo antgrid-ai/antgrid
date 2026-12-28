@@ -13,6 +13,7 @@ import '../providers/pending_lead_task.dart';
 import '../providers/project_index.dart' show ProjectView;
 import '../providers/providers.dart';
 import '../providers/recent_sessions.dart';
+import '../providers/visible_surface.dart' show requestAgentPage;
 import '../screens/leads_screen.dart' show openLeadsScreen;
 import 'lead_strings.dart';
 
@@ -27,8 +28,8 @@ typedef OpenLeadSession =
 
 const _kStateWait = Duration(seconds: 10);
 
-/// Opens the Lead chat of [entryId]'s project, optionally with [taskId]'s
-/// panel beside it. Returns false when it cannot: after a toast when the
+/// Opens the Lead chat of [entryId]'s project, optionally with [taskId] open in
+/// its Tasks tab. Returns false when it cannot: after a toast when the
 /// project is unreachable or the chat is being removed, silently when the
 /// project has never had a Lead so the caller can decide what to offer instead.
 ///
@@ -83,6 +84,9 @@ Future<bool> openLeadChat(
   }
 
   if (taskId != null) {
+    // Only the mounted chat answers the request. Asked for first, because an
+    // answer drops this.
+    requestAgentPage(container);
     container
         .read(pendingLeadTaskProvider.notifier)
         .set(

@@ -9,7 +9,7 @@ import '../../screens/leads_screen.dart' show kLeadMaxConcurrency;
 import '../../util/detached.dart';
 
 /// The workers' permission mode, how many agents run at once, and how long a
-/// finished task waits before it closes by itself. Shown where
+/// finished task waits before it is marked done by itself. Shown where
 /// those choices bite: on a draft before the first task starts, then at the
 /// top of the Tasks tab. Each shows the value the bridge echoed, with no optimistic
 /// state, and nothing for a closed Lead.
@@ -108,7 +108,7 @@ class LeadWorkerSettings extends ConsumerWidget {
               CarbonMenuRadioGroup<LeadCleanupAfter>(
                 value: cleanup,
                 options: [
-                  for (final a in LeadCleanupAfter.values)
+                  for (final a in run.cleanupOptions)
                     CarbonOption(value: a, label: leadCleanupOption(a)),
                 ],
                 onChanged: (picked) {

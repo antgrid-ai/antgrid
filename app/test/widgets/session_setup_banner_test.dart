@@ -960,6 +960,29 @@ void main() {
       );
     });
 
+    testWidgets('a refusal with only a code does not print it', (tester) async {
+      final transport = await pumpWired(tester, _setup('interrupted'));
+
+      await tester.tap(find.text('Run setup'));
+      await tester.pump();
+      await tester.pump();
+
+      final sent = transport.sent.firstWhere(
+        (m) => m['type'] == 'session:setup',
+      );
+      transport.emit('session:result', {
+        'requestId': sent['requestId'],
+        'ok': false,
+        'errorCode': 'SOME_NEW_CODE',
+      });
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text("Couldn't start setup — Try again."), findsOneWidget);
+      expect(find.textContaining('SOME_NEW_CODE'), findsNothing);
+      await unmount(tester);
+    });
+
     // The verb may have run, so only a resend under the same id — which the
     // bridge answers from its record — is a safe Retry.
     testWidgets('an unanswered verb offers Retry under the same id', (

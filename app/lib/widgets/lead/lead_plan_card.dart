@@ -4,15 +4,18 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_open_task.dart' show openLeadTodos;
+import '../../lead/lead_open_task.dart' show openLeadTasks;
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart';
 import '../../util/relative_time.dart';
 import 'lead_decision_list.dart';
 import 'lead_issue_link.dart';
 import 'lead_question_choices.dart';
+import 'lead_stop_line.dart';
 
 /// A to-do list the lead proposes, in full, with the one OK that confirms it.
 ///
@@ -20,10 +23,19 @@ import 'lead_question_choices.dart';
 /// covers are read with `get_plan`, so the button stays off until the
 /// owner can see everything it approves.
 class LeadPlanCard extends ConsumerStatefulWidget {
-  const LeadPlanCard({super.key, required this.plan, required this.state});
+  const LeadPlanCard({
+    super.key,
+    required this.plan,
+    required this.state,
+    this.holdsPrimary = true,
+  });
 
   final LeadPlanHeaderModel plan;
   final LeadStateModel state;
+
+  /// False draws the buttons a step quieter, because something else on screen
+  /// holds the chat's one primary button.
+  final bool holdsPrimary;
 
   @override
   ConsumerState<LeadPlanCard> createState() => _LeadPlanCardState();
@@ -80,24 +92,22 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final plan = widget.plan;
-    switch (plan.status) {
-      case LeadPlanStatus.replaced:
-        return Text(
-          leadPlanConfirmedHeading(_file, plan.itemCount),
-          style: t.typography.body.copyWith(color: t.colors.textSecondary),
-        );
-      case LeadPlanStatus.confirmed:
-        return _confirmed(context, t);
-      case LeadPlanStatus.waiting:
-      case LeadPlanStatus.unknown:
-        return DecoratedBox(
-          decoration: _frame(t),
-          child: Padding(
-            padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-            child: _waiting(context, t),
-          ),
-        );
+    if (leadPlanWaits(plan)) {
+      return DecoratedBox(
+        decoration: _frame(t),
+        child: Padding(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+          child: _waiting(context, t),
+        ),
+      );
     }
+    if (plan.status == LeadPlanStatus.replaced) {
+      return Text(
+        leadPlanConfirmedHeading(_file, plan.itemCount),
+        style: t.typography.body.copyWith(color: t.colors.textSecondary),
+      );
+    }
+    return _confirmed(context, t);
   }
 
   Widget _confirmed(BuildContext context, CarbonThemeData t) {
@@ -126,10 +136,15 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
             if (sessionId != null) ...[
               const SizedBox(height: CarbonSpacing.spacing02),
               CarbonLink(
-                label: kLeadOpenTodos,
+                label: kLeadOpenTasks,
                 icon: const CarbonIcon(CarbonIcons.arrowRight),
                 button: true,
-                onPressed: () => openLeadTodos(context, ref, sessionId),
+                onPressed: () => openLeadTasks(
+                  context,
+                  ref,
+                  sessionId,
+                  group: LeadTaskGroup.upNext,
+                ),
               ),
             ],
           ],
@@ -278,12 +293,18 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
         Align(
           alignment: phone
               ? AlignmentDirectional.center
-              : AlignmentDirectional.centerEnd,
+              : AlignmentDirectional.centerStart,
           child: CarbonButton(
             label: kLeadStartTask,
-            kind: CarbonButtonKind.primary,
+            kind: leadButtonKind(
+              CarbonButtonKind.primary,
+              holdsPrimary: widget.holdsPrimary,
+            ),
             expand: phone,
-            onPressed: canConfirm ? () => unawaited(_confirm()) : null,
+            busy: _busy,
+            onPressed: _busy || canConfirm
+                ? () => unawaited(_confirm())
+                : null,
           ),
         ),
         const SizedBox(height: CarbonSpacing.spacing03),
@@ -360,8 +381,11 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
             children: [
               if (item.why != null && item.why!.isNotEmpty)
                 Text(item.why!, style: body),
-              for (final g in item.goals)
+              for (final g in item.goals) ...[
                 Text(leadPlanGoal(g.quote), style: body),
+                if (g.stop case final stop? when g != item.goals.last)
+                  LeadStopLine(stop: stop),
+              ],
               if (item.link != null)
                 Align(
                   alignment: Alignment.centerLeft,

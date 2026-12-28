@@ -386,19 +386,27 @@ export const ring = {
     state.needsYou.push(n);
   },
 
-  /** A full array must never refuse a new agent: rows of closed tasks go first,
-   *  then any stopped row, and only then the oldest. */
+  /** The row is the only record of its copy, so one whose copy may still be on
+   *  disk is never dropped: a full array with nothing else to drop refuses. */
   worker(state: LeadStoreState, w: LeadWorker): void {
-    const finished = (x: LeadWorker): boolean => !x.wantRunning && x.gone === true && !taskIsOpen(state, x.taskId);
-    const idle = (x: LeadWorker): boolean => !x.wantRunning;
     while (state.workers.length >= MAX_WORKERS_STORED) {
-      const idx = [finished, idle].reduce(
-        (found, pick) => (found >= 0 ? found : state.workers.findIndex(pick)),
-        -1,
-      );
-      state.workers.splice(idx >= 0 ? idx : 0, 1);
+      const idx = expendableWorker(state);
+      if (idx < 0) {
+        throw workersFull();
+      }
+      state.workers.splice(idx, 1);
     }
     state.workers.push(w);
+  },
+
+  /** Whether `worker` would take one more row, for a caller that must not make a copy first and be refused after. */
+  workerFits(state: LeadStoreState): boolean {
+    return state.workers.length < MAX_WORKERS_STORED || expendableWorker(state) >= 0;
+  },
+
+  /** The refusal `worker` would give, before the caller has made a session or stopped another agent. */
+  assertWorkerFits(state: LeadStoreState): void {
+    if (!ring.workerFits(state)) throw workersFull();
   },
 
   userMessage(state: LeadStoreState, m: UserMessage): void {
@@ -442,19 +450,70 @@ export const ring = {
   },
 };
 
-function pruneFinishedTasks(state: LeadStoreState): void {
-  const finished = state.tasks.filter((t) => t.closedAt !== undefined);
-  const over = finished.length - MAX_FINISHED_TASKS_KEPT;
-  if (over <= 0) return;
-  // A missing dependency never counts as done, so pruning one would hold its open dependent forever.
-  const needed = new Set(state.tasks.filter((t) => t.closedAt === undefined).flatMap((t) => (t.waitingOnTaskId !== undefined ? [...t.afterTaskIds, t.waitingOnTaskId] : t.afterTaskIds)));
-  const drop = new Set(
-    finished
-      .filter((t) => !needed.has(t.id))
-      .sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0))
-      .slice(0, over)
-      .map((t) => t.id),
+const workersFull = (): LeadRefusal =>
+  new LeadRefusal(
+    "WORKER_LIMIT",
+    `The copies of ${MAX_WORKERS_STORED} agents are stored, so no more can start; the user can mark finished tasks done to free some.`,
   );
+
+/** The row to drop first: gone before stopped, closed tasks before open ones; -1 when every row is needed. */
+function expendableWorker(state: LeadStoreState): number {
+  const gone = (x: LeadWorker): boolean => x.gone === true;
+  const spare = (x: LeadWorker): boolean => !x.wantRunning && !ownsCopy(x);
+  const closed = (x: LeadWorker): boolean => !taskIsOpen(state, x.taskId);
+  for (const pick of [(x: LeadWorker) => gone(x) && closed(x), gone, (x: LeadWorker) => spare(x) && closed(x), spare]) {
+    const idx = state.workers.findIndex(pick);
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+/** False for a row in the user's own folder, which is never the bridge's to remove. */
+export function ownsCopy(w: LeadWorker): boolean {
+  return w.gone !== true && w.checkoutKind !== "project";
+}
+
+/** Closed tasks that can leave the store, oldest first. */
+function prunableTasks(state: LeadStoreState, keep: Iterable<string> = []): LeadTask[] {
+  const needed = new Set(keep);
+  // A missing dependency never counts as done, so pruning one would hold its open dependent forever.
+  for (const t of state.tasks) {
+    if (t.closedAt !== undefined) continue;
+    for (const id of t.afterTaskIds) needed.add(id);
+    if (t.waitingOnTaskId !== undefined) needed.add(t.waitingOnTaskId);
+  }
+  // Its worker rows go with a task, and without them nothing would ever remove the copy.
+  for (const w of state.workers) if (ownsCopy(w)) needed.add(w.taskId);
+  return state.tasks
+    .filter((t) => t.closedAt !== undefined && !needed.has(t.id))
+    .sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
+}
+
+function pruneFinishedTasks(state: LeadStoreState, mayPrune: MayPrune): void {
+  const over = state.tasks.filter((t) => t.closedAt !== undefined).length - MAX_FINISHED_TASKS_KEPT;
+  if (over <= 0) return;
+  dropTasks(state, prunableTasks(state).filter((t) => mayPrune(state, t)).slice(0, over));
+}
+
+/** The oldest closed tasks that must go for `count` new ones to fit; refuses when too few can. Drops nothing itself. */
+export function assertTaskRoom(state: LeadStoreState, count: number, keep: Iterable<string> = []): LeadTask[] {
+  const over = state.tasks.length + count - MAX_TASKS_STORED;
+  if (over <= 0) return [];
+  const spare = prunableTasks(state, keep);
+  if (spare.length < over) {
+    throw new LeadRefusal("TODOS_FULL", `${MAX_TASKS_STORED} tasks are stored; ask the user to mark finished ones done or cancel some.`);
+  }
+  return spare.slice(0, over);
+}
+
+/** Frees space for `count` new tasks. `keep` names tasks the new ones will wait on, which nothing in the store points at yet. */
+export function makeTaskRoom(state: LeadStoreState, count = 1, keep: Iterable<string> = []): void {
+  dropTasks(state, assertTaskRoom(state, count, keep));
+}
+
+function dropTasks(state: LeadStoreState, tasks: readonly LeadTask[]): void {
+  if (tasks.length === 0) return;
+  const drop = new Set(tasks.map((t) => t.id));
   state.tasks = state.tasks.filter((t) => !drop.has(t.id));
   state.workers = state.workers.filter((w) => !drop.has(w.taskId));
   state.decisions = state.decisions.filter((d) => d.taskId === null || !drop.has(d.taskId));
@@ -477,6 +536,9 @@ function pruneFinishedTasks(state: LeadStoreState): void {
 // Store
 // ---------------------------------------------------------------------------
 
+/** Whether a closed task's done record is safe, so the task itself may go. */
+export type MayPrune = (state: LeadStoreState, task: LeadTask) => boolean;
+
 export class LeadStore {
   private readonly path: string;
   private readonly io: LeadStoreIo;
@@ -489,6 +551,7 @@ export class LeadStore {
     private readonly abDir: string,
     private readonly projectId: string,
     io?: Partial<LeadStoreIo>,
+    private readonly mayPrune: MayPrune = () => true,
   ) {
     this.io = resolveIo(io);
     this.path = leadStorePath(abDir, projectId);
@@ -552,7 +615,7 @@ export class LeadStore {
     }
     const draft = structuredClone(this.current);
     const result = fn(draft);
-    pruneFinishedTasks(draft);
+    pruneFinishedTasks(draft, this.mayPrune);
     const parsed = LeadStoreStateSchema.safeParse(draft);
     if (!parsed.success) {
       logger.error(

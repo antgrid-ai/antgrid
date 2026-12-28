@@ -214,12 +214,6 @@ test("create_task refuses a plan key, a research flag and a goal without expects
 test("create_task keeps the new-branch guidance in its description", () => {
   const d = LEAD_TOOL_SPECS.find((s) => s.name === "create_task")!.description;
   expect(d).toContain("newBranch asks for a new branch of exactly that name");
-  expect(d).toContain("To-do items change only through update_todos.");
-});
-
-test("the removed tools are gone", () => {
-  const names: string[] = LEAD_TOOL_SPECS.map((s) => s.name);
-  for (const gone of ["bind_message", "update_plan", "set_now"]) expect(names).not.toContain(gone);
 });
 
 test("a plain question needs two to four options and a recommended index inside them", () => {
@@ -249,11 +243,6 @@ test("history tools parse their bounds and reject unknown keys", () => {
   expect(history.safeParse({ workerId: "w", turns: 11 }).success).toBe(false);
   expect(history.safeParse({ workerId: "w", turns: 0 }).success).toBe(false);
   expect(history.safeParse({ workerId: "w", extra: 1 }).success).toBe(false);
-});
-
-test("the Lead has no git tool: its shell does that", () => {
-  expect(LEAD_TOOL_SPECS.map((s) => s.name as string)).not.toContain("read_git");
-  expect(LEAD_ERRORS).not.toHaveProperty("GIT_COMMAND_REFUSED");
 });
 
 test("an approval parses as a Lead's own prompt with no task, and a stored row with a task still parses", () => {
@@ -462,11 +451,28 @@ test("isReadOnlyLeadTool is true for exactly the read tools", () => {
   expect(isReadOnlyLeadTool("nope")).toBe(false);
 });
 
+// Two copies of a rule drift apart, and the tool list has a size budget.
+test("a goal field's own description is the only place its rule is stated", () => {
+  for (const name of ["create_task", "add_goal", "replace_goal"]) {
+    const spec = LEAD_TOOL_SPECS.find((s) => s.name === name)!;
+    const fields = JSON.stringify(z.toJSONSchema(spec.input as z.ZodType));
+    for (const rule of ["What the agent's report must show.", "only if the user asked for one."]) expect(fields).toContain(rule);
+    expect(spec.description).not.toMatch(/report must show|needsEvidence/);
+  }
+});
+
 test("the triage_message description states what it files", () => {
   const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
   expect(text("triage_message")).toContain("Files a user message as a follow-up to a task");
   expect(text("triage_message")).toContain("recorded as discussion when your turn ends");
   expect(LEAD_TOOL_SPECS.some((t) => t.name === ("describe_approval" as string))).toBe(false);
+});
+
+test("get_answer is a user action that names a task and nothing else", () => {
+  expect(LEAD_ERRORS.ANSWER_NOT_FOUND).toBe(404);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer", taskId: "t" }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer", taskId: "t", path: "/etc/passwd" }).success).toBe(false);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer" }).success).toBe(false);
 });
 
 test("the evidence and no-branch contract: codes, limits and extensions", () => {
@@ -567,6 +573,7 @@ test("the tool descriptions state the no-branch and evidence rules", () => {
   expect(text("create_task")).toContain("must change nothing");
   expect(text("create_task")).toContain("takes no base, newBranch, merge goal or pull request goal");
   expect(text("mark_goal_done")).toContain("needsEvidence");
+  expect(text("mark_goal_done")).toContain("On a task without a branch, the whole report the citation is in is kept, and it is what the user reads as the answer.");
   expect(text("propose_todos")).toContain("tracker");
 });
 
@@ -592,16 +599,6 @@ test("change_task pause can declare the task it waits for, and no other op can",
   expect(spec.description).toContain("waitingOnTaskId");
 });
 
-test("the cleanup-period action parses 1, 3, 7 and null and refuses anything else", () => {
-  for (const days of [1, 3, 7, null]) {
-    expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after", days }).success).toBe(true);
-  }
-  for (const days of [2, 0, "7", 30]) {
-    expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after", days }).success).toBe(false);
-  }
-  expect(LeadActionSchema.safeParse({ kind: "set_cleanup_after" }).success).toBe(false);
-});
-
 test("a stored Lead reads a missing cleanup period as 7 and keeps null", () => {
   const lead = LeadStoreStateSchema.shape.lead.unwrap();
   const base = { sessionId: "s", tool: "claude-code", concurrency: 1, status: "running", openedAt: 1 };
@@ -609,4 +606,10 @@ test("a stored Lead reads a missing cleanup period as 7 and keeps null", () => {
   expect(lead.parse({ ...base, cleanupAfterDays: null }).cleanupAfterDays).toBeNull();
   expect(lead.parse({ ...base, cleanupAfterDays: 3 }).cleanupAfterDays).toBe(3);
   expect(lead.safeParse({ ...base, cleanupAfterDays: 5 }).success).toBe(false);
+});
+
+test("the period action takes the new values and an older app's 7, and nothing else", () => {
+  const ok = (days: unknown) => LeadRequestWire.safeParse({ requestId: "r", action: { kind: "set_cleanup_after", days } }).success;
+  for (const days of [1, 3, 5, 7, null]) expect(ok(days)).toBe(true);
+  for (const days of [0, 2, 6, 30, "5", undefined]) expect(ok(days)).toBe(false);
 });

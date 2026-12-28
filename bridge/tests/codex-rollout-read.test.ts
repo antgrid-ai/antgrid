@@ -291,3 +291,77 @@ test("readLastCodexMessages returns [] for a corrupt compressed rollout", async 
 test("readLastCodexMessages returns [] for a missing file", async () => {
   expect(await readLastCodexMessages(join(tmpdir(), "ab-none", "x.jsonl"), 5)).toEqual([]);
 });
+
+// A paginated revert or fork starts a new file whose session_meta points at the
+// bytes of the older rollout it continues from; `thread_id` there is the older
+// file's own id, which for a revision is its rollout id.
+const meta = (id: string, base?: { thread_id: string; end_ordinal_exclusive: number; end_byte_offset: number }) => ({
+  timestamp: "t",
+  ordinal: base?.end_ordinal_exclusive ?? 0,
+  type: "session_meta",
+  payload: { session_id: id, id, history_mode: "paginated", ...(base ? { history_base: base } : {}) },
+});
+const settings = { timestamp: "t", type: "event_msg", payload: { type: "thread_settings_applied", thread_settings: {} } };
+const jsonl = (lines: object[]) => lines.map((l) => `${JSON.stringify(l)}\n`).join("");
+const FORK = "019f8e9e-acc9-78a2-8f61-0000000000f0";
+const REVISION = "019f8e9e-acc9-78a2-8f61-0000000000e1";
+
+/** An original of `kept` then `dropped`, and the revision a revert to the end of `kept` leaves behind. */
+function makeReverted(kept: object[], dropped: object[], after: object[] = []) {
+  const prefix = [meta(THREAD), ...kept];
+  const { home, path } = makeHome(jsonl([...prefix, ...dropped]));
+  const revision = path.replace(`${THREAD}.jsonl`, `${THREAD}_${REVISION}.jsonl`).replace("T10-", "T11-");
+  const base = { thread_id: THREAD, end_ordinal_exclusive: prefix.length, end_byte_offset: Buffer.byteLength(jsonl(prefix)) };
+  writeFileSync(revision, jsonl([meta(THREAD, base), settings, ...after]), "utf8");
+  return { home, path, revision };
+}
+const messages = (home: string, id = THREAD, maxMsgs = 10) =>
+  readTranscript({ agentSessionId: id, codexHome: home, maxMsgs }).then((t) => t.msgs);
+
+test("a reverted thread reads the turns it kept, and not the reverted ones", async () => {
+  const kept = [pagedUser("réname the widget"), pagedAgent("renamed")];
+  const { home, revision } = makeReverted(kept, [pagedUser("undo me"), pagedAgent("undone")]);
+  expect(await readTranscript({ agentSessionId: THREAD, codexHome: home, maxMsgs: 10 }))
+    .toEqual({ msgs: ["réname the widget", "renamed"], transcriptPath: revision });
+  expect(await messages(home, THREAD, 1)).toEqual(["renamed"]);
+});
+
+test("turns after a revert follow the kept ones, oldest dropped first", async () => {
+  const { home } = makeReverted([pagedUser("one"), pagedAgent("two")], [pagedUser("gone")], [pagedUser("three"), pagedAgent("four")]);
+  expect(await messages(home)).toEqual(["one", "two", "three", "four"]);
+  expect(await messages(home, THREAD, 3)).toEqual(["two", "three", "four"]);
+  expect(await messages(home, THREAD, 2)).toEqual(["three", "four"]);
+});
+
+test("a fork of a reverted thread reads through both files, compressed or not", async () => {
+  const { home, path, revision } = makeReverted([pagedUser("one")], [pagedUser("gone")], [pagedAgent("two")]);
+  const end = readFileSync(revision).length;
+  writeFileSync(revision, `${readFileSync(revision, "utf8")}${jsonl([pagedUser("after the fork point")])}`);
+  const fork = path.replace(THREAD, FORK).replace("T10-", "T12-");
+  writeFileSync(fork, jsonl([meta(FORK, { thread_id: REVISION, end_ordinal_exclusive: 5, end_byte_offset: end }), settings, pagedUser("three")]));
+  expect(await messages(home, FORK)).toEqual(["one", "two", "three"]);
+  compressAway(path);
+  expect(await messages(home, FORK)).toEqual(["one", "two", "three"]);
+});
+
+test("a compaction in either file hides everything before it", async () => {
+  const compacted = checkpoint([retained(0, "kept turn")], []);
+  const inBase = makeReverted([pagedUser("old"), compacted, pagedAgent("new")], [pagedUser("gone")], [pagedUser("next")]);
+  expect(await messages(inBase.home)).toEqual(["kept turn", "new", "next"]);
+  const inLeaf = makeReverted([pagedUser("old")], [], [compacted, pagedAgent("new")]);
+  expect(await messages(inLeaf.home)).toEqual(["kept turn", "new"]);
+});
+
+test("a thread too long to read to its start does not splice its base's turns in front", async () => {
+  const output = { timestamp: "t", type: "response_item", payload: { type: "function_call_output", output: "x".repeat(200_000) } };
+  const { home } = makeReverted([pagedUser("old")], [], [pagedUser("unread"), ...Array(30).fill(output), pagedAgent("new")]);
+  expect(await messages(home)).toEqual(["new"]);
+});
+
+test("a base that is missing or points back at its own file leaves the thread's own turns", async () => {
+  const missing = makeReverted([pagedUser("one")], [], [pagedUser("two")]);
+  rmSync(missing.path);
+  expect(await messages(missing.home)).toEqual(["two"]);
+  const { home } = makeHome(jsonl([meta(THREAD, { thread_id: THREAD, end_ordinal_exclusive: 1, end_byte_offset: 10 }), pagedUser("two")]));
+  expect(await messages(home)).toEqual(["two"]);
+});

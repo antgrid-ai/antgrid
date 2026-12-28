@@ -423,12 +423,13 @@ void main() {
     await _disposeTree(tester);
   });
 
-  testWidgets('tapping a user message revert button sends revert action', (
+  testWidgets('revert is confirmed before it is sent', (
     tester,
   ) async {
     final t = await _pumpWithService(
       tester,
       AgentSessionState(
+        capabilities: const AgentCapabilities(sessionId: _sessionId),
         turns: [
           AgentTurn(
             turnId: 't1',
@@ -454,6 +455,13 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(t.sent.where((m) => m['type'] == 'agent:session-action'), isEmpty);
+    expect(find.textContaining('Files are not changed'), findsOneWidget);
+
+    await tester.tap(find.text('Revert'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     final msg = t.sent.lastWhere((m) => m['type'] == 'agent:session-action');
     expect(msg['action'], 'revert');

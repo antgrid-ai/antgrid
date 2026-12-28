@@ -3,7 +3,15 @@ import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../providers/account_machines.dart' show kLocalMachineKey;
+import '../../providers/account_agents.dart';
+import '../../providers/account_machines.dart'
+    show
+        MachineInventoryStatus,
+        kLocalMachineKey,
+        kMachinesFailedCopy,
+        kMachinesLoadingCopy,
+        kNoMachinesCopy,
+        machineInventoryStatusProvider;
 import '../../providers/machine_capability_card.dart';
 import '../../providers/machine_directory.dart';
 import '../../providers/new_session_picker.dart';
@@ -16,6 +24,15 @@ import '../machine_scope_menu.dart' show machineActivityLine;
 import '../picker_popup.dart';
 import 'picker_sources.dart';
 import 'where_line_picker.dart';
+
+/// The menu row that asks for the machine list again after it failed to load.
+const _retryMachinesValue = 'retry-machines';
+
+String _machinesCopy(MachineInventoryStatus status) => switch (status) {
+  MachineInventoryStatus.loading => kMachinesLoadingCopy,
+  MachineInventoryStatus.failed => kMachinesFailedCopy,
+  MachineInventoryStatus.ready => kNoMachinesCopy,
+};
 
 /// Machine picker for the New Session composer: names the machine the session
 /// will run on and, opened, lists the machines that hold the composer's
@@ -64,6 +81,10 @@ class _EnvironmentChipState extends ConsumerState<EnvironmentChip> {
         : _sourceSections(source);
 
     void select(String id) {
+      if (id == _retryMachinesValue) {
+        container.invalidate(accountAgentsProvider);
+        return;
+      }
       if (view != null) {
         final member = view.members.firstWhereOrNull((m) => m.machineId == id);
         if (member != null) selectComposerMember(container, member);
@@ -160,6 +181,7 @@ class _EnvironmentChipState extends ConsumerState<EnvironmentChip> {
     final sources = ref.watch(pickerSourcesProvider);
     final locals = sources.where((s) => s.isLocal);
     final machines = sources.where((s) => !s.isLocal && s.machineUuid != null);
+    final inventory = ref.watch(machineInventoryStatusProvider);
     PickerPopupRow<String> row(PickerSource s) => PickerPopupRow<String>(
       value: s.id,
       label: s.label,
@@ -175,12 +197,18 @@ class _EnvironmentChipState extends ConsumerState<EnvironmentChip> {
       PickerPopupSection(
         header: 'Machines',
         rows: machines.isEmpty
-            ? const [
-                PickerPopupRow<String>(
-                  value: '',
-                  label: 'No machines on this account',
-                  enabled: false,
-                ),
+            ? [
+                inventory == MachineInventoryStatus.failed
+                    ? const PickerPopupRow<String>(
+                        value: _retryMachinesValue,
+                        label: 'Retry',
+                        secondary: kMachinesFailedCopy,
+                      )
+                    : PickerPopupRow<String>(
+                        value: '',
+                        label: _machinesCopy(inventory),
+                        enabled: false,
+                      ),
               ]
             : [for (final s in machines) row(s)],
       ),
@@ -215,12 +243,12 @@ class EnvironmentDropdown extends ConsumerWidget {
     final source = ref.watch(visiblePickerSourceProvider);
     final sources = ref.watch(pickerSourcesProvider);
     final container = ref.container;
-    const noMachines = 'No machines on this account';
-    return CarbonDropdown<String>(
+    final inventory = ref.watch(machineInventoryStatusProvider);
+    final noMachines = _machinesCopy(inventory);
+    final hasMachines = sources.any((s) => s.machineUuid != null);
+    final dropdown = CarbonDropdown<String>(
       label: 'Environment',
-      helperText: sources.any((s) => s.machineUuid != null)
-          ? null
-          : noMachines,
+      helperText: hasMachines ? null : noMachines,
       value: source?.id,
       options: [
         for (final s in sources)
@@ -232,6 +260,21 @@ class EnvironmentDropdown extends ConsumerWidget {
         final picked = sources.where((s) => s.id == id).firstOrNull;
         if (picked != null) selectNewSessionSource(container, picked);
       },
+    );
+    if (hasMachines || inventory != MachineInventoryStatus.failed) {
+      return dropdown;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        dropdown,
+        CarbonLink(
+          label: 'Retry',
+          button: true,
+          onPressed: () => container.invalidate(accountAgentsProvider),
+        ),
+      ],
     );
   }
 }

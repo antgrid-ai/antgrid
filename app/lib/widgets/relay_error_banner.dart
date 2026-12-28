@@ -11,7 +11,10 @@ const _sessionsTitle = 'Couldn\'t load this project\'s sessions';
 /// Full-bleed relay-error notification. Renders nothing when there is no
 /// active relay error — sized to zero so it has no layout impact.
 class RelayErrorBanner extends ConsumerWidget {
-  const RelayErrorBanner({super.key});
+  const RelayErrorBanner({super.key, this.onRetrySessions});
+
+  /// Loads the session list again; offered only on the notice saying it failed.
+  final VoidCallback? onRetrySessions;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -21,17 +24,8 @@ class RelayErrorBanner extends ConsumerWidget {
     String? title;
     String subtitle;
     if (b.code == 'SESSIONS') {
-      // The producer prefixes its detail with the sentence used as the title;
-      // repeating it would read twice.
       title = _sessionsTitle;
-      subtitle = b.message.startsWith(_sessionsTitle)
-          ? b.message.substring(_sessionsTitle.length)
-          : b.message;
-      subtitle = subtitle.replaceFirst(RegExp(r'^[:\s]+'), '');
-      if (subtitle.isEmpty) {
-        subtitle = title;
-        title = null;
-      }
+      subtitle = b.message;
     } else {
       // Known codes get human copy; an unmapped code's own message is the
       // line, never the raw code beside it.
@@ -43,6 +37,12 @@ class RelayErrorBanner extends ConsumerWidget {
         kind: CarbonNotificationKind.error,
         title: title,
         subtitle: subtitle,
+        action: b.code == 'SESSIONS' && onRetrySessions != null
+            ? CarbonNotificationAction(
+                label: 'Retry',
+                onPressed: onRetrySessions,
+              )
+            : null,
         closeLabel: 'Dismiss',
         onClose: () => ref.read(relayErrorBannerProvider.notifier).set(null),
       ),

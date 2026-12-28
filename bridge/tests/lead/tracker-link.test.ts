@@ -310,12 +310,12 @@ describe("linkKey", () => {
 });
 
 describe("a request replay", () => {
-  test("never holds a get_evidence answer", async () => {
+  test.each(["get_evidence", "get_answer"])("never holds a %s reply", async (kind) => {
     const replay = new LeadRequestReplay();
     let runs = 0;
     const fn = async (): Promise<LeadResultBody> => ({ ok: true, result: { n: ++runs } });
-    await replay.run("c", "r1", fn, "get_evidence");
-    await replay.run("c", "r1", fn, "get_evidence");
+    await replay.run("c", "r1", fn, kind);
+    await replay.run("c", "r1", fn, kind);
     expect(runs).toBe(2);
     await replay.run("c", "r2", fn, "get_task");
     await replay.run("c", "r2", fn, "get_task");

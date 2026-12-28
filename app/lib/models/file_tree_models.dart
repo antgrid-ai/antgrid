@@ -384,6 +384,10 @@ class GitPaneState {
   final int? diffDeletions;
   final bool diffLoading;
 
+  /// The diff could not be read. Without it a null [diffContent] means the
+  /// file has no changes.
+  final bool diffFailed;
+
   /// Set when [diffPath] names a file WITHIN this commit rather than the
   /// working tree — the History tab's file list opens a diff the same way the
   /// Changes tab does, just scoped to a commit instead of HEAD.
@@ -426,6 +430,7 @@ class GitPaneState {
     this.diffAdditions,
     this.diffDeletions,
     this.diffLoading = false,
+    this.diffFailed = false,
     this.diffCommitSha,
     this.historyCollapsed = false,
     this.sync = GitSyncState.empty,
@@ -443,6 +448,10 @@ class GitPaneState {
     int? diffAdditions,
     int? diffDeletions,
     bool? diffLoading,
+    bool? diffFailed,
+    // Needed when the diff path changes: a reply with no diff keeps the held
+    // content, which would show the previous file's diff under the new path.
+    bool clearDiffContent = false,
     String? diffCommitSha,
     bool clearDiffCommitSha = false,
     bool clearDiff = false,
@@ -457,10 +466,13 @@ class GitPaneState {
   }) {
     return GitPaneState(
       diffPath: clearDiff ? null : (diffPath ?? this.diffPath),
-      diffContent: clearDiff ? null : (diffContent ?? this.diffContent),
+      diffContent: (clearDiff || clearDiffContent)
+          ? null
+          : (diffContent ?? this.diffContent),
       diffAdditions: clearDiff ? null : (diffAdditions ?? this.diffAdditions),
       diffDeletions: clearDiff ? null : (diffDeletions ?? this.diffDeletions),
       diffLoading: clearDiff ? false : (diffLoading ?? this.diffLoading),
+      diffFailed: clearDiff ? false : (diffFailed ?? this.diffFailed),
       diffCommitSha: (clearDiff || clearDiffCommitSha)
           ? null
           : (diffCommitSha ?? this.diffCommitSha),

@@ -325,6 +325,7 @@ describe("a declared wait does not outlive what ends it", () => {
     expect(task(ids[0]!).waitingOnTaskId).toBeUndefined();
     await pause(ids[1]!, ids[0]!);
     const wire = buildLeadStateWire({
+    doneCount: 0,
       state: ctxOf(rig).read(), projectId: "p", now: Date.now(), storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
     });
     expect(ctxOf(rig).read().tasks.find((x) => x.id === ids[1]!)!.waitingOnTaskId).toBe(ids[0]!);

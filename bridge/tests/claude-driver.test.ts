@@ -125,7 +125,7 @@ describe("Claude MCP input", () => {
     try {
       const result = elicit({ serverName: "existing-server", message: "Choose a workspace", requestedSchema: {
         type: "object", properties: { workspace: { type: "string" }, approved: { type: "boolean" } },
-      } }, { signal: new AbortController().signal });
+      } }, { signal: new AbortController().signal, requestId: "r1" });
       const questions = sent.filter((m) => m.type === "agent:question");
       expect(questions).toHaveLength(2);
       expect(questions[0]!.prompt).toContain("existing-server");
@@ -139,7 +139,7 @@ describe("Claude MCP input", () => {
     const { driver, sent, elicit } = makeDriver();
     await driver.start();
     try {
-      const result = elicit({ serverName: "existing", message: "Authenticate", mode: "url", url: "https://example.com/auth" }, { signal: new AbortController().signal });
+      const result = elicit({ serverName: "existing", message: "Authenticate", mode: "url", url: "https://example.com/auth" }, { signal: new AbortController().signal, requestId: "r1" });
       const question = sent.find((m) => m.type === "agent:question")!;
       expect(question.prompt).toContain("https://example.com/auth");
       driver.resolveQuestion(question.questionId, "done");
@@ -152,7 +152,7 @@ describe("Claude MCP input", () => {
     await driver.start();
     const abort = new AbortController();
     try {
-      const result = elicit({ serverName: "existing", message: "Input", mode: "form" }, { signal: abort.signal });
+      const result = elicit({ serverName: "existing", message: "Input", mode: "form" }, { signal: abort.signal, requestId: "r1" });
       abort.abort();
       expect(await result).toEqual({ action: "cancel" });
       expect(sent.some((m) => m.type === "agent:request-retracted")).toBe(true);
@@ -164,14 +164,14 @@ describe("Claude MCP input", () => {
     await driver.start();
     try {
       const form = { serverName: "existing", message: "Proceed?", requestedSchema: { type: "object" as const, properties: {} } };
-      const allowed = elicit(form, { signal: new AbortController().signal });
+      const allowed = elicit(form, { signal: new AbortController().signal, requestId: "r1" });
       const perm = sent.find((m) => m.type === "agent:permission-request")!;
       expect(perm.title).toBe("existing: Proceed?");
       driver.resolvePermission(perm.permissionId, "ok");
       expect(await allowed).toEqual({ action: "accept", content: {} });
 
       const abort = new AbortController();
-      const cancelled = elicit(form, { signal: abort.signal });
+      const cancelled = elicit(form, { signal: abort.signal, requestId: "r1" });
       abort.abort();
       expect(await cancelled).toEqual({ action: "cancel" });
       expect(sent.some((m) => m.type === "agent:request-retracted")).toBe(true);
@@ -183,7 +183,7 @@ describe("Claude MCP input", () => {
     const { driver, sent, elicit } = makeDriver();
     await driver.start();
     try {
-      const result = elicit({ serverName: "existing", message: "Input", mode: "form" }, { signal: new AbortController().signal });
+      const result = elicit({ serverName: "existing", message: "Input", mode: "form" }, { signal: new AbortController().signal, requestId: "r1" });
       const question = sent.find((m) => m.type === "agent:question")!;
       driver.resolveQuestion(question.questionId, "not json");
       expect(await result).toEqual({ action: "decline" });
@@ -313,7 +313,11 @@ describe("ClaudeDriver.start", () => {
     expect(caps).toBeDefined();
     // The early frame is explicitly not-ready: models aren't discovered yet, so
     // the app shows a loading indicator rather than an empty selector row.
-    if (caps?.type === "agent:capabilities") expect(caps.ready).toBe(false);
+    if (caps?.type === "agent:capabilities") {
+      expect(caps.ready).toBe(false);
+      // Nothing in the Claude backend implements revert, so it must not be offered.
+      expect(caps.canRevert).toBe(false);
+    }
   });
 
   it("flips ready:false → ready:true once the model catalog is discovered", async () => {

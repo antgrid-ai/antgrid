@@ -17,6 +17,7 @@ Future<LeadTaskModel> _pump(
   bool full = true,
   bool withBase = true,
   bool reportOnly = false,
+  Object? firstStop,
   List<Map<String, Object?>>? sent,
   LeadOutcome Function(Map<String, Object?>)? reply,
   bool phone = false,
@@ -39,6 +40,13 @@ Future<LeadTaskModel> _pump(
         ...((json['goals'] as List).first as Map<String, Object?>),
         'proof': {'kind': 'report'},
       },
+    ];
+  }
+  if (firstStop != null) {
+    final goals = json['goals'] as List;
+    json['goals'] = [
+      {...(goals.first as Map<String, Object?>), 'stop': firstStop},
+      ...goals.skip(1),
     ];
   }
   if (base != null) json['base'] = base;
@@ -123,7 +131,7 @@ void main() {
     });
   });
 
-  testWidgets('full card lists goals, keeps quotes to hover, Start right of Cancel', (
+  testWidgets('full card lists goals, keeps quotes to hover, Start left of Cancel', (
     tester,
   ) async {
     await _pump(tester);
@@ -141,7 +149,7 @@ void main() {
     expect(find.text('Or reply to change anything'), findsNothing);
     expect(
       tester.getTopLeft(_button('Start')).dx,
-      greaterThan(tester.getTopLeft(_button('Cancel')).dx),
+      lessThan(tester.getTopLeft(_button('Cancel')).dx),
     );
   });
 
@@ -660,6 +668,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text("Couldn't read the branches."), findsOneWidget);
     expect(find.byType(CarbonToast), findsNothing);
+  });
+
+  for (final phone in [false, true]) {
+    testWidgets('a stop shows between the draft goals (phone: $phone)', (
+      tester,
+    ) async {
+      await _pump(tester, phone: phone, firstStop: {'kind': 'user'});
+      final line = tester.getRect(find.text('Stops here for your OK'));
+      expect(
+        line.top,
+        greaterThanOrEqualTo(
+          tester.getRect(find.textContaining('Add the toggle')).bottom,
+        ),
+      );
+      expect(
+        line.bottom,
+        lessThanOrEqualTo(
+          tester.getRect(find.textContaining('2 · ')).top,
+        ),
+      );
+    });
+  }
+
+  testWidgets('no stop line on a draft whose only goal carries it', (
+    tester,
+  ) async {
+    await _pump(tester, reportOnly: true, firstStop: {'kind': 'user'});
+    expect(find.textContaining('Stops here'), findsNothing);
   });
 }
 

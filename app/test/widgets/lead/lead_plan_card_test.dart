@@ -4,8 +4,12 @@ import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_tasks_tab.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/lead_tasks_view.dart';
+import 'package:antgrid/models/workspace_view.dart';
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/widgets/lead/lead_plan_card.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -280,12 +284,22 @@ void main() {
     expect(find.textContaining('Start task'), findsNothing);
 
     final openLink = tester.widget<CarbonLink>(
-      find.byWidgetPredicate((w) => w is CarbonLink && w.label == 'Open to-do list'),
+      find.byWidgetPredicate((w) => w is CarbonLink && w.label == 'Open Tasks'),
     );
     expect((openLink.icon! as CarbonIcon).icon, CarbonIcons.arrowRight);
-    await tester.tap(find.text('Open to-do list'));
+    await tester.tap(find.text('Open Tasks'));
     await tester.pump();
-    expect(rig.container.read(leadTodosPanelProvider), 's-lead');
+    expect(
+      rig.container.read(leadTasksTabProvider('s-lead')),
+      const LeadTasksTabState(
+        jumpTo: LeadTaskGroup.upNext,
+        takeFocus: true,
+      ),
+    );
+    expect(
+      rig.container.read(pendingWorkspaceViewProvider)?.value,
+      WorkspaceView.tasks,
+    );
   });
 
   testWidgets('a replaced plan is one quiet line', (tester) async {
@@ -295,7 +309,7 @@ void main() {
     );
 
     expect(find.text('To-do · 2 items'), findsOneWidget);
-    expect(find.text('Open to-do list'), findsNothing);
+    expect(find.text('Open Tasks'), findsNothing);
     expect(find.textContaining('Start task'), findsNothing);
   });
 
@@ -309,4 +323,46 @@ void main() {
     expect(size.height, greaterThanOrEqualTo(44));
     expect(size.width, greaterThan(300));
   });
+
+  for (final phone in [false, true]) {
+    testWidgets('a stop shows between the goals of an item (phone: $phone)', (
+      tester,
+    ) async {
+      final rig = await _pump(tester, phone: phone);
+      final items = leadPlanJson()['items'] as List;
+      Map<String, Object?> goal(String quote, String stop) => {
+        'title': quote,
+        'quote': quote,
+        'proof': {'kind': 'report'},
+        'stop': {'kind': stop},
+      };
+      await _load(
+        tester,
+        rig,
+        _plan(
+          patch: {
+            'items': [
+              {
+                ...(items.first as Map<String, Object?>),
+                'goals': [goal('find the cause', 'check'), goal('fix it', 'user')],
+              },
+              items.last,
+            ],
+          },
+        ),
+      );
+      final line = tester.getRect(find.text('Stops here to check'));
+      expect(
+        line.top,
+        greaterThanOrEqualTo(
+          tester.getRect(find.text('Goal: “find the cause”')).bottom,
+        ),
+      );
+      expect(
+        line.bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Goal: “fix it”')).top),
+      );
+      expect(find.text('Stops here for your OK'), findsNothing);
+    });
+  }
 }

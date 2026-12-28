@@ -11,26 +11,13 @@ import {
 } from "../handoff";
 import { codexHomeDir } from "./home";
 import {
-  locateBaseRollout,
+  MAX_LINEAGE_DEPTH,
+  baseSegment,
   locateThreadRollout,
-  readFirstRecord,
   rolloutKey,
   wholeLineLength,
+  type Segment,
 } from "./rollout-locate";
-
-const MAX_LINEAGE_DEPTH = 16;
-
-interface Segment {
-  source: RolloutSource;
-  /** Decompressed bytes of this file that belong to the thread; undefined for the leaf. */
-  end?: number;
-}
-
-function historyBase(meta: unknown): { threadId: unknown; end: unknown } | undefined {
-  const base = (meta as { payload?: { history_base?: { thread_id?: unknown; end_byte_offset?: unknown } | null } } | undefined)
-    ?.payload?.history_base;
-  return base ? { threadId: base.thread_id, end: base.end_byte_offset } : undefined;
-}
 
 /** A forked or rolled-back thread keeps its earlier turns, including the
  * original task, in another file that its first record points into. */
@@ -38,22 +25,13 @@ async function lineage(leaf: RolloutSource, home: string, signal: AbortSignal): 
   const chain: Segment[] = [{ source: leaf }];
   const visited = new Set([rolloutKey(leaf)]);
   for (;;) {
-    const current = chain[chain.length - 1]!;
-    const base = historyBase(await readFirstRecord(current.source));
+    const base = await baseSegment(chain[chain.length - 1]!.source, visited, { home, signal });
     if (!base) return chain;
     if (chain.length > MAX_LINEAGE_DEPTH) {
       throw new HandoffSnapshotError("UNREADABLE", "A Codex thread's history is chained too deeply to copy.");
     }
-    if (typeof base.threadId !== "string" || !SAFE_NATIVE_ID.test(base.threadId)) {
-      throw new HandoffSnapshotError("UNREADABLE", "A Codex history base names an unsafe thread id.");
-    }
-    if (typeof base.end !== "number" || !Number.isSafeInteger(base.end) || base.end <= 0) {
-      throw new HandoffSnapshotError("UNREADABLE", "A Codex history base has no usable byte offset.");
-    }
-    const source = await locateBaseRollout(base.threadId, visited, { home, signal });
-    if (!source) throw new HandoffSnapshotError("UNREADABLE", "A Codex history base rollout was not found.");
-    visited.add(rolloutKey(source));
-    chain.push({ source, end: base.end });
+    visited.add(rolloutKey(base.source));
+    chain.push(base);
   }
 }
 

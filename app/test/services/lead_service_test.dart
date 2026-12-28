@@ -261,6 +261,34 @@ void main() {
     });
   });
 
+  // The chat and the Tasks tab each hold the lease, and a phone swiping between
+  // them disposes one only after the other has taken it.
+  test('the view stays held until its last holder lets go', () {
+    fakeAsync((async) {
+      final (t, service) = _fakeZoneService(async);
+      final chat = Object();
+      final tasks = Object();
+      List<Object?> sentVisible() => [
+        for (final m in _requests(t, 'view')) (m['action'] as Map)['visible'],
+      ];
+      service.setViewVisible(true, holder: chat);
+      service.setViewVisible(true, holder: tasks);
+      service.setViewVisible(false, holder: chat);
+      async.flushMicrotasks();
+      expect(sentVisible(), [true]);
+      async.elapse(const Duration(seconds: 60));
+      async.flushMicrotasks();
+      expect(_viewIds(t), hasLength(2), reason: 'still refreshed');
+      service.setViewVisible(false, holder: tasks);
+      async.flushMicrotasks();
+      expect(sentVisible().last, isFalse);
+      final after = _viewIds(t).length;
+      async.elapse(const Duration(minutes: 5));
+      async.flushMicrotasks();
+      expect(_viewIds(t), hasLength(after));
+    });
+  });
+
   test('a view lease is not held for a connection and is re-sent on up', () {
     fakeAsync((async) {
       final (t, service) = _fakeZoneService(async);

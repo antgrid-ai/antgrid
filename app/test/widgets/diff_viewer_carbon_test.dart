@@ -273,7 +273,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Add a comment (optional)'), findsOneWidget);
+    expect(find.text('Comment (optional)'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }
 

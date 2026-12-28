@@ -78,6 +78,8 @@ const LEAD_CONFIG = {
   "features.shell_tool": true,
   "features.unified_exec": true,
   "features.multi_agent": false,
+  "agents.enabled": false,
+  "features.multi_agent_v2": false,
   "features.browser_use": false,
   "features.in_app_browser": false,
   "features.computer_use": false,
@@ -288,6 +290,41 @@ describe("codex lead", () => {
     expect(t.sent.some((m) => m.type === "agent:error")).toBe(true);
     expect(t.disposed.count).toBe(1);
   });
+
+  it("a Codex too old to turn subagents off refuses start before any thread", async () => {
+    const t = leadDriver({ initialize: () => ({ userAgent: "antgrid-bridge/0.144.2 (Windows 10.0; x86_64) term" }) });
+    await expect(t.driver.start()).rejects.toThrow("The orchestrator needs Codex 0.145.0 or later.");
+    expect(t.violations).toEqual(["tools mismatch: codex 0.144.2 cannot turn subagents off"]);
+    expect(t.calls.map((c) => c.method)).toEqual(["initialize"]);
+  });
+
+  for (const userAgent of ["antgrid-bridge/0.145.0 (Linux; x86_64)", "antgrid-bridge/0.179.0-alpha.2 (Mac OS)", "antgrid-bridge/0.0.0 (Linux)", "unrecognised"]) {
+    it(`Codex reporting ${JSON.stringify(userAgent)} starts with agents off`, async () => {
+      const t = leadDriver({ initialize: () => ({ userAgent }) });
+      await t.driver.start();
+      expect(t.violations).toEqual([]);
+      expect(t.calls.find((c) => c.method === "thread/start")!.params.config).toEqual(LEAD_CONFIG);
+    });
+  }
+
+  for (const [item, label] of [
+    [{ type: "collabAgentToolCall", id: "c1", tool: "spawnAgent", status: "inProgress", receiverThreadIds: [] }, "spawnAgent"],
+    [{ type: "subAgentActivity", id: "a1", kind: "started" }, "started"],
+  ] as const) {
+    it(`a ${item.type} item aborts the lead and nothing else`, async () => {
+      const t = leadDriver();
+      await t.driver.start();
+      t.fire("item/started", { turnId: "t", item });
+      expect(t.violations).toEqual([`tools mismatch: subagent ${label}`]);
+      expect(t.disposed.count).toBe(1);
+
+      const fake = fakeEndpoint();
+      const ordinary = new CodexDriver({ sessionId: "s", endpoint: fake.endpoint, sendMessage: () => {}, cwd: "/p", platform: "win32" });
+      await ordinary.start();
+      fake.fire("item/started", { turnId: "t", item });
+      expect(fake.disposed.count).toBe(0);
+    });
+  }
 
   for (const name of ["codex_apps", "cua_repl"]) {
     it(`Codex's own ${name} server starting aborts the lead`, async () => {

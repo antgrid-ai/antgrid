@@ -424,12 +424,13 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     resume: (id) => [`--resume=${id}`],
     initialPrompt: () => [],
     fork: copilotFork,
-    // Measured against 1.0.103 on Windows: one Ctrl-C only arms the quit
-    // ("ctrl+c again to exit") and the session never leaves; two, 300ms apart,
-    // exit an idle session in 1.5-2.1s with code 0. A single-press ask spent
-    // the whole grace and force-killed, which also skipped Copilot's shutdown
-    // flush of its last turn.
-    gracefulExit: { keystrokes: [ETX, ETX] },
+    // Measured against 1.0.121 and 1.0.129 on Windows: one Ctrl-C only arms the
+    // quit ("ctrl+c again to exit"), and two, 300ms apart, exit an idle session
+    // in about 1s with code 0. The third covers the press a running turn spends
+    // on being cancelled: with two, a session stopped mid-turn sat at the quit
+    // hint until the grace ran out and was force-killed, which also skipped
+    // Copilot's shutdown flush of its last turn.
+    gracefulExit: { keystrokes: [ETX, ETX, ETX] },
     // Measured against 1.0.95 and 1.0.103 in an untrusted folder: "Yes" is highlighted.
     startupPrompts: ["Confirm folder trust", "Do you trust the files in this folder?"],
     hooks: copilotHooks,
@@ -577,10 +578,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       transcript: {
         cmd: (prompt, model) =>
           ["kilo", "run", ...(installedKiloLine("kilo") === "v2" ? [OPENCODE_STANDALONE] : []), "--agent", "plan", ...(model ? ["--model", model] : []), prompt],
-        // Kilo 2 has no KILO_DB and reads OPENCODE_DB; setting both keeps the
-        // store in memory on either line. Without --standalone a 2.x run would
-        // also start the user's shared service holding this variable.
-        env: { KILO_DB: ":memory:", OPENCODE_DB: ":memory:" },
+        // Kilo 2 ignores KILO_DB and reads KILO2_DB, then OPENCODE_DB. All three
+        // are set so the store stays in memory on either line, even when the
+        // user's own environment points KILO2_DB at a file. Without --standalone
+        // a 2.x run would also start the user's shared service holding them.
+        env: { KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" },
         noHistory: "ephemeral-store",
         // No usage descriptor. `kilo run --format json` exists and its event
         // shape was read out of the shipped binary, but no successful run has
@@ -661,6 +663,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       "Trust this folder?", "Trust folder or repository?", "Welcome to Mistral Vibe",
       "Legacy Vibe API keys are retiring", "Switching to Mistral account sign-in",
     ],
+    // On Windows 3.x folds a key within 60 ms of a run of three or more into one
+    // paste, Enter included (vibe/cli-rust/src/key_burst.rs). On 3.2.7 and 3.2.9
+    // 20 and 30 ms never submitted and 45 ms did 1 time in 4; 3.2.9 took every
+    // submit from 60 ms up. 2.24.5 has no such window.
+    submitGapMs: { win32: 250 },
     // No headless entry, and `-p --agent ask` must not come back as one. Read
     // against mistralai/mistral-vibe v2.24.5: `ask` is the APPROVAL-gated
     // profile ("Requires approval for tool executions"), not a read-only one —

@@ -66,6 +66,7 @@ class LeadAdvertSummary {
     this.tool,
     required this.tasks,
     this.drafts = 0,
+    this.answered = 0,
     required this.unfinished,
     required this.needsYou,
     this.needsYouItems = const [],
@@ -84,6 +85,10 @@ class LeadAdvertSummary {
 
   /// Tasks the user has not started yet; the bridge keeps them out of [tasks].
   final int drafts;
+
+  /// Finished tasks that ended in an answer; the bridge keeps them out of
+  /// [tasks].
+  final int answered;
   final int unfinished;
   final int needsYou;
 
@@ -91,7 +96,11 @@ class LeadAdvertSummary {
   final List<LeadAdvertNeedsYouItem> needsYouItems;
   final bool storeUnreadable;
 
-  /// Every task is done or cancelled, so the row reads muted rather than busy.
+  /// Finished tasks waiting for the user to mark them done. An older bridge
+  /// still counts cancelled ones in [tasks], and so here.
+  int get toReview => tasks > unfinished ? tasks - unfinished : 0;
+
+  /// Nothing is open or drafted, and some tasks wait for review.
   bool get finished => unfinished == 0 && drafts == 0 && tasks > 0;
 
   /// Null for anything that is not a summary object; a malformed item drops
@@ -113,6 +122,7 @@ class LeadAdvertSummary {
       tool: tool is String && tool.isNotEmpty ? tool : null,
       tasks: _count(tasks),
       drafts: _count(json['drafts']),
+      answered: _count(json['answered']),
       unfinished: _count(json['unfinished']),
       needsYou: _count(json['needsYou']),
       needsYouItems: [
@@ -135,6 +145,7 @@ class LeadAdvertSummary {
       other.tool == tool &&
       other.tasks == tasks &&
       other.drafts == drafts &&
+      other.answered == answered &&
       other.unfinished == unfinished &&
       other.needsYou == needsYou &&
       _items.equals(other.needsYouItems, needsYouItems) &&
@@ -148,6 +159,7 @@ class LeadAdvertSummary {
     tool,
     tasks,
     drafts,
+    answered,
     unfinished,
     needsYou,
     _items.hash(needsYouItems),

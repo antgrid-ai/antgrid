@@ -103,6 +103,21 @@ Finder _closeGlyphs() => find.byWidgetPredicate(
   (w) => w is CarbonIcon && w.icon == CarbonIcons.close,
 );
 
+/// Answers the question a running terminal's kill asks first.
+Future<void> _confirmKill(WidgetTester tester, {String button = 'Kill'}) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+  expect(find.text('Kill terminal'), findsOneWidget);
+  await tester.tap(
+    find.descendant(
+      of: find.byType(CarbonModal),
+      matching: find.widgetWithText(CarbonButton, button),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
 Finder _scrollButton(CarbonIcons glyph) =>
     find.byWidgetPredicate((w) => w is CarbonIcon && w.icon == glyph);
 
@@ -148,10 +163,20 @@ void main() {
     final transport = await _pumpPanel(tester);
 
     await tester.tap(_closeGlyphs().last);
-    await tester.pump();
+    await _confirmKill(tester);
 
     expect(_sent(transport, 'terminal:stop').single['terminalId'], 'terminal-2');
     expect(find.text('Terminal 2'), findsNothing);
+  });
+
+  testWidgets('cancelling a kill leaves the terminal running', (tester) async {
+    final transport = await _pumpPanel(tester);
+
+    await tester.tap(find.text('Kill'));
+    await _confirmKill(tester, button: 'Cancel');
+
+    expect(_sent(transport, 'terminal:stop'), isEmpty);
+    expect(find.text('Terminal 1'), findsOneWidget);
   });
 
   testWidgets('Kill on a terminal shown without a recorded pick moves to its '
@@ -163,7 +188,7 @@ void main() {
     expect(find.byKey(const ValueKey('terminal-3')), findsOneWidget);
 
     await tester.tap(find.text('Kill'));
-    await tester.pump();
+    await _confirmKill(tester);
 
     expect(find.byKey(const ValueKey('terminal-2')), findsOneWidget);
   });
@@ -274,8 +299,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     await tester.tap(find.text('Kill'));
-    await tester.pump();
-    await tester.pump();
+    await _confirmKill(tester);
     await tester.pump();
 
     expect(find.byKey(const ValueKey('terminal-2')), findsOneWidget);

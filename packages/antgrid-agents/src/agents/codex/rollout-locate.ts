@@ -10,9 +10,9 @@ import {
 } from "../handoff";
 import { stateDbVersion } from "./title";
 
-// The bridge's rollout-read.ts resolves a thread for live reading and is
-// deliberately blind to `.zst` and `archived_sessions/`. A handoff needs the
-// opposite: any representation of the rollout, so it resolves on its own.
+// rollout-read.ts resolves a thread for live reading and is deliberately blind
+// to `archived_sessions/`. A handoff needs any representation of the rollout,
+// so it resolves on its own.
 
 const STORE_DIRS = ["sessions", "archived_sessions"] as const;
 const SCAN_DEPTH = 5;
@@ -198,6 +198,40 @@ export async function readFirstRecord(source: RolloutSource): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+function historyBase(meta: unknown): { threadId: unknown; end: unknown } | undefined {
+  const base = (meta as { payload?: { history_base?: { thread_id?: unknown; end_byte_offset?: unknown } | null } } | undefined)
+    ?.payload?.history_base;
+  return base ? { threadId: base.thread_id, end: base.end_byte_offset } : undefined;
+}
+
+export const MAX_LINEAGE_DEPTH = 16;
+
+export interface Segment {
+  source: RolloutSource;
+  /** Decompressed bytes of this file that belong to the thread; undefined for the leaf. */
+  end?: number;
+}
+
+/** The earlier part of a thread's history that `source` continues from, or
+ * undefined when it holds the thread from its start. */
+export async function baseSegment(
+  source: RolloutSource,
+  visited: ReadonlySet<string>,
+  args: LocateArgs,
+): Promise<Required<Segment> | undefined> {
+  const base = historyBase(await readFirstRecord(source));
+  if (!base) return undefined;
+  if (typeof base.threadId !== "string" || !SAFE_NATIVE_ID.test(base.threadId)) {
+    throw new HandoffSnapshotError("UNREADABLE", "A Codex history base names an unsafe thread id.");
+  }
+  if (typeof base.end !== "number" || !Number.isSafeInteger(base.end) || base.end <= 0) {
+    throw new HandoffSnapshotError("UNREADABLE", "A Codex history base has no usable byte offset.");
+  }
+  const located = await locateBaseRollout(base.threadId, visited, args);
+  if (!located) throw new HandoffSnapshotError("UNREADABLE", "A Codex history base rollout was not found.");
+  return { source: located, end: base.end };
 }
 
 /** Decompressed length up to and including the last newline. */

@@ -45,6 +45,11 @@ const _kForkReplyTimeout = Duration(seconds: 90);
 String sessionNotSentCopy(String? machine) =>
     "Not sent — ${machine ?? 'the machine'} isn't connected.";
 
+/// What to tell the user when an action found no live connection to the
+/// session's project to send it on.
+const String kProjectNotConnectedCopy =
+    "This project isn't connected right now. Try again in a moment.";
+
 /// What a `session:setup` request asks of an isolated session's provisioning
 /// run: [skip] releases the queued agent start and leaves setup running,
 /// [cancel] kills the run, [rerun] starts a fresh one from a finished state.

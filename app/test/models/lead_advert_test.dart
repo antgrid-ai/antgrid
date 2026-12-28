@@ -100,6 +100,9 @@ void main() {
     expect(held, isNot(none));
     expect(held.hashCode, isNot(none.hashCode));
     expect(LeadAdvertSummary.fromJson({...base, 'drafts': -3})!.drafts, 0);
+    final read = LeadAdvertSummary.fromJson({...base, 'answered': 2})!;
+    expect(read.answered, 2);
+    expect(read, isNot(none));
     expect(LeadAdvertSummary.fromJson({...base, 'drafts': 'x'})!.drafts, 0);
   });
 }

@@ -79,7 +79,8 @@ class LeadQuestionChoices extends StatefulWidget {
   final List<Widget> header;
   final List<Widget> trailing;
 
-  /// The hosting card's own buttons, placed before Back, Next or Send.
+  /// The hosting card's own buttons: after Send, or before a wizard's Back and
+  /// Next.
   final List<Widget> extraButtons;
 
   /// Null hides the Send button, for a parent that sends with its own control.
@@ -95,6 +96,10 @@ class LeadQuestionChoices extends StatefulWidget {
 }
 
 class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
+  /// Whether the running request came from this form's Send: the card can be
+  /// busy with another button's answer.
+  bool _sent = false;
+
   final Map<String, String?> _picks = {};
   final Map<String, TextEditingController> _texts = {};
   final Set<String> _elseOn = {};
@@ -115,6 +120,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
   @override
   void didUpdateWidget(LeadQuestionChoices old) {
     super.didUpdateWidget(old);
+    if (old.busy && !widget.busy) _sent = false;
     // Only a changed pick is reported: a parent that rebuilds on onChanged
     // hands over a new question list each time, so reporting every update
     // would loop.
@@ -241,79 +247,6 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
     _notify();
   }
 
-  Widget _tile({
-    required CarbonThemeData theme,
-    required String label,
-    String? detail,
-    required bool selected,
-    required VoidCallback? onPressed,
-  }) {
-    final c = theme.colors;
-    final ty = theme.typography;
-    final enabled = onPressed != null;
-    // A radio row rather than a clickable tile: a tile's arrow says a tap moves
-    // on, and a pick here only selects until Next.
-    return CarbonInteraction(
-      label: detail == null || detail.isEmpty ? label : '$label. $detail',
-      selected: selected,
-      checked: selected,
-      inMutuallyExclusiveGroup: true,
-      excludeChildSemantics: true,
-      onPressed: onPressed,
-      builder: (context, s, _) => CarbonFocusRing(
-        visible: s.focusVisible,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: theme.controlHeight),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: s.pressed
-                  ? c.layerActive01
-                  : s.hovered
-                  ? c.layerHover01
-                  : selected
-                  ? c.layerSelected01
-                  : null,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: CarbonSpacing.spacing03,
-                vertical: CarbonSpacing.spacing02,
-              ),
-              child: Row(
-                children: [
-                  _RadioMark(
-                    selected: selected,
-                    color: enabled ? c.iconPrimary : c.iconDisabled,
-                  ),
-                  const SizedBox(width: CarbonSpacing.spacing03),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          label,
-                          style: ty.body.copyWith(
-                            color: enabled ? c.textPrimary : c.textDisabled,
-                          ),
-                        ),
-                        if (detail != null && detail.isNotEmpty)
-                          Text(
-                            detail,
-                            style: ty.helper.copyWith(color: c.textSecondary),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   List<Widget> _questionBlock(CarbonThemeData theme, int i) {
     final c = theme.colors;
     final ty = theme.typography;
@@ -338,8 +271,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
     for (final o in q.options) {
       out.add(const SizedBox(height: CarbonSpacing.spacing01));
       out.add(
-        _tile(
-          theme: theme,
+        LeadRadioRow(
           label: o.recommended ? leadRecommendedLabel(o.label) : o.label,
           detail: o.detail,
           selected: !elseSelected && _picks[q.id] == o.id,
@@ -349,8 +281,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
     }
     out.add(const SizedBox(height: CarbonSpacing.spacing01));
     out.add(
-      _tile(
-        theme: theme,
+      LeadRadioRow(
         label: kLeadSomethingElse,
         selected: elseSelected,
         onPressed: widget.busy ? null : () => _pickElse(q.id),
@@ -361,7 +292,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
       out.add(
         CarbonTextInput(
           controller: _texts[q.id],
-          placeholder: kLeadSomethingElseHint,
+          label: kLeadSomethingElseHint,
           maxLength: 1000,
           maxLines: 4,
           enabled: !widget.busy,
@@ -497,7 +428,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
 
     children.addAll(widget.trailing);
 
-    final buttons = <Widget>[...widget.extraButtons];
+    final buttons = <Widget>[if (wizard) ...widget.extraButtons];
     if (wizard && _step > 0) {
       buttons.add(
         CarbonButton(
@@ -526,12 +457,19 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
           label: widget.sendLabel,
           kind: CarbonButtonKind.primary,
           expand: phone,
-          onPressed: widget.busy || answers == null
+          busy: widget.busy && _sent,
+          onPressed: (widget.busy && _sent)
+              ? () {}
+              : widget.busy || answers == null
               ? null
-              : () => onSend(answers),
+              : () {
+                  _sent = true;
+                  onSend(answers);
+                },
         ),
       );
     }
+    if (!wizard) buttons.addAll(widget.extraButtons);
     final footer = <Widget>[];
     if (buttons.isNotEmpty) {
       footer.add(const SizedBox(height: CarbonSpacing.spacing04));
@@ -548,7 +486,11 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
                 ],
               )
             : Align(
-                alignment: Alignment.centerRight,
+                // Stepping through questions is a wizard, where Carbon puts the
+                // primary last, on the right.
+                alignment: wizard
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
                 child: Wrap(
                   spacing: CarbonSpacing.spacing03,
                   runSpacing: CarbonSpacing.spacing03,
@@ -565,6 +507,92 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
     return LeadCardScroll(
       content: [...widget.header, ...children],
       footer: footer,
+    );
+  }
+}
+
+/// A radio row rather than a clickable tile: a tile's arrow says a tap moves
+/// on, and a pick here only selects until Next or Send.
+class LeadRadioRow extends StatelessWidget {
+  const LeadRadioRow({
+    super.key,
+    required this.label,
+    this.detail,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final String? detail;
+  final bool selected;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final c = theme.colors;
+    final ty = theme.typography;
+    final enabled = onPressed != null;
+    final detail = this.detail;
+    final hasDetail = detail != null && detail.isNotEmpty;
+    return CarbonInteraction(
+      label: hasDetail ? '$label. $detail' : label,
+      selected: selected,
+      checked: selected,
+      inMutuallyExclusiveGroup: true,
+      excludeChildSemantics: true,
+      onPressed: onPressed,
+      builder: (context, s, _) => CarbonFocusRing(
+        visible: s.focusVisible,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: theme.controlHeight),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: s.pressed
+                  ? c.layerActive01
+                  : s.hovered
+                  ? c.layerHover01
+                  : selected
+                  ? c.layerSelected01
+                  : null,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: CarbonSpacing.spacing03,
+                vertical: CarbonSpacing.spacing02,
+              ),
+              child: Row(
+                children: [
+                  _RadioMark(
+                    selected: selected,
+                    color: enabled ? c.iconPrimary : c.iconDisabled,
+                  ),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          label,
+                          style: ty.body.copyWith(
+                            color: enabled ? c.textPrimary : c.textDisabled,
+                          ),
+                        ),
+                        if (hasDetail)
+                          Text(
+                            detail,
+                            style: ty.helper.copyWith(color: c.textSecondary),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -29,6 +29,11 @@ class BrandMark extends StatelessWidget {
   /// measuring (the window title bar's centred search box does).
   static const double iconHeight = 18;
 
+  /// The empty space left of the first chevron in [BrandMark.lockup], in the
+  /// artwork's own proportions (its viewBox is 145.33 high), so a layout can
+  /// line up the drawn mark rather than its box.
+  static double lockupInset(double height) => height * 15.45 / 145.33;
+
   /// Below this the four chevrons smear into each other and the two-agent cut
   /// reads better. Same threshold the generator tiers its rasters on
   /// (`tierFor` in `scripts/gen-brand-icons.ts`), keep them in lockstep.

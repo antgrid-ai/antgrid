@@ -4,7 +4,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readTailUntil } from "../../transcript-tail";
+import { openMaybeZstd, type RolloutSource } from "../handoff";
 import { codexHomeDir } from "./home";
+import { MAX_LINEAGE_DEPTH, baseSegment, rolloutKey } from "./rollout-locate";
 import { stateDbVersion } from "./title";
 
 // codex wraps typed input in a contextual template; everything before this
@@ -115,24 +117,98 @@ export async function findCodexRolloutPath(threadId: string, codexHome?: string)
  * UserMessage/AgentMessage items; legacy rollouts as user_message/agent_message.
  * Unknown line types (codex writes variants newer than any reader, e.g.
  * world_state) and torn lines are skipped, matching codex's own tolerant
- * loader. Never throws.
+ * loader. A forked or rolled-back thread's file starts at the fork point, so
+ * the messages before it are read from the rollouts it continues. Never throws.
  */
-export async function readLastCodexMessages(path: string, n: number): Promise<string[]> {
+export async function readLastCodexMessages(path: string, n: number, codexHome?: string): Promise<string[]> {
   if (n <= 0) return []; // slice(-0) === slice(0) — the whole array, not none
+  const own = await readOwnMessages(path, n);
+  if (own.compacted || !own.continues || own.msgs.length >= n) return own.msgs.slice(-n);
+  return [...await readBaseMessages(path, n - own.msgs.length, codexHome ?? codexHomeDir()), ...own.msgs].slice(-n);
+}
+
+interface Conversation {
+  msgs: string[];
+  /** A compaction checkpoint was read, so anything older left the context. */
+  compacted: boolean;
+  /** The first record was read and names a base. Without it the read may have
+   * stopped short, and the base's messages would follow a silent gap. */
+  continues: boolean;
+}
+
+async function readOwnMessages(path: string, n: number): Promise<Conversation> {
   if (path.endsWith(ZST)) {
     // A zstd frame has no tail to seek to, and a cold rollout no longer grows.
     try {
-      const raw = new TextDecoder().decode(await Bun.zstdDecompress(await readFile(path)));
-      return codexMessagesIn(raw).slice(-n);
+      return conversationIn(new TextDecoder().decode(await Bun.zstdDecompress(await readFile(path))));
     } catch {
-      return [];
+      return { msgs: [], compacted: false, continues: false };
     }
   }
   // Widened until it HAS n — same bound, same reason, as the Claude reader. A
   // rollout interleaves its conversation with response_item twins and tool
   // traffic this drops, so the share of a byte window that survives to here is
   // small and varies by session.
-  return (await readTailUntil(path, n, codexMessagesIn, { keepOversized: readsLine })).slice(-n);
+  let compacted = false;
+  let continues = false;
+  const parse = (raw: string) => {
+    const read = conversationIn(raw);
+    compacted ||= read.compacted;
+    continues ||= read.continues;
+    return read.msgs;
+  };
+  const msgs = await readTailUntil(path, n, parse, { keepOversized: readsLine });
+  return { msgs, compacted, continues };
+}
+
+// Finding a base scans the store and reading one streams it from its start.
+const BASE_READ_TIMEOUT_MS = 5_000;
+
+/** The last messages before `leafPath` begins. A base that is missing or
+ * unreadable ends the walk with what the nearer ones gave. */
+async function readBaseMessages(leafPath: string, n: number, home: string): Promise<string[]> {
+  let msgs: string[] = [];
+  try {
+    const signal = AbortSignal.timeout(BASE_READ_TIMEOUT_MS);
+    let source = await openMaybeZstd(leafPath);
+    const visited = new Set<string>();
+    while (source && msgs.length < n && visited.size < MAX_LINEAGE_DEPTH) {
+      visited.add(rolloutKey(source));
+      const base = await baseSegment(source, visited, { home, signal });
+      if (!base) break;
+      const read = await readPrefix(base.source, base.end, signal);
+      msgs = [...read.msgs, ...msgs];
+      if (read.compacted) break;
+      source = base.source;
+    }
+  } catch {
+    // The thread's own messages are still worth returning.
+  }
+  return msgs;
+}
+
+/** The conversation in the first `end` bytes of a rollout. What follows them
+ * was rolled back, or belongs to the thread this one was forked from. */
+async function readPrefix(source: RolloutSource, end: number, signal: AbortSignal): Promise<Conversation> {
+  const kept: string[] = [];
+  let pending: Uint8Array[] = [];
+  let left = end;
+  for await (const chunk of source.open()) {
+    signal.throwIfAborted();
+    const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, Math.min(chunk.byteLength, left));
+    left -= bytes.length;
+    let start = 0;
+    for (let nl = bytes.indexOf(0x0a); nl >= 0; nl = bytes.indexOf(0x0a, start)) {
+      const line = Buffer.concat([...pending, bytes.subarray(start, nl)]);
+      if (readsLine(line.toString("utf8", 0, LINE_HEAD_BYTES))) kept.push(line.toString("utf8"));
+      pending = [];
+      start = nl + 1;
+    }
+    // Copied: the source may reuse its chunk once the loop moves on.
+    if (start < bytes.length) pending.push(Uint8Array.from(bytes.subarray(start)));
+    if (left <= 0) break;
+  }
+  return conversationIn(kept.join("\n"));
 }
 
 // The first "type" in a rollout line is its own; only timestamp and ordinal
@@ -142,12 +218,13 @@ export async function readLastCodexMessages(path: string, n: number): Promise<st
 // output (MCP screenshots, command output) as item_completed events, and
 // claiming those would let them fill the windows again. A head too short to
 // name the payload or item is claimed rather than risk dropping a message.
+const LINE_HEAD_BYTES = 1024;
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const PAYLOAD_TYPE = /"payload":\{"type":"([a-z_]+)"/;
 const ITEM_TYPE = /"item":\{"type":"([A-Za-z]+)"/;
 const readsLine = (head: string) => {
   const type = LINE_TYPE.exec(head)?.[1];
-  if (type === "compacted") return true;
+  if (type === "compacted" || type === "session_meta") return true;
   if (type !== "event_msg") return false;
   const payload = PAYLOAD_TYPE.exec(head)?.[1];
   if (payload === undefined || payload === "user_message" || payload === "agent_message") return true;
@@ -156,8 +233,10 @@ const readsLine = (head: string) => {
   return item === undefined || item === "UserMessage" || item === "AgentMessage";
 };
 
-function codexMessagesIn(raw: string): string[] {
+function conversationIn(raw: string): Conversation {
   let out: string[] = [];
+  let compacted = false;
+  let continues = false;
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     let obj: any;
@@ -166,8 +245,10 @@ function codexMessagesIn(raw: string): string[] {
       // History before a compaction left the model's context; what the
       // checkpoint carries forward is the surviving base.
       out = compactedBase(obj.payload);
+      compacted = true;
       continue;
     }
+    if (obj?.type === "session_meta" && obj.payload?.history_base) continues = true;
     if (obj?.type !== "event_msg") continue;
     const p = obj.payload;
     if (p?.type === "item_completed") {
@@ -187,7 +268,7 @@ function codexMessagesIn(raw: string): string[] {
       if (text) out.push(text);
     }
   }
-  return out;
+  return { msgs: out, compacted, continues };
 }
 
 /** The turns a compaction checkpoint keeps verbatim in retained_context, user

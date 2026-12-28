@@ -13,22 +13,23 @@ const BUILD_URL_PREFIX = "/build";
 
 // Manifest keys match the `rollupOptions.input` paths in vite.config.ts.
 const ENTRIES = {
+  carbon: "src/ui/carbon.scss",
   styles: "src/ui/styles.css",
   htmx: "src/ui/entries/htmx.ts",
   checkout: "src/ui/entries/checkout.ts",
   dashboard: "src/ui/entries/dashboard.ts",
   devices: "src/ui/entries/devices.ts",
+  team: "src/ui/entries/team.ts",
   waitlist: "src/ui/entries/waitlist.ts",
 } as const;
 
 // Fonts reach the manifest as dependencies of styles.css, not as inputs, so
 // their keys are whatever path the installer laid the package down at —
-// `../node_modules/.bun/@fontsource-variable+inter@5.3.0/...` under Bun, a flat
+// `../node_modules/.bun/@fontsource-variable+ibm-plex-sans@5.3.1/...` under Bun, a flat
 // path under npm. Both carry the version, so an exact key would break on every
 // font-package bump. Match the basename instead, which is stable.
 const FONT_ENTRIES = {
-  fontDisplay: "archivo-latin-wght-normal.woff2",
-  fontSans: "inter-latin-wght-normal.woff2",
+  fontSans: "ibm-plex-sans-latin-wght-normal.woff2",
 } as const;
 
 export type AssetName = keyof typeof ENTRIES | keyof typeof FONT_ENTRIES;

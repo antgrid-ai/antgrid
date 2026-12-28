@@ -26,7 +26,11 @@ const _sessionId = 'sess-1';
 AgentItem _item(String id, String role, String text) =>
     AgentItem(itemId: id, kind: 'message', role: role, text: text);
 
-AgentSessionState _state(int turns) => AgentSessionState(
+AgentSessionState _state(
+  int turns, {
+  bool canRevert = true,
+}) => AgentSessionState(
+  capabilities: AgentCapabilities(sessionId: _sessionId, canRevert: canRevert),
   turns: [
     for (var i = 0; i < turns; i++)
       AgentTurn(
@@ -154,6 +158,18 @@ void main() {
     expect(list, lessThan(before));
     expect(before, lessThan(composer));
     expect(find.byType(TranscriptComposer), findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('revert is offered only by an agent that supports it', (
+    tester,
+  ) async {
+    final states = await _pump(tester, _state(1, canRevert: false));
+    expect(_revert, findsNothing);
+    states.add(_state(1));
+    await tester.pump();
+    await tester.pump();
+    expect(_revert, findsOneWidget);
     await _unmount(tester);
   });
 

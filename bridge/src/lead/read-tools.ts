@@ -322,6 +322,8 @@ export async function listLeadFiles(
   return listUnder(root, dir, a.glob, LIST_FILES_MAX);
 }
 
+const BAD_PATTERN = "The pattern is not a valid regular expression. Inline flags such as (?i) are not supported; write [Ll]ogin to match either case.";
+
 export async function searchLead(
   roots: LeadReadRoots,
   a: { pattern: string; glob?: string; under?: string; workerId?: string },
@@ -330,7 +332,7 @@ export async function searchLead(
   try {
     re = new RegExp(a.pattern);
   } catch {
-    throw new LeadRefusal("INVALID_ARGUMENT", "The pattern is not a valid regular expression.");
+    throw new LeadRefusal("INVALID_ARGUMENT", BAD_PATTERN);
   }
   const root = await resolveLeadRoot(roots, a.workerId);
   const dir = a.under === undefined ? root.real : (await resolveInside(root, a.under, true)).real;
@@ -372,7 +374,7 @@ export async function searchLead(
     });
     if (r.started && (r.exitCode === 0 || r.exitCode === 1)) return { matches, truncated };
     if (r.started && r.exitCode === 2 && matches.length === 0) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "The pattern is not a valid regular expression.");
+      throw new LeadRefusal("INVALID_ARGUMENT", BAD_PATTERN);
     }
     matches.length = 0;
     truncated = false;

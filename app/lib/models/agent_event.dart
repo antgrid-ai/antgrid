@@ -420,6 +420,9 @@ class AgentQuestion implements AgentEvent {
   final String prompt;
   final List<AgentQuestionOption> options;
   final bool isSecret;
+
+  /// Whether a multi_select refuses an empty answer.
+  final bool required;
   const AgentQuestion({
     required this.sessionId,
     required this.questionId,
@@ -428,6 +431,7 @@ class AgentQuestion implements AgentEvent {
     this.itemId,
     this.options = const [],
     this.isSecret = false,
+    this.required = false,
   });
 }
 
@@ -550,6 +554,9 @@ class AgentCapabilities implements AgentEvent {
   /// False while the driver is still discovering models/modes (an early frame
   /// carries empty lists). The composer shows a loading indicator until true.
   final bool ready;
+
+  /// Whether the agent can cut the conversation back to an earlier message.
+  final bool canRevert;
   final List<AgentCapabilityCommand> commands;
   final List<AgentCapabilityMode> modes;
   final List<AgentCapabilityModel> models;
@@ -559,6 +566,7 @@ class AgentCapabilities implements AgentEvent {
   const AgentCapabilities({
     required this.sessionId,
     this.ready = true,
+    this.canRevert = true,
     this.commands = const [],
     this.modes = const [],
     this.models = const [],
@@ -718,6 +726,7 @@ AgentEvent? parseAgentEvent(Map<String, dynamic> json) {
                   .toList()
             : const [],
         isSecret: json['isSecret'] as bool? ?? false,
+        required: json['required'] as bool? ?? false,
       );
     case 'agent:error':
       final err = AgentError.fromJson(json['error']);
@@ -771,6 +780,8 @@ AgentEvent? parseAgentEvent(Map<String, dynamic> json) {
         sessionId: json['sessionId'] as String? ?? '',
         // Absent = ready (legacy bridges / replayed snapshots predate the flag).
         ready: json['ready'] as bool? ?? true,
+        // A bridge from before the flag offered revert for every agent.
+        canRevert: json['canRevert'] as bool? ?? true,
         commands: _mapList(
           json['commands'],
           (c) => AgentCapabilityCommand(

@@ -54,13 +54,15 @@ import { sweepEvidence } from "./evidence";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
 import { positionOf } from "./todo-order";
 import { workersToSync } from "./decisions";
-import { createLeadOutbox, leadLineNeedsYouIds, leadLineTaskIds, type LeadQueuedLine } from "./outbox";
+import { DECISIONS_LINE, createLeadOutbox, leadLineNeedsYouIds, leadLineTaskIds, type LeadQueuedLine } from "./outbox";
 import { withoutQuestionReports } from "./withdrawn-reports";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
+import { LeadDoneLog } from "./done-log";
 import { restartedTaskIds, withStateBlock } from "./state-header";
 import { workerModeFor } from "./worker-mode";
-import { LEAD_EVENT, isTaskDoneLine, renderLeadEvent, type EventTaskIds, type LeadEventName } from "./templates";
+import { stopAhead } from "./stops";
+import { LEAD_EVENT, isTaskDoneLine, renderLeadEvent, renderStopHolds, type EventTaskIds, type LeadEventName } from "./templates";
 import { turnOutcome, type TurnOutcome } from "./turn-outcome";
 import { buildLeadStateWire } from "./wire";
 import {
@@ -105,6 +107,7 @@ import {
   discardDraft,
   dropGoal,
   editDraft,
+  getAnswerAction,
   getEvidenceAction,
   getTaskAction,
   hist,
@@ -118,6 +121,9 @@ import {
   resumeTask,
   say,
   autoCloseFinished,
+  listKeptCopies,
+  removeKeptCopy,
+  finishInterruptedCloses,
   setCleanupAfter,
   setQuietPushes,
   setWorkerMode,
@@ -258,6 +264,8 @@ export interface LeadCtx {
   readonly outbox: SessionBusDeliveryQueue;
   readonly approvedLines: Set<string>;
   readonly reports: Map<string, string[]>;
+  /** The same reports whole, only for agents in the user's folder: there the report is the result. */
+  readonly fullReports: Map<string, { at: number; text: string }[]>;
   readonly bridgeStopped: Set<string>;
   readonly promptOptions: Map<string, WorkerPermissionInfo["options"]>;
   /** `${sessionId}\0${questionId}` of a question answered in the agent's own session whose card is not yet resolved; it makes a card answer arriving meanwhile lose. */
@@ -336,6 +344,7 @@ export class LeadService implements LeadServiceHost {
   readonly projectId: string;
   private readonly deps: ResolvedDeps;
   private readonly store: LeadStore;
+  private readonly doneLog: LeadDoneLog;
   private readonly withLock = createKeyedLock();
   private readonly listeners = new Set<() => void>();
   private readonly noticeListeners = new Set<(n: LeadNotice) => void>();
@@ -371,7 +380,8 @@ export class LeadService implements LeadServiceHost {
       leadToolStatus: deps.leadToolStatus ?? staticLeadToolStatus,
     };
     const now = deps.now ?? Date.now;
-    this.store = new LeadStore(deps.abDir, deps.projectId, deps.storeIo);
+    this.doneLog = new LeadDoneLog(deps.abDir, deps.projectId);
+    this.store = new LeadStore(deps.abDir, deps.projectId, deps.storeIo, (d, t) => this.doneLog.holds(d, t));
     const ledger =
       deps.ledger ??
       new SnapshotLedger({ abDir: deps.abDir, projectId: deps.projectId, namespace: LEAD_SNAPSHOT_NAMESPACE, now });
@@ -384,12 +394,18 @@ export class LeadService implements LeadServiceHost {
       // The state block is built when the Lead can read the line, so a retry carries a fresh one.
       inject: (line) => {
         const outcome = deps.inject(withStateBlock(line as LeadQueuedLine, this.store.state(), now()));
-        if (outcome !== "refused" && line.id.startsWith("decisions:")) this.ctx.decisionTurns.add(line.sessionId);
+        if (outcome !== "refused" && line.id.startsWith(DECISIONS_LINE)) this.ctx.decisionTurns.add(line.sessionId);
         // An agent that does not announce its turns never confirms a line, so the hand-over is all the proof there is.
         if (outcome === "submitted" && line.sessionId === this.currentLeadId()) this.noteLeadRead(line);
         return outcome;
       },
       leadSessionId: () => this.currentLeadId(),
+      stopNote: (id) => {
+        const state = this.store.state();
+        const w = state.workers.find((x) => x.sessionId === id);
+        const stop = stopAhead(state.tasks.find((t) => t.id === w?.taskId)?.goals ?? []);
+        return stop && renderStopHolds({ title: stop.goal.title, kind: stop.kind });
+      },
       onWorkerDrop: (line) => {
         const w = this.store.state().workers.find((x) => x.sessionId === line.sessionId);
         const task = w ? this.store.state().tasks.find((t) => t.id === w.taskId) : undefined;
@@ -410,6 +426,7 @@ export class LeadService implements LeadServiceHost {
       outbox,
       approvedLines: new Set(),
       reports,
+      fullReports: new Map(),
       bridgeStopped: new Set(),
       promptOptions: new Map(),
       answeredInSession: new Set(),
@@ -522,12 +539,21 @@ export class LeadService implements LeadServiceHost {
         return r;
       }, opts.durable ? { durable: true } : {});
     });
+    // Before the frame below, which carries the count.
+    this.recordClosed();
     this.armTimers();
     this.requeueEndedWaits();
     const failing = this.store.writeFailing;
     if (!opts.silent || failing !== this.lastWriteFailing) this.notify();
     this.lastWriteFailing = failing;
     return out;
+  }
+
+  /** Every write passes here, so a row whose append failed, or that a crash kept from being written, is caught up by the next one. */
+  private recordClosed(): void {
+    // A close that is not on disk yet could be undone by a restart.
+    if (this.store.unreadable || this.store.writeFailing) return;
+    this.doneLog.reconcile(this.store.state());
   }
 
   /** A declared wait whose task finished while the waiter was busy is skipped by assignSlots, and
@@ -606,6 +632,7 @@ export class LeadService implements LeadServiceHost {
       quiet,
       running: (id) => this.deps.sessions.isRunning(id),
       compacting: this.compactionTimer !== undefined,
+      doneCount: this.doneLog.count,
     });
   }
 
@@ -755,6 +782,8 @@ export class LeadService implements LeadServiceHost {
       case "cancel_task": return cancelTask(c, u, a);
       case "close_task": return this.thenSweepEvidence(await closeTask(c, u, a));
       case "close_preview": return { ...(await closePreview(c, a.taskId)) };
+      case "list_kept_copies": return { ...(await listKeptCopies(c, u, a)) };
+      case "remove_kept_copy": return removeKeptCopy(c, u, a);
       case "reopen_goal": return this.thenSweepEvidence(await reopenGoal(c, u, a));
       case "answer_approval": return answerApproval(c, u, a);
       case "answer_needs_you": return answerNeedsYou(c, u, a);
@@ -764,7 +793,9 @@ export class LeadService implements LeadServiceHost {
       case "list_branches": return listBranches(c);
       case "view": return this.view(a.visible, client);
       case "get_task": return getTaskAction(c, a);
+      case "list_done": return { ...this.doneLog.page(a.offset, a.limit) };
       case "get_evidence": return getEvidenceAction(c, a);
+      case "get_answer": return getAnswerAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
       case "undo_decision": return undoDecision(c, u, a);
@@ -1209,6 +1240,8 @@ export class LeadService implements LeadServiceHost {
         this.deps.reportError(err, `lead:${name}`);
       }
     };
+    // First, so the count the app gets includes a close that a crash kept from being recorded.
+    await step("recordClosed", () => this.recordClosed());
     await step("toolAvailability", () => this.deps.refreshToolAvailability?.());
     await step("checkLeadTool", () => this.checkLeadTool());
     await step("recover", () => this.recover());
@@ -1472,6 +1505,11 @@ export class LeadService implements LeadServiceHost {
           for (const o of orphans) {
             const t = d.tasks.find((x) => x.id === o.row.leadTaskId);
             if (!t || d.workers.some((w) => w.sessionId === o.row.id)) continue;
+            // A refusal drops the whole write, and with it the agents that did fit.
+            if (!ring.workerFits(d)) {
+              log.warn({ workerId: o.row.id }, "lead_adopt_no_room");
+              continue;
+            }
             ring.worker(d, {
               sessionId: o.row.id, taskId: t.id, tool: o.row.tool ?? "unknown", name: (o.row.name ?? "Agent").slice(0, 60),
               branch: o.branch, checkoutKind: o.kind, startedAt: at, stoppedAt: at, wantRunning: false,
@@ -1490,7 +1528,12 @@ export class LeadService implements LeadServiceHost {
       const rowIds = new Set(this.deps.sessions.list().map((r) => r.id));
       for (const w of d.workers) if (!w.gone && !rowIds.has(w.sessionId)) w.gone = true;
 
-      for (const t of d.tasks) delete t.busy;
+      const closing: string[] = [];
+      for (const t of d.tasks) {
+        // A close the timer began simply comes due again; the user will not press the button twice.
+        if (t.closedAt === undefined && t.busy?.op === "close_task" && t.busy.by === "user") closing.push(t.id);
+        delete t.busy;
+      }
 
       const withdrawn = d.approvals.filter((a) => a.kind === "worker_prompt" && a.state === "open");
       const withdrawnQuestions: string[] = [];
@@ -1514,8 +1557,10 @@ export class LeadService implements LeadServiceHost {
         if (!w.wantRunning || w.gone || !t || t.state !== "working" || t.hold) continue;
         toResume.push({ id: w.sessionId, name: w.name });
       }
-      return { toResume, questionIds, withdrawn: [...withdrawn.map((a) => a.command), ...withdrawnQuestions] };
+      return { toResume, questionIds, closing, withdrawn: [...withdrawn.map((a) => a.command), ...withdrawnQuestions] };
     });
+    // Not awaited: it spawns git and deletes folders, and no request should wait on that.
+    void finishInterruptedCloses(this.ctx, summary.closing);
     this.dropWithdrawnReports(summary.questionIds);
 
     const resumed: { id: string; name: string }[] = [];

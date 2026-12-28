@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_status_bar_strings.dart' show leadStatusNeedYou;
 import '../../lead/lead_stepper_strings.dart';
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -16,6 +17,7 @@ import '../../models/lead_state.dart';
 import '../../providers/providers.dart' show focusAgentInputProvider;
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
+import '../carbon_confirm.dart';
 import 'lead_approval_card.dart';
 import 'lead_question_choices.dart';
 import 'lead_selectable.dart';
@@ -30,14 +32,18 @@ const String _kRetry = 'retry';
 const String _kRestartLead = 'restart_lead';
 const String _kWakeLead = 'wake_lead';
 
-/// The cut applied to a bridge-supplied reason before it is shown.
+/// The cut applied to a bridge-supplied message before it is shown.
 const int _kReasonMax = 200;
 
+// The bridge caps a blocker at this length (mark_goal_done), so none is cut here.
+const int _kBlockerMax = 300;
+
 class _Btn {
-  const _Btn(this.label, this.onPressed);
+  const _Btn(this.label, this.onPressed, {this.busy = false});
 
   final String label;
   final VoidCallback? onPressed;
+  final bool busy;
 }
 
 typedef _Placed = ({_Btn btn, CarbonButtonKind kind, bool flush});
@@ -99,7 +105,11 @@ class LeadNeedsYouCard extends ConsumerStatefulWidget {
 }
 
 class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
-  bool _busy = false;
+  /// The choice whose request is running, so only its button spins.
+  String? _pending;
+  bool _answering = false;
+
+  bool get _busy => _pending != null || _answering;
 
   LeadNeedsYouModel get _item => widget.item;
 
@@ -126,11 +136,11 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
   Future<void> _choose(String choice) async {
     if (_busy) return;
     final actions = LeadActions.of(context, ref);
-    setState(() => _busy = true);
+    setState(() => _pending = choice);
     try {
       await actions.answerNeedsYou(_item.id, choice);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _pending = null);
     }
   }
 
@@ -141,7 +151,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
   }) async {
     if (_busy) return;
     final actions = LeadActions.of(context, ref);
-    setState(() => _busy = true);
+    setState(() => _answering = true);
     try {
       await actions.answerQuestion(
         _item.id,
@@ -150,26 +160,30 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         plainOptionIndex: plainOptionIndex,
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _answering = false);
     }
   }
 
   Future<void> _answerLead(List<LeadChoiceAnswer> answers) async {
     if (_busy) return;
     final actions = LeadActions.of(context, ref);
-    setState(() => _busy = true);
+    setState(() => _answering = true);
     try {
       await actions.answerLeadQuestion(_item.id, [
         for (final a in answers)
           (questionId: a.questionId, optionId: a.optionId, text: a.text),
       ]);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _answering = false);
     }
   }
 
-  VoidCallback? _act(String choice) =>
-      _busy ? null : () => unawaited(_choose(choice));
+  _Btn _choiceButton(String label, String choice) => _Btn(
+    label,
+    // The spinning button keeps a callback so it does not read as disabled.
+    !_busy || _pending == choice ? () => unawaited(_choose(choice)) : null,
+    busy: _pending == choice,
+  );
 
   VoidCallback? _openWorker(String? sessionId) {
     if (sessionId == null) return null;
@@ -204,10 +218,9 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     switch (kind) {
       case LeadNeedsYouKind.workerExited:
         title = leadWorkerStoppedTitle(goal?.title ?? taskTitle);
-        final code = _item.detail['exitCode'];
         final parts = leadWorkerExitParts(
-          code is num ? code.toInt() : null,
           _detailString('during'),
+          hasTerminal: _item.workerId != null,
         );
         body.add(
           Text.rich(
@@ -226,27 +239,41 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           ),
         );
         buttons = _arrange(
-          primary: _Btn(kLeadRestart, _act(_kRestart)),
+          primary: _choiceButton(kLeadRestart, _kRestart),
           others: [
-            _Btn(kLeadHandToFresh, _act(_kHandToFresh)),
+            _choiceButton(kLeadHandToFresh, _kHandToFresh),
             if (_item.workerId != null)
               _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
           ],
         );
       case LeadNeedsYouKind.noProof:
         title = kLeadNoProofTitle;
-        final ref = goal?.ref ?? 'the goal';
-        body.add(line(leadNoProofBody(ref, goal?.expects)));
+        final blocker = _detailString('blocker')?.trim() ?? '';
+        body.add(line(leadNoProofBody(goal?.title, goal?.expects)));
+        if (blocker.isNotEmpty) {
+          body.add(line(leadNoProofBlocker(leadCut(blocker, _kBlockerMax))));
+        }
         body.add(line(kLeadNoProofNote));
-        body.add(line(leadNoProofStaysOpen(ref)));
-        buttons = _arrange(
-          primary: _Btn(kLeadAskForProof, _act(_kAskForProof)),
-          others: [
-            _Btn(kLeadMarkDoneAnyway, _act(_kMarkDoneAnyway)),
-            if (_item.workerId != null)
-              _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
-          ],
-        );
+        // The two answers to this card read as a pair, the terminal link as
+        // only a way to look.
+        buttons = [
+          (
+            btn: _choiceButton(kLeadKeepWaitingForProof, _kAskForProof),
+            kind: CarbonButtonKind.primary,
+            flush: false,
+          ),
+          (
+            btn: _choiceButton(kLeadAcceptWithoutProof, _kMarkDoneAnyway),
+            kind: CarbonButtonKind.secondary,
+            flush: false,
+          ),
+          if (_item.workerId != null)
+            (
+              btn: _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+              kind: CarbonButtonKind.ghost,
+              flush: false,
+            ),
+        ];
       case LeadNeedsYouKind.leadStopped:
         title = kLeadStoppedTitle;
         final reasonBody = leadStoppedReasonBody(_detailString('reason'), tool);
@@ -255,14 +282,14 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         final close = widget.onCloseLead;
         buttons = _arrange(
           primary: reasonBody == null
-              ? _Btn(kLeadRestartLead, _act(_kRestartLead))
+              ? _choiceButton(kLeadRestartLead, _kRestartLead)
               : null,
-          others: [if (close != null) _Btn(kLeadCloseLead, close)],
+          danger: close == null ? null : _Btn(kLeadCloseLead, close),
         );
       case LeadNeedsYouKind.cleanupHeld:
         title = leadCleanupHeldTitle(taskTitle);
-        body.add(line(leadCut(_detailString('reason') ?? '', _kReasonMax)));
-        buttons = _arrange(others: [_Btn(kLeadRetry, _act(_kRetry))]);
+        body.add(line(leadCleanupHeldBody(_detailString('reason'))));
+        buttons = _arrange(others: [_choiceButton(kLeadRetry, _kRetry)]);
       case LeadNeedsYouKind.workerQuestion:
         final question = _item.question;
         if (question == null) return const SizedBox.shrink();
@@ -333,12 +360,12 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         }
         body.add(line(leadWorkerFailedNote(reason)));
         buttons = _arrange(
-          primary: _Btn(kLeadRetry, _act(_kRetry)),
+          primary: _choiceButton(kLeadRetry, _kRetry),
           others: [
             if (_item.workerId != null)
               _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
           ],
-          danger: _Btn(kLeadStopTask, _act(_kStopTask)),
+          danger: _choiceButton(kLeadStopTask, _kStopTask),
         );
       case LeadNeedsYouKind.leadQuestion:
         final ask = _item.ask;
@@ -404,10 +431,9 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         final waking = _item.detail['wokenAt'] != null;
         buttons = _arrange(
           others: [
-            _Btn(
-              waking ? kLeadWaking : kLeadWakeLead,
-              waking ? null : _act(_kWakeLead),
-            ),
+            waking
+                ? const _Btn(kLeadWaking, null)
+                : _choiceButton(kLeadWakeLead, _kWakeLead),
           ],
         );
       case LeadNeedsYouKind.approval ||
@@ -428,10 +454,11 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         CarbonButton(
           label: b.btn.label,
           onPressed: b.btn.onPressed,
+          busy: b.btn.busy,
           expand: phone,
           kind: b.kind,
-          // A question's footer is right-aligned, so there is no text edge
-          // for a flush ghost to line up with.
+          // A question's own Send or Next shares the row, so a ghost here has
+          // no text edge to line up with.
           flushStart: b.flush && choices == null,
         ),
     ];
@@ -641,6 +668,8 @@ class _PlainQuestionBodyState extends State<_PlainQuestionBody> {
             question: widget.question,
             draftKey: widget.draftKey,
             busy: widget.busy,
+            // The rewrite's own Send is the card's primary.
+            holdsPrimary: false,
             onAnswer: ({optionIds, text}) =>
                 widget.onAnswer(optionIds: optionIds, text: text),
           ),
@@ -657,7 +686,11 @@ class _WorkerQuestionBody extends StatefulWidget {
     required this.draftKey,
     required this.busy,
     required this.onAnswer,
+    this.holdsPrimary = true,
   });
+
+  /// False when the card already has a primary button outside this body.
+  final bool holdsPrimary;
 
   /// Keeps the typed text and ticked boxes in the ambient [PageStorage], as
   /// [LeadQuestionChoices.draftKey] does for its answers.
@@ -674,6 +707,9 @@ class _WorkerQuestionBody extends StatefulWidget {
 class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
   final TextEditingController _text = TextEditingController();
   Set<String> _picked = <String>{};
+
+  /// Whether the running answer is this body's, not the rewrite's above it.
+  bool _sent = false;
 
   LeadWorkerQuestionModel get _q => widget.question;
   bool get _isText => _q.kind == LeadQuestionKind.text ||
@@ -708,6 +744,12 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
   }
 
   @override
+  void didUpdateWidget(_WorkerQuestionBody old) {
+    super.didUpdateWidget(old);
+    if (old.busy && !widget.busy) _sent = false;
+  }
+
+  @override
   void dispose() {
     _text.dispose();
     super.dispose();
@@ -720,10 +762,24 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
       _numbered &&
       _isOptionNumber(_text.text, _q.options.length + _q.more);
 
-  void _sendText() {
+  List<String> get _pickedIds => [
+    for (final o in _q.options)
+      if (_picked.contains(o.id)) o.id,
+  ];
+
+  /// A ticked option wins over the field; typing clears the ticks, so whichever
+  /// was touched last is what is visibly selected.
+  void _send() {
+    if (widget.busy) return;
+    final ids = _pickedIds;
     final text = _text.text.trim();
-    if (text.isEmpty || widget.busy || _typedIsPick) return;
-    unawaited(widget.onAnswer(text: text));
+    if (ids.isEmpty && (text.isEmpty || _typedIsPick)) return;
+    setState(() => _sent = true);
+    unawaited(
+      ids.isEmpty
+          ? widget.onAnswer(text: text)
+          : widget.onAnswer(optionIds: ids),
+    );
   }
 
   @override
@@ -737,29 +793,21 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
     final ty = theme.typography;
     final c = theme.colors;
     final phone = leadIsPhone(context);
-    final hasText = _text.text.trim().isNotEmpty;
+    final hasPick = _pickedIds.isNotEmpty;
+    final canSend =
+        hasPick || (_text.text.trim().isNotEmpty && !_typedIsPick);
     final children = <Widget>[];
 
     if (_q.kind == LeadQuestionKind.singleSelect) {
       for (final o in _q.options) {
         children.add(
-          CarbonClickableTile(
-            semanticLabel: o.label,
+          LeadRadioRow(
+            label: o.label,
+            detail: o.description,
+            selected: _picked.contains(o.id),
             onPressed: widget.busy
                 ? null
-                : () => unawaited(widget.onAnswer(optionIds: [o.id])),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(o.label, style: ty.body.copyWith(color: c.textPrimary)),
-                if (o.description != null && o.description!.isNotEmpty)
-                  Text(
-                    o.description!,
-                    style: ty.body.copyWith(color: c.textSecondary),
-                  ),
-              ],
-            ),
+                : () => setState(() => _picked = {o.id}),
           ),
         );
       }
@@ -781,23 +829,6 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
               : (next) => setState(() => _picked = next),
         ),
       );
-      children.add(
-        CarbonButton(
-          label: kLeadQuestionSend,
-          kind: CarbonButtonKind.primary,
-          expand: phone,
-          onPressed: widget.busy || _picked.isEmpty
-              ? null
-              : () => unawaited(
-                  widget.onAnswer(
-                    optionIds: [
-                      for (final o in _q.options)
-                        if (_picked.contains(o.id)) o.id,
-                    ],
-                  ),
-                ),
-        ),
-      );
     }
 
     if (_q.more > 0) {
@@ -815,22 +846,31 @@ class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
         variant: _q.isSecret
             ? CarbonTextInputVariant.password
             : CarbonTextInputVariant.text,
-        placeholder: _isText ? kLeadQuestionAnswerHint : kLeadQuestionOtherHint,
+        label: kLeadQuestionAnswerHint,
+        placeholder: _isText ? null : kLeadQuestionOtherHint,
         maxLength: 1000,
         maxLines: _q.isSecret ? 1 : 4,
-        errorText: _typedIsPick ? kLeadQuestionPickOption : null,
+        errorText: !hasPick && _typedIsPick ? kLeadQuestionPickOption : null,
         enabled: !widget.busy,
-        onChanged: (_) => setState(() {}),
+        onChanged: (value) => setState(() {
+          if (value.trim().isNotEmpty) _picked = <String>{};
+        }),
       ),
     );
     children.add(
       Align(
-        alignment: phone ? Alignment.center : Alignment.centerRight,
+        alignment: phone ? Alignment.center : Alignment.centerLeft,
         child: CarbonButton(
           label: kLeadQuestionSend,
-          kind: _isText ? CarbonButtonKind.primary : CarbonButtonKind.secondary,
+          kind: leadButtonKind(
+            CarbonButtonKind.primary,
+            holdsPrimary: widget.holdsPrimary,
+          ),
           expand: phone,
-          onPressed: widget.busy || !hasText || _typedIsPick ? null : _sendText,
+          busy: widget.busy && _sent,
+          onPressed: (widget.busy && _sent) || (!widget.busy && canSend)
+              ? _send
+              : null,
         ),
       ),
     );
@@ -863,7 +903,6 @@ class _StackEntry {
   final Widget Function() build;
 }
 
-const String _kApprovalPrefix = 'approval:';
 
 /// Every open approval and needs-you card, oldest first, as ONE card with a
 /// stepper. Every card stays mounted while another is shown, and while the
@@ -906,6 +945,19 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
 
   bool get _sheet => widget.onCloseSheet != null;
 
+  @override
+  void initState() {
+    super.initState();
+    // A reveal set while no stack was mounted never reaches the listener in
+    // [build]: the phone opens its sheet for one, and an expanded context panel
+    // unmounts the chat.
+    final asked = ref.read(leadRevealApprovalProvider);
+    if (asked == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reveal(leadApprovalCardId(asked));
+    });
+  }
+
   void _fold() => leadFold(ref.container, widget.state);
 
   void _unfold() => leadUnfold(ref.container, widget.state);
@@ -920,7 +972,7 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
       final task = taskOf(a.taskId);
       entries.add(
         _StackEntry(
-          id: '$_kApprovalPrefix${a.id}',
+          id: leadApprovalCardId(a.id),
           at: a.createdAt,
           label: task?.title ?? kLeadNeedsYouLead,
           build: () => LeadApprovalCard(approval: a, task: task),
@@ -973,10 +1025,9 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
     }
   }
 
-  /// Selects the named card and unfolds the stack, then scrolls it into view and gives
-  /// it focus so a keyboard user lands on its buttons. A card that is not here
-  /// (a cancel confirmation is a chat row) is ignored. Clearing waits for the
-  /// frame so the chat frame's own listener sees the request too.
+  /// Selects the named card and unfolds the stack, then scrolls it into view and
+  /// gives it focus so a keyboard user lands on its buttons. A card that is not
+  /// here (a cancel confirmation is a chat row) is ignored.
   void _reveal(String id) {
     if (_ids.contains(id)) {
       setState(() => _selected = id);
@@ -998,7 +1049,7 @@ class _LeadPinnedStackState extends ConsumerState<LeadPinnedStack> {
   @override
   Widget build(BuildContext context) {
     ref.listen(leadRevealApprovalProvider, (_, next) {
-      if (next != null) _reveal('$_kApprovalPrefix$next');
+      if (next != null) _reveal(leadApprovalCardId(next));
     });
 
     final entries = _entries();
@@ -1276,13 +1327,40 @@ class _StepperHeader extends StatelessWidget {
 
 
 /// Replaces the Lead chat when the bridge could not read the lead's data.
-/// Reset keeps the unreadable file aside, so nothing is lost for good and no
-/// confirmation is asked.
-class LeadStoreUnreadableCard extends ConsumerWidget {
+/// Reset keeps the unreadable file aside, but the tasks in it leave the app, so
+/// it is confirmed first.
+class LeadStoreUnreadableCard extends ConsumerStatefulWidget {
   const LeadStoreUnreadableCard({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LeadStoreUnreadableCard> createState() =>
+      _LeadStoreUnreadableCardState();
+}
+
+class _LeadStoreUnreadableCardState
+    extends ConsumerState<LeadStoreUnreadableCard> {
+  bool _busy = false;
+
+  Future<void> _reset() async {
+    final actions = LeadActions.of(context, ref);
+    final confirmed = await showCarbonConfirm(
+      context,
+      title: kLeadReset,
+      body: kLeadResetBody,
+      confirmLabel: kLeadResetConfirm,
+      danger: true,
+    );
+    if (!confirmed || !mounted || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await actions.resetStore();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
     return Center(
       child: Padding(
@@ -1303,9 +1381,8 @@ class LeadStoreUnreadableCard extends ConsumerWidget {
               CarbonButton(
                 label: kLeadReset,
                 kind: CarbonButtonKind.primary,
-                onPressed: () => unawaited(
-                  LeadActions.of(context, ref).resetStore(),
-                ),
+                busy: _busy,
+                onPressed: () => unawaited(_reset()),
               ),
             ],
           ),

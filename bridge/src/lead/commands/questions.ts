@@ -8,6 +8,7 @@
 // one, or the Lead's answer.
 
 import {
+  isFinished,
   LEAD_ANSWER_REASON_MAX,
   LeadRefusal,
   QUESTION_DESCRIPTION_MAX,
@@ -32,7 +33,6 @@ import type { LeadCtx } from "../service";
 import { renderWorkerQuestion, renderWorkerQuestionAnswered, renderYourCall } from "../templates";
 import {
   hist,
-  isFinished,
   messageById,
   openNeedsYou,
   quoteIn,

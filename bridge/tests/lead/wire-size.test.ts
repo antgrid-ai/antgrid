@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AREA_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, MAX_GOALS_PER_TASK, NOW_TEXT_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_LABEL_MAX, QUESTION_OPTION_ID_MAX, QUESTION_OPTIONS_MAX, QUESTION_PROMPT_MAX, TASK_WIRE_TARGET_BYTES, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
+import { AREA_MAX, CHANGED_BECAUSE_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, MAX_GOALS_PER_TASK, NOW_TEXT_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_LABEL_MAX, QUESTION_OPTION_ID_MAX, QUESTION_OPTIONS_MAX, QUESTION_PROMPT_MAX, TASK_WIRE_TARGET_BYTES, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
 import { buildLeadStateWire } from "../../src/lead/wire";
 import { goal, message, needsYou, store, task } from "./wire-fixtures";
 
@@ -22,7 +22,8 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         id: `22222222-2222-4222-8222-${String(i * 100 + g).padStart(12, "0")}`,
         title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
         state: g % 2 ? "done" : "active",
-        quote: "Q".repeat(500), citation: "C".repeat(2000), expects: "E".repeat(300),
+        quote: "Q".repeat(500), citation: "C".repeat(2000), expects: "E".repeat(300), assumed: "A".repeat(120), changedBecause: "B".repeat(CHANGED_BECAUSE_MAX),
+        stop: { kind: "user", setAt: 1_700_000_000_000, sourceMessageId: mid },
         needsEvidence: true,
         evidence: Array.from({ length: 5 }, (_, e) => ({ id: `abcdef0${e}`, name: "n".repeat(200), cited: "c".repeat(1000), bytes: 1, mediaType: "m".repeat(100), at: 1 })),
       })),
@@ -39,6 +40,7 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
     }));
   }
   const w = buildLeadStateWire({
+    doneCount: 0,
     state: store({ tasks, userMessages: messages, needsYou: items }),
     projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
   });
@@ -50,6 +52,18 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
   expect(w.tasks[0]).toMatchObject({ m: GOALS_AT_CAP });
 });
 
+test("a task over its share gives up the reasons for its goal changes before any goal row", () => {
+  const withGoals = (over: object) => build(store({ tasks: [task({
+    goals: Array.from({ length: 7 }, (_, g) => goal({ id: uuid("22222222", g), state: g === 0 ? "dropped" : "open", ...over })),
+  })] })).tasks[0] as { goals: { id: string; changedBecause?: string }[] };
+  const kept = withGoals({ changedBecause: "short" });
+  expect(kept.goals.every((g) => g.changedBecause === "short")).toBe(true);
+  const shed = withGoals({ changedBecause: "B".repeat(CHANGED_BECAUSE_MAX) });
+  expect(shed.goals).toHaveLength(7);
+  expect(shed.goals.every((g) => g.changedBecause === undefined)).toBe(true);
+  expect(bytes(shed)).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
+});
+
 test("fifty maximum-size worker questions beside twenty full tasks still fit the frame", () => {
   const tasks: ReturnType<typeof task>[] = [];
   for (let i = 0; i < 20; i++) {
@@ -58,6 +72,7 @@ test("fifty maximum-size worker questions beside twenty full tasks still fit the
       id, order: i, title: "T".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
       goals: Array.from({ length: GOALS_AT_CAP }, (_, g) => goal({
         id: `22222222-2222-4222-8222-${String(i * 100 + g).padStart(12, "0")}`, title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
+        changedBecause: "B".repeat(CHANGED_BECAUSE_MAX),
       })),
     }));
   }
@@ -72,6 +87,7 @@ test("fifty maximum-size worker questions beside twenty full tasks still fit the
     },
   }));
   const w = buildLeadStateWire({
+    doneCount: 0,
     state: store({ tasks, needsYou: rows }),
     projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
   });
@@ -97,6 +113,7 @@ test("once goals cannot shrink the frame, the oldest full question gives up its 
       })),
     });
     return buildLeadStateWire({
+    doneCount: 0,
       state: store({ tasks: [draft], needsYou: rows }),
       projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
     });
@@ -117,13 +134,14 @@ const MAX = LEAD_STATE_MAX_BYTES;
 const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
 const uuid = (prefix: string, i: number) => `${prefix}-0000-4000-8000-${String(i).padStart(12, "0")}`.padStart(36, "0");
 const build = (state: ReturnType<typeof store>, now = 1_000_000) =>
-  buildLeadStateWire({ state, projectId: "p1", now, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true });
+  buildLeadStateWire({ doneCount: 0, state, projectId: "p1", now, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true });
 
 function fullTasks(count = 20) {
   return Array.from({ length: count }, (_, i) => task({
     id: uuid("00000000", i), order: i + 10, title: "T".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
     goals: Array.from({ length: GOALS_AT_CAP }, (_, g) => goal({
       id: uuid("22222222", i * 100 + g), title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
+      changedBecause: "B".repeat(CHANGED_BECAUSE_MAX),
     })),
   }));
 }
@@ -317,6 +335,17 @@ test("a plain wording sheds its option details before the agent's own options", 
   expect(w.needsYou.find((n) => n.since === 3)!.plain!.options.every((o) => o.detail !== undefined)).toBe(true);
 });
 
+test("a frame still over the limit sheds the oldest no-proof blocker and keeps every card", () => {
+  const rows = [1, 2, 3].map((since) => needsYou({ kind: "no_proof", since, detail: { blocker: "B".repeat(300) } }));
+  const w = overflowing((pad) => store({ tasks: [...padTasks(pad)], needsYou: rows }), 200);
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  const bySince = Object.fromEntries(w.needsYou.map((n) => [n.since, n.detail]));
+  expect(bySince[1]).toBeUndefined();
+  expect(bySince[2]).toEqual({ blocker: "B".repeat(300) });
+  expect(bySince[3]).toEqual({ blocker: "B".repeat(300) });
+  expect(w.needsYou).toHaveLength(3);
+});
+
 test("a hundred to-do items with the longest links still fit the frame", () => {
   const items = Array.from({ length: 100 }, (_, i) => task({
     id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, order: i + 1, state: "draft",
@@ -327,8 +356,25 @@ test("a hundred to-do items with the longest links still fit the frame", () => {
     },
   }));
   const w = buildLeadStateWire({
+    doneCount: 0,
     state: store({ tasks: items }), projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
   });
   expect(Buffer.byteLength(JSON.stringify(w))).toBeLessThanOrEqual(LEAD_STATE_MAX_BYTES);
   expect(w.todos.items).toHaveLength(100);
+});
+
+test("a frame over the limit drops the goals of finished tasks before those of running ones", () => {
+  // Few enough goals that no task is over its own limit, and running tasks have the bigger ones, so size alone would pick them.
+  const goals = 4;
+  const frame = (count: number) => build(store({
+    tasks: fullTasks(count).map((t, i) => (i % 2 === 0
+      ? { ...t, goals: t.goals.slice(0, goals) }
+      : { ...t, state: "done" as const, finishedAt: 1, goals: t.goals.slice(0, goals).map((g) => ({ ...g, title: "G".repeat(TITLE_MAX - 1) })) })),
+  }));
+  const shedIn = (w: ReturnType<typeof frame>) => w.tasks.filter((t) => t.goals.length < goals).map((t) => t.state);
+  let count = 2;
+  while (count < 200 && shedIn(frame(count)).length === 0) count += 1;
+  const shed = shedIn(frame(count));
+  expect(shed.length).toBeGreaterThan(0);
+  expect(new Set(shed)).toEqual(new Set(["done"]));
 });

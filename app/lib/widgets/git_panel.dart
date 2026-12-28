@@ -849,7 +849,11 @@ class _GitPanelBody extends ConsumerWidget {
     }
     final confirmed = await showCarbonConfirm(
       context,
-      title: staged && !isNew ? 'Revert changes' : 'Discard changes',
+      title: isNew
+          ? 'Delete file'
+          : staged
+          ? 'Revert changes'
+          : 'Discard changes',
       body: body,
       confirmLabel: isNew
           ? 'Delete'
@@ -870,6 +874,21 @@ class _GitPanelBody extends ConsumerWidget {
     if (git.diffPath != null) {
       if (git.diffLoading) {
         return const Center(child: CarbonLoading(size: CarbonLoadingSize.small));
+      }
+      if (git.diffFailed) {
+        return CarbonEmptyState(
+          error: true,
+          heading: "Couldn't load this diff",
+          body: 'Check that the machine is connected, then try again.',
+          action: CarbonButton(
+            label: 'Retry',
+            kind: CarbonButtonKind.tertiary,
+            onPressed: () => switch (git.diffCommitSha) {
+              final sha? => fileService.requestCommitDiff(sha, git.diffPath!),
+              null => fileService.requestDiff(git.diffPath!),
+            },
+          ),
+        );
       }
       final viewer = _buildDiffViewer(ref);
       if (viewer != null) return viewer;

@@ -2,9 +2,9 @@
 // does nothing else. It never starts, restarts or resumes a session, and the
 // note allows nothing.
 
-import { LeadRefusal, type LeadStoreState } from "../contracts";
+import { isFinished, LeadRefusal, type LeadStoreState } from "../contracts";
 import type { LeadCtx } from "../service";
-import { findTask, hist, isFinished, requireUser, type Actor, type Result } from "./tasks";
+import { findTask, hist, requireUser, type Actor, type Result } from "./tasks";
 
 type WakeInput =
   | { op: "set"; taskId: string; afterMinutes: number; note: string }

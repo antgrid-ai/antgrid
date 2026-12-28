@@ -30,6 +30,12 @@ export interface WorkStatusState {
    *  turn-end. A session merely being alive is NOT a turn — that's the whole
    *  point: an open-but-idle chat must not read "working". */
   readonly activeTurns: ReadonlySet<string>;
+  /** Sessions whose chat driver has a turn open by its own frames, with the
+   *  clock reading of the last word on it. Not {@link activeTurns}: Claude runs
+   *  its Stop hook before the driver has the turn's result, and that hook closes
+   *  the turn for display. A line sent in that gap opens a turn the pending
+   *  result then closes, and the new turn's own end is never reported. */
+  readonly driverTurns: ReadonlyMap<string, number>;
   /** Turn-starts that named a session the last `session:updated` didn't list as
    *  running yet, held for exactly one session list (see {@link turnStart}). */
   readonly pendingTurns: ReadonlySet<string>;
@@ -163,7 +169,7 @@ export function turnOpenFor(activeTurns: ReadonlySet<string>, sessionId: string)
  *    produce instead of going in at a boundary that is already clear.
  */
 export function busDeliverable(state: WorkStatusState, sessionId: string): boolean {
-  if (turnOpenFor(state.activeTurns, sessionId)) return false;
+  if (turnOpenFor(state.activeTurns, sessionId) || state.driverTurns.has(sessionId)) return false;
   if ((state.pendingRequests.get(sessionId)?.size ?? 0) > 0) return false;
   const own = state.notifications.get(sessionId);
   // Read off `isCallToAction` rather than re-listed, minus the `error` the doc
@@ -190,6 +196,7 @@ export function busDeliverable(state: WorkStatusState, sessionId: string): boole
 export function becameDeliverable(prev: WorkStatusState, next: WorkStatusState): string[] {
   const touched = new Set<string>([
     ...prev.activeTurns,
+    ...prev.driverTurns.keys(),
     ...prev.pendingRequests.keys(),
     ...prev.notifications.keys(),
   ]);
@@ -228,6 +235,7 @@ interface WorkInputs {
   notifications: ReadonlyMap<string, NotificationType>;
   pendingRequests: ReadonlyMap<string, ReadonlySet<string>>;
   activeTurns: ReadonlySet<string>;
+  driverTurns: ReadonlyMap<string, number>;
   pendingTurns: ReadonlySet<string>;
   keystrokeTurnSessions: ReadonlySet<string>;
   provisionalStartSessions: ReadonlySet<string>;
@@ -436,6 +444,7 @@ function build(i: WorkInputs, prev?: WorkStatusState, decayed?: ReadonlySet<stri
     notifications: i.notifications,
     pendingRequests: i.pendingRequests,
     activeTurns: i.activeTurns,
+    driverTurns: i.driverTurns,
     pendingTurns: i.pendingTurns,
     keystrokeTurnSessions: i.keystrokeTurnSessions,
     provisionalStartSessions: i.provisionalStartSessions,
@@ -457,6 +466,7 @@ function inputsOf(s: WorkStatusState): WorkInputs {
     notifications: s.notifications,
     pendingRequests: s.pendingRequests,
     activeTurns: s.activeTurns,
+    driverTurns: s.driverTurns,
     pendingTurns: s.pendingTurns,
     keystrokeTurnSessions: s.keystrokeTurnSessions,
     provisionalStartSessions: s.provisionalStartSessions,
@@ -478,6 +488,7 @@ export const initialWorkStatus: WorkStatusState = build({
   notifications: EMPTY_NOTIFICATIONS,
   pendingRequests: EMPTY_REQUESTS,
   activeTurns: EMPTY_IDS,
+  driverTurns: EMPTY_ACTIVITY,
   pendingTurns: EMPTY_IDS,
   keystrokeTurnSessions: EMPTY_IDS,
   provisionalStartSessions: EMPTY_IDS,
@@ -842,6 +853,17 @@ export function userReply(
   }, prev);
 }
 
+/** [sessionId]'s driver turn as of [at], or closed when absent. Nothing the
+ *  state derives reads this map, so no {@link build}. Pure; SAME object when
+ *  nothing changes. */
+function withDriverTurn(prev: WorkStatusState, sessionId: string, at?: number): WorkStatusState {
+  if (prev.driverTurns.get(sessionId) === at) return prev;
+  const driverTurns = new Map(prev.driverTurns);
+  if (at === undefined) driverTurns.delete(sessionId);
+  else driverTurns.set(sessionId, at);
+  return { ...prev, driverTurns };
+}
+
 /** The maps a turn's end empties, whichever channel reported it. Shared by
  *  {@link closeTurn}, {@link hookTurnEnd} and {@link foldNotification} so a
  *  further one added here reaches all of them; [changed] is the SAME-object test. */
@@ -1097,6 +1119,9 @@ function foldNotification(
   // A turn-end notification closes the turn even when the reduction ignores the
   // notification itself (below) — the primary closer; hookTurnEnd only backs it up.
   if (endsTurn(msg.notificationType)) {
+    // The driver's own turn stays open until its frame, dated from here so
+    // {@link expireTurns} still bounds one whose frame never comes.
+    if (prev.driverTurns.has(raw)) prev = withDriverTurn(prev, raw, msg.timestamp);
     ({ activeTurns, pendingTurns, pendingRequests, lastActivityAt, provisionalTurns } = withTurnEnded(prev, raw));
   }
   const own = prev.notifications.get(key);
@@ -1187,6 +1212,12 @@ function foldSessions(
   for (const id of prev.pendingTurns) {
     if (live.has(id)) activeTurns.add(id);
   }
+  // A driver stopped by a switch to terminal mode sends no turn-end.
+  const driverTurns = new Map<string, number>();
+  for (const s of running) {
+    const at = prev.driverTurns.get(s.id);
+    if (at !== undefined && s.mode !== "terminal") driverTurns.set(s.id, at);
+  }
   const pendingRequests = new Map<string, ReadonlySet<string>>();
   for (const [id, open] of prev.pendingRequests) {
     if (live.has(id)) pendingRequests.set(id, open);
@@ -1229,6 +1260,7 @@ function foldSessions(
 
   if (sameIds(live, prev.runningSessions)
     && sameIds(activeTurns, prev.activeTurns)
+    && driverTurns.size === prev.driverTurns.size
     && sameIds(keystrokeTurnSessions, prev.keystrokeTurnSessions)
     && sameIds(provisionalStartSessions, prev.provisionalStartSessions)
     && provisionalTurns.size === prev.provisionalTurns.size
@@ -1245,6 +1277,7 @@ function foldSessions(
     ...inputsOf(prev),
     runningSessions: live,
     activeTurns,
+    driverTurns,
     pendingTurns: EMPTY_IDS,
     pendingActivityAt: EMPTY_ACTIVITY,
     keystrokeTurnSessions,
@@ -1268,11 +1301,14 @@ export function reduceWorkStatus(prev: WorkStatusState, msg: AbMessage): WorkSta
     // this function stays a pure fold of its arguments so it can double as an
     // `Array.reduce` callback (a third parameter here would silently bind to
     // the array INDEX instead of a caller's clock).
-    case "agent:turn-start": return turnStart(prev, msg.sessionId, undefined, msg.timestamp);
+    case "agent:turn-start":
+      return withDriverTurn(turnStart(prev, msg.sessionId, undefined, msg.timestamp), msg.sessionId, msg.timestamp);
     // Covers cancels too: structured-manager answers an `agent:cancel` with a
     // turn-end either from the driver or synthesized in its `finally`, so there
     // is no cancel path that leaves a turn open here.
-    case "agent:turn-end": return closeTurn(prev, msg.sessionId);
+    case "agent:turn-end": return withDriverTurn(closeTurn(prev, msg.sessionId), msg.sessionId);
+    // A revert discards the driver's turn without ending it.
+    case "agent:session-reset": return withDriverTurn(prev, msg.sessionId);
     case "agent:permission-request": return openRequest(prev, msg.sessionId, msg.permissionId);
     case "agent:question": return openRequest(prev, msg.sessionId, msg.questionId);
     case "agent:request-retracted":
@@ -1359,7 +1395,12 @@ export function expireTurns(prev: WorkStatusState, now: number, maxIdleMs: numbe
     const last = prev.lastActivityAt.get(id);
     if (last !== undefined && now - last > maxIdleMs) expired.add(id);
   }
-  if (expired.size === 0) return prev;
+  const driverTurns = new Map(prev.driverTurns);
+  for (const [id, at] of prev.driverTurns) {
+    // While its turn is also open for display, that turn's clock decides.
+    if (expired.has(id) || (!prev.activeTurns.has(id) && now - at > maxIdleMs)) driverTurns.delete(id);
+  }
+  if (expired.size === 0) return driverTurns.size === prev.driverTurns.size ? prev : { ...prev, driverTurns };
   const activeTurns = new Set(prev.activeTurns);
   const lastActivityAt = new Map(prev.lastActivityAt);
   const provisionalTurns = new Map(prev.provisionalTurns);
@@ -1377,7 +1418,7 @@ export function expireTurns(prev: WorkStatusState, now: number, maxIdleMs: numbe
     : expired;
   // decayed excludes these closes from deriveUnread's transition scan — see its
   // own doc for why a decay must not raise the "come and look" mark.
-  return build({ ...inputsOf(prev), activeTurns, lastActivityAt, provisionalTurns }, prev, decayed);
+  return build({ ...inputsOf(prev), activeTurns, driverTurns, lastActivityAt, provisionalTurns }, prev, decayed);
 }
 
 /** Take back the turn {@link userReply} opened provisionally at [openedAt] on

@@ -87,7 +87,7 @@ a pointer to upstream is the whole obligation.
 |---|---|---|---|
 | `gtk` | 2.2.0 | `app_links` → `app_links_linux` → `gtk` | Yes, in Linux desktop builds |
 | `dbus` | 0.7.14 | `flutter_local_notifications` → `flutter_local_notifications_linux` → `dbus` | Yes, in Linux desktop builds |
-| `lightningcss` | 1.32.0 | `@tailwindcss/vite` → `@tailwindcss/node` → `lightningcss`, in `web/` | No. Build-time CSS compiler; its output carries no MPL obligation. |
+| `lightningcss` | 1.32.0 | optional peer of `vite`, in `web/` | No. Build-time CSS compiler, installed but not switched on; its output carries no MPL obligation. |
 
 ### Proprietary — one package, and it is redistributed
 
@@ -99,7 +99,7 @@ ships to users.
 
 | Field | Value |
 |---|---|
-| Package | `@anthropic-ai/claude-agent-sdk` 0.3.201, and the platform package `@anthropic-ai/claude-agent-sdk-win32-x64` 0.3.201 |
+| Package | `@anthropic-ai/claude-agent-sdk` 0.3.346, and the platform package `@anthropic-ai/claude-agent-sdk-win32-x64` 0.3.346 |
 | `license` field | `SEE LICENSE IN README.md` |
 | `LICENSE.md`, in full | `© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.` |
 
@@ -259,6 +259,10 @@ The same two obligations apply: `OFL.txt` is a declared asset in the package's
 An app that depends on the package must call `CarbonLicenses.register()` at
 startup.
 
+`web/` serves the same two families to browsers as latin-subset woff2, bundled by
+Vite from `@fontsource-variable/ibm-plex-sans` 5.3.1 and `@fontsource/ibm-plex-mono`
+5.3.2. Same licence and copyright; each package carries the text as its `LICENSE`.
+
 ### Ghostty (`libghostty-vt`) — modified
 
 The terminal engine behind `ghostty_vte` is a separate upstream project. One
@@ -313,7 +317,7 @@ puts them in the shipped bridge binary.
 
 | Field | Value |
 |---|---|
-| Package | `bun-pty` 0.4.8 |
+| Package | `bun-pty` 0.4.9 |
 | Licence | MIT |
 | Copyright holder | Copyright (c) 2025 Dilip Thapa |
 
@@ -392,6 +396,9 @@ travels as `packages/carbon_flutter/assets/licenses/carbon-icons-LICENSE.txt`,
 a declared asset that `CarbonLicenses.register()` also registers, and the
 package `NOTICE` carries the attribution. "Carbon" and "IBM" are IBM's marks;
 the package is not an official or endorsed IBM framework.
+
+`web/src/ui/carbon.tsx` and `web/src/ui/carbon.scss` inline a few icons from the same
+Carbon set under the same licence.
 
 ### Flutter SDK and engine
 
@@ -472,12 +479,12 @@ redistributed inside it.
 
 | Package | Version | Licence | Copyright holder |
 |---|---|---|---|
-| `@anthropic-ai/claude-agent-sdk` | 0.3.201 | proprietary — see above | Anthropic PBC |
+| `@anthropic-ai/claude-agent-sdk` | 0.3.346 | proprietary — see above | Anthropic PBC |
 | `@inquirer/prompts` | 8.4.2 | MIT | Copyright (c) 2025 Simon Boudrias |
 | `@opencode/client` | 2.2.5 | MIT | declared in `package.json`; the published package ships no licence file |
 | `@xterm/addon-serialize` | 0.14.0 | MIT | The xterm.js authors; declared in `package.json`, the published package ships no licence file |
 | `@xterm/headless` | 6.0.0 | MIT | The xterm.js authors; declared in `package.json`, the published package ships no licence file |
-| `bun-pty` | 0.4.8 | MIT | Copyright (c) 2025 Dilip Thapa |
+| `bun-pty` | 0.4.9 | MIT | Copyright (c) 2025 Dilip Thapa |
 | `chokidar` | 5.0.0 | MIT | Copyright (c) 2012 Paul Miller, Elan Shanker |
 | `commander` | 13.1.0 | MIT | Copyright (c) 2011 TJ Holowaychuk |
 | `ignore` | 7.0.5 | MIT | Copyright (c) 2013 Kael Zhang, contributors |
@@ -498,9 +505,11 @@ redistributed inside it.
 
 ### `web/` — `antgrid-web`
 
-Runs as a server; not distributed to users as a binary. `htmx.org` is the exception —
+Runs as a server; not distributed to users as a binary. `htmx.org` is an exception —
 it is declared as a dev dependency but bundled by Vite and served to browsers. 0BSD
 imposes no attribution requirement, but it is listed here for completeness.
+`@carbon/styles` 1.121.0 (Apache-2.0, Copyright IBM Corp.) is another: its component
+rules are compiled into the stylesheet browsers receive.
 
 | Package | Version | Licence | Copyright holder |
 |---|---|---|---|
@@ -561,10 +570,9 @@ None of this is distributed in an Antgrid artefact.
 `packages/antgrid-wire`.
 
 - `bridge/` — `pino-pretty` 13.1.3 (MIT, Copyright (c) 2019 the Pino team)
-- `web/` — `@better-auth/cli` 1.4.21 (MIT), `@tailwindcss/vite` 4.2.4 (MIT,
-  Copyright (c) Tailwind Labs, Inc.), `@types/pg` 8.20.0 (MIT), `concurrently` 9.2.1
-  (MIT, Copyright (c) 2015 Kimmo Brunfeldt), `daisyui` 5.5.19 (MIT, Copyright (c)
-  2020 Pouya Saadeghi), `prisma` 6.19.3 (Apache-2.0), `tailwindcss` 4.2.4 (MIT),
+- `web/` — `@better-auth/cli` 1.4.21 (MIT), `@types/pg` 8.20.0 (MIT), `concurrently` 9.2.1
+  (MIT, Copyright (c) 2015 Kimmo Brunfeldt), `prisma` 6.19.3 (Apache-2.0),
+  `sass` 1.109.0 (MIT),
   `typed-htmx` 0.3.1 (ISC, Copyright (c) 2023 Viet Dinh), `vite` 6.4.2 (MIT,
   Copyright (c) 2019-present, VoidZero Inc. and Vite contributors)
 - repository root — `jscpd` 5.0.9 (MIT, declared in `package.json`; no licence file

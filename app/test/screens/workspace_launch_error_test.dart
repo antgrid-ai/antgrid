@@ -1,4 +1,4 @@
-// The blocking launch-error screen is a Carbon surface whose error text is
+// The blocking launch-error screen is a Carbon surface whose text is
 // selectable. Its selection must use Carbon's colours and its context menu must
 // be the shared Carbon one, not the platform toolbar of the host app.
 import 'package:antgrid/design/ab_carbon.dart';
@@ -10,7 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/carbon_guard.dart';
 import '../helpers/workspace_shell_harness.dart';
 
-const _message = 'The local bridge dropped the connection mid-session.';
+const _raw = 'WebSocketException: connection reset (errno 10054)';
+const _message = 'Another Antgrid window took over this project';
 
 /// Reaches the blocking screen the way production does: a live local transport
 /// whose socket then tore down leaves a fault the shell ranks as a transport
@@ -19,7 +20,7 @@ Future<void> _pumpLaunchError(WidgetTester tester) async {
   final container = await pumpWorkspaceShell(tester);
   container
       .read(localTransportFaultProvider(testAgentDeviceId).notifier)
-      .set(const LocalTransportFault(closeCode: 4409, message: _message));
+      .set(const LocalTransportFault(closeCode: 4409, message: _raw));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 50));
 }
@@ -42,6 +43,7 @@ void main() {
     await _pumpLaunchError(tester);
 
     expect(find.text(_message), findsOneWidget);
+    expect(find.textContaining(_raw), findsNothing);
     expect(_screenScope, findsWidgets);
     expect(abWidgetsInScope(tester, scope: _screenScope.first), isEmpty);
   });

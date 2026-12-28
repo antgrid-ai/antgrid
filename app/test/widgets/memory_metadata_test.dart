@@ -205,12 +205,29 @@ void main() {
       final draft = '界' * 86;
       await tester.enterText(find.byKey(const Key('memory-edit-title')), draft);
       await tester.pumpAndSettle();
-      expect(find.text('Title exceeds 256 UTF-8 bytes.'), findsOneWidget);
+      // Not while the field is still being typed in.
+      expect(find.text('Title exceeds 256 UTF-8 bytes.'), findsNothing);
+      await tap(tester, 'Save changes');
+      // Under its field, not in a notification.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('memory-edit-title')),
+          matching: find.text('Title exceeds 256 UTF-8 bytes.'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(CarbonNotification), findsNothing);
       expect(
         tester
-            .widget<CarbonButton>(find.widgetWithText(CarbonButton, 'Save changes'))
-            .onPressed,
-        isNull,
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byKey(const Key('memory-edit-title')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .focusNode
+            .hasFocus,
+        isTrue,
       );
       expect(saves, isEmpty);
       expect(find.text(draft), findsOneWidget);

@@ -1,3 +1,4 @@
+import { afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,10 @@ for (const key of ["ANTGRID_RUN_ID", "ANTGRID_TERMINAL_ID", "ANTGRID_API_PORT"])
 // then deletes `api.port` in whichever it resolves.
 const suiteDir = mkdtempSync(join(tmpdir(), "antgrid-bridge-tests-"));
 process.env.ANTGRID_DIR = suiteDir;
-process.on("exit", () => {
+// Unlike ANTGRID_DIR no test changes this one, so fixtures shared by a whole run can live in it.
+process.env.ANTGRID_TEST_SUITE_DIR = suiteDir;
+// `bun test` never fires "exit"; in a preload, afterAll runs once, after the last file.
+afterAll(() => {
   try {
     rmSync(suiteDir, { recursive: true, force: true });
   } catch {

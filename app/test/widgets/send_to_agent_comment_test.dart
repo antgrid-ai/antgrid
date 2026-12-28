@@ -258,4 +258,54 @@ void main() {
       expect(read(), isNull);
     });
   });
+
+  testWidgets('Escape from any control closes the box and returns focus', (
+    tester,
+  ) async {
+    _desktopWindow(tester);
+    final before = FocusNode();
+    addTearDown(before.dispose);
+    String? result = 'unset';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAbTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              focusNode: before,
+              onPressed: () async {
+                result = await showSendToAgentComment(
+                  context: context,
+                  selectedText: 'x',
+                  sourceLabel: '[from test]',
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    before.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Comment (optional)'), findsOneWidget);
+    expect(before.hasPrimaryFocus, isFalse);
+
+    // Tab stays inside the box, and Escape works from a button too.
+    for (var i = 0; i < 4; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(before.hasPrimaryFocus, isFalse);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Comment (optional)'), findsNothing);
+    expect(result, isNull);
+    expect(before.hasPrimaryFocus, isTrue);
+  });
 }

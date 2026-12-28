@@ -125,6 +125,31 @@ void main() {
       });
     });
 
+    testWidgets('the Tasks row is last, fits a short window and reveals Tasks', (
+      tester,
+    ) async {
+      await runDesktop(tester, () async {
+        tester.view.physicalSize = const Size(900, 500);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final revealed = <WorkspaceView>[];
+        await _pump(tester, control: _control(reveal: revealed.add));
+
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getTopLeft(find.text('Tasks')).dy,
+          greaterThan(tester.getTopLeft(find.text('Terminals')).dy),
+        );
+        expect(
+          tester.getBottomLeft(find.text('Tasks')).dy,
+          lessThanOrEqualTo(500),
+        );
+        await tester.tap(find.text('Tasks'));
+        await tester.pumpAndSettle();
+        expect(revealed, [WorkspaceView.tasks]);
+      });
+    });
+
     // The rail is pinned: nothing in it dismisses itself, so picking a view
     // leaves it standing and the user can pick again. In the app the shell
     // takes it away as the pane it just opened arrives — but that is the

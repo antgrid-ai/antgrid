@@ -80,6 +80,10 @@ void main() {
         isSelected: true,
         hasSelectedState: true,
         hasTapAction: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        isFocusable: true,
+        hasFocusAction: true,
       ),
     );
     expect(
@@ -90,6 +94,10 @@ void main() {
         isSelected: false,
         hasSelectedState: true,
         hasTapAction: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        isFocusable: true,
+        hasFocusAction: true,
       ),
     );
     handle.dispose();
@@ -123,6 +131,10 @@ void main() {
         label: 'Back to agent',
         isButton: true,
         hasTapAction: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        isFocusable: true,
+        hasFocusAction: true,
       ),
     );
 
@@ -141,6 +153,52 @@ void main() {
     );
     expect(find.text('Agent'), findsNothing);
   });
+
+  // Agent and five views is the fullest the bar gets, on the narrowest phone.
+  for (final scale in [1.0, 1.5]) {
+    testWidgets('six items fit a 360pt phone at text scale $scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _pump(
+        tester,
+        MediaQuery(
+          data: MediaQueryData(
+            size: const Size(360, 740),
+            textScaler: TextScaler.linear(scale),
+          ),
+          child: MobileBottomNav(
+            selected: WorkspaceView.tasks,
+            onSelected: (_) {},
+            onAgent: () {},
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final bar = tester.getRect(find.byType(MobileBottomNav));
+      for (final label in [
+        'Agent',
+        for (final view in WorkspaceView.values) view.label,
+      ]) {
+        final slot = tester.getRect(
+          find
+              .ancestor(
+                of: find.text(label),
+                matching: find.byType(GestureDetector),
+              )
+              .first,
+        );
+        expect(slot.width, greaterThanOrEqualTo(44), reason: label);
+        expect(slot.height, greaterThanOrEqualTo(43), reason: label);
+        final text = tester.getRect(find.text(label));
+        expect(text.left, greaterThanOrEqualTo(slot.left), reason: label);
+        expect(text.right, lessThanOrEqualTo(slot.right), reason: label);
+        expect(text.bottom, lessThanOrEqualTo(bar.bottom), reason: label);
+      }
+    });
+  }
 
   // The count is drawn as a bare number floating over the glyph — read on its
   // own it is a stray digit, not this tab's backlog.

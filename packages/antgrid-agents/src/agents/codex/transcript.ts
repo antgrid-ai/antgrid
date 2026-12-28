@@ -23,5 +23,5 @@ export async function readTranscript(opts: TranscriptOpts): Promise<{ msgs: stri
   if (!opts.agentSessionId) return { msgs: [] };
   const path = await findCodexRolloutPath(opts.agentSessionId, opts.codexHome);
   if (!path) return { msgs: [] };
-  return { msgs: await readLastCodexMessages(path, opts.maxMsgs), transcriptPath: path };
+  return { msgs: await readLastCodexMessages(path, opts.maxMsgs, opts.codexHome), transcriptPath: path };
 }

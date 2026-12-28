@@ -439,7 +439,6 @@ void main() {
     expect(s.leadAnswers, isEmpty);
     expect(s.todos.items, isEmpty);
     expect(s.todos.keepGoing, isFalse);
-    expect(s.todos.waitingPlan, isNull);
   });
 
   test('a held worker question and the plain-terms rewrite parse', () {
@@ -687,7 +686,6 @@ void main() {
     expect(b.upNext.first.waitsOn, 'Dark mode');
     expect(b.upNext[1].afterTaskIds, ['b1']);
     expect(b.upNext.last.needsOkReason, 'moves the scope');
-    expect(b.waitingPlan!.id, 'p3');
     expect(b.plans.length, 3);
     expect(b.plans.first.itemTitles, ['First item', 'Second item']);
     expect(b.plans.first.itemCount, 2);
@@ -837,6 +835,65 @@ void main() {
     expect(g.assumed, 'meant the toggle');
   });
 
+  test('a goal carries why the lead changed it, when it did', () {
+    final g = LeadGoalModel.fromJson({
+      ...leadGoalJson('g1'),
+      'changedBecause': 'the log shows a second cause',
+    })!;
+    expect(g.changedBecause, 'the log shows a second cause');
+    expect(
+      LeadGoalModel.fromJson(leadGoalJson('g1'))!.changedBecause,
+      isNull,
+    );
+    expect(
+      LeadGoalModel.fromJson({
+        ...leadGoalJson('g1'),
+        'changedBecause': 7,
+      })!.changedBecause,
+      isNull,
+    );
+  });
+
+  test('a stop reads the same on a task, plan and proposed goal', () {
+    final cases = <Object?, LeadStopKind?>{
+      null: null,
+      'check': null,
+      const {'kind': 'check'}: LeadStopKind.check,
+      const {'kind': 'user'}: LeadStopKind.user,
+      const {'kind': 'user', 'setAt': 1}: LeadStopKind.user,
+      const {'kind': 'user', 'passed': true}: null,
+      const {'kind': 'check', 'setAt': 1, 'passedAt': 2}: null,
+      const {'kind': 'later'}: null,
+      const {'kind': 7}: null,
+    };
+    for (final MapEntry(key: stop, value: want) in cases.entries) {
+      Map<String, dynamic> goal(Map<String, Object?> json) => {
+        ...json,
+        'stop': ?stop,
+      };
+      const proof = {'kind': 'report'};
+      expect(
+        LeadGoalModel.fromJson(goal(leadGoalJson('g1')))!.stop,
+        want,
+        reason: '$stop',
+      );
+      expect(
+        LeadPlanGoal.fromJson(
+          goal({'title': 'a', 'quote': 'b', 'proof': proof}),
+        )!.stop,
+        want,
+        reason: '$stop',
+      );
+      expect(
+        LeadTodosPendingGoal.fromJson(
+          goal({'title': 'a', 'text': 'b', 'proof': proof}),
+        )!.stop,
+        want,
+        reason: '$stop',
+      );
+    }
+  });
+
   test('a plan parses its items, goals, branches and left-out notes', () {
     final p = LeadPlanModel.fromJson(leadPlanJson())!;
     expect(p.status, LeadPlanStatus.waiting);
@@ -955,6 +1012,97 @@ void main() {
     expect(run({'cleanupAfterDays': 14})!.cleanupAfter, isNull);
     expect(run({'cleanupAfterDays': '7'})!.cleanupAfter, isNull);
     expect(run({'cleanupAfterDays': 14})!.sessionId, 's-lead');
+  });
+
+  test('markDoneAfterDays wins over the older key and offers 5, not 7', () {
+    LeadRunModel run(Map<String, Object?> extra) =>
+        leadStateFixture(lead: {...leadRunJson(), ...extra}).lead!;
+    final now = run({'markDoneAfterDays': 5, 'cleanupAfterDays': 7});
+    expect(now.cleanupAfter, LeadCleanupAfter.fiveDays);
+    expect([for (final o in now.cleanupOptions) o.days], [1, 3, 5, null]);
+    expect(
+      run({'markDoneAfterDays': null, 'cleanupAfterDays': 7}).cleanupAfter,
+      LeadCleanupAfter.never,
+    );
+    final old = run({'cleanupAfterDays': 7});
+    expect(old.cleanupAfter, LeadCleanupAfter.sevenDays);
+    expect([for (final o in old.cleanupOptions) o.days], [1, 3, 7, null]);
+  });
+
+  test('doneCount is null for a bridge that keeps no record', () {
+    expect(leadStateFixture().doneCount, isNull);
+    expect(leadStateFixture(doneCount: 0).doneCount, 0);
+  });
+
+  test('a done record reads every field; a broken one drops alone', () {
+    final page = LeadDonePage.fromJson({
+      'total': 9,
+      'rows': [
+        leadDoneRecordJson(
+          'a',
+          summary: 'Fixed it',
+          closedBy: 'timer',
+          mergedInto: ['main'],
+          pr: 'https://x/1',
+        ),
+        {'id': 'broken'},
+        {...leadDoneRecordJson('odd'), 'state': 'working'},
+        leadDoneRecordJson(
+          'c',
+          state: 'cancelled',
+          closedBy: null,
+          noBranch: true,
+        ),
+      ],
+    })!;
+    expect(page.total, 9);
+    expect([for (final r in page.rows) r.id], ['a', 'c']);
+    final a = page.rows.first;
+    expect(a.closedBy, LeadClosedBy.timer);
+    expect((a.n, a.m, a.summary, a.pr), (3, 3, 'Fixed it', 'https://x/1'));
+    expect(a.branches, ['fix/login-timeout']);
+    expect(a.mergedInto, ['main']);
+    expect((a.cancelled, a.noBranch), (false, false));
+    final c = page.rows.last;
+    expect((c.cancelled, c.noBranch, c.closedBy), (true, true, null));
+    expect(LeadDonePage.fromJson({'rows': 1, 'total': 1}), isNull);
+  });
+
+  test('a folder task that finished with an answer is answered', () {
+    LeadTaskModel task({
+      String state = 'done',
+      Object? answeredAt = 5,
+    }) => LeadTaskModel.fromJson({
+      ...leadTaskJson('a', state: state, noBranch: true),
+      'answeredAt': ?answeredAt,
+    })!;
+    expect(task().answeredAt, 5);
+    expect(task().isAnswered, isTrue);
+    // A follow-up reopened it; the earlier answer is still there to read.
+    expect(task(state: 'working').isAnswered, isFalse);
+    expect(task(state: 'working').hasAnswer, isTrue);
+    expect(task(answeredAt: null).isAnswered, isFalse);
+    expect(task(answeredAt: 'soon').isAnswered, isFalse);
+  });
+
+  test('the task detail reads answeredAt and reopenedAt', () {
+    LeadTaskDetailModel detail(Map<String, Object?> patch) =>
+        LeadTaskDetailModel.fromJson({...leadDetailJson(), ...patch})!;
+    expect(detail({'answeredAt': 7}).answeredAt, 7);
+    expect(detail(const {}).answeredAt, isNull);
+    expect(detail({'reopenedAt': 8}).reopenedAt, 8);
+    expect(detail(const {}).reopenedAt, isNull);
+  });
+
+  test('a done record says whether its answer is kept', () {
+    LeadDoneRecord record(Object? answer) => LeadDoneRecord.fromJson({
+      ...leadDoneRecordJson('a'),
+      'answer': ?answer,
+    })!;
+    expect(record(true).answer, isTrue);
+    expect(record(true).withCopiesKept(2).answer, isTrue);
+    expect(record(null).answer, isFalse);
+    expect(record('yes').answer, isFalse);
   });
 
   test('a finished task reads closesAt; absent is null', () {

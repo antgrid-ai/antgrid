@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
@@ -16,6 +17,7 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
+import 'package:antgrid/widgets/lead/lead_tasks_tab_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +37,7 @@ AgentItem harnessItem(String id, String role, String text) =>
 
 /// Turns whose user messages carry the Lead's prefix line, ids 1..[turns].
 AgentSessionState harnessTranscript(int turns) => AgentSessionState(
+  capabilities: const AgentCapabilities(sessionId: 'plain'),
   turns: [
     for (var i = 1; i <= turns; i++)
       AgentTurn(
@@ -90,6 +93,8 @@ Future<LeadChatRig> pumpLeadChat(
   String? role = 'lead',
   String? forkedFrom,
   LeadOutcome Function(Map<String, Object?> action)? reply,
+  List<AgentDescriptor> agents = const [],
+  bool tasksTab = false,
 }) async {
   final prefs = await openAppSettingsPrefs();
   tester.view.physicalSize = phone ? const Size(390, 1000) : const Size(1280, 1000);
@@ -117,6 +122,7 @@ Future<LeadChatRig> pumpLeadChat(
         sentLog: sent,
         reply: reply,
       ),
+      focusedMachineAgentsProvider.overrideWithValue(agents),
       freshSessionsStateProvider.overrideWithValue(
         SessionsState(
           projectId: 'p',
@@ -135,6 +141,9 @@ Future<LeadChatRig> pumpLeadChat(
   );
   addTearDown(container.dispose);
   await container.read(projectSessionProvider('p').future);
+  if (tasksTab) {
+    container.read(activeSessionIdProvider.notifier).set(sessionId);
+  }
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -142,7 +151,14 @@ Future<LeadChatRig> pumpLeadChat(
         theme: buildAbTheme(),
         builder: appToastHostBuilder,
         home: Scaffold(
-          body: AbCarbonScope(child: AgentTranscriptView(sessionId: sessionId)),
+          body: AbCarbonScope(
+            child: Column(
+              children: [
+                Expanded(child: AgentTranscriptView(sessionId: sessionId)),
+                if (tasksTab) const Expanded(child: LeadTasksTabView()),
+              ],
+            ),
+          ),
         ),
       ),
     ),

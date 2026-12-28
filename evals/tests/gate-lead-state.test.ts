@@ -13,6 +13,8 @@ import {
  */
 
 const USER_TEXT = "Write the hello note into the project.";
+// The goal expects "it is done." too, and a report's state block carries that text.
+const isDoneEvent = (p: string) => p.includes("Task \"Write the hello note\" is done.") && p.includes("----- BEGIN STATE");
 
 function leadScript(sinkDir: string): Record<string, unknown> {
   return {
@@ -62,7 +64,7 @@ function leadScript(sinkDir: string): Record<string, unknown> {
       },
       // Matches only a report that carries its state block, so a missing block fails the test.
       {
-        on: "END REPORT -----\\n\\n[^\\n]*\\n----- BEGIN STATE[\\s\\S]*Goals: Hello note \\(",
+        on: "END REPORT -----\\n\\n[^\\n]*\\n----- BEGIN STATE[\\s\\S]*Goals:\\n- goal [^ ]+ \\([^)]*\\): Hello note",
         calls: [
           { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
           { tool: "mark_goal_done", args: { goalId: "${goalId}", summary: "Hello note written", citation: "committed the note" } },
@@ -107,7 +109,7 @@ describe("gate: lead state block", () => {
     const done = await waitSink<string>(
       sink,
       "lead-prompts.log",
-      (log) => log.split("\n---\n").some((p) => p.includes("is done.") && p.includes("----- BEGIN STATE")),
+      (log) => log.split("\n---\n").some(isDoneEvent),
       40_000,
     );
     expect(done.length).toBeGreaterThan(0);
@@ -123,8 +125,8 @@ describe("gate: lead state block", () => {
     expect(user.length).toBeGreaterThan(0);
     for (const p of user) expect(p).not.toContain("BEGIN STATE");
 
-    const finished = prompts.find((p) => p.includes("is done.") && p.includes("----- BEGIN STATE"))!;
+    const finished = prompts.find(isDoneEvent)!;
     const head = finished.slice(finished.indexOf("----- BEGIN STATE")).split("\n").find((l) => l.includes("(task "))!;
-    expect(head).toContain(`(task ${taskId}) · done`);
+    expect(head).toContain(`(task ${taskId}) · Ready for review`);
   }, 180_000);
 });

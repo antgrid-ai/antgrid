@@ -612,6 +612,7 @@ void main() {
       'orchestrator-capable machine', (tester) async {
     await pumpList(tester, [
       ...overrides(),
+      accountAgentsProvider.overrideWith((_) async => const []),
       machineLeadSupportProvider.overrideWithValue(const {kLocalMachineKey: true}),
     ]);
     await tester.tap(find.byType(SidebarGroupByMenu));
@@ -621,6 +622,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await pumpList(tester, [
       ...overrides(),
+      accountAgentsProvider.overrideWith((_) async => const []),
       machineLeadSupportProvider.overrideWithValue(const {kLocalMachineKey: false}),
     ]);
     await tester.tap(find.byType(SidebarGroupByMenu));

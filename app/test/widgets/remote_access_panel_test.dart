@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -111,6 +113,11 @@ class _FakePolicyNotifier extends RemoteAccessPolicyNotifier {
 
   @override
   Future<void> setEnabled(bool enabled) async => writes.add(enabled);
+}
+
+class _PendingPolicyNotifier extends RemoteAccessPolicyNotifier {
+  @override
+  Future<RemoteAccessPolicy> build() => Completer<RemoteAccessPolicy>().future;
 }
 
 /// Fails its first read — the host was not up yet — and answers every later
@@ -482,5 +489,17 @@ void main() {
 
     expect(find.text('Devices (1)'), findsOneWidget);
     expect(find.text('Reachable by agents'), findsOneWidget);
+  });
+
+  testWidgets('a setting still being read is not reported as a failure', (
+    tester,
+  ) async {
+    await _pumpPanel(
+      tester,
+      devices: _FakeNotifier.new,
+      policy: _PendingPolicyNotifier.new,
+    );
+    expect(find.textContaining("Reading this machine's setting"), findsWidgets);
+    expect(find.byKey(const Key('remote-access-retry')), findsNothing);
   });
 }

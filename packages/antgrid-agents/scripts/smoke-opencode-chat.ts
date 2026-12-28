@@ -190,10 +190,12 @@ try {
       await permission;
       const form = await api.session.form.create({ sessionID, title: "MCP form smoke", fields: [
         { key: "count", type: "integer", required: true }, { key: "ok", type: "boolean", required: true },
+        { key: "extras", type: "multiselect", options: [{ value: "a", label: "A" }] },
       ] });
-      await until(() => frames.filter((frame) => frame.type === "agent:question").length === 2, "form questions");
+      await until(() => frames.filter((frame) => frame.type === "agent:question").length === 3, "form questions");
       for (const question of frames.filter((frame) => frame.type === "agent:question")) {
-        driver.resolveQuestion(question.questionId, question.prompt.includes("count") ? "3" : "true");
+        driver.resolveQuestion(question.questionId, question.kind === "multi_select" ? []
+          : question.prompt.includes("count") ? "3" : "true");
       }
       let state: Awaited<ReturnType<typeof api.session.form.get>>["state"] | undefined;
       await until(async () => {

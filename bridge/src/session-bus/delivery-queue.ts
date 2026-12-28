@@ -127,6 +127,13 @@ export function removeLine(s: DeliveryQueueState, id: string): DeliveryQueueStat
   return lines.length === s.lines.length ? s : { lines };
 }
 
+/** Put [line] where the first of the lines it was joined from stands. */
+function replaceLines(s: DeliveryQueueState, ids: ReadonlySet<string>, line: QueuedLine): DeliveryQueueState {
+  const at = s.lines.findIndex((l) => ids.has(l.id));
+  if (at === -1) return s;
+  return { lines: s.lines.flatMap((l, i) => (i === at ? [line] : ids.has(l.id) ? [] : [l])) };
+}
+
 /** Mark [id] as submitted and awaiting the turn it should open. */
 function stampSubmitted(s: DeliveryQueueState, id: string, at: number): DeliveryQueueState {
   return { lines: s.lines.map((l) => (l.id === id ? { ...l, sentAt: at, attempts: (l.attempts ?? 0) + 1 } : l)) };
@@ -211,6 +218,11 @@ export interface DeliveryQueueDeps {
   ) => { ok: true; next: DeliveryQueueState } | { ok: false; code: "QUEUE_FULL" };
   confirmTimeoutMs?: number;
   maxAttempts?: (line: QueuedLine) => number;
+  /** Offered a session's whole queue as its head is about to go in. Returns the
+   *  one line to submit in place of the first [count], or undefined to submit
+   *  the head alone. Asked at hand-over rather than on admission, so a waiting
+   *  line can still be replaced or taken back by its own id. */
+  join?: (waiting: readonly QueuedLine[]) => { line: QueuedLine; count: number } | undefined;
   /** A line kept at the attempt cap instead of dropped. It is un-stamped and
    *  parked with no confirm timer, so it is next offered only by a real edge or
    *  a new arrival, never by a timer of its own. */
@@ -299,7 +311,7 @@ export class SessionBusDeliveryQueue {
   /**
    * Submit the oldest line held for [sessionId], if the session is idle.
    *
-   * ONE line, never the whole queue: the line just submitted opens a turn that
+   * ONE submit, never one per line: the line just submitted opens a turn that
    * this bridge only learns about a round trip later, so a second submit in the
    * same pass lands mid-turn — the thing the queue exists to prevent. The rest
    * follow on the next closing edge, which is the turn this delivery started.
@@ -310,9 +322,10 @@ export class SessionBusDeliveryQueue {
    */
   drain(sessionId: string): void {
     if (this.draining) return;
-    const line = linesFor(this.state, sessionId)[0];
+    const waiting = linesFor(this.state, sessionId);
+    let line = waiting[0];
     if (!line) return;
-    const key = lineKey(line.text);
+    let key = lineKey(line.text);
     if (line.sentAt !== undefined) {
       const waitedMs = this.now() - line.sentAt;
       if (waitedMs < this.confirmTimeoutMs) {
@@ -346,6 +359,12 @@ export class SessionBusDeliveryQueue {
       log.debug({ ...key, id: line.id, sessionId, heldMs: this.now() - line.queuedAt }, "bus drain: skipped, session not at a boundary");
       return;
     }
+    const joined = this.deps.join?.(waiting);
+    const replaced = new Set(joined ? waiting.slice(0, joined.count).map((l) => l.id) : []);
+    if (joined) {
+      line = joined.line;
+      key = lineKey(line.text);
+    }
     this.draining = true;
     let outcome: BusInjectOutcome = "refused";
     try {
@@ -355,16 +374,17 @@ export class SessionBusDeliveryQueue {
     } finally {
       this.draining = false;
     }
-    log.debug({ ...key, id: line.id, sessionId, kind: line.kind, outcome }, "bus drain: inject returned");
+    log.debug({ ...key, id: line.id, sessionId, kind: line.kind, outcome, ...(joined ? { joined: joined.count } : {}) }, "bus drain: inject returned");
     // Held at the head rather than dropped or skipped: the next boundary retries
     // it, and delivering the line behind it first would hand the agent a result
     // for work it was never told to do.
     if (outcome === "refused") return;
+    const state = joined ? replaceLines(this.state, replaced, joined.line) : this.state;
     if (outcome === "submitted") {
-      this.commit(removeLine(this.state, line.id));
+      this.commit(removeLine(state, line.id));
       return;
     }
-    this.commit(stampSubmitted(this.state, line.id, this.now()));
+    this.commit(stampSubmitted(state, line.id, this.now()));
     this.armConfirm(sessionId);
   }
 
@@ -407,6 +427,14 @@ export class SessionBusDeliveryQueue {
     for (const sessionId of new Set(this.state.lines.map((l) => l.sessionId))) {
       this.drain(sessionId);
     }
+  }
+
+  /** Remove the lines [match] picks and return them, leaving every other line's
+   *  submit state as it was. */
+  take(match: (line: QueuedLine) => boolean): QueuedLine[] {
+    const taken = this.state.lines.filter(match);
+    if (taken.length > 0) this.commit({ lines: this.state.lines.filter((l) => !match(l)) });
+    return taken;
   }
 
   forget(sessionId: string): void {

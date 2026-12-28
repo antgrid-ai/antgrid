@@ -18,9 +18,6 @@ import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
-import '../lead/lead_open_task.dart' show leadWorkspaceCoveredProvider;
-import '../lead/lead_ui_api.dart'
-    show leadTasksPanelProvider, leadTodosPanelProvider, leadPanelTaskProvider;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
 import '../project/checkout_readiness.dart' show CheckoutReadiness;
@@ -413,6 +410,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   void _syncSessionUi() {
     final key = ref.watch(activeSessionUiKeyProvider);
     if (key == null) {
+      _selectedView = _offeredOr(_selectedView);
       // Dropped too, not just left behind: [_updateSessionUi] falls back to
       // this field, so a stale one lets a panel toggle after the last session
       // is deleted re-create — and now re-PERSIST — the very layout
@@ -467,7 +465,11 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         // from; the live width belongs to the session (see
         // [_sessionSplitRatio]), and writing a drag back here is what made one
         // session's divider move every other session's.
-        workspaceViewIndex: _selectedView.index,
+        // Tasks is offered only in an Orchestrator chat, so it is never the
+        // view other sessions start on; null leaves the stored one alone.
+        workspaceViewIndex: _selectedView == WorkspaceView.tasks
+            ? null
+            : _selectedView.index,
         // Null while unchosen, which copyWith reads as "leave alone" — so a
         // split-drag or tab switch never pins the derived default as if the
         // user had picked it. `contextExpanded` is downgraded to `normal`
@@ -478,6 +480,13 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         panelMode: seedablePanelModeName(_panelMode?.name),
       ),
     );
+  }
+
+  /// Takes the banner down first, so a second press has nothing to hit and a
+  /// repeated failure is announced again.
+  void _retrySessions() {
+    ref.read(relayErrorBannerProvider.notifier).set(null);
+    detached('workspace_shell', 'retry sessions', _bootstrapSessions);
   }
 
   // ── Sessions bootstrap ───────────────────────────────────────────────
@@ -549,6 +558,11 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       }
       return;
     } catch (e) {
+      AbLog.warn(
+        'WorkspaceShell',
+        'sessions list failed',
+        fields: {'error': '$e'},
+      );
       // A genuine error here means the
       // workspace is going to render with an empty sessions list and
       // unresponsive "+ new session" — surface it inline so the user has
@@ -557,7 +571,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         // The queued pick was this run's to resolve, and nothing else will:
         // left set, it keeps `reconcileActiveSession` from ever falling back
         // to a default and holds the explorer's checkout unsettled, so the
-        // banner's "switch and back" would be the only way out.
+        // banner's Retry would be the only way out.
         ref.read(pendingActiveSessionIdProvider.notifier).set(null);
         ref.read(pendingSessionStartSuppressedIdProvider.notifier).set(null);
         ref
@@ -565,8 +579,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             .set(
               RelayErrorBanner(
                 'SESSIONS',
-                'Couldn\'t load this project\'s sessions: $e — '
-                    'switch projects and back to retry.',
+                caughtErrorCopy(e, 'Try again.'),
               ),
             );
       }
@@ -746,13 +759,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// Desktop un-hides the context panel first if the user had it closed: each
   /// of those callers is reachable while the panel is off screen, and a view
   /// selected where nobody can see it would answer them with nothing at all.
-  /// Mobile swipes to the workspace page instead.
+  /// Mobile closes the drawer, which would cover the page, and swipes to the
+  /// workspace page instead.
   void revealView(WorkspaceView view) {
-    // The lead's panels cover the tabs; a view asked for by name has to be
-    // the one on screen.
-    ref.read(leadPanelTaskProvider.notifier).set(null);
-    ref.read(leadTodosPanelProvider.notifier).set(null);
-    ref.read(leadTasksPanelProvider.notifier).set(null);
+    _closeMobileDrawer();
     _openContextPanel();
     _selectView(view);
     _goToPage(_MobilePage.workspace);
@@ -931,19 +941,6 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       }
     });
 
-    // The lead's panels live in the context pane, so opening a task, the
-    // to-do list or the decisions from the chat has to bring that pane up
-    // first.
-    ref.listen(leadPanelTaskProvider, (_, next) {
-      if (next != null) _openContextPanel();
-    });
-    ref.listen(leadTodosPanelProvider, (_, next) {
-      if (next != null) _openContextPanel();
-    });
-    ref.listen(leadTasksPanelProvider, (_, next) {
-      if (next != null) _openContextPanel();
-    });
-
     // Prefs application is unconditional and independent of readiness: it owns
     // the workspace view index, expanded paths and selected file, none of
     // which depend on how far the checkout has attached.
@@ -1087,9 +1084,6 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           (touch
               ? !(_tabletEndDrawerOpen && _tabletContextPanelExpanded)
               : _effectivePanelMode != _PanelMode.contextExpanded);
-      // The lead's task or to-do panel covers the tabs, so none of them is
-      // on screen.
-      final tabsCovered = ref.watch(leadWorkspaceCoveredProvider);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (ref.read(agentSurfaceVisibleProvider) != agentPanelVisible) {
@@ -1113,9 +1107,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         // A hidden context panel — or an overlay surface covering the whole
         // route — means no workspace tab is on screen at all, so nothing in it
         // may consume a back press.
-        ref.read(visibleWorkspaceViewProvider.notifier).set(
-          tabsCovered ? null : visibleView,
-        );
+        ref.read(visibleWorkspaceViewProvider.notifier).set(visibleView);
         // Driven off the same `visibleView` the tab strip and the back gate
         // read, so the rail can never disagree with them about whether the pane
         // is up. Skipped entirely behind a workbench surface: the pane has not
@@ -1155,7 +1147,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       child: SafeArea(
         child: Column(
           children: [
-            const banner_widget.RelayErrorBanner(),
+            banner_widget.RelayErrorBanner(onRetrySessions: _retrySessions),
             const HostBanner(),
             Expanded(
               // Below the scope: this State's own context would read Carbon
@@ -2483,19 +2475,19 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
     return [
       _Phase(
         'relay',
-        'Relay',
-        'ws://…',
+        'Connect to server',
+        '',
         reached >= _kReachedAuthenticating
             ? _PhaseStatus.done
             : _PhaseStatus.running,
       ),
       _Phase(
         'auth',
-        'Authenticate',
-        'license token',
+        'Sign in',
+        '',
         _phaseFor(reached, _kReachedAuthenticating),
       ),
-      _Phase('agent', 'Agent link', pairDetail, pairStatus),
+      _Phase('agent', 'Reach machine', pairDetail, pairStatus),
       _Phase(
         'opening-session',
         'Opening session',
@@ -2832,7 +2824,7 @@ class _AgentLinkFailureFooter extends StatelessWidget {
       title: 'The session stalled while loading',
       subtitle:
           'Check that Antgrid is running on '
-          '${machineName ?? 'the host machine'}, then retry.',
+          '${machineName ?? 'that machine'}, then retry.',
       action: CarbonNotificationAction(
         label: retrying ? 'Retrying…' : 'Retry',
         onPressed: retrying ? null : onRetry,
@@ -2904,7 +2896,7 @@ const String _shareLogsTip =
 /// state: Retry re-runs the launch; the log action opens the host log directory
 /// on desktop and shares app.log on a phone;
 /// Back returns to the home screen.
-class _LocalLaunchErrorScreen extends StatelessWidget {
+class _LocalLaunchErrorScreen extends StatefulWidget {
   final Object error;
   final String? projectId;
   final VoidCallback? onRetry;
@@ -2916,13 +2908,47 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
     required this.onBack,
   });
 
+  @override
+  State<_LocalLaunchErrorScreen> createState() =>
+      _LocalLaunchErrorScreenState();
+}
+
+/// The screen says what happened in plain words, so the thrown error itself
+/// goes to the log, which the screen's own log button hands to support.
+class _LocalLaunchErrorScreenState extends State<_LocalLaunchErrorScreen> {
+  @override
+  void initState() {
+    super.initState();
+    _logError();
+  }
+
+  @override
+  void didUpdateWidget(_LocalLaunchErrorScreen old) {
+    super.didUpdateWidget(old);
+    if ('${old.error}' != '${widget.error}') _logError();
+  }
+
+  void _logError() {
+    final e = widget.error;
+    AbLog.warn(
+      'WorkspaceShell',
+      'workspace blocked',
+      fields: {
+        'error': '$e',
+        if (e is HostControlException) 'code': e.code,
+        if (e is LocalTransportFault) 'closeCode': e.closeCode,
+        if (e is LocalTransportHandshakeException) 'closeCode': e.closeCode,
+      },
+    );
+  }
+
   /// Map specific exception shapes to a user-actionable headline + tip. The
   /// fallback covers everything else without leaving the user staring at a
   /// raw stack-trace-style message. A blocked connection takes its
   /// `retryLabel` from `blockReasonPresentation`; everything else says
   /// 'retry'.
   ({String headline, String tip, String retryLabel}) _diagnose() {
-    final e = error;
+    final e = widget.error;
     // The supervisor stopped climbing on purpose and named the reason. Each
     // one has a different user action, so none of them may collapse into the
     // generic "agent failed to start" bucket below.
@@ -2954,41 +2980,35 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
     if (e is LocalTransportFault) {
       return e.closeCode == 4409
           ? (
-              headline: 'another antgrid window took over this project',
+              headline: 'another Antgrid window took over this project',
               tip:
-                  'Another running instance of Antgrid opened this same '
-                  'project folder and took ownership of the local agent. '
-                  'Close the other window and Retry.',
+                  'Another running copy of Antgrid opened this same project '
+                  'folder. Close the other window and retry.',
               retryLabel: 'retry',
             )
           : (
-              headline: 'connection to the local bridge dropped',
+              headline: 'the connection to this project dropped',
               tip:
-                  'The socket to the local agent closed unexpectedly '
-                  '(close code ${e.closeCode}). Retry to reconnect; if it '
-                  'persists, open the log folder and check host.log.',
+                  'Retry to reconnect. If it keeps happening, open the log '
+                  'folder and send the logs with a report.',
               retryLabel: 'retry',
             );
     }
     if (e is LocalTransportHandshakeException && e.closeCode == 4409) {
       return (
-        headline: 'another antgrid app is connected to this project',
+        headline: 'another Antgrid app is using this project',
         tip:
-            'The local agent for this folder is owned by another running '
-            'antgrid app (or a stale instance that has not yet released its '
-            'socket). Close the other app and Retry — or wait a few seconds '
-            'and Retry; the agent releases the lock automatically when its '
-            'owner disconnects.',
+            'Another copy of Antgrid, possibly one that has not finished '
+            'closing, is using this project. Close it, wait a few seconds '
+            'and retry.',
         retryLabel: 'retry',
       );
     }
     if (e is LocalTransportHandshakeException) {
       return (
-        headline: 'agent rejected the connection',
+        headline: 'Antgrid refused the connection',
         tip:
-            'The agent is running but refused this app\'s handshake '
-            '(close ${e.closeCode}). Retry; if it persists, open the log '
-            'and look for an [ERROR] line near the handshake.',
+            'Retry. If it keeps happening, restart Antgrid on this computer.',
         retryLabel: 'retry',
       );
     }
@@ -3000,43 +3020,38 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
           return (
             headline: 'project folder not found',
             tip:
-                'The host could not open this folder. Confirm the path still '
-                'exists and contains an antgrid.yaml, then Retry.',
+                'Antgrid couldn\'t open this folder. Check that it still '
+                'exists and contains an antgrid.yaml, then retry.',
             retryLabel: 'retry',
           );
         case 'TRANSPORT':
           return (
-            headline: 'could not reach the host control plane',
-            tip:
-                'The host control socket did not answer — it may have just '
-                'exited. Retry to re-discover/respawn the host, or open '
-                'host.log for the stderr trace.',
+            headline: 'Antgrid\'s background service didn\'t answer',
+            tip: 'It may have just stopped. Retry to start it again.',
             retryLabel: 'retry',
           );
         case 'HTTP_401':
         case 'HTTP_403':
           return (
-            headline: 'host rejected this app\'s control token',
-            tip:
-                'The loopback control token is stale (the host was replaced). '
-                'Retry to re-discover the current host; if it persists, '
-                'restart the app.',
+            headline: 'Antgrid\'s background service turned this app away',
+            tip: 'Retry. If it keeps happening, restart Antgrid.',
             retryLabel: 'retry',
           );
         case 'BAD_RESPONSE':
           return (
-            headline: 'host returned an unexpected response',
+            headline: 'Antgrid\'s background service sent an unreadable reply',
             tip:
-                'The running host may be a different version than this app. '
-                'Retry; if it persists, restart the host (see host.log).',
+                'It may be a different version from this app. Retry, or '
+                'restart Antgrid.',
             retryLabel: 'retry',
           );
         default:
           return (
-            headline: 'host control plane error (${e.code})',
-            tip: e.message.isNotEmpty
-                ? e.message
-                : 'See host.log in the log directory for details, then Retry.',
+            headline: 'couldn\'t open this project',
+            tip: caughtErrorCopy(
+              e,
+              'Retry. If it keeps failing, restart Antgrid.',
+            ),
             retryLabel: 'retry',
           );
       }
@@ -3044,34 +3059,31 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
     final msg = e.toString();
     if (msg.contains('no live control plane')) {
       return (
-        headline: 'host control plane did not answer',
+        headline: 'Antgrid\'s background service didn\'t start',
         tip: isMobilePlatform
-            ? 'The host process started but its control plane was not '
-                  'reachable within 30s. Retry; $_shareLogsTip'
-            : 'The host process started but its control plane was not '
-                  'reachable within 30s. Check host.log in the log directory '
-                  'for the startup error, then Retry.',
+            ? 'It did not answer within 30 seconds. Retry. $_shareLogsTip'
+            : 'It did not answer within 30 seconds. Retry. If it keeps '
+                  'failing, open the log folder and send the logs with a '
+                  'report.',
         retryLabel: 'retry',
       );
     }
     if (msg.contains('no connect info')) {
       return (
-        headline: 'host did not return connection info',
+        headline: 'couldn\'t connect to this project',
         tip: isMobilePlatform
-            ? 'The host control plane answered but returned no socket address '
-                  'for this project. Retry; $_shareLogsTip'
-            : 'The host control plane answered but returned no socket address '
-                  'for this project. Retry; if it persists, check host.log for '
-                  'an error near the project:open call.',
+            ? 'Retry. $_shareLogsTip'
+            : 'Retry. If it keeps failing, open the log folder and send the '
+                  'logs with a report.',
         retryLabel: 'retry',
       );
     }
     return (
       headline: 'agent failed to start',
       tip: isMobilePlatform
-          ? 'Retry runs the launcher again. $_shareLogsTip'
-          : 'Retry runs the launcher again. If it keeps failing, open the log '
-                'directory and check host.log for the underlying stderr trace.',
+          ? 'Retry to start it again. $_shareLogsTip'
+          : 'Retry to start it again. If it keeps failing, open the log '
+                'folder and send the logs with a report.',
       retryLabel: 'retry',
     );
   }
@@ -3099,37 +3111,29 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        _sentence(d.headline),
-                        style: t.typography.heading.copyWith(
-                          color: t.colors.textError,
-                        ),
-                      ),
-                      const SizedBox(height: CarbonSpacing.spacing04),
-                      ColoredBox(
-                        color: t.colors.layer01,
-                        child: Padding(
-                          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-                          child: SelectionArea(
-                            contextMenuBuilder: (_, state) =>
-                                CarbonSelectionMenu.region(
-                                  host: scoped,
-                                  state: state,
-                                ),
-                            child: Text(
-                              error.toString(),
-                              style: t.typography.code.copyWith(
-                                color: t.colors.textPrimary,
+                      SelectionArea(
+                        contextMenuBuilder: (_, state) =>
+                            CarbonSelectionMenu.region(
+                              host: scoped,
+                              state: state,
+                            ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              _sentence(d.headline),
+                              style: t.typography.heading.copyWith(
+                                color: t.colors.textError,
                               ),
                             ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: CarbonSpacing.spacing04),
-                      Text(
-                        _sentence(d.tip),
-                        style: t.typography.helper.copyWith(
-                          color: t.colors.textHelper,
+                            const SizedBox(height: CarbonSpacing.spacing04),
+                            Text(
+                              _sentence(d.tip),
+                              style: t.typography.body.copyWith(
+                                color: t.colors.textSecondary,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: CarbonSpacing.spacing05),
@@ -3137,19 +3141,19 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
                         spacing: CarbonSpacing.spacing03,
                         runSpacing: CarbonSpacing.spacing03,
                         children: [
-                          if (onRetry != null)
+                          if (widget.onRetry != null)
                             CarbonButton(
                               label: _sentence(d.retryLabel),
                               size: CarbonButtonSize.small,
-                              onPressed: onRetry,
+                              onPressed: widget.onRetry,
                             ),
-                          if (projectId != null || isMobilePlatform)
+                          if (widget.projectId != null || isMobilePlatform)
                             const LogFilesButton(compact: true),
                           CarbonButton(
                             label: 'Back',
                             kind: CarbonButtonKind.secondary,
                             size: CarbonButtonSize.small,
-                            onPressed: onBack,
+                            onPressed: widget.onBack,
                           ),
                         ],
                       ),

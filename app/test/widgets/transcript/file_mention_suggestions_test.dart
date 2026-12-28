@@ -61,7 +61,8 @@ void main() {
     ) async {
       await tester.pumpWidget(buildTestWidget(error: 'timed out'));
 
-      expect(find.text('Search failed: timed out'), findsOneWidget);
+      expect(find.text("Couldn't search files. Keep typing to try again."),
+        findsOneWidget);
       expect(find.text('No matching files'), findsNothing);
     });
 

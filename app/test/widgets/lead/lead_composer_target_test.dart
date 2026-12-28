@@ -32,7 +32,8 @@ void main() {
     expect(leadHashToken('', 0), isNull);
   });
 
-  test('filter is case-insensitive and excludes finished and draft tasks', () {
+  test('filter is case-insensitive, lists ready tasks after open ones and '
+      'leaves out drafts and cancelled ones', () {
     final s = LeadStateModel(
       projectId: 'p',
       at: 0,
@@ -46,8 +47,8 @@ void main() {
         _task('6', 'Other', LeadTaskState.working),
       ],
     );
-    expect(leadPickerTasks(s, 'fIx').map((t) => t.id), ['1', '5']);
-    expect(leadPickerTasks(s, '').map((t) => t.id), ['1', '5', '6']);
+    expect(leadPickerTasks(s, 'fIx').map((t) => t.id), ['1', '5', '2']);
+    expect(leadPickerTasks(s, '').map((t) => t.id), ['1', '5', '6', '2']);
   });
 
   testWidgets('picker rows read title and state word', (tester) async {
@@ -61,6 +62,21 @@ void main() {
       ),
     );
     expect(find.text('Fix Login · Needs you'), findsOneWidget);
+  });
+
+  testWidgets('a ready task reads Ready for review in the picker', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(
+        LeadTaskPickerPanel(
+          tasks: [_task('1', 'Fix Login', LeadTaskState.done)],
+          selectedIndex: 0,
+          onPick: (_) {},
+        ),
+      ),
+    );
+    expect(find.text('Fix Login · Ready for review'), findsOneWidget);
   });
 
   testWidgets('target is a dismissible tag with an arrow, one line', (

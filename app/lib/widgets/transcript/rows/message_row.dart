@@ -45,21 +45,7 @@ class MessageRow extends StatefulWidget {
 
 class _MessageRowState extends State<MessageRow> {
   bool _expanded = false;
-  TranscriptMarkdown? _markdown;
-
-  // Handed back as the identical instance while the text is unchanged.
-  // MarkdownBlock re-parses the whole message and highlights every fence line
-  // in its own build, and this row is rebuilt on every session-state emission
-  // while another message streams; the identical instance lets
-  // Element.updateChild skip it. A theme switch still restyles it, because
-  // TranscriptMarkdown reads the Carbon theme through its own context
-  // dependency. TranscriptMarkdown.data is the widget's only argument; one
-  // added to it belongs in this comparison.
-  TranscriptMarkdown _markdownFor(String text) {
-    final cached = _markdown;
-    if (cached != null && cached.data == text) return cached;
-    return _markdown = TranscriptMarkdown(data: text);
-  }
+  final _markdown = TranscriptMarkdownCache();
 
   // Copy source = what's on screen. When collapsed, the widget clips to
   // _kUserCollapseLines (unrendered tail is unselectable), so a cross-block
@@ -107,7 +93,7 @@ class _MessageRowState extends State<MessageRow> {
       final markdown = SelectableBlock(
         order: widget.rowIndex * 1000,
         sourceBuilder: () => assistantSource(text),
-        child: _markdownFor(text),
+        child: _markdown.of(text),
       );
       if (touch) {
         return Padding(

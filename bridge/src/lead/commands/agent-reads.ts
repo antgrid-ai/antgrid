@@ -14,13 +14,15 @@ import {
   LeadRefusal,
 } from "../contracts";
 import type { LeadCtx } from "../service";
-import { LEAD_INSTRUCTION_HEAD, renderAgentHistory } from "../templates";
+import { LEAD_INSTRUCTION_HEAD, USER_RELAY_HEAD, renderAgentHistory } from "../templates";
 import type { Result } from "./tasks";
 
 const log = logger.child({ component: "lead" });
 
 const RULES_MARK = "[Antgrid's rules for agents]";
 const RULES_STARTS = ["You are working on one part of a task for the user"];
+const RELAY_HEADS = [LEAD_INSTRUCTION_HEAD, USER_RELAY_HEAD];
+const NEXT_RELAY = new RegExp(`\\n\\n(?=(?:${RELAY_HEADS.join("|")}) ")`);
 const COPY_MARK = "<its copy>";
 // A worker in the project folder has no copy to hide the path of; the label says where it really was.
 const FOLDER_MARK = "<the project folder>";
@@ -79,6 +81,18 @@ function leadText(text: string): string {
   return body;
 }
 
+/** The messages in one prompt: those waiting for an agent reach it together, each in its own wrapper. */
+function relayedParts(text: string): string[] {
+  if (!RELAY_HEADS.some((h) => text.startsWith(h))) return [text];
+  const parts: string[] = [];
+  for (const piece of text.split(NEXT_RELAY)) {
+    // The same words quoted inside a message are not the start of another.
+    if (parts.length > 0 && !parts.at(-1)!.includes(fenceClose("INSTRUCTION"))) parts[parts.length - 1] += `\n\n${piece}`;
+    else parts.push(piece);
+  }
+  return parts;
+}
+
 /** One labelled entry; every continuation line is indented so quoted text can never open a label of its own. */
 function entry(label: string, text: string): string {
   const [first = "", ...rest] = text.replace(/\r\n?/g, "\n").split("\n");
@@ -90,7 +104,9 @@ function itemLine(item: Item): string | undefined {
     const text = item.text ?? "";
     if (text.trim().length === 0) return undefined;
     if (item.role === "assistant") return entry("agent:", text);
-    return text.startsWith(LEAD_INSTRUCTION_HEAD) ? entry("lead:", leadText(text)) : entry("user:", text);
+    return relayedParts(text)
+      .map((p) => (p.startsWith(LEAD_INSTRUCTION_HEAD) ? entry("lead:", leadText(p)) : entry("user:", p)))
+      .join("\n");
   }
   if (item.kind === "tool_call") {
     const title = (item.title ?? "tool").replace(/\s+/g, " ").trim().slice(0, AGENT_HISTORY_TOOL_TITLE_MAX);
@@ -130,7 +146,7 @@ export async function readAgentHistory(
     "HISTORY_UNAVAILABLE",
     running
       ? "That agent's chat cannot be read right now. Try again after its current turn ends."
-      : "That agent is not running and Antgrid has no copy of its chat to read. get_state shows its last report when Antgrid still has one.",
+      : "That agent is not running and Antgrid has no copy of its chat to read. get_state with taskIds shows its last report when Antgrid still has one.",
   );
 
   const limit = Math.max(1, i.turns ?? AGENT_HISTORY_TURNS_DEFAULT);
@@ -164,7 +180,7 @@ export async function readAgentHistory(
     if (saved === undefined) {
       log.info({ workerId: i.workerId, tool: worker.tool }, "lead_saved_history_none");
       return {
-        text: "There is no saved history for this agent: Antgrid found no chat of its own that it can read. get_state shows its last report when Antgrid still has one.",
+        text: "There is no saved history for this agent: Antgrid found no chat of its own that it can read. get_state with taskIds shows its last report when Antgrid still has one.",
         turnsShown: 0,
         hasEarlier: false,
         truncated: false,

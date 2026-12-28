@@ -20,11 +20,15 @@ import {
 } from "../session-bus/delivery";
 import { handoffPromptWith, type HandoffPromptArgs } from "../handoff/handoff-prompt";
 import {
+  CHANGED_BECAUSE_MAX,
   COMMAND_MAX,
   LEAD_ANSWER_TEXT_MAX,
+  STATE_BLOCK_MAX,
   STATE_SECTION_CHARS,
+  STATE_TASK_CHARS,
   USER_TOLD_CHARS,
   type LeadDecision,
+  type LeadStopKind,
 } from "./contracts";
 
 /** The delivery kinds that travel in the Lead's outbox. The session bus's own
@@ -97,14 +101,23 @@ function renderFenced(spec: FencedSpec): string {
 const MERGE_LINE =
   "- When a goal asks you to merge, first bring {baseBranch} (or the branch the goal names) into this branch, re-run the checks on the result, then merge as the goal asks and report the resulting commit.";
 
+// The code being changed often gives no hint that a request does not suit the
+// project, so an agent told only to speak up has nothing to speak up about.
+const DOUBT_LINE =
+  "- What was asked can be wrong for this project in a way the code you are changing does not show. Before you build, look at what the change has to fit, such as how the project runs in production and what else uses that part, as far as the change could reach. If it would not give the user what they want, change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.";
+
+const REPORT_LAST_LINES =
+  "Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.";
+
 const WORKER_PREAMBLE_LINES = [
   "You are working on one part of a task for the user, coordinated by an orchestrator. Rules:",
   "- Work only in this folder ({checkoutPath}) on branch {branch}. It is your own copy of the project.",
-  "- Commit your work on this branch with clear messages. Push, merge or open a pull request only when a goal asks you to. Never rebase, never amend, never rewrite history, never delete branches. Run commands only in this folder, except the git commands a goal asks for, such as merging into a branch that is checked out in another folder.",
+  "- Commit your work on this branch with clear messages. Push, merge or open a pull request only when a goal asks you to. Only add to history: no rebase, no amend, no deleted branches. Run commands only in this folder, except the git commands a goal asks for, such as merging into a branch that is checked out in another folder. Go past these two limits only when the user's own words ask for exactly that.",
+  DOUBT_LINE,
   MERGE_LINE,
   "- The orchestrator marks a goal done only from your end-of-turn report: for each goal, include what it asks you to show (test output, the commit on a branch, a link). If you cannot, say what is missing. Your shell already starts in this folder. If your tool asks the user to allow something, wait for the answer.",
   "- Your end-of-turn summary is how your results reach the orchestrator. Do not message other sessions about this task.",
-  "- End every turn with a concise report that leads with the claim (what you did or found, and any commit and whether you pushed it), then what you ran and its result. Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
+  `- End every turn with a concise report that leads with the claim (what you did or found, and any commit and whether you pushed it), then what you ran and its result. ${REPORT_LAST_LINES}`,
 ];
 
 export const WORKER_PREAMBLE = WORKER_PREAMBLE_LINES.join("\n");
@@ -114,16 +127,15 @@ export const WORKER_PREAMBLE = WORKER_PREAMBLE_LINES.join("\n");
 const PROJECT_WORKER_PREAMBLE_LINES = [
   WORKER_PREAMBLE_LINES[0]!,
   "- You work in the user's own project folder ({checkoutPath}), not a copy. Other work may change it while you read. Change no files, commit nothing, switch no branches, stash nothing, and run nothing that writes. Run commands only in this folder.",
-  "- Report what you find. If something needs fixing, say so in your report and do not fix it.",
-  WORKER_PREAMBLE_LINES[4]!,
-  WORKER_PREAMBLE_LINES[5]!,
-  WORKER_PREAMBLE_LINES[6]!,
+  // Below REPORT_HEAD_CHARS + REPORT_TAIL_CHARS, because an agent overshoots a limit it is given.
+  "- Put the whole answer in your final report, conclusion first, in under 5,000 characters: the middle of a longer one does not reach the orchestrator. The user reads one report as the answer, not the ones before it, so when you are asked to add or confirm something, give the whole answer again with it. If something needs fixing, say so there and do not fix it.",
+  ...WORKER_PREAMBLE_LINES.slice(-3, -1),
+  `- End every turn with that report, then what you ran and its result. ${REPORT_LAST_LINES}`,
 ];
 
+// Only there, not in the agent's copy: a Claude Lead's own reader, the one that shows an image, is denied ~/.antgrid, where copies live.
 const EVIDENCE_LINE =
-  "- If a goal asks for a file as evidence, save it in {evidenceDir} or keep it in your folder, and name its full path in your end-of-turn report.";
-const PROJECT_EVIDENCE_LINE =
-  "- If a goal asks for a file as evidence, save it in {evidenceDir} (the one place outside the project folder you may write), and name its full path in your end-of-turn report.";
+  "- If a goal asks for a file as evidence, save it in {evidenceDir} (the one place outside this folder you may save files), and name its full path in your end-of-turn report.";
 
 export function renderWorkerPreamble(a: {
   checkoutPath: string;
@@ -151,7 +163,7 @@ export function renderWorkerPreamble(a: {
   const lines = [...base];
   if (a.evidenceDir) {
     // Before the report lines, so the closing "Now:" line stays last.
-    lines.splice(lines.length - 2, 0, project ? PROJECT_EVIDENCE_LINE : EVIDENCE_LINE);
+    lines.splice(lines.length - 2, 0, EVIDENCE_LINE);
   }
   const template = lines.join("\n");
   // A function replacer: a value holding "$&" must not be read as a pattern.
@@ -175,10 +187,12 @@ export function renderLeadInstruction(a: { taskTitle: string; text: string; inPr
     ],
     body: a.text,
     trailer: [
-      "When you finish this turn, end with a concise report as you were asked: lead with the claim, then what you ran and its result, then the lines \"Not verified: ...\" and \"Not done: ...\", and a last line that starts with Now: and says where the work stands.",
+      `When you finish this turn, end with ${a.inProjectFolder ? "a report as you were asked: the whole answer to the goal it is about, not only what is new, conclusion first" : "a concise report as you were asked: lead with the claim"}, then what you ran and its result, then the lines "Not verified: ..." and "Not done: ...", and a last line that starts with Now: and says where the work stands.`,
     ],
   });
 }
+
+export const USER_RELAY_HEAD = "Antgrid passes on the user's own words about your task";
 
 /** The owner's own words for a task, passed to its agent. They are the user's,
  *  not the lead's, so the header says so; the guards still run on the raw text. */
@@ -186,7 +200,7 @@ export function renderUserRelay(taskTitle: string, text: string, inProjectFolder
   return renderFenced({
     fence: "INSTRUCTION",
     header: [
-      `Antgrid passes on the user's own words about your task "${name(taskTitle)}". They come from the user, not the orchestrator: follow them within the rules you were given at the start, ${inProjectFolder ? PROJECT_FOLDER : OWN_COPY}.`,
+      `${USER_RELAY_HEAD} "${name(taskTitle)}". They come from the user, not the orchestrator: follow them within the rules you were given at the start${inProjectFolder ? `, ${PROJECT_FOLDER}` : ""}.`,
     ],
     body: text,
   });
@@ -203,6 +217,15 @@ function quoteLabel(goal: { fromIssue?: true | undefined }, item: WorkerItemMeta
   return "The user's words";
 }
 
+const STOP_INTRO =
+  "Work through these in order. Plan for all of them, but where a goal says stop, end your turn after it and start nothing later until you are told to go on.";
+
+const stopAfter = (kind: LeadStopKind): string => (kind === "user" ? "Stop after this goal until the user agrees." : "Stop after this goal.");
+
+/** `behind` is the title of the goal whose stop comes first; `own` is the stop the goal itself carries. */
+const stopParts = (a: { behind?: string | undefined; own?: LeadStopKind | undefined }, subject = "It"): string =>
+  `${a.behind !== undefined ? ` ${subject} comes after the stop after the goal "${quoted(a.behind)}", so do not start it until you are told to go on.` : ""}${a.own ? ` ${stopAfter(a.own)}` : ""}`;
+
 export interface WorkerItemMeta {
   fromFile?: string | undefined;
   link?: { url: string; label?: string | undefined } | undefined;
@@ -216,26 +239,124 @@ export function renderIssueLine(link: WorkerItemMeta["link"]): string {
 /** The goals an agent starts with, numbered, each with what its report must show.
  *  `item` is the to-do item the task came from, when it did. */
 export function renderWorkerGoals(
-  goals: readonly { ref: string; title: string; quote: string; expects: string; needsEvidence?: true | undefined; fromIssue?: true | undefined }[],
+  goals: readonly {
+    ref: string;
+    title: string;
+    quote: string;
+    expects: string;
+    needsEvidence?: true | undefined;
+    fromIssue?: true | undefined;
+    stop?: LeadStopKind | undefined;
+    /** Refs of the unfinished goals it depends on. */
+    needs?: readonly string[] | undefined;
+  }[],
   item?: WorkerItemMeta,
   quoteMax = 300,
+  /** The finished goal the task is stopped after, so none of these may start yet. */
+  atStop?: { title: string; kind: LeadStopKind },
 ): string {
   const lines = goals.map(
     (g) =>
-      `- ${oneLine(g.ref, 40)}: ${name(g.title)}.${quoteMax > 0 ? ` ${quoteLabel(g, item)}: "${oneLine(g.quote, quoteMax)}".` : ""} Your report must show: ${sentence(oneLine(g.expects, 300))}${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`,
+      `- ${oneLine(g.ref, 40)}: ${name(g.title)}.${quoteMax > 0 ? ` ${quoteLabel(g, item)}: "${oneLine(g.quote, quoteMax)}".` : ""} Your report must show: ${sentence(oneLine(g.expects, 300))}${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}${g.needs && g.needs.length > 0 ? ` Needs ${g.needs.map((r) => oneLine(r, 40)).join(" and ")} first.` : ""}${g.stop ? ` ${stopAfter(g.stop)}` : ""}`,
   );
   const issue = renderIssueLine(item?.link);
-  return issue ? [issue, ...lines].join("\n") : lines.join("\n");
+  const at = atStop
+    ? `The task is at a stop after the goal "${quoted(atStop.title)}", which is done.${atStop.kind === "user" ? " The user has to agree before the work goes on." : ""} Start none of the goals below until you are told to go on.`
+    : "";
+  return [issue, at, goals.some((g) => g.stop) ? STOP_INTRO : "", ...lines].filter((l) => l !== "").join("\n");
 }
+
+/** Text shown in quotation marks on one line. Goal titles are shown this way too: the label
+ *  sanitizer can reduce two different titles to the same name, or to none. */
+const quoted = (text: string, max = 300): string => oneLine(text, max);
+
+/** What the agent's end-of-turn report must show for a goal it hears about after it started. */
+function reportAsk(a: { expects: string; needsEvidence?: true | undefined }): string {
+  return `When you report, show: ${sentence(oneLine(a.expects, 300))}${a.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
+}
+
+/** The change is the orchestrator's own when it gave a reason, so the agent is never told that the user asked for it. */
+const orchestratorDid = (change: string, because: string): string =>
+  `The orchestrator ${change} because ${sentence(oneLine(because, CHANGED_BECAUSE_MAX))}`;
 
 /** The line an agent gets when a goal is given to it after it started: the
  *  user's words and what its end-of-turn report must show. */
-export function renderGoalAdded(a: { quote: string; expects: string; needsEvidence?: true | undefined }): string {
-  return `The user added a goal to your task: "${oneLine(a.quote, 300)}". It is yours. When you report, show: ${sentence(oneLine(a.expects, 300))}${a.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
+export function renderGoalAdded(a: {
+  title: string;
+  quote: string;
+  expects: string;
+  needsEvidence?: true | undefined;
+  because?: string | undefined;
+  stop?: LeadStopKind | undefined;
+  behind?: string | undefined;
+}): string {
+  // The words behind a goal the user did not ask for may be another goal's too, so only the title tells them apart.
+  const head = a.because
+    ? `${orchestratorDid("added a goal to your task", a.because)} The goal is "${quoted(a.title)}", from the user's words "${quoted(a.quote)}".`
+    : `The user added a goal to your task: "${quoted(a.quote)}".`;
+  return `${head} It is yours.${stopParts({ behind: a.behind, own: a.stop })} ${reportAsk(a)}`;
 }
 
-export function renderGoalReplaced(oldQuote: string, newQuote: string, needsEvidence?: true): string {
-  return `The user changed a goal. It was: "${oneLine(oldQuote, 300)}". It is now: "${oneLine(newQuote, 300)}". Work to the new goal; drop work that only served the old one.${needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
+export function renderGoalReplaced(a: {
+  old: { title: string; quote: string };
+  title: string;
+  quote: string;
+  expects: string;
+  needsEvidence?: true | undefined;
+  because?: string | undefined;
+  stop?: LeadStopKind | undefined;
+  behind?: string | undefined;
+}): string {
+  const tail = (subject: string): string => `${stopParts({ behind: a.behind, own: a.stop }, subject)} ${reportAsk(a)}`.trimStart();
+  const head = a.because ? orchestratorDid("changed a goal", a.because) : "The user changed a goal.";
+  const quote = quoted(a.quote);
+  // Behind a stop the agent may not start on it, so it is not told to work to it.
+  const work = `${a.behind === undefined ? "Work to the new goal; drop work that only served the old one." : "The new goal takes the old one's place."} ${tail("The new goal")}`;
+  if (oneLine(a.old.quote) !== oneLine(a.quote)) {
+    // Shown whole when the difference lies past the usual cut.
+    const max = quoted(a.old.quote) === quote ? COMMAND_MAX : undefined;
+    return `${head} It was: "${quoted(a.old.quote, max)}". It is now: "${quoted(a.quote, max)}". ${work}`;
+  }
+  if (quoted(a.old.title) !== quoted(a.title)) {
+    return `${head} It was: "${quoted(a.old.title)}". It is now: "${quoted(a.title)}". Both come from the user's words "${quote}". ${work}`;
+  }
+  return `${head} Only what your report must show has changed. The goal is still "${quoted(a.title)}", from the user's words "${quote}". ${tail("It")}`;
+}
+
+export function renderGoalDropped(a: { title: string; quote: string; because?: string | undefined; stopGone?: boolean | undefined }): string {
+  // Not "the user's words": a goal from an issue or a file quotes that instead.
+  const head = a.because
+    ? `${orchestratorDid("dropped a goal", a.because)} It was "${quoted(a.title)}", from the words "${quoted(a.quote)}".`
+    : `The user dropped a goal: "${quoted(a.title)}", from the words "${quoted(a.quote)}".`;
+  return `${head} Stop work on it.${a.stopGone ? " There is no longer a stop there." : ""} Leave in place any work your other goals need, and say in your report what you had already changed for it.`;
+}
+
+/** A stop set or changed while the agent works. `done` when its goal is finished already, `earlierLeft` when a goal before that one is not. */
+export function renderStopSet(a: { title: string; kind: LeadStopKind; done: boolean; earlierLeft?: boolean }): string {
+  const until = a.kind === "user" ? " until the user agrees" : "";
+  const what = "end your turn and start nothing later until you are told to go on.";
+  if (a.done && a.earlierLeft) return `Stop after the goals up to "${quoted(a.title)}"${until}: when they are all finished, ${what}`;
+  return a.done
+    ? `The goal "${quoted(a.title)}" is done, and the work now stops there${until}: ${what}`
+    : `Stop after the goal "${quoted(a.title)}"${until}: when it is finished, ${what}`;
+}
+
+export function renderStopRemoved(a: { title: string; goOn: boolean }): string {
+  return `There is no longer a stop after the goal "${quoted(a.title)}". ${a.goOn ? "Go on with the next goal." : "Do not wait there."}`;
+}
+
+export const renderStopHolds = (a: { title: string; kind: LeadStopKind }): string =>
+  `The stop after the goal "${quoted(a.title)}" still holds${a.kind === "user" ? " until the user agrees" : ""}: start nothing after it until you are told to go on.`;
+
+export const renderStopPassed = (title: string): string => `You may go on past the stop after the goal "${quoted(title)}".`;
+
+/** Told to the Lead when its own call leaves the task at a stop. */
+export function renderAtStop(a: { goalId: string; title: string; kind: LeadStopKind }): string {
+  return `The task is at a stop after goal ${a.goalId} "${quoted(a.title)}". ${
+    a.kind === "user"
+      ? "Going past it is the user's to agree to, in words that cover this stop, from after it was set. If they have not, ask them with ask_user on this task. Then call send_to_worker with pastStop set to that goal id, and userMessageId and quote from those words."
+      : "It waits for you: when the report holds up, call send_to_worker with pastStop set to that goal id."
+  }`;
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +491,7 @@ export function renderWorkerQuestion(a: {
   if (a.more && a.more > 0) lines.push(`and ${a.more} more options`);
   const who = `Antgrid question from task "${name(a.taskTitle)}" (question ${oneLine(a.needsYouId, 64)})`;
   const lead =
-    "its agent asked the user the question below, and it waits for you first. Your messages to this agent wait until it is answered. If your turn ends without answering or forwarding it, it goes to the user.";
+    "its agent asked the user the question below, and it waits for you first. Your messages to this agent wait until it is answered. If your turn ends without answering or forwarding it, it goes to the user. answer_agent_question is for what is already settled by the user's own words for this task, one of its goals or a recorded decision, cited as the basis; what the code or a file says settles nothing, and neither does your own preference. A settled question gets the settled option as its answer. One that nothing settles and that is only about how to do the work, not what the user gets, is the agent's to decide: answer_agent_question with yourCall tells it so. Anything else is the user's choice, and so is every secret question and every one that asks to delete, publish, push, pay or send anything outside the project, because only the user may authorize it. forward_agent_question puts it to them with your plain rewrite: what the choice changes for their goal, options in their terms, the one you recommend, and each mapped to the agent's own answer.";
   const user =
     "its agent asked the user the question below. The user answers it on a card; your messages to this agent wait until then.";
   return renderFenced({
@@ -490,6 +611,7 @@ export type LeadEventName =
   | "worker_exited"
   | "user_restarted_worker"
   | "goal_added_by_user"
+  | "goal_dropped_by_user"
   | "message_rebound"
   | "user_changed_task"
   | "lead_paused"
@@ -553,6 +675,12 @@ export type EventTaskIds<N extends LeadEventName> = N extends ProjectEventName
 /** The outbox holds the finished-task line as text, so the bridge recognizes it by this phrase: keep it in every task_done variant. */
 export const TASK_DONE_PHRASE = "is done.";
 
+function finishedAs(answered: string | number | undefined): string {
+  if (answered === "now") return " Its answer is kept, and the user sees the task as Answered";
+  if (answered === "before") return " Nothing was kept for what finished it now, so the user sees the task as Answered with its earlier answer";
+  return " The user sees it as Ready for review";
+}
+
 /** Anchored on the event's own shape, so an agent's "Alpha is done." in a batched report does not count. */
 export function isTaskDoneLine(text: string): boolean {
   return /Task "[^"\n]*" is done\./.test(text);
@@ -568,12 +696,33 @@ function taskDoneFacts(a: EventArgs): string {
   return ` ${list}${hold} Ending goals on this task: ${ending || "none"}.`;
 }
 
+/** No line is sent for the last goal of a task, so the Lead gets what the agent does not
+ *  know as a fact. `copy` and `inTurn` are `1` when so. */
+function agentNotTold(a: EventArgs): string {
+  const earlier = oneLine(a.undelivered, 400);
+  return ` and its agent was not told.${earlier ? ` Nor was it told that these goals were dropped: ${earlier}.` : ""}${agentLeftWith(a, earlier ? "those goals" : "that goal")}`;
+}
+
+const agentLeftWith = (a: EventArgs, goals: string): string =>
+  `${Number(a.copy) === 1 ? ` Its copy may hold changes made for ${goals}.` : ""}${Number(a.inTurn) === 1 ? " The agent is still in a turn." : ""}`;
+
+/** What the agent of a finished task never heard about goals that were dropped. */
+function untoldDrops(a: EventArgs): string {
+  if (a.untold === "last") return ` Its last unfinished goal was dropped,${agentNotTold(a)}`;
+  const earlier = oneLine(a.undelivered, 400);
+  return earlier ? ` Its agent was not told that these goals were dropped: ${earlier}.${agentLeftWith(a, "those goals")}` : "";
+}
+
+export const renderNoGoalLeft = (a: EventArgs): string => `The task has no unfinished goal left,${agentNotTold(a)}`;
+
 const t = (a: EventArgs): string => name(String(a.t ?? ""));
 const g = (a: EventArgs): string => name(String(a.g ?? ""));
 const sha = (v: string | number | undefined): string => oneLine(v, 40);
 const listOrNone = (v: string | number | undefined): string => oneLine(v, 400) || "none";
 
 const HOLDERS_NAMED = 5;
+
+const WAITED_TOGETHER = "Messages that waited while you were unavailable arrive together.";
 
 /** The cause of a queued start as a fact: full slots name who holds them, a dependency names the task. */
 function queuedWhy(a: EventArgs): string {
@@ -610,8 +759,10 @@ function startedWhere(a: EventArgs): string {
  *    `text`, `scope`, `restored`, `id`, `reading`, `passed` (`1` when the words went to the agent), `n`, `on`,
  *    `dep`, `cause` (`no_free_slot`/`dependency`/`orchestrator_paused`, with `slots` and newline-joined `holders`, or `on`), `how` (`cancelled`/`removed`, with `on`), `agents` (live agents kept), `url`, `note`, `decision` (`approved once`/`denied`), `verb`
  *    (`paused`/`resumed`/`cancelled`/`moved`), `restarted` (`1` when the agent
- *    itself was restarted, else it was handed to a fresh agent), `clean`/`fresh`
- *    (`1`/`0`), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
+ *    itself was restarted, else it was handed to a fresh agent), `untold` (`last`: the
+ *    dropped goal was the last unfinished one, with `copy`/`inTurn`), `undelivered` (quoted
+ *    titles of dropped goals whose line was taken back, with `copy`/`inTurn`), `clean`/`fresh`
+ *    (`1`/`0`), `answered` (`now` when an answer was kept for what finished it, `before` when only an older one is), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
 export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } = {
   task_started: (a) =>
     `Task "${t(a)}" started. Its goals: ${oneLine(a.goals, 2000) || "none"}.${Number(a.agents) > 0 ? ` Its agent is still ${Number(a.folder) === 1 ? "in the project folder" : "in its copy"}; a second agent on one task is refused.` : " Its agent has not started."}${startedWhere(a)}`,
@@ -626,9 +777,9 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>
-    `Task "${t(a)}" ${TASK_DONE_PHRASE}${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
+    `Task "${t(a)}" ${TASK_DONE_PHRASE}${finishedAs(a.answered)} until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${untoldDrops(a)}${taskDoneFacts(a)}`,
   no_progress: (a) =>
-    `Task "${t(a)}" made no progress over several agent turns. Nothing is held.`,
+    `Task "${t(a)}" made no progress over several agent turns. Nothing is held, and what happens next is your call.`,
   user_stepped_in: (a) =>
     `The user took control of the agent on task "${t(a)}". Messages to it are refused until the user returns.`,
   user_returned: (a) =>
@@ -638,11 +789,11 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
         : `Its branch moved from ${sha(a.headBefore)} to ${sha(a.headAfter)}.`
     } Your held messages are being delivered in order.${waitingTail(a)}${
       oneLine(a.workerId, 64)
-        ? ` read_agent_history with worker ${oneLine(a.workerId, 64)} shows what happened while the user had control.`
+        ? ` read_agent_history with worker ${oneLine(a.workerId, 64)} shows what happened while the user had control, when its copy or what it was told may have changed.`
         : ""
     }`,
   worker_exited: (a) =>
-    `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept. The user was asked.`,
+    `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept in its copy, and restart_worker continues it there. The user was asked.`,
   user_restarted_worker: (a) =>
     `The user ${Number(a.restarted) === 1 ? "restarted the agent" : "handed the work to a fresh agent"} on task "${t(a)}". ${
       Number(a.restarted) === 1 ? "Antgrid sent it no new instruction." : "Antgrid sent it the task's open goals and nothing else."
@@ -654,6 +805,18 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
         : a.why !== undefined
           ? ` Antgrid could not tell its agent (${oneLine(a.why, 40)}). The agent has not heard the goal.`
           : " The task's agent has not heard the goal."
+    }`,
+  goal_dropped_by_user: (a) =>
+    `The user dropped goal "${g(a)}" from task "${t(a)}".${
+      a.untold === "last"
+        ? ` ${renderNoGoalLeft(a)}`
+        : Number(a.told) === 1
+          ? " Antgrid told its agent."
+          : a.why !== undefined
+            ? ` Antgrid could not tell its agent (${oneLine(a.why, 40)}). The agent has not heard that the goal is dropped.`
+            : Number(a.told) === 0
+              ? " The task's agent has not heard that the goal is dropped."
+              : ""
     }`,
   message_rebound: (a) => {
     const from = sanitizeProvenanceLabel(String(a.from ?? ""));
@@ -667,7 +830,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   restarted: (a) =>
     `Antgrid restarted. Resumed: ${listOrNone(a.resumed)}. Withdrawn approvals: ${listOrNone(a.withdrawn)}; ask again if still needed. Interrupted: ${listOrNone(a.interrupted)}.`,
   no_proof_asked: (a) =>
-    `The user asked for proof for goal "${g(a)}".`,
+    `The user chose to keep waiting for proof for goal "${g(a)}" rather than accept it without.`,
   done_anyway: (a) => `The user marked goal "${g(a)}" done without proof.`,
   could_not_deliver: (a) => `Antgrid could not deliver your message to the agent on task "${t(a)}".`,
   worker_question_withdrawn: (a) => `The agent on task "${t(a)}" withdrew its question to the user.`,
@@ -692,8 +855,8 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   user_not_this: (a) =>
     `The user tapped Not this on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
       oneLine(a.t, 60) ? ` for task "${t(a)}"` : ""
-    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading.`,
-  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet.`,
+    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
+  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet. The tap is the user's own request for a task.`,
   todo_user_moved: (a) =>
     `The user moved "${t(a)}" to #${a.n} in the to-do list. Moving it again without the user's asking is refused.`,
   todo_user_dropped: (a) => `The user dropped "${t(a)}" from the to-do list.`,
@@ -710,13 +873,13 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   pr_opened: (a) =>
     `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}.`,
   wake_due: (a) =>
-    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". The task may have changed since you set it.`,
+    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". The task may have changed since you set it; get_state has the current record. The note is your own earlier words, not the user's, and it allows nothing.`,
   wake_cancelled: (a) =>
     `The user cancelled your wake for task "${t(a)}". Your note was: "${oneLine(a.note, 200)}". The task itself is unchanged; the user removed this wake themselves.`,
   nothing_running: (a) =>
-    `Task "${t(a)}" has nothing running and no wake set.${waitingTail(a)}`,
-  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}.`,
-  lead_back: () => "You are available again: the usage limit has reset.",
+    `Task "${t(a)}" has nothing running and no wake set.${waitingTail(a)} This is a fact, not a verdict: an agent waiting on background work looks quiet too.`,
+  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}. ${WAITED_TOGETHER}`,
+  lead_back: () => `You are available again: the usage limit has reset. ${WAITED_TOGETHER}`,
   lead_switched: (a) =>
     `The user moved this project's orchestrator from ${oneLine(a.from, 64)} to ${oneLine(a.to, 64)}. Workers, tasks, wakes and reports waiting for the orchestrator carried over unchanged.`,
   lead_started_fresh: () =>
@@ -779,6 +942,11 @@ export interface LeadStateGoalView {
   title: string;
   stateWord: "in progress" | "to do" | "done" | "done without proof";
   assumed?: boolean;
+  /** Set, with `expects`, on unfinished goals only. */
+  id?: string;
+  expects?: string;
+  /** A stop after this goal that is not passed yet. */
+  stop?: LeadStopKind;
 }
 
 export interface LeadStateTaskView {
@@ -786,6 +954,10 @@ export interface LeadStateTaskView {
   title: string;
   stateWord: string;
   closed: boolean;
+  /** The task's agent, under the id the messaging and restart tools take. */
+  agent?: { id: string; stopped: boolean };
+  /** The done goal whose stop the task is at. */
+  atStop?: { goalId: string; title: string; kind: LeadStopKind };
   hold?: "orchestrator stopped";
   userInControl: boolean;
   base?: string;
@@ -793,6 +965,10 @@ export interface LeadStateTaskView {
   /** The task's agent works in the user's own folder, with no branch. */
   noBranch?: boolean;
   waitsFor?: string;
+  /** A dependency that can no longer finish: its title when it was cancelled, empty when it no longer exists. */
+  waitsForGone?: string;
+  /** The same for the task a paused task declared it waits for. */
+  declaredWaitGone?: string;
   /** Title of the task a paused task declared it waits for; it is queued again only when that task is done. */
   declaredWaitFor?: string;
   /** A queued task with nothing to wait on is held back by full slots. */
@@ -868,6 +1044,12 @@ function stateHead(v: LeadStateTaskView): string {
   if (v.userInControl) optional.push({ at: 2, text: `${STATE_SEP}the user has control of its agent` });
   if (v.waitsFor) optional.push({ at: 3, text: `${STATE_SEP}waits for ${clip(name(v.waitsFor), 40)}` });
   if (v.declaredWaitFor) optional.push({ at: 3, text: `${STATE_SEP}declared wait: queued again when ${clip(name(v.declaredWaitFor), 40)} is done` });
+  if (v.waitsForGone !== undefined) {
+    optional.push({ at: 3, text: `${STATE_SEP}${v.waitsForGone ? `waits on ${clip(name(v.waitsForGone), 40)}, which was cancelled and will not finish` : "waits on a task that was removed and will not finish"}` });
+  }
+  if (v.declaredWaitGone !== undefined) {
+    optional.push({ at: 3, text: `${STATE_SEP}declared wait cannot end: ${v.declaredWaitGone ? `${clip(name(v.declaredWaitGone), 40)} was cancelled` : "the task it waits for was removed"}` });
+  }
   if (v.noFreeSlot) optional.push({ at: 3, text: `${STATE_SEP}no free slot` });
   if (v.waitsForUser) optional.push({ at: 4, text: `${STATE_SEP}waits for the user` });
   if (v.pausedWaitingOn) optional.push({ at: 5, text: `${STATE_SEP}paused, waiting on: ${clip(name(v.pausedWaitingOn), 120)}` });
@@ -885,38 +1067,97 @@ function stateHead(v: LeadStateTaskView): string {
   return core + optional.filter((o) => chosen.has(o.at)).map((o) => o.text).join("");
 }
 
-function stateTaskSection(v: LeadStateTaskView): string {
-  const lines = [stateHead(v)];
-  if (v.goals.length > 0 || v.droppedGoals > 0) {
-    const items = v.goals.map(
-      (g) => `${clip(name(g.title), 50)} (${g.stateWord}${g.assumed ? ", assumed" : ""})`,
-    );
-    const dropped = v.droppedGoals > 0 ? `${STATE_SEP}${v.droppedGoals} dropped` : "";
-    lines.push(
-      items.length === 0
-        ? `Goals: none${dropped}`
-        : packLine("Goals: ", items, STATE_SECTION_CHARS.goals, 0, dropped),
-    );
+const GOAL_TITLE_CHARS = 50;
+const GOAL_TITLE_MIN_CHARS = 10;
+const GOAL_EXPECTS_CHARS = 300;
+/** Below this a clipped expectation says too little to act on, so it is left out. */
+const GOAL_EXPECTS_MIN_CHARS = 24;
+
+/** The largest n in [lo, hi] that fits, given that `fits(lo)` holds and fitting is monotonic. */
+function largest(lo: number, hi: number, fits: (n: number) => boolean): number {
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
   }
-  if (v.openCards && v.openCards.length > 0) {
-    const items = v.openCards.map((c) => clip(name(c), 100));
-    lines.push(packLine("Waiting on the user: ", items, STATE_SECTION_CHARS.goals));
-  }
-  if (v.now) lines.push(`Now: ${clip(v.now.text, 80)} (${v.now.who}, ${v.now.when})`);
-  if (v.decisions.length > 0) {
-    const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
-    lines.push(packLine("Decisions: ", items, STATE_SECTION_CHARS.decisions));
-  }
-  if (v.todos) {
-    const b = v.todos;
-    lines.push(
-      `To-do: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
-    );
-  }
-  return lines.join("\n");
+  return lo;
 }
 
-export function renderLeadStateBlock(v: LeadStateView): string {
+/** One line per unfinished goal. Room is given up in this order: expectations,
+ *  then titles, and only then whole goals, which are counted. An id is never cut. */
+function unfinishedGoalLines(goals: readonly LeadStateGoalView[], room: number): string[] {
+  const render = (title: number, expects: number, count: number): string[] => {
+    const out = ["Goals:"];
+    for (const g of goals.slice(0, count)) {
+      let line = `- goal ${clip(g.id, 64)} (${g.stateWord}${g.assumed ? ", assumed" : ""}${g.stop ? `, stop after: ${g.stop}` : ""})`;
+      if (title > 0) line += `: ${clip(name(g.title), title)}`;
+      if (expects > 0 && g.expects !== undefined) line += ` | expects: ${clip(g.expects, expects)}`;
+      out.push(line);
+    }
+    if (expects === 0 && count > 0 && goals.some((g) => g.expects !== undefined)) {
+      out.push("What each goal expects is left out for lack of room; get_state with taskIds shows it.");
+    }
+    if (count < goals.length) {
+      out.push(`${goals.length - count} unfinished goals are not shown; get_state with taskIds shows them.`);
+    }
+    return out;
+  };
+  const fits = (title: number, expects: number, count: number): boolean =>
+    render(title, expects, count).join("\n").length <= room;
+  const all = goals.length;
+  if (fits(GOAL_TITLE_CHARS, GOAL_EXPECTS_CHARS, all)) return render(GOAL_TITLE_CHARS, GOAL_EXPECTS_CHARS, all);
+  if (fits(GOAL_TITLE_CHARS, GOAL_EXPECTS_MIN_CHARS, all)) {
+    const expects = largest(GOAL_EXPECTS_MIN_CHARS, GOAL_EXPECTS_CHARS, (n) => fits(GOAL_TITLE_CHARS, n, all));
+    return render(GOAL_TITLE_CHARS, expects, all);
+  }
+  if (fits(GOAL_TITLE_MIN_CHARS, 0, all)) {
+    return render(largest(GOAL_TITLE_MIN_CHARS, GOAL_TITLE_CHARS, (n) => fits(n, 0, all)), 0, all);
+  }
+  if (fits(0, 0, all)) return render(0, 0, all);
+  return render(0, 0, largest(0, all - 1, (n) => fits(0, 0, n)));
+}
+
+/** `lean` keeps only what a follow-up call needs: the task, its agent and its unfinished goals. */
+function stateTaskSection(v: LeadStateTaskView, cap: number, lean: boolean): string {
+  const before = [stateHead(v)];
+  if (v.agent) before.push(`Agent: ${clip(v.agent.id, 64)}${v.agent.stopped ? " (stopped)" : ""}`);
+  if (v.atStop) {
+    const s = v.atStop;
+    before.push(`At a stop after goal ${clip(s.goalId, 64)}: ${clip(name(s.title), 50)} (waits for ${s.kind === "user" ? "the user" : "you"}; pastStop lets the agent go on)`);
+  }
+  const after: string[] = [];
+  const unfinished = v.goals.filter((g) => g.id !== undefined);
+  const done = v.goals.filter((g) => g.id === undefined);
+  const dropped = v.droppedGoals > 0 ? `${STATE_SEP}${v.droppedGoals} dropped` : "";
+  if (!lean) {
+    if (done.length > 0) {
+      const items = done.map((g) => `${clip(name(g.title), 50)}${g.stateWord === "done" ? "" : ` (${g.stateWord})`}${g.stop ? ` (stop after: ${g.stop})` : ""}`);
+      after.push(packLine("Done goals: ", items, STATE_SECTION_CHARS.doneGoals, 0, dropped));
+    } else if (dropped) {
+      after.push(unfinished.length > 0 ? `Goals dropped: ${v.droppedGoals}` : `Goals: none${dropped}`);
+    }
+    if (v.openCards && v.openCards.length > 0) {
+      const items = v.openCards.map((c) => clip(name(c), 100));
+      after.push(packLine("Waiting on the user: ", items, STATE_SECTION_CHARS.openCards));
+    }
+    if (v.now) after.push(`Now: ${clip(v.now.text, 80)} (${v.now.who}, ${v.now.when})`);
+    if (v.decisions.length > 0) {
+      const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
+      after.push(packLine("Decisions: ", items, STATE_SECTION_CHARS.decisions));
+    }
+    if (v.todos) {
+      const b = v.todos;
+      after.push(
+        `To-do: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
+      );
+    }
+  }
+  const taken = [...before, ...after].reduce((n, l) => n + l.length + 1, 0);
+  const goals = unfinished.length > 0 ? unfinishedGoalLines(unfinished, cap - taken) : [];
+  return [...before, ...goals, ...after].join("\n");
+}
+
+function projectSection(v: LeadStateView): string {
   const project: string[] = [];
   if (v.projectDecisions.length > 0 || v.projectDecisionsMore > 0) {
     const items = v.projectDecisions.map((d) => `${clip(d.text, 120)} (user, ${d.when})`);
@@ -938,17 +1179,35 @@ export function renderLeadStateBlock(v: LeadStateView): string {
     const items = v.slots.holders.map((h) => `${clip(name(h.title), 40)} (${h.lastReport ? `last report ${clip(h.lastReport, 20)}` : "no report yet"})`);
     project.push(items.length > 0 ? packLine(`${head}: `, items, STATE_SECTION_CHARS.slots) : head);
   }
-  const parts: string[] = [];
-  if (project.length > 0) parts.push(project.join("\n"));
-  for (const task of v.tasks) parts.push(stateTaskSection(task));
-  if (v.omitted > 0) parts.push(`And ${v.omitted} more tasks; call get_state for them.`);
-  const body = neutralizeFenced(parts.join("\n\n")).replace(DELIMITER_LIKE, "$1> $2");
-  return [
-    `Antgrid's record of the tasks mentioned above, as of ${oneLine(v.asOf, 20)}. It replaces any earlier state block for these tasks and is not the user's words.`,
-    fenceOpen("STATE"),
-    body,
-    fenceClose("STATE"),
-  ].join("\n");
+  return project.join("\n");
+}
+
+/** `maxChars` is a target: every task keeps its head, its agent and a count of
+ *  the goals that did not fit, however little room there is. */
+export function renderLeadStateBlock(v: LeadStateView, maxChars: number = STATE_BLOCK_MAX): string {
+  const compose = (parts: readonly string[]): string => {
+    const body = neutralizeFenced(parts.filter((p) => p !== "").join("\n\n")).replace(DELIMITER_LIKE, "$1> $2");
+    return [
+      `Antgrid's record of the tasks mentioned above, as of ${oneLine(v.asOf, 20)}. It replaces any earlier state block for these tasks and is not the user's words.`,
+      fenceOpen("STATE"),
+      body,
+      fenceClose("STATE"),
+    ].join("\n");
+  };
+  const omitted = v.omitted > 0 ? `And ${v.omitted} more tasks; call get_state for them.` : "";
+  const full = compose([projectSection(v), ...v.tasks.map((t) => stateTaskSection(t, STATE_TASK_CHARS, false)), omitted]);
+  if (full.length <= maxChars) return full;
+
+  const note = "Other details are left out for lack of room; get_state with taskIds shows them.";
+  const sections = v.tasks.map((t) => stateTaskSection(t, STATE_TASK_CHARS, true));
+  // Shared out smallest first, so a task with few goals leaves its spare room to the others.
+  let room = maxChars - compose([note, omitted]).length - 2 * sections.length;
+  const bySize = sections.map((s, i) => ({ i, size: s.length })).sort((a, b) => a.size - b.size);
+  bySize.forEach(({ i }, done) => {
+    sections[i] = stateTaskSection(v.tasks[i]!, Math.floor(room / (bySize.length - done)), true);
+    room -= sections[i]!.length;
+  });
+  return compose([note, ...sections, omitted]);
 }
 
 // ---------------------------------------------------------------------------

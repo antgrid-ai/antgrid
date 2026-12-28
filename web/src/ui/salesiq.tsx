@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import type { Child } from "hono/jsx";
+import { Icon } from "./carbon.js";
 
 let widgetUrl = "";
 
@@ -18,6 +19,8 @@ export function setSalesIqWidgetUrl(value: string | undefined): void {
   }
 }
 
+const SUPPORT_URL = "https://antgrid.ai/support?chat=1&source=account";
+
 export function salesIqSupportLauncher(user?: {
   id: string;
   email?: string | null;
@@ -26,12 +29,12 @@ export function salesIqSupportLauncher(user?: {
     return (
       <aside class="support-launcher" aria-label="Support">
         <a
-          href="https://antgrid.ai/support?chat=1&source=account"
+          href={SUPPORT_URL}
           class="support-launcher-button"
           aria-label="Chat with support"
           title="Chat with support"
         >
-          <SupportIcon />
+          <Icon name="chat" class="support-launcher-icon-chat" />
         </a>
       </aside>
     );
@@ -50,27 +53,10 @@ export function salesIqSupportLauncher(user?: {
         aria-expanded="false"
         title="Chat with support"
       >
-        <SupportIcon />
-        <CloseIcon />
+        <Icon name="chat" class="support-launcher-icon-chat" />
+        <Icon name="close" class="support-launcher-icon-close" />
       </button>
     </aside>
-  );
-}
-
-function SupportIcon() {
-  return (
-    <svg class="support-launcher-icon support-launcher-icon-chat" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M5.75 4.75h12.5a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5h-6.1L7.5 20.5v-3.25H5.75a2.5 2.5 0 0 1-2.5-2.5v-7.5a2.5 2.5 0 0 1 2.5-2.5Z" />
-      <path d="m7.5 9 2 2-2 2M12 13h4.5" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg class="support-launcher-icon support-launcher-icon-close" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="m6.75 6.75 10.5 10.5M17.25 6.75 6.75 17.25" />
-    </svg>
   );
 }
 
@@ -80,6 +66,21 @@ export const SALESIQ_CONTROLLER_SCRIPT = `
   // Zoho owns the open/closed state — it can close the window from inside the
   // iframe — so read it off the widget rather than tracking a local boolean.
   const chatIsOpen = () => !!document.querySelector("#zsiq_chat_wrap.chat-iframe-open");
+  const showState = (button, open) => {
+    const name = open ? "Close support chat" : "Chat with support";
+    button.setAttribute("aria-expanded", String(open));
+    button.setAttribute("aria-label", name);
+    button.setAttribute("title", name);
+  };
+  const followWidget = (button) => {
+    if (!window.MutationObserver) return;
+    let shown = chatIsOpen();
+    new window.MutationObserver(() => {
+      if (chatIsOpen() === shown) return;
+      shown = !shown;
+      showState(button, shown);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  };
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-salesiq-open]");
     if (!button) return;
@@ -87,7 +88,7 @@ export const SALESIQ_CONTROLLER_SCRIPT = `
     if (window.$zoho?.salesiq?.chatwindow) {
       const open = !chatIsOpen();
       window.$zoho.salesiq.chatwindow.visible(open ? "show" : "hide");
-      button.setAttribute("aria-expanded", String(open));
+      showState(button, open);
       return;
     }
     if (loading) return;
@@ -103,7 +104,8 @@ export const SALESIQ_CONTROLLER_SCRIPT = `
       button.disabled = false;
       if (status) status.textContent = "";
       window.$zoho.salesiq.chatwindow?.visible("show");
-      button.setAttribute("aria-expanded", "true");
+      showState(button, true);
+      followWidget(button);
     };
     const script = document.createElement("script");
     script.id = "zsiqscript";
@@ -117,7 +119,14 @@ export const SALESIQ_CONTROLLER_SCRIPT = `
       script.remove();
       loading = undefined;
       button.disabled = false;
-      if (status) status.textContent = "Chat could not load. Open the support page to contact us.";
+      if (status) {
+        status.textContent = "Chat couldn't load. ";
+        const link = document.createElement("a");
+        link.href = ${JSON.stringify(SUPPORT_URL)};
+        link.className = "cds--link";
+        link.textContent = "Open the support page";
+        status.appendChild(link);
+      }
     });
   });
   document.addEventListener("submit", (event) => {

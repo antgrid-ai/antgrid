@@ -484,13 +484,22 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
 - **A folder task shares the user's folder.** A task made with `noBranch` runs its one worker in the
   project folder itself (checkout kind `project`, no gitRoots, no worktree). Nothing but the
   worker's instruction and the vendor mode keeps it from writing there, so it is a documented limit
-  like the rest of containment; the bridge refuses only a base, a new branch or a merge or pull
+  like the rest of containment. The Lead starts one on the user's words like any other task, a direct
+  question included; the bridge refuses only a base, a new branch or a merge or pull
   request goal on it (`NO_BRANCH_TASK`), and closing it never removes the folder.
+- **A stop after a goal is told to the agent, not forced on it.** Nothing pauses an agent that works
+  on past one. A `user` stop is the user's: the Lead passes, weakens, removes or drops it only with
+  their words from a message recorded after the stop was set (`userStopWords`,
+  `src/lead/commands/tasks.ts`), because the message that asked for the stop would otherwise do.
 - **Evidence is a path the report named, copied by the bridge.** `mark_goal_done` evidence passes
   only when each cited string occurs verbatim in a report of the task and resolves, without
   symlinks, inside a worker's folder or the task's evidence inbox (`src/lead/evidence.ts`). The app
   reads the copy by evidence id through `get_evidence`; a path never crosses the wire and the reply
   is never cached by the request replay.
+- **What a folder task finds is kept as a file.** The report that proves a goal goes to
+  `lead-answers/<taskId>.json` beside the store (`src/lead/answers.ts`) as the agent's own Markdown,
+  with the ids of the goals it proved; which goal it settles is read from those, never from the text. `isAnswered`
+  (`src/lead/contracts.ts`) is mirrored by hand in the app's `LeadTaskModel`.
 - **A tracker is written only on the user's words.** `propose_todos` with a tracker source needs
   `askedBy` and `askedQuote` from an authorizing user message (`NOT_ASKED` otherwise); an update to
   the tracker is a worker goal, or the Lead's own call through the user's connectors when the user
@@ -501,7 +510,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   sends approvals, questions, every other needs-you kind and Lead stopped or unavailable.
 - **An unanswered question waits.** `ask_user` has no timeout and no assumed answer: the card stays
   open, the open cards are capped (three in the chat and three per task), and only the work that
-  depends on it waits.
+  depends on it waits. On a finished task it holds neither keep going nor the cleanup timer, and is
+  resolved when the task closes.
 - **No imposed ending.** How a task ends comes from the user's words as goals the Lead writes (stay
   on the worker's branch, merge into a named branch, push, open a pull request). When a task is
   done the Lead is woken: if the user already said how it ends it adds that goal (`add_goal` reopens
@@ -517,12 +527,19 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   live writers on one branch. A rule that would only suit one or two flows belongs in
   `lead-instructions.ts` as guidance, and event and tool text states facts and what a tool refuses,
   not the next call. No freeze runs on a clock. The one close that does is the cleanup timer: it closes a
-  done or cancelled task with nothing open on it (approval, needs-you card, Lead question, worker
-  question) once the user's `lead.cleanupAfterDays` (`LeadCleanupAfterDaysSchema`) have passed
-  since it finished or since the user last answered a card on it or cited it (an answer must reach
-  the Lead before the task can close), on the hourly tick and once at start-up, whether or not the
-  Lead is open.
-  Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
+  done or cancelled task with nothing open on it (approval, needs-you card other than
+  `lead_question` or `cleanup_held`, a worker's question) once the user's period has passed since it
+  finished or since the user last answered a card on it or cited it (an answer must reach the Lead
+  before the task can close), on the hourly tick and once at start-up, whether or not the Lead is
+  open. `cleanup-rules.ts` owns the period and the grace given after a long absence or a shorter
+  period. Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
+- **Ready for review is not Done.** A `done` task that is not closed is shown as Ready for review,
+  or as Answered when `isAnswered` says so; the timer treats both alike. Only the user or the cleanup
+  timer closes it, and only a closed one is Done. A closed done or
+  cancelled task that had started is also written to the done record beside the store (`done-log.ts`),
+  which outlives pruning; `list_done` pages it with or without an open Lead.
+- **At the agent limit an idle finished agent gives way.** Starting one stops the agent of a done or
+  cancelled task (copy and row kept), never one mid-turn or in the user's control.
 - **A worker stall is a notice, not a hold.** After several turn ends without progress the Lead is
   told (`no_progress`, again after every further run of turns without progress) and decides; nothing blocks it from messaging the worker. The only hold
   left is the user's `lead_stopped`.
@@ -532,7 +549,11 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   the base or a done merge goal's target, otherwise the branch is kept. A change that is only line
   endings counts as clean (`copyDirty`). A dirty copy, one the task does not own and one whose
   commits are on no branch are kept whole. A removal Windows holds is retried on each tick; the timer's card waits a
-  day, a manual Close raises it at once.
+  day, a manual Close raises it at once. Each tick also looks again at the kept copies of closed tasks
+  (`recheckKeptCopies`): one goes only after a day removable at one commit, and never while any session row on it,
+  anyone's, is running or unarchived; the timer's retry of a held copy waits for that too. A folder that is missing while its record exists stays, since a drive can be
+  unplugged. Only the user removes what would lose something (`list_kept_copies`, `remove_kept_copy`, refused once
+  the folder differs from what they were shown); uncommitted or loose work always keeps its branch.
 - **Store mutations are claim, work, commit.** The store lock is never held across git, a session
   start or a delete; the commit step re-reads the task, because one held across an await is stale.
 - **Restart is not a crash.** `beginShutdown()` runs before sessions close, and `start()` resumes

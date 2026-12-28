@@ -20,13 +20,13 @@ test("the built prompt lists every tool", () => {
 
 test("the prompt tells the Lead to give more work on a done task to its agent as a goal and never to offer a git tool", () => {
   const text = leadInstructions();
-  expect(text).toContain("there is no need to create a new task or start an agent for it");
-  expect(text).toContain("call add_goal on that task quoting the words that ask for it");
+  expect(text).toContain("so it needs no new task or agent");
+  expect(text).toContain("More work on a done task is a goal on the same task");
   expect(text).not.toContain("read_git");
 });
 
 test("the prompt tells the Lead not to prove a branch goal while it asks the agent for more changes there", () => {
   const text = leadInstructions();
-  expect(text).toContain("While you are asking an agent for more changes on its branch, do not mark a goal about that branch, its commits or its test results done");
-  expect(text).toContain("Wait for the follow-up report and prove the goal from that.");
+  expect(text).toContain("while you are asking for more changes on a branch, no goal about that branch is proved by an earlier report");
+  expect(text).toContain("the next report may be older than your request");
 });

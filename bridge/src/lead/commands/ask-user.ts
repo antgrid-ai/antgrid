@@ -9,10 +9,11 @@ import {
   type LeadNeedsYou,
   type LeadStoreState,
 } from "../contracts";
+import { MAX_DELIVERY_CHARS } from "../../session-bus/delivery";
 import type { LeadCtx } from "../service";
 import { renderLeadUser } from "../templates";
 import { setTriage } from "./triage";
-import { findTask, hist, messageById, raiseNeedsYou, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
+import { assignSlots, findTask, hist, messageById, raiseNeedsYou, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
 import { recordLeadAnswer } from "./user-text";
 
 const MAX_OPEN_CHAT_CARDS = 3;
@@ -51,9 +52,9 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
       }
     }
     if (taskId !== null) {
-      // A done task may be asked how it ends; a cancelled or closed one has nothing left to decide.
+      // A done task may be asked how it ends; a cancelled one has nothing left to decide, and findTask refuses a closed one.
       const task = findTask(d, taskId);
-      if (task.state === "cancelled" || task.closedAt !== undefined) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
+      if (task.state === "cancelled") throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
     }
 
     // Cards are matched to answers by their own id, so several open cards about one
@@ -81,6 +82,8 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
     if (taskId !== null) hist(findTask(d, taskId), at, "lead_question_asked", "The orchestrator asked the user a question.");
     return { needsYouId: row.id };
   });
+  // A task at a stop gives up its slot while the user is asked about it.
+  if (taskId !== null) await assignSlots(ctx);
   return out;
 }
 
@@ -90,7 +93,7 @@ export async function withdrawLeadQuestion(
   i: { needsYouId: string; userMessageId: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator withdraws its own question.");
-  return ctx.mutate((d) => {
+  await ctx.mutate((d) => {
     const row = d.needsYou.find((n) => n.id === i.needsYouId && isLeadCard(n));
     if (!row) throw new LeadRefusal("UNKNOWN_QUESTION", "There is no such question.");
     if (row.resolvedAt !== undefined) throw new LeadRefusal("ALREADY_ANSWERED", "That question is already settled.");
@@ -103,8 +106,9 @@ export async function withdrawLeadQuestion(
     row.resolvedAt = at;
     const t = row.taskId ? d.tasks.find((x) => x.id === row.taskId) : undefined;
     if (t) hist(t, at, "lead_question_withdrawn", "The orchestrator withdrew its question.");
-    return {};
   });
+  await assignSlots(ctx);
+  return {};
 }
 
 export async function answerLeadQuestion(
@@ -147,15 +151,20 @@ export async function answerLeadQuestion(
     row.ask = { ...ask, answerMessageIds: messageIds };
     row.resolvedAt = at;
     const t = taskId ? d.tasks.find((x) => x.id === taskId) : undefined;
-    if (t) hist(t, at, "lead_question_answered", "The user answered the orchestrator's question.");
+    if (t) {
+      hist(t, at, "lead_question_answered", "The user answered the orchestrator's question.");
+      ctx.idleTold.delete(t.id);
+    }
     return { sent, title: t?.title, cardId: row.id };
   });
-  for (const s of out.sent) {
-    ctx.queueUser(
-      s.id,
-      renderLeadUser({ messageId: s.id, text: s.text, ...(out.title ? { taskTitle: out.title } : {}), clause: "answer", questionNo: s.no, cardId: out.cardId, question: s.question }),
-    );
-  }
+  const answers = out.sent.map((s) => ({
+    id: s.id,
+    text: renderLeadUser({ messageId: s.id, text: s.text, ...(out.title ? { taskTitle: out.title } : {}), clause: "answer", questionNo: s.no, cardId: out.cardId, question: s.question }),
+  }));
+  // One line reaches the Lead per turn, so answers sent apart read as a card only partly answered.
+  const together = answers.map((x) => x.text).join("\n\n");
+  if (together.length <= MAX_DELIVERY_CHARS) ctx.queueUser(answers[0]!.id, together);
+  else for (const x of answers) ctx.queueUser(x.id, x.text);
   return {};
 }
 

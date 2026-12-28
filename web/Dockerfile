@@ -24,7 +24,12 @@ COPY web/prisma ./web/prisma
 # node_modules, bunx fetches latest from npm (currently 7.x), which is
 # incompatible with the Prisma 6 schema. Including devDeps keeps the
 # workspace's pinned prisma@^6 in node_modules.
-RUN bun install --frozen-lockfile --filter antgrid-web
+#
+# @carbon/styles depends on IBM's whole Plex release (about 200 MB of font files)
+# that nothing here reads: the served faces come from @fontsource. Removed in the
+# same layer, or the image would still carry them.
+RUN bun install --frozen-lockfile --filter antgrid-web \
+  && rm -rf node_modules/.bun/@ibm+plex*
 
 # Source
 COPY web/src ./web/src

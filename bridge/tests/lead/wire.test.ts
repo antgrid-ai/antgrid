@@ -21,6 +21,7 @@ const heldRow = (taskId: string, over: Record<string, unknown> = {}) => needsYou
 
 function wire(state: LeadStoreState, over: Partial<Parameters<typeof buildLeadStateWire>[0]> = {}) {
   return buildLeadStateWire({
+    doneCount: 0,
     state, projectId: "p1", now: 5_000, storeUnreadable: false, storeWriteFailing: false, quiet: false,
     running: () => false, ...over,
   });
@@ -34,6 +35,22 @@ describe("buildLeadStateWire", () => {
     expect(goals[0].into).toBeUndefined();
     expect(goals[1].into).toBe("release");
     expect(frame(wire(store({ tasks: [t] }))).success).toBe(true);
+  });
+
+  test("a wait on a cancelled or removed task is named as gone, a live one is not", () => {
+    const cancelled = task({ id: "x", title: "API task", state: "cancelled", closedAt: 5 });
+    const live = task({ id: "y", state: "working" });
+    const gone = (over: Record<string, unknown>) => {
+      const w = wire(store({ tasks: [cancelled, live, task({ id: "t", ...over })] }));
+      expect(frame(w).success).toBe(true);
+      return (w.tasks.find((t) => t.id === "t") as any).waitGone;
+    };
+    expect(gone({ state: "paused", waitingOn: "Waits on the API", waitingOnTaskId: "x" })).toEqual({ title: "API task" });
+    expect(gone({ state: "queued", afterTaskIds: ["y", "x"] })).toEqual({ title: "API task" });
+    expect(gone({ state: "queued", afterTaskIds: ["missing"] })).toEqual({});
+    expect(gone({ state: "queued", afterTaskIds: ["y"] })).toBeUndefined();
+    expect(gone({ state: "paused", waitingOnTaskId: "y" })).toBeUndefined();
+    expect(gone({ state: "paused" })).toBeUndefined();
   });
 
   test("a started task is a summary without quotes, citations or safeguard bodies", () => {
@@ -117,6 +134,7 @@ describe("buildLeadStateWire", () => {
       projectId: "p1", at: 5_000, storeUnreadable: true, lead: null, tasks: [], approvals: [], needsYou: [],
       workers: [], userMessages: [], quiet: true, leadAnswers: [], decisions: [],
       todos: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
+      doneCount: 0,
     });
   });
 
@@ -190,7 +208,7 @@ describe("buildLeadStateWire", () => {
     });
     const w = wire(s);
     expect((w.tasks[0] as any).lastActivityAt).toBe(123);
-    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, slotsUsed: 1, workerMode: "auto", cleanupAfterDays: 7, quietPushes: [], since: 77 });
+    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, slotsUsed: 1, workerMode: "auto", cleanupAfterDays: 7, markDoneAfterDays: 5, quietPushes: [], since: 77 });
   });
 });
 
@@ -430,7 +448,7 @@ describe("the lead's wire additions", () => {
     const t = task({
       id: "t1", afterTaskIds: ["t0"], wake: { dueAt: 9_000, note: "check the build", setAt: 1 },
       base: { branch: "feature/x", by: "lead", at: 1 },
-      goals: [goal({ id: "g1", state: "dropped", replacedBy: "g2" }), goal({ id: "g2", replaces: "g1", assumed: "tabs not spaces" })],
+      goals: [goal({ id: "g1", state: "dropped", replacedBy: "g2" }), goal({ id: "g2", replaces: "g1", assumed: "tabs not spaces", changedBecause: "the tests use tabs" })],
       now: { text: "Reading", at: 2, by: "worker" },
     });
     const m = message({
@@ -444,7 +462,8 @@ describe("the lead's wire additions", () => {
     });
     expect("dependsOnTaskId" in tw).toBe(false);
     expect(tw.goals[0]).toMatchObject({ replacedBy: "g2" });
-    expect(tw.goals[1]).toMatchObject({ replaces: "g1", assumed: "tabs not spaces" });
+    expect("changedBecause" in tw.goals[0]).toBe(false);
+    expect(tw.goals[1]).toMatchObject({ replaces: "g1", assumed: "tabs not spaces", changedBecause: "the tests use tabs" });
     expect(w.userMessages[0]).toMatchObject({ alsoTaskIds: ["t0"], triage: { outcome: "follow_up", taskIds: ["t1"], assumed: "meant t1" } });
     expect(frame(w).success).toBe(true);
   });

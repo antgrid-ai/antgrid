@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createDriver } from "../src/agents/claude-code/driver";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 import { spawnClaude, type SpawnClaudeOpts } from "../src/agents/claude-code/spawn";
 import { withAgentHost, type AgentHostServices } from "../src/host";
 import type { DriverCtx } from "../src/agents/types";
@@ -56,30 +57,44 @@ test("a worker spawn carries its mode, and a profile without one is default", as
   expect((await run({}, aug)).worker).toBeUndefined();
 });
 
-// The argv Agent SDK 0.3.201 hands to spawnClaudeCodeProcess, both for an unset mode and for an
-// explicit permissionMode "default" with allowDangerouslySkipPermissions.
-const SDK_ARGV = [
-  "--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
-  "--setting-sources=user,project,local", "--permission-mode", "default", "--allow-dangerously-skip-permissions",
-];
-
-function launchedArgv(opts: Partial<SpawnClaudeOpts>): string[] {
+// The argv the installed Agent SDK really builds, after our own spawn has edited it. The child is a
+// Bun one-liner, so no Claude Code runs.
+async function launchedArgv(opts: Partial<SpawnClaudeOpts>): Promise<string[]> {
   const host = { stripInheritedCertOverrides: (env: Record<string, string>) => env } as unknown as AgentHostServices;
-  let options: any;
-  withAgentHost(host, () => spawnClaude({
-    cwd: ".", canUseTool: (async () => ({ behavior: "deny", message: "" })) as any, onStderr: () => {},
-    abortController: new AbortController(), ...opts,
-  }, ((arg: any) => { options = arg.options; return {} as any; }) as any));
-  const child = options.spawnClaudeCodeProcess({
-    command: process.execPath, args: ["-e", "0", ...SDK_ARGV], cwd: ".", env: process.env, signal: new AbortController().signal,
-  });
-  child.kill();
-  return child.spawnargs.slice(3);
+  const abortController = new AbortController();
+  let argv: string[] | undefined;
+  const sdk = ((arg: any) => query({
+    ...arg,
+    options: {
+      ...arg.options,
+      spawnClaudeCodeProcess: (o: any) => {
+        const child = arg.options.spawnClaudeCodeProcess({ ...o, command: process.execPath, args: ["-e", "0", ...o.args] });
+        argv = child.spawnargs.slice(3);
+        return child;
+      },
+    },
+  })) as unknown as typeof query;
+  const { query: q } = withAgentHost(host, () => spawnClaude({
+    cwd: ".", binPath: process.execPath, canUseTool: (async () => ({ behavior: "deny", message: "" })) as any,
+    onStderr: () => {}, abortController, ...opts,
+  }, sdk));
+  try { for await (const _ of q) { /* the child exits at once */ } } catch { /* and the SDK reports that */ }
+  q.close();
+  return argv!;
 }
+
+const modeFlags = (argv: string[]) => argv.filter((a) => a.startsWith("--permission-mode"));
 
 // Measured on 2.1.353: with the flag stripped, a native permissions.defaultMode of acceptEdits, auto
 // or bypassPermissions became the worker's mode, so tools ran without reaching the bridge.
-test("a default-mode worker keeps --permission-mode default on the CLI argv", () => {
-  expect(launchedArgv({ worker: { mode: "default" } })).toEqual(SDK_ARGV);
-  expect(launchedArgv({})).not.toContain("--permission-mode");
+test("a default-mode worker puts its mode on the CLI argv, and an ordinary session leaves it to the CLI", async () => {
+  expect(modeFlags(await launchedArgv({ worker: { mode: "default" } }))).toEqual(["--permission-mode=default"]);
+  expect(modeFlags(await launchedArgv({}))).toEqual([]);
+});
+
+// Over stdin, the SDK refuses a Claude Code older than 2.1.326.
+test("a Lead's MCP servers go on the CLI argv", async () => {
+  const lead = { instructions: "x", mcp: { command: { binary: "B", preargs: [] }, toolNames: ["status"] }, onReadOnlyViolation: () => {} };
+  const argv = await launchedArgv({ lead } as Partial<SpawnClaudeOpts>);
+  expect(argv[argv.indexOf("--mcp-config") + 1]).toContain("antgrid_lead");
 });

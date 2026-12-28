@@ -57,17 +57,21 @@ export function isNonHumanOrigin(entry: any): boolean {
   return typeof origin === "object" && origin !== null && !Array.isArray(origin) && origin.kind !== "human";
 }
 
-/** The text of a prompt the user typed while a terminal turn was running.
+/** The text of a prompt the user sent while a turn was running.
  * Claude Code records it only as a `queued_command` attachment, with no
  * `type:"user"` record after it, so a reader of user records alone loses the
  * user's mid-turn steering. The same attachment also carries task
- * notifications and peer hand-backs; only a human-origin prompt is the user's. */
+ * notifications and peer hand-backs; only a human-origin prompt is the user's.
+ * `prompt` is a string, or content parts when the prompt carries an image. */
 export function queuedHumanPrompt(entry: any): string | undefined {
   if (entry?.type !== "attachment") return undefined;
   const a = entry.attachment;
   if (a?.type !== "queued_command" || a.commandMode !== "prompt" || a.origin?.kind !== "human") return undefined;
-  const text = typeof a.prompt === "string" ? a.prompt.trim() : "";
-  return text || undefined;
+  if (typeof a.prompt === "string") return a.prompt.trim() || undefined;
+  if (!Array.isArray(a.prompt)) return undefined;
+  let text = "";
+  for (const p of a.prompt) if (p?.type === "text" && typeof p.text === "string") text += p.text;
+  return text.trim() || undefined;
 }
 
 export function isLocalCommandNoise(entry: any): boolean {
@@ -93,6 +97,12 @@ function parseTranscript(raw: string): any[] {
     // the user-visible main thread — the live/in-memory path never records
     // them, so drop them here to keep disk backfill at parity.
     if (entry?.isSidechain === true || entry?.isMeta === true) continue;
+    // Replay reads user entries, and the live path showed this prompt as one.
+    const queued = queuedHumanPrompt(entry);
+    if (queued !== undefined) {
+      out.push({ type: "user", uuid: entry.uuid, timestamp: entry.timestamp, message: { role: "user", content: queued } });
+      continue;
+    }
     if (entry?.type !== "user" && entry?.type !== "assistant") continue;
     if (isLocalCommandNoise(entry)) continue;
     // A background task's `<task-notification>` is written as a flagless user

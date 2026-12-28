@@ -392,6 +392,7 @@ class _DiffViewerState extends State<DiffViewer> {
             heading: 'Binary file changed: ${widget.path.split('/').last}',
             action: CarbonButton(
               label: 'View file',
+              kind: CarbonButtonKind.tertiary,
               size: CarbonButtonSize.small,
               onPressed: widget.onViewFile,
             ),
@@ -524,6 +525,7 @@ class _DiffViewerState extends State<DiffViewer> {
               if (widget.gitStatus != null)
                 Text(
                   widget.gitStatus!,
+                  semanticsLabel: gitStatusWord(widget.gitStatus!),
                   style: _code.text.copyWith(
                     fontWeight: FontWeight.w600,
                     color: gitStatusColor(colors, widget.gitStatus!),

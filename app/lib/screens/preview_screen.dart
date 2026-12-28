@@ -215,6 +215,9 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
   /// flag. See [_handleAddressSubmit].
   bool _composingNewTab = false;
 
+  /// Why the last address submit opened nothing.
+  String? _addrError;
+
   // Pull-to-refresh (touch platforms only — see _buildTabWebView). A raw
   // pointer drag over the active tab's webview, armed only when the page was
   // already scrolled to the top when the drag started (matching the platform
@@ -264,8 +267,11 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
           extentOffset: _addrController.text.length,
         );
       } else {
-        if (_composingNewTab && mounted) {
-          setState(() => _composingNewTab = false);
+        if ((_composingNewTab || _addrError != null) && mounted) {
+          setState(() {
+            _composingNewTab = false;
+            _addrError = null;
+          });
         }
         final id = ref.read(previewStateProvider).value?.activeTabId;
         final tabState = id != null ? _tabStates[id] : null;
@@ -661,17 +667,19 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
     final activeId = ref.read(previewStateProvider).value?.activeTabId;
     final trimmed = input.trim();
     if (activeId == null || _composingNewTab) {
-      if (_composingNewTab) setState(() => _composingNewTab = false);
-      if (trimmed.isEmpty) return;
-
-      final target = parsePreviewTarget(trimmed);
-      if (target == null) {
-        showAppToast(
-          context,
-          'Enter a port (e.g. 3000) or a link like localhost:3000/path',
+      final target = trimmed.isEmpty ? null : parsePreviewTarget(trimmed);
+      if (target == null && trimmed.isNotEmpty) {
+        setState(
+          () => _addrError =
+              'Enter a port (e.g. 3000) or a link like localhost:3000/path',
         );
+        // Submitting gives up focus, and losing focus discards the text that
+        // needs fixing.
+        _addrFocus.requestFocus();
         return;
       }
+      if (_composingNewTab) setState(() => _composingNewTab = false);
+      if (target == null) return;
       final (port, scheme, path) = target;
       unawaited(
         _openPort(
@@ -711,6 +719,7 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
   void _startComposingNewTab() {
     setState(() {
       _composingNewTab = true;
+      _addrError = null;
       _addrController.clear();
     });
     _addrFocus.requestFocus();
@@ -1108,11 +1117,11 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
                   captureScreenshot: () => _captureScreenshot(
                     active.port,
                     drawController,
-                    onError: (reason) {
+                    onError: (advice) {
                       if (mounted) {
                         showAppToast(
                           context,
-                          'Could not capture the preview: $reason',
+                          "Couldn't capture the preview. $advice",
                           kind: ToastKind.error,
                         );
                       }
@@ -1405,16 +1414,16 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
   /// element picker on this tab first — its overlay (highlight box, hover
   /// label) would otherwise show up in the shot — shared by both callers,
   /// since either flow can fire while the other's overlay is live. [onError],
-  /// if given, is reported a human-readable reason on failure; omit it for a
+  /// if given, is told what to do about a failure; omit it for a
   /// best-effort caller that should just carry on without a shot rather than
   /// interrupt its own flow over one.
   Future<Uint8List?> _captureScreenshot(
     int port,
     WebViewController controller, {
-    void Function(String reason)? onError,
+    void Function(String advice)? onError,
   }) async {
     if (_screenshotCapture != null) {
-      onError?.call('another screenshot capture is already in progress');
+      onError?.call('Wait for the current capture to finish.');
       return null;
     }
     if (_pickerActiveForPort == port) _disarmPicker();
@@ -1438,7 +1447,12 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
         const Duration(seconds: 20),
       );
     } on Object catch (e) {
-      onError?.call('$e');
+      AbLog.warn(
+        'PreviewScreen',
+        'screenshot capture failed',
+        fields: {'port': port, 'error': '$e'},
+      );
+      onError?.call('Reload the page and try again.');
       return null;
     } finally {
       if (_screenshotCapture == capture) {
@@ -1590,6 +1604,11 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
           ),
           child: Row(
             spacing: CarbonSpacing.spacing02,
+            // The error line grows the field downwards; the buttons stay level
+            // with the field itself.
+            crossAxisAlignment: _addrError == null
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
             children: [
               // Disabled (not hidden) until the active tab can go that way.
               // Forward is desktop only, as on the phone design.
@@ -1629,6 +1648,10 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
                   textInputAction: TextInputAction.go,
                   autocorrect: false,
                   enableSuggestions: false,
+                  errorText: _addrError,
+                  onChanged: (_) {
+                    if (_addrError != null) setState(() => _addrError = null);
+                  },
                   onSubmitted: _handleAddressSubmit,
                 ),
               ),

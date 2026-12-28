@@ -440,7 +440,7 @@ void main() {
     );
     final confirm = only.whereType<ExtensionRowData>().single;
     expect(confirm.kind, kLeadRowConfirm);
-    expect((confirm.payload as ({LeadTaskModel task, bool full})).full, isTrue);
+    expect((confirm.payload as LeadConfirmPayload).full, isTrue);
 
     final two = LeadRowMerger().merge(
       base,
@@ -450,7 +450,7 @@ void main() {
     final c2 = two.whereType<ExtensionRowData>().firstWhere(
       (e) => e.kind == kLeadRowConfirm,
     );
-    expect((c2.payload as ({LeadTaskModel task, bool full})).full, isFalse);
+    expect((c2.payload as LeadConfirmPayload).full, isFalse);
   });
 
   test('an unreadable store yields only the reset card', () {
@@ -657,6 +657,41 @@ void main() {
         _labels(out),
         ['u1', 'a1', 'lead.answer_to:${_id(2)}', 'u2', 'a2', 'working'],
       );
+    });
+
+    test('answers that arrive together each show as their own message', () {
+      String answer(int n, String text) =>
+          '[Antgrid · message ${_id(n)} · for task "Login" · answer to your '
+          'question $n · asked "Q$n?"]\n$text';
+      final merger = LeadRowMerger();
+      final base = [
+        _user(1, text: '${answer(1, 'one\n\nmore')}\n\n${answer(2, 'two')}'),
+        _reply(1),
+      ];
+      final state = _full(
+        const [],
+        userMessages: [
+          for (final n in [1, 2])
+            _msg(
+              n,
+              via: 'lead_answer',
+              answerTo: {'needsYouId': 'n1', 'question': 'Q$n?'},
+            ),
+        ],
+      );
+      final out = merger.merge(base, state, raw: false);
+      expect(_labels(out), [
+        'lead.answer_to:${_id(1)}',
+        'u1',
+        'lead.answer_to:${_id(2)}',
+        'u1:1',
+        'a1',
+      ]);
+      expect(
+        [for (final r in out.whereType<MessageRowData>()) r.item.text],
+        ['one\n\nmore', 'two', 'reply 1'],
+      );
+      expect(_labels(merger.merge(base, state, raw: true)), contains('u1'));
     });
 
     test('compact items make no confirm row', () {

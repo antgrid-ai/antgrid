@@ -39,7 +39,7 @@ function landScript(sinkDir: string): Record<string, unknown> {
       {
         on: `Task "${TITLE}" is done`,
         calls: [
-          { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
+          { tool: "get_state", args: {}, save: { taskId: "finishedTasks.0.id" } },
           {
           tool: "ask_user",
           args: {
@@ -80,7 +80,7 @@ function landScript(sinkDir: string): Record<string, unknown> {
         on: `\\[Antgrid · message ([0-9a-f-]{36})[^\\]]*answer to your question 1[^\\]]*\\]\\n${MERGE_ANSWER}`,
         capture: { aid: 1 },
         calls: [
-          { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
+          { tool: "get_state", args: {}, save: { taskId: "finishedTasks.0.id" } },
           {
             tool: "add_goal",
             args: {

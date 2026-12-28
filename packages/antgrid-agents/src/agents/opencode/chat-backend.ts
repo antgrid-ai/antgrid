@@ -220,6 +220,8 @@ export class OpencodeDriver extends ChatSession {
     if (this.rootSessionId) await this.client.summarize(this.rootSessionId);
   }
 
+  protected get canRevert() { return true; }
+
   async revert(target: { messageId?: string }): Promise<void> {
     if (!this.rootSessionId) return;
     const targetMessageId = target.messageId;
@@ -631,8 +633,8 @@ export class OpencodeDriver extends ChatSession {
     const group = this.promptGroup();
     this.forms.set(form.id, group);
     const ask = (kind: "text" | "single_select" | "multi_select", prompt: string,
-      options?: Array<{ id: string; label: string; description?: string }>) =>
-      new Promise<string | string[] | null>((resolve) => this.askQuestion({ kind, prompt, options }, (value) => {
+      options?: Array<{ id: string; label: string; description?: string }>, required?: boolean) =>
+      new Promise<string | string[] | null>((resolve) => this.askQuestion({ kind, prompt, options, required }, (value) => {
         resolve(value);
         if (value === null) group.retract();
       }, { group }));
@@ -659,7 +661,8 @@ export class OpencodeDriver extends ChatSession {
           })) : undefined;
           const value = await ask(field.type === "multiselect" ? "multi_select"
             : field.type === "boolean" || options?.length ? "single_select" : "text", prompt,
-          field.type === "boolean" ? [{ id: "true", label: "Yes" }, { id: "false", label: "No" }] : options);
+          field.type === "boolean" ? [{ id: "true", label: "Yes" }, { id: "false", label: "No" }] : options,
+          field.type === "multiselect" && (field.required || (field.minItems ?? 0) > 0));
           if (value === null) return null;
           if (field.type === "number" || field.type === "integer") {
             const number = Number(value);

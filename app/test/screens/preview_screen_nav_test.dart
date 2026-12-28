@@ -414,6 +414,39 @@ void main() {
       });
     }
 
+    testWidgets('an address that names nothing is reported on the field', (
+      tester,
+    ) async {
+      useInMemoryPrefs();
+      final rig = await boot(tester);
+      await openLocalTab(rig.preview, _kPort);
+      await tester.pumpWidget(host(rig.container, showPreview: true));
+      await settle(tester);
+
+      final field = find.descendant(
+        of: find.byType(CarbonTextInput),
+        matching: find.byType(EditableText),
+      );
+      // With a tab open the bar takes paths, so a target is only parsed for a
+      // new tab.
+      await tester.tap(toolbarFinder('Open ports'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open a port…'));
+      await tester.pump();
+      await tester.enterText(field, 'not a port');
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await settle(tester);
+
+      const message = 'Enter a port (e.g. 3000) or a link like '
+          'localhost:3000/path';
+      expect(find.text(message), findsOneWidget);
+      expect(addressText(tester), 'not a port');
+
+      await tester.enterText(field, '30');
+      await tester.pump();
+      expect(find.text(message), findsNothing);
+    });
+
     testWidgets('a tab closed while pending builds nothing', (tester) async {
       useInMemoryPrefs();
       final gate = recorder.gate = Completer<void>();

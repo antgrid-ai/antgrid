@@ -135,6 +135,8 @@ Map<String, Object?> leadTaskJson(
   String firstWords = 'do the thing',
   int safeguardCount = 0,
   int routineCount = 0,
+  bool noBranch = false,
+  int? answeredAt,
 }) => {
   'id': id,
   'title': title ?? 'Task $id',
@@ -164,6 +166,8 @@ Map<String, Object?> leadTaskJson(
   'safeguardCount': safeguardCount,
   'routineCount': routineCount,
   'reportOnly': false,
+  if (noBranch) 'noBranch': true,
+  'answeredAt': ?answeredAt,
 };
 
 Map<String, Object?> leadApprovalJson({
@@ -370,6 +374,7 @@ LeadStateModel leadStateFixture({
   bool storeUnreadable = false,
   bool storeWriteFailing = false,
   int? at,
+  int? doneCount,
 }) {
   final story = tasks == null;
   final taskList = tasks ?? leadStoryTasks();
@@ -411,6 +416,7 @@ LeadStateModel leadStateFixture({
     'leadAnswers': leadAnswers ?? const <Map<String, Object?>>[],
     'decisions': decisions ?? const <Map<String, Object?>>[],
     'todos': todos ?? leadTodosJson(),
+    'doneCount': ?doneCount,
   };
   return LeadStateModel.fromJson(json)!;
 }
@@ -568,6 +574,8 @@ List<Override> leadTestOverrides({
   List<Map<String, Object?>>? sentLog,
   LeadOutcome Function(Map<String, Object?> action)? reply,
   bool supported = true,
+  // Holds every answer back until it completes, to see a request in flight.
+  Future<void>? gate,
 }) => [
   focusedLeadSupportedProvider.overrideWithValue(supported),
   focusedLeadStateProvider.overrideWithValue(supported ? state : null),
@@ -576,6 +584,7 @@ List<Override> leadTestOverrides({
   ),
   leadRequestFnProvider.overrideWithValue((action) async {
     sentLog?.add(action);
+    await gate;
     return reply?.call(action) ?? const LeadOk({});
   }),
 ];
@@ -848,6 +857,41 @@ Map<String, Object?> leadPlanJson({
   'questionIds': <String>[],
 };
 
+/// One row of a `list_done` page.
+Map<String, Object?> leadDoneRecordJson(
+  String id, {
+  String? title,
+  String? summary,
+  String state = 'done',
+  int? finishedAt,
+  int? closedAt,
+  String? closedBy = 'user',
+  int n = 3,
+  int m = 3,
+  List<String> branches = const ['fix/login-timeout'],
+  List<String> mergedInto = const [],
+  String? pr,
+  bool noBranch = false,
+  bool answer = false,
+  int copiesKept = 0,
+}) => {
+  'id': id,
+  'title': title ?? 'Task $id',
+  'summary': ?summary,
+  'state': state,
+  'finishedAt': finishedAt ?? leadAt(9, 12),
+  'closedAt': closedAt ?? leadAt(10, 42),
+  'closedBy': ?closedBy,
+  'n': n,
+  'm': m,
+  'branches': branches,
+  if (copiesKept > 0) 'copiesKept': copiesKept,
+  'mergedInto': mergedInto,
+  'pr': ?pr,
+  if (noBranch) 'noBranch': true,
+  if (answer) 'answer': true,
+};
+
 /// The `lead` object of a state frame, with the slot count the bridge sends.
 Map<String, Object?> leadRunJson({
   String status = 'running',
@@ -879,6 +923,27 @@ Map<String, Object?> leadMultiQuestionAskJson() => leadAskJson(
       },
   ],
 );
+
+/// A lead state a test swaps while the widgets or providers under it watch.
+class LeadTestFrame extends Notifier<LeadStateModel?> {
+  LeadTestFrame([this._first]);
+  final LeadStateModel? _first;
+  @override
+  LeadStateModel? build() => _first;
+  void set(LeadStateModel? s) => state = s;
+}
+
+/// The bridge's answer to the `list_done` [action] over [record], which is
+/// newest first.
+LeadOk leadDonePageReply(
+  List<Map<String, Object?>> record,
+  Map<String, Object?> action,
+) => LeadOk({
+  'total': record.length,
+  'rows': [
+    ...record.skip(action['offset']! as int).take(action['limit']! as int),
+  ],
+});
 
 /// A project with every Tasks-tab group: two tasks needing the user (one with
 /// a lead question), one working, a queued task on full slots, a queued task

@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../demo/demo_identity.dart' show kDemoEntryLabel;
 import '../../launcher/host_controller.dart' show HostPhase;
 import '../../models/recent_session_row.dart';
+import '../../providers/account_agents.dart';
+import '../../providers/account_machines.dart';
 import '../../providers/control_plane.dart' show hostControllerProvider;
 import '../../providers/demo_mode.dart';
 import '../../providers/host_status.dart' show hostStatusProvider;
@@ -329,6 +331,7 @@ class SidebarEmptyState extends ConsumerWidget {
     final demo = ref.watch(demoModeProvider);
     final hasProjects = ref.watch(projectViewsProvider).isNotEmpty;
     final inScope = ref.watch(inScopeProjectViewsProvider).isNotEmpty;
+    final inventory = ref.watch(machineInventoryStatusProvider);
     // This computer's sessions reach the list only through its own bridge.
     // Mobile runs none, and the sample has no machine behind it.
     final hostPhase = demo || isMobilePlatform
@@ -363,6 +366,27 @@ class SidebarEmptyState extends ConsumerWidget {
             'restart bridge',
             () => ref.read(hostControllerProvider).retryNow(),
           ),
+        ),
+      ];
+    } else if (!hasProjects &&
+        isMobilePlatform &&
+        inventory == MachineInventoryStatus.loading) {
+      children = [
+        const CarbonInlineLoading(
+          status: CarbonInlineLoadingStatus.active,
+          description: kMachinesLoadingCopy,
+        ),
+      ];
+    } else if (!hasProjects &&
+        isMobilePlatform &&
+        inventory == MachineInventoryStatus.failed) {
+      children = [
+        text(kMachinesFailedCopy, heading: true),
+        const SizedBox(height: CarbonSpacing.spacing03),
+        CarbonLink(
+          label: 'Retry',
+          button: true,
+          onPressed: () => ref.invalidate(accountAgentsProvider),
         ),
       ];
     } else if (!hasProjects) {

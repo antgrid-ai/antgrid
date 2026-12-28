@@ -4,8 +4,11 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
+import 'viewer_support.dart' show ViewerIconButton;
+
 /// Pinch, pan, double-tap and wheel zoom over [child], which is laid out at
-/// the viewport's size and scaled inside it.
+/// the viewport's size and scaled inside it, with buttons for those who have
+/// no pointer to gesture with.
 ///
 /// Not an [InteractiveViewer]: its scale recognizer waits for the pan slop
 /// before claiming a pointer, while the phone's PageView claims a horizontal
@@ -17,6 +20,8 @@ class ZoomableImage extends StatefulWidget {
   const ZoomableImage({super.key, required this.child});
 
   final Widget child;
+
+  static const double buttonStep = 1.5;
 
   /// Where a double-tap lands: enough to read a screenshot's text.
   static const double doubleTapScale = 2.5;
@@ -118,6 +123,43 @@ class ZoomableImageState extends State<ZoomableImage>
     );
   }
 
+  void _zoomBy(double factor) {
+    final center = _viewport.center(Offset.zero);
+    _animateTo(
+      _zoomed(
+        from: _matrix.value,
+        anchor: center,
+        target: center,
+        scale: scale * factor,
+      ),
+    );
+  }
+
+  Widget _controls(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colors.layer01,
+        border: Border.all(color: theme.colors.borderSubtle01),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ViewerIconButton(
+            icon: CarbonIcons.zoomOut,
+            label: 'Zoom out',
+            onPressed: () => _zoomBy(1 / ZoomableImage.buttonStep),
+          ),
+          ViewerIconButton(
+            icon: CarbonIcons.zoomIn,
+            label: 'Zoom in',
+            onPressed: () => _zoomBy(ZoomableImage.buttonStep),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _onScaleStart(ScaleStartDetails d) {
     _animation.stop();
     _gestureStartMatrix = _matrix.value.clone();
@@ -179,7 +221,7 @@ class ZoomableImageState extends State<ZoomableImage>
     return LayoutBuilder(
       builder: (context, constraints) {
         _viewport = constraints.biggest;
-        return Listener(
+        final image = Listener(
           onPointerSignal: _onPointerSignal,
           child: RawGestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -193,6 +235,19 @@ class ZoomableImageState extends State<ZoomableImage>
               ),
             ),
           ),
+        );
+        // Outside the detector, so a press on a button is never half of a
+        // double-tap on the image.
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            image,
+            Positioned(
+              right: CarbonSpacing.spacing05,
+              bottom: CarbonSpacing.spacing05,
+              child: _controls(context),
+            ),
+          ],
         );
       },
     );

@@ -145,9 +145,12 @@ function pickPath(root: unknown, path: string): unknown {
   return cur;
 }
 
-interface StateTask {
+interface ListedTask {
   id: string;
   title: string;
+}
+
+interface StateTask {
   goals: { id: string; title: string; state: string }[];
   workers: { lastReport?: { text: string } }[];
 }
@@ -158,11 +161,15 @@ async function resolveTitles(env: Record<string, string>, tool: string, args: un
   if (!args || typeof args !== "object") return args;
   const { taskTitle, goalTitle, quoteLastReport, ...rest } = args as Record<string, unknown>;
   if (typeof taskTitle !== "string") return args;
-  const state = await postLeadTool(env, "get_state", {});
-  const tasks = state.ok ? ((state.result as { tasks?: StateTask[] }).tasks ?? []) : [];
-  const task = tasks.find((t) => t.title === taskTitle);
+  const overview = await postLeadTool(env, "get_state", {});
+  const listed = overview.ok ? (overview.result as { tasks?: ListedTask[]; finishedTasks?: ListedTask[] }) : {};
+  const found = [...(listed.tasks ?? []), ...(listed.finishedTasks ?? [])].find((t) => t.title === taskTitle);
+  if (!found) return { ...rest, taskId: `no task titled ${taskTitle}` };
+  if (tool === "start_worker") return { taskId: found.id, ...rest };
+  // The overview carries no report text, which quoteLastReport needs.
+  const read = await postLeadTool(env, "get_state", { taskIds: [found.id] });
+  const task = read.ok ? (read.result as { tasks: StateTask[] }).tasks[0] : undefined;
   if (!task) return { ...rest, taskId: `no task titled ${taskTitle}` };
-  if (tool === "start_worker") return { taskId: task.id, ...rest };
   const goal = task.goals.find((g) => g.title === goalTitle);
   const report = task.workers.map((w) => w.lastReport?.text).filter((t): t is string => t !== undefined).at(-1);
   return {

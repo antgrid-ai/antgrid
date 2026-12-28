@@ -33,6 +33,8 @@ export interface LeadOutboxDeps {
   inject(line: QueuedLine): BusInjectOutcome;
   /** The Lead's session id, so the caps and the merge know which target is which. */
   leadSessionId(): string | undefined;
+  /** What tells this worker that a stop on its task still holds, when one does. */
+  stopNote?(sessionId: string): string | undefined;
   /** A line for a worker was dropped for exhausting its attempts. */
   onWorkerDrop(line: QueuedLine): void;
   now?: () => number;
@@ -88,6 +90,10 @@ function loadOutbox(path: string, now: () => number): DeliveryQueueState {
 function saveOutbox(path: string, s: DeliveryQueueState): void {
   atomicWriteFile(path, JSON.stringify({ lines: s.lines }), { dirMode: 0o700, fileMode: 0o600 });
 }
+
+export const DECISIONS_LINE = "decisions:";
+export const STOP_PASSED_LINE = "stop-passed:";
+const isDecisions = (l: QueuedLine): boolean => l.id.startsWith(DECISIONS_LINE);
 
 const isUnsent = (l: QueuedLine): boolean => l.sentAt === undefined;
 const isBatchable = (l: QueuedLine): boolean => l.kind === "lead-event" || l.kind === "lead-report";
@@ -162,8 +168,8 @@ export function createLeadOutbox(deps: LeadOutboxDeps): SessionBusDeliveryQueue 
     const line = withLineIds(incoming);
 
     if (!isLeadTarget(line)) {
-      if (line.id.startsWith("decisions:")) {
-        const stale = s.lines.findIndex((l) => l.sessionId === line.sessionId && isUnsent(l) && l.id.startsWith("decisions:"));
+      if (isDecisions(line)) {
+        const stale = s.lines.findIndex((l) => l.sessionId === line.sessionId && isUnsent(l) && isDecisions(l));
         if (stale !== -1) {
           const lines = [...s.lines];
           lines[stale] = { ...lines[stale]!, id: line.id, text: line.text };
@@ -210,6 +216,31 @@ export function createLeadOutbox(deps: LeadOutboxDeps): SessionBusDeliveryQueue 
     return { ok: true, next: { lines } };
   };
 
+  /** Everything waiting for a worker goes in as one message: apart, each line costs it a turn, and it acts on the
+   *  first before it has read the rest. */
+  const join = (waiting: readonly QueuedLine[]): { line: QueuedLine; count: number } | undefined => {
+    const head = waiting[0];
+    // A head submitted before keeps its own attempts; joined to it, a line never tried could be dropped with it.
+    if (!head || isLeadTarget(head) || (head.attempts ?? 0) > 0) return undefined;
+    const note = deps.stopNote?.(head.sessionId);
+    let text = head.text;
+    let count = 1;
+    for (const l of waiting.slice(1)) {
+      const longer = `${text}\n\n${l.text}`;
+      if (longer.length + (note ? note.length + 1 : 0) > MAX_DELIVERY_CHARS) break;
+      text = longer;
+      count++;
+    }
+    const taken = waiting.slice(0, count);
+    // A decision reads like a go-ahead to an agent waiting at a stop.
+    const holds = note !== undefined && taken.some(isDecisions) && !taken.some((l) => l.id.startsWith(STOP_PASSED_LINE));
+    if (count === 1 && !holds) return undefined;
+    const withNote = holds ? `${text}\n${note}` : text;
+    if (withNote.length > MAX_DELIVERY_CHARS) return undefined;
+    // Only a message that is nothing but decisions keeps their id, which marks the turn it opens as not the agent's own progress.
+    return { line: { ...head, id: (taken.find((l) => !isDecisions(l)) ?? head).id, text: withNote }, count };
+  };
+
   return new SessionBusDeliveryQueue({
     abDir: deps.abDir,
     projectId: deps.projectId,
@@ -220,6 +251,7 @@ export function createLeadOutbox(deps: LeadOutboxDeps): SessionBusDeliveryQueue 
     save: (s) => saveOutbox(path, s),
     kindSchema: LeadDeliveryKindSchema,
     admit,
+    join,
     // Kept lines are never dropped, but past the cap they are parked rather
     // than re-injected on a timer, which would stack copies in the composer.
     maxAttempts: () => MAX_SUBMIT_ATTEMPTS,

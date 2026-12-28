@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../lead/open_lead.dart' show openLeadChat;
@@ -68,6 +69,19 @@ class LeadComposerOverride extends ComposerOverride {
 
   @override
   bool showStopKey({required bool draftEmpty}) => draftEmpty;
+
+  @override
+  bool sendIsPrimary(BuildContext context) {
+    final state = _ref.watch(focusedLeadStateProvider);
+    if (state == null) return true;
+    final pinnedShown = leadPinnedShown(
+      state,
+      _ref.watch(leadNeedsYouFoldedProvider),
+      phone: leadIsPhone(context),
+    );
+    return leadPrimaryHolder(state, pinnedShown: pinnedShown) ==
+        LeadPrimaryHolder.composer;
+  }
 
   @override
   List<ComposerContextAction> contextActions({required bool turnRunning}) => [
@@ -193,8 +207,8 @@ class LeadComposerOverride extends ComposerOverride {
     for (final t in state.tasks) {
       if (t.id == target) task = t;
     }
-    if (task == null || leadTaskFinished(task)) {
-      // A target that finished or vanished must not silently redirect the
+    if (task == null || !leadTaskTakesMessages(task)) {
+      // A target that was cancelled, marked done or vanished must not silently redirect the
       // next message; clearing waits for the frame because this runs in build.
       SchedulerBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;

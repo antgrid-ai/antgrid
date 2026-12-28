@@ -28,6 +28,8 @@ import { BUS_MCP_SERVER } from "../mcp-commands";
 /** Servers a Codex Lead must never run: the session bus, and the ones Codex starts for its own apps
  *  and computer-use features, which the Lead's thread config turns off. */
 const LEAD_FORBIDDEN_MCP_SERVERS: ReadonlySet<string> = new Set([BUS_MCP_SERVER, "codex_apps", "cua_repl"]);
+/** Thread items that mean the Lead is running a subagent, which its thread config turns off. */
+const LEAD_FORBIDDEN_ITEM_TYPES: ReadonlySet<unknown> = new Set(["collabAgentToolCall", "subAgentActivity"]);
 import type { WorkerPermissionMode } from "../types";
 import { logger } from "../../host";
 const log = logger.child({ component: "codex-driver" });
@@ -41,6 +43,18 @@ const AUTO_APPROVALS_REVIEWER = "auto_review" as const;
 // Config keys whose warning means the Lead may still hold a browser or desktop-control tool. The shell is on
 // by design, so a shell key warning is not one.
 const LEAD_FAIL_CLOSED_WARNING = /browser_use|in_app_browser|computer_use/;
+
+// `agents.enabled` arrived in 0.145. Before it no config key takes the subagent tools away from a model
+// the catalog marks multi-agent v2, and `[agents]` reads an unknown key as the name of a custom role.
+const LEAD_MIN_CODEX = "0.145.0";
+
+/** The app-server's initialize userAgent is `<clientInfo.name>/<codex version> (<os>) ...`. The prerelease
+ *  tag is dropped: a semver range would otherwise refuse every alpha, however new. A source build reports
+ *  0.0.0, the codex-rs workspace version only release builds overwrite, so it says nothing either. */
+function codexVersion(userAgent: unknown): string | undefined {
+  const m = typeof userAgent === "string" ? /^[^/\s]+\/(\d+\.\d+\.\d+)/.exec(userAgent) : null;
+  return m && m[1] !== "0.0.0" ? m[1] : undefined;
+}
 
 class WorkerSandboxMismatch extends Error {
   constructor(detail: string) {
@@ -86,6 +100,9 @@ export interface CodexDriverOpts {
   platform?: NodeJS.Platform;
 }
 
+// The only trace of the reviewer ending a turn: the turn itself completes as a plain interrupt.
+const REVIEW_STOP = /rejected too many approval requests/i;
+
 export class CodexDriver extends ChatSession {
   // codex names its own turns (turn/started) and its mappers build whole items,
   // so neither is the session's to invent. thread/read filters the in-flight
@@ -128,6 +145,10 @@ export class CodexDriver extends ChatSession {
   // from a summaryPartAdded event that codex may not emit.
   private reasoningChannel = new Map<string, "content" | "summary">();
   private reasoningSummaryIndex = new Map<string, number>();
+  // itemId -> why Codex's own reviewer refused it. The refused item itself carries no reason.
+  private reviewRefusals = new Map<string, string>();
+  // Codex's warning that it is ending the turn after repeated refusals.
+  private reviewStopWarning: string | undefined;
 
   // ── Background terminals ──────────────────────────────────────────────────
   // Live commandExecution items by itemId. Entries outlive turn end (codex
@@ -191,11 +212,11 @@ export class CodexDriver extends ChatSession {
   }
 
   private async startInner(resumeId?: string): Promise<string> {
-    await this.ep.request("initialize", {
+    const init = (await this.ep.request("initialize", {
       clientInfo: { name: "antgrid-bridge", version: "0.1.0" },
       capabilities: { experimentalApi: true },
-    });
-    if (this.lead) return this.startLead(resumeId);
+    })) as any;
+    if (this.lead) return this.startLead(resumeId, codexVersion(init?.userAgent));
     const guidance = await this.memoryGuidance?.();
     const developerInstructions = guidance ? await this.developerInstructionsWith(guidance) : undefined;
     const instructions = developerInstructions ? { developerInstructions } : {};
@@ -317,17 +338,24 @@ export class CodexDriver extends ChatSession {
     return { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: this.workerReviewer(), config };
   }
 
-  private async startLead(resumeId?: string): Promise<string> {
+  private async startLead(resumeId?: string, version?: string): Promise<string> {
     const lead = this.lead!;
     // Shares failLeadClosed's latch: a watch that fires before thread/start answers disposes
     // the endpoint, and the start it rejects must not report a second, different violation.
-    const violate = (kind: Parameters<typeof leadViolation>[0], extra?: string): never => {
+    const violate = (kind: Parameters<typeof leadViolation>[0], extra?: string, message = "The orchestrator could not start read-only."): never => {
       if (!this.leadFailed) {
         this.leadFailed = true;
         try { lead.onReadOnlyViolation(leadViolation(kind, extra)); } catch (err) { log.warn({ err }, "lead violation callback threw"); }
       }
-      throw new Error("The orchestrator could not start read-only.");
+      throw new Error(message);
     };
+
+    // An unreadable version is taken as a newer Codex, so a changed userAgent format cannot lock every
+    // Lead out; the subagent watch in registerHandlers still stops a Lead that spawns one.
+    if (version && !Bun.semver.satisfies(version, `>=${LEAD_MIN_CODEX}`)) {
+      return violate("toolsMismatch", `codex ${version} cannot turn subagents off`,
+        `The orchestrator needs Codex ${LEAD_MIN_CODEX} or later.`);
+    }
 
     let res: any;
     try {
@@ -363,7 +391,12 @@ export class CodexDriver extends ChatSession {
         "features.plugins": false,
         "features.shell_tool": true,
         "features.unified_exec": true,
+        // features.multi_agent decides only for models the catalog gives no multi-agent version.
+        // A v2 model keeps its subagent tools unless agents are off, and the multi_agent_v2
+        // feature turns them back on over that, so it is pinned off against the user's config.
         "features.multi_agent": false,
+        "agents.enabled": false,
+        "features.multi_agent_v2": false,
         "features.browser_use": false,
         "features.in_app_browser": false,
         "features.computer_use": false,
@@ -649,6 +682,8 @@ export class CodexDriver extends ChatSession {
     await this.ep.request("thread/compact/start", { threadId: this.threadId });
   }
 
+  protected get canRevert() { return true; }
+
   // Drops the target turn and every later one from codex's stored history;
   // files the agent changed stay as they are.
   async revert(target: { turnId?: string }): Promise<void> {
@@ -725,6 +760,8 @@ export class CodexDriver extends ChatSession {
     this.reasoningChannel.clear();
     this.reasoningSummaryIndex.clear();
     this.structuredPlanTurns.clear();
+    this.reviewRefusals.clear();
+    this.reviewStopWarning = undefined;
     // The prompts these groups covered are withdrawn by the session's own
     // retraction pass; only the rpcId index is ours to drop.
     this.retractors.clear();
@@ -769,10 +806,14 @@ export class CodexDriver extends ChatSession {
       const turn = p?.turn ?? {};
       const turnId: string = turn.id ?? this.activeTurnId ?? "";
       if (turnId && !this.turnOrder.includes(turnId)) this.turnOrder.push(turnId);
-      const stopReason = mapTurnStatusToStopReason(turn.status ?? "completed");
-      const error = turn.error
-        ? mapCodexError(turn.error.codexErrorInfo ?? turn.error, turn.error.message ?? "turn failed")
-        : undefined;
+      // Codex reports its reviewer ending a turn as a plain interrupt, which reads as the user's own stop.
+      const reviewStop = turn.status === "interrupted" && !this.cancelRequested ? this.reviewStopWarning : undefined;
+      const stopReason = reviewStop ? "error" : mapTurnStatusToStopReason(turn.status ?? "completed");
+      const error = reviewStop
+        ? agentError({ category: "unknown", message: reviewStop, retryable: false, provider: "codex" })
+        : turn.error
+          ? mapCodexError(turn.error.codexErrorInfo ?? turn.error, turn.error.message ?? "turn failed")
+          : undefined;
       this.closeTurn({ stopReason, turnId, ...(error ? { error } : {}) });
       // codex defers a commandExecution's item/completed to REAL process exit,
       // so anything still open at turn close is by definition running in the
@@ -788,6 +829,10 @@ export class CodexDriver extends ChatSession {
     });
 
     this.ep.onNotification("item/started", (p) => {
+      // Registered here, not in registerLeadWatches: the endpoint keeps one handler per method.
+      if (this.lead && LEAD_FORBIDDEN_ITEM_TYPES.has(p?.item?.type)) {
+        return this.failLeadClosed(leadViolation("toolsMismatch", `subagent ${String(p.item.tool ?? p.item.kind ?? p.item.type)}`));
+      }
       if (p?.item?.type === "fileChange") {
         const changes: any[] = Array.isArray(p.item.changes) ? p.item.changes : [];
         this.fileChangePaths.set(String(p.item.id ?? ""), changes.map((c) => String(c?.path ?? "")));
@@ -824,10 +869,34 @@ export class CodexDriver extends ChatSession {
       const item = mapThreadItem(p?.item, { cwd: this.cwd });
       if (!item) return;
       if (stopped) item.status = "cancelled"; // we killed it — codex's "failed" is our stop
+      const refusal = this.reviewRefusals.get(item.itemId);
+      // A review that timed out, or refused an MCP call, leaves the item "failed" rather than "declined".
+      // An exit code means the command ran and only later input to it was refused.
+      const refused = p?.item?.status === "declined" || (p?.item?.status === "failed" && p.item.exitCode == null);
+      if (refusal !== undefined && refused && !stopped) {
+        item.error = agentError({ category: "unknown", message: refusal, retryable: false, provider: "codex" });
+      }
       this.emitItem(item.itemId, item as unknown as Record<string, unknown>, {
         turnId: p?.turnId ?? this.activeTurnId ?? "",
         added: false,
       });
+    });
+
+    this.ep.onNotification("item/autoApprovalReview/completed", (p) => {
+      const status = p?.review?.status;
+      if (typeof p?.targetItemId !== "string") return;
+      if (status === "timedOut") {
+        this.reviewRefusals.set(p.targetItemId, "Codex's automatic review timed out.");
+      } else if (status === "denied") {
+        const rationale = typeof p.review.rationale === "string" ? p.review.rationale.trim() : "";
+        const outcome = "Codex's automatic review rejected this";
+        this.reviewRefusals.set(p.targetItemId, rationale ? `${outcome}: ${rationale}` : `${outcome}.`);
+      }
+    });
+    this.ep.onNotification("guardianWarning", (p) => {
+      // Every review warns, approvals included, and subagent threads share this connection.
+      if (p?.threadId !== undefined && p.threadId !== this.threadId) return;
+      if (typeof p?.message === "string" && REVIEW_STOP.test(p.message)) this.reviewStopWarning = p.message;
     });
 
     // Structured plan: replaces any text-blob plan for the turn (codex's own

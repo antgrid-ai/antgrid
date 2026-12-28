@@ -2,6 +2,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../lead/lead_strings.dart';
+import '../../lead/lead_ui_api.dart' show leadMessageTargets;
 import '../../models/lead_state.dart';
 import '../transcript/suggestion_panel.dart';
 import 'lead_glyph.dart';
@@ -28,21 +29,12 @@ import 'lead_glyph.dart';
 
 bool _isSpace(String ch) => ch.trim().isEmpty;
 
-/// Tasks a message can still be pointed at whose title contains [query], in
-/// the bridge's order. Finished and draft tasks are not targets: a draft has
-/// not been started and a finished one takes no more messages.
+/// The [leadMessageTargets] whose title contains [query].
 List<LeadTaskModel> leadPickerTasks(LeadStateModel s, String query) {
   final needle = query.toLowerCase();
   return [
-    for (final t in s.tasks)
-      if (switch (t.state) {
-            LeadTaskState.done ||
-            LeadTaskState.cancelled ||
-            LeadTaskState.draft => false,
-            _ => true,
-          } &&
-          t.title.toLowerCase().contains(needle))
-        t,
+    for (final t in leadMessageTargets(s))
+      if (t.title.toLowerCase().contains(needle)) t,
   ];
 }
 
@@ -73,11 +65,11 @@ class LeadTaskPickerPanel extends StatelessWidget {
         rowBuilder: (context, task, selected) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            LeadGlyph(state: task.state),
+            LeadGlyph.task(task),
             const SizedBox(width: CarbonSpacing.spacing03),
             Flexible(
               child: Text(
-                leadPickerRow(task.title, leadStateWord(task.state)),
+                leadPickerRow(task.title, leadTaskStateWord(task)),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: t.typography.body.copyWith(color: t.colors.textPrimary),

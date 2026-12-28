@@ -12,7 +12,7 @@ test("no lead and no tasks advertises nothing", () => {
   expect(leadAdvertSummary(store({ lead: null }))).toBeUndefined();
 });
 
-test("counts exclude drafts and closed tasks; unfinished excludes done and cancelled", () => {
+test("counts exclude drafts, cancelled and closed tasks; unfinished also excludes done", () => {
   const s = store({
     tasks: [
       task({ state: "draft" }),
@@ -23,8 +23,20 @@ test("counts exclude drafts and closed tasks; unfinished excludes done and cance
     ],
   });
   const a = leadAdvertSummary(s)!;
-  expect(a.tasks).toBe(3);
+  expect(a.tasks).toBe(2);
   expect(a.unfinished).toBe(1);
+});
+
+test("an answered task is not counted, and one reopened for a follow-up is unfinished", () => {
+  const s = store({
+    tasks: [
+      task({ state: "done", noBranch: true, answeredAt: 5 }),
+      task({ state: "done", noBranch: true }),
+      task({ state: "working", noBranch: true, answeredAt: 5 }),
+    ],
+  });
+  expect(leadAdvertSummary(s)).toMatchObject({ tasks: 2, unfinished: 1, answered: 1 });
+  expect(leadAdvertSummary(store({ tasks: [task({ state: "done" })] }))).not.toHaveProperty("answered");
 });
 
 test("an approval and its mirror needs-you count once", () => {
@@ -91,7 +103,7 @@ test("needsYouQuestion uses the card titles", () => {
   expect(q("worker_exited", { goalId: g.id })).toBe("Wire the thing stopped unexpectedly");
   expect(q("worker_exited")).toBe("Dark mode stopped unexpectedly");
   expect(needsYouQuestion({ kind: "worker_exited", taskId: null }, s)).toBe("An agent stopped unexpectedly");
-  expect(q("no_proof")).toBe("Marked done without proof");
+  expect(q("no_proof")).toBe("No proof for this goal");
   expect(q("lead_stopped")).toBe("The orchestrator stopped");
   expect(q("worker_failed", { detail: { agent: "Codex", reason: "sign_in" } })).toBe("Codex can't sign in");
   expect(q("worker_failed")).toBe("An agent keeps failing");

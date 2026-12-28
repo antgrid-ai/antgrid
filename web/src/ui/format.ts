@@ -9,3 +9,21 @@ export function fmtAge(ts: number, now: number): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
+
+/** Calendar day, UTC. */
+export function formatDate(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** Day and minute, UTC, without naming the zone. */
+export function formatMinute(d: Date): string {
+  return d.toISOString().slice(0, 16).replace("T", " ");
+}
+
+// Held, because `toLocaleString` builds one per call and the operator tables
+// format every cell.
+const COUNT = new Intl.NumberFormat("en-US");
+
+export function formatCount(n: number): string {
+  return COUNT.format(n);
+}

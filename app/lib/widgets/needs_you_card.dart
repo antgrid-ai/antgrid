@@ -121,7 +121,7 @@ class NeedsYouCard extends ConsumerWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: type.label.copyWith(
-                        color: isError ? c.supportError : c.supportWarning,
+                        color: isError ? c.textError : c.textPrimary,
                       ),
                     ),
                   ),

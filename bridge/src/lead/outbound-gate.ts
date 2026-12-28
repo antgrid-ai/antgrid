@@ -25,6 +25,9 @@ export interface OutboundGateDeps {
   now?: () => number;
 }
 
+/** Marks a line in the delivery queue, so it can be replaced or taken back there. */
+export type LineIdPrefix = "decisions" | `goal-dropped:${string}` | `goal-stop:${string}` | `stop-passed:${string}`;
+
 export type GateOutcome =
   /** `savedCopyFor` names the soft-warned text a restore point was saved for, so the
    *  sender learns it from its own tool result instead of a later Lead turn. */
@@ -67,8 +70,7 @@ export async function gateOutbound(
     text: string;
     auth: InstructionAuthorization;
     approvedLines: ReadonlySet<string>;
-    /** Marks a line carrying decisions, so the delivery queue can tell it apart. */
-    lineIdPrefix?: "decisions";
+    lineIdPrefix?: LineIdPrefix;
     /** Whose words the line carries. Every guard runs on the raw text either way. */
     from?: "lead" | "user";
     /** The worker runs in the user's own folder, so the wrapper must not speak of a copy. */

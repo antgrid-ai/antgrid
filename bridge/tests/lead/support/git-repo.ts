@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultLeadGit, type LeadGit } from "../../../src/lead/contracts";
+import { copyOfRepo, git as gitSync } from "../support";
 
 export async function git(cwd: string, args: string[]): Promise<string> {
   const run = await defaultLeadGit(cwd, args);
@@ -14,16 +15,17 @@ export async function gitCode(cwd: string, args: string[]): Promise<number> {
 }
 
 export async function makeRepo(opts: { base?: string } = {}): Promise<{ repo: string; abDir: string; cleanup(): void }> {
-  const repo = realpathSync.native(mkdtempSync(join(tmpdir(), "antgrid-lead-repo-")));
+  const base = opts.base ?? "development";
+  const repo = realpathSync.native(copyOfRepo(`managed:${base}`, "antgrid-lead-repo-", (dir) => {
+    gitSync(dir, "init", "-q", "--template=", "-b", base);
+    gitSync(dir, "config", "user.email", "test@antgrid.local");
+    gitSync(dir, "config", "user.name", "Antgrid Test");
+    gitSync(dir, "config", "core.autocrlf", "false");
+    writeFileSync(join(dir, "readme.txt"), "readme\n");
+    gitSync(dir, "add", ".");
+    gitSync(dir, "commit", "-q", "-m", "initial");
+  }));
   const abDir = realpathSync.native(mkdtempSync(join(tmpdir(), "antgrid-lead-home-")));
-  await git(repo, ["init", "-q"]);
-  await git(repo, ["symbolic-ref", "HEAD", `refs/heads/${opts.base ?? "development"}`]);
-  await git(repo, ["config", "user.email", "test@antgrid.local"]);
-  await git(repo, ["config", "user.name", "Antgrid Test"]);
-  await git(repo, ["config", "core.autocrlf", "false"]);
-  writeFileSync(join(repo, "readme.txt"), "readme\n");
-  await git(repo, ["add", "."]);
-  await git(repo, ["commit", "-q", "-m", "initial"]);
   return {
     repo,
     abDir,

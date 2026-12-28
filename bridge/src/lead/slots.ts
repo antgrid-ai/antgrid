@@ -1,4 +1,5 @@
 import { LeadRefusal, type LeadNeedsYou, type LeadStoreState, type LeadTask } from "./contracts";
+import { stopAt } from "./stops";
 import { firstUnfinishedDep } from "./todo-order";
 
 /** Open cards that stop a task's agents until the user answers. A question the
@@ -13,6 +14,10 @@ export const BLOCKING_NEEDS_YOU: ReadonlySet<LeadNeedsYou["kind"]> = new Set([
 /** The one definition of a taken slot, shared by slot assignment and anything that reports on slots. */
 export function holdsSlot(d: LeadStoreState, t: LeadTask): boolean {
   if (t.state !== "working" || t.hold) return false;
+  // At a stop only the user can end, or one the Lead asked them about, the agent waits for them as it does on a card.
+  const stop = stopAt(t)?.stop;
+  if (stop?.kind === "user") return false;
+  if (stop && d.needsYou.some((n) => n.resolvedAt === undefined && n.taskId === t.id && n.kind === "lead_question")) return false;
   return !d.needsYou.some(
     (n) =>
       n.resolvedAt === undefined &&
@@ -25,6 +30,23 @@ export function holdsSlot(d: LeadStoreState, t: LeadTask): boolean {
 /** Only a finished dependency unblocks: one that was cancelled, dropped or deleted keeps the task waiting for the Lead or the user. */
 export function depBlocked(d: Pick<LeadStoreState, "tasks">, t: Pick<LeadTask, "afterTaskIds">): boolean {
   return t.afterTaskIds.some((id) => d.tasks.find((x) => x.id === id)?.state !== "done");
+}
+
+/** A dependency that can no longer finish, so naming it as merely awaited would mislead. No `title` when the task no longer exists. */
+export function deadDep(d: Pick<LeadStoreState, "tasks">, ids: readonly string[]): { title?: string } | undefined {
+  for (const id of ids) {
+    const dep = d.tasks.find((x) => x.id === id);
+    if (!dep) return {};
+    if (dep.state === "cancelled") return { title: dep.title };
+  }
+  return undefined;
+}
+
+/** What a waiting task waits for in vain: a queued task's dependency, or the task a paused one was held for. */
+export function goneWait(d: Pick<LeadStoreState, "tasks">, t: LeadTask): { title?: string } | undefined {
+  if (t.state === "queued") return deadDep(d, t.afterTaskIds);
+  if (t.state === "paused" && t.waitingOnTaskId !== undefined) return deadDep(d, [t.waitingOnTaskId]);
+  return undefined;
 }
 
 /** True when `from` waits on `target`, through dependencies or through a paused task's declared wait. */
@@ -100,8 +122,12 @@ export type QueuedCause =
 /** Why a queued task has not started: what it waits on, a paused orchestrator, or full slots. */
 export function queuedCause(d: LeadStoreState, t: LeadTask): QueuedCause {
   if (depBlocked(d, t)) {
-    const dep = firstUnfinishedDep(d, t);
-    return { cause: "dependency", on: dep?.title ?? "a task that was dropped" };
+    const dead = deadDep(d, t.afterTaskIds);
+    if (dead) {
+      // Clipped first: the Lead's line cuts a name at 60, which would drop the mark.
+      return { cause: "dependency", on: dead.title === undefined ? "a task that was removed" : `${dead.title.slice(0, 48)} (cancelled)` };
+    }
+    return { cause: "dependency", on: firstUnfinishedDep(d, t)!.title };
   }
   if (d.lead?.status !== "running") return { cause: "orchestrator_paused" };
   return { cause: "no_free_slot" };
