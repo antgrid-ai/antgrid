@@ -22,18 +22,37 @@ function isManaged(hook: unknown): boolean {
     && /(["'])mistral-vibe\1\s+(["'])post-agent\2\s*$/.test(command);
 }
 
+// One hooks.toml serves every Vibe on the machine, and on Windows 2.x runs the
+// command in cmd.exe while 3.x runs it in Git Bash, or in PowerShell without it,
+// so this is one script all three accept:
+// - cmd reads only the first line. `set antgrid #` is a builtin that matches no
+//   variable, so cmd looks up no program in the project directory; to the others
+//   the rest of that line is a comment.
+// - Bash sees `# <#` as an empty command substitution, and exits before the end.
+// - PowerShell sees an escaped # and a block comment that hides the Bash line.
+// The run stays last, where isManaged looks for it.
+function windowsCommand(run: string): string {
+  return [
+    `set antgrid # 2>nul& if defined ANTGRID_TERMINAL_ID (${run}) else exit 0`,
+    "set antgrid `# <#`",
+    `test -z "$ANTGRID_TERMINAL_ID" || exec ${run}; exit 0`,
+    "#>",
+    "if (-not $env:ANTGRID_TERMINAL_ID) { exit 0 }",
+    `& ${run}`,
+  ].join("\n");
+}
+
 export function inject({ vibeHome, hookCommand }: HookInjectCtx): LaunchAugmentation {
   // The user-level file is the only one Vibe reads outside a trusted project,
   // so test launches must never install their test-runner command into it.
   if (vibeHome === undefined && runningUnderTest()) return NO_INJECTION;
   const path = join(vibeHome ?? process.env.VIBE_HOME ?? join(homedir(), ".vibe"), "hooks.toml");
   try {
-    // Vibe runs the command through create_subprocess_shell (cmd.exe on Windows,
-    // sh elsewhere), and every vibe on the machine runs it, so outside an
-    // Antgrid terminal the shell skips starting the bridge binary at all.
+    // Every vibe on the machine runs the command, so outside an Antgrid terminal
+    // the shell skips starting the bridge binary at all.
     const run = hookShellCommand(hookCommand, "mistral-vibe", "post-agent", { callOperator: false });
     const command = process.platform === "win32"
-      ? `if defined ANTGRID_TERMINAL_ID ${run}`
+      ? windowsCommand(run)
       : `test -z "$ANTGRID_TERMINAL_ID" || ${run}`;
     installManagedTomlHook({ path, begin, end, isManaged, agent: "Vibe", fields: { name: HOOK_NAME, type: "post_agent", command, timeout: 5 } });
     return { args: [], env: {}, observation };
