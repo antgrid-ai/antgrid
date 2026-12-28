@@ -8,12 +8,14 @@ import {
   GET_STATE_RESULT_CHARS,
   LeadRefusal,
   type LeadDoneRecord,
+  type LeadAnswer,
+  type LeadAnswers,
   type LeadStoreState,
   type LeadTask,
   type LeadWorker,
   type UserMessage,
 } from "../contracts";
-import { holdsReport, readAnswer } from "../answers";
+import { holdsReport, readAnswers } from "../answers";
 import { autoCloseDueAt } from "../cleanup-rules";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions } from "../decisions";
 import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
@@ -32,7 +34,7 @@ const SEARCH_MATCHES_MAX = 100;
 /** Every search reads the files again, on the thread that also carries the terminals. */
 const SEARCH_ANSWERS_MAX = 100;
 const SEARCH_ANSWERS_CHARS = 4_000_000;
-/** The first sizes a kept answer is cut to; the rest of the record gives way before the smaller ones. */
+/** The first sizes the kept answers of a task are cut to, together; the rest of the record gives way before the smaller ones. */
 const ANSWER_CHARS = [20_000, 10_000, 4_000];
 /** Room kept for the `omitted` sentences while the rest is being cut. */
 const NOTE_RESERVE = 4_000;
@@ -173,9 +175,9 @@ const doneRecords = (ctx: LeadCtx): LeadDoneRecord[] =>
   new LeadDoneLog(ctx.deps.abDir, ctx.projectId).page(0, Number.MAX_SAFE_INTEGER).rows;
 
 /** Undefined also when the file cannot be read, which must not fail the rest of a read. */
-function keptAnswer(ctx: LeadCtx, taskId: string): string | undefined {
+function keptAnswers(ctx: LeadCtx, taskId: string): LeadAnswers | undefined {
   try {
-    return readAnswer(ctx.deps.abDir, ctx.projectId, taskId);
+    return readAnswers(ctx.deps.abDir, ctx.projectId, taskId);
   } catch {
     return undefined;
   }
@@ -620,17 +622,30 @@ async function overview(ctx: LeadCtx): Promise<Result> {
 // taskIds
 // ---------------------------------------------------------------------------
 
-/** Cuts the kept answer to each size in turn until the result fits. */
-function cutAnswer(row: Row, full: string | undefined, body: Row, sizes: readonly number[]): void {
-  if (full === undefined) return;
+/** The most each text may take of `max` together; what a short one leaves goes to the longer ones. */
+function evenShare(texts: readonly string[], max: number): number {
+  const lengths = texts.map((t) => t.length).sort((a, b) => a - b);
+  let left = max;
+  for (const [i, n] of lengths.entries()) {
+    const share = Math.floor(left / (lengths.length - i));
+    if (n > share) return share;
+    left -= n;
+  }
+  return max;
+}
+
+/** Cuts the kept answers to each size in turn, together, until the result fits. */
+function cutAnswers(row: Row, full: readonly LeadAnswer[] | undefined, body: Row, sizes: readonly number[]): void {
+  if (!full) return;
   for (const max of sizes) {
     if (sizeOf(body) <= LIMIT) return;
-    row.answer = clipMiddle(full, max, "answer", "the user can read all of it in the app");
+    const share = evenShare(full.map((a) => a.text), max);
+    row.answers = full.map((a) => ({ ...a, text: clipMiddle(a.text, share, "answer", "the user can read all of it in the app") }));
   }
 }
 
 /** Makes one record that is too large on its own fit, reports first. */
-function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: string | undefined): void {
+function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answers: readonly LeadAnswer[] | undefined): void {
   const goals = record.goals as Row[];
   const workers = record.workers as Row[];
   const over = () => sizeOf(body) > LIMIT;
@@ -639,8 +654,8 @@ function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: st
     return last?.text !== undefined ? [last as { text: string }] : [];
   });
   const full = reports.map((r) => r.text);
-  // An answer over this size is what is too large, and cutting the reports first would lose them for nothing.
-  cutAnswer(record, answer, body, ANSWER_CHARS.slice(0, 1));
+  // Answers over this size are what is too large, and cutting the reports first would lose them for nothing.
+  cutAnswers(record, answers, body, ANSWER_CHARS.slice(0, 1));
   for (const max of [3_000, 1_500, 600, 200]) {
     if (!over()) break;
     reports.forEach((r, i) => (r.text = clipMiddle(full[i]!, max)));
@@ -648,7 +663,7 @@ function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: st
   if (reports.some((r, i) => r.text !== full[i])) {
     notes.push("The agents' reports on this task are cut where marked; read_agent_history reads an agent's chat.");
   }
-  cutAnswer(record, answer, body, ANSWER_CHARS.slice(1));
+  cutAnswers(record, answers, body, ANSWER_CHARS.slice(1));
   if (over() && stripDoneGoals(goals) > 0) notes.push("Done goals are listed without what they expected and their evidence.");
   if (over() && countDirtyFiles(workers) > 0) notes.push("Changed file names are given as a count.");
   if (over()) {
@@ -696,23 +711,28 @@ async function readTasks(ctx: LeadCtx, ids: readonly string[]): Promise<Result> 
     const task = stored.get(id);
     const record = task ? await taskRecord(ctx, state, waits, task) : undefined;
     const row: Row = record ?? recordRow(recorded.get(id)!);
-    const text = row.answerKept ? keptAnswer(ctx, id) : undefined;
-    if (text !== undefined) {
+    const kept = row.answerKept ? keptAnswers(ctx, id) : undefined;
+    if (kept) {
       delete row.answerKept;
-      row.answer = text;
+      row.answers = kept.answers;
+      if (kept.olderDropped) row.olderAnswersDropped = true;
       for (const w of record?.workers ?? []) {
         const last = w.lastReport as { at: number } | undefined;
         const report = ctx.fullReports.get(w.workerId as string)?.at(-1)?.text;
-        // The whole report is in the answer, and a cut copy says to ask the agent for the rest.
-        if (last && report !== undefined && holdsReport(text, report)) w.lastReport = { at: last.at };
+        // The whole report is in an answer, and a cut copy says to ask the agent for the rest.
+        if (last && report !== undefined && holdsReport(kept, report)) w.lastReport = { at: last.at };
       }
     }
     tasks.push(row);
     if (sizeOf(body) <= LIMIT) continue;
     if (tasks.length === 1) {
-      if (record) shrinkRecord(record, body, notes, text);
-      cutAnswer(row, text, body, record ? [1_000] : [...ANSWER_CHARS, 1_000]);
-      if (row.answer !== text) notes.push("The kept answer is cut where marked.");
+      if (record) shrinkRecord(record, body, notes, kept?.answers);
+      cutAnswers(row, kept?.answers, body, record ? [1_000] : [...ANSWER_CHARS, 1_000]);
+      if (kept && row.answers !== kept.answers) {
+        notes.push("The kept answers are cut where marked.");
+        const n = dropUntilFits(row.answers as LeadAnswer[], body, "start", 1);
+        if (n > 0) notes.push(`${n} older kept answers of this task are not listed.`);
+      }
       continue;
     }
     tasks.pop();
@@ -861,9 +881,9 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
   let answersRead = 0;
   for (let chars = 0; answersRead < Math.min(unread.length, SEARCH_ANSWERS_MAX) && chars < SEARCH_ANSWERS_CHARS; answersRead++) {
     const { parts, match } = unread[answersRead]!;
-    const text = keptAnswer(ctx, match.row.id as string) ?? "";
-    chars += text.length;
-    if (hit([...parts, text])) matches.push(match);
+    const texts = keptAnswers(ctx, match.row.id as string)?.answers.flatMap((a) => [...a.goals.map((g) => g.title), a.text]) ?? [];
+    chars += texts.reduce((n, t) => n + t.length, 0);
+    if (hit([...parts, ...texts])) matches.push(match);
   }
   matches.sort((a, b) => b.at - a.at);
   const shown = matches.slice(0, SEARCH_MATCHES_MAX).map((m) => m.row);
@@ -881,7 +901,7 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
   if (shown.some((r) => r.recordOnly)) {
     notes.push(
       "Matches marked recordOnly are long closed: taskIds cannot read them, and what the match holds is all that is kept of them" +
-        `${shown.some((r) => r.recordOnly && r.answerKept) ? ", except that taskIds reads the answer of one marked answerKept" : ""}.`,
+        `${shown.some((r) => r.recordOnly && r.answerKept) ? ", except that taskIds reads the answers of one marked answerKept" : ""}.`,
     );
   }
   return withOmitted(notes, body);

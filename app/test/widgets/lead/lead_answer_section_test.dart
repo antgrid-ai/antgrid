@@ -21,10 +21,38 @@ const _proof = 'the login limit is 5 per minute';
 const _goal = 'Rate-limit relay hello per IP';
 const _second = 'And signup?';
 const _secondProof = 'signup allows 10 an hour';
-const _text = '## $_goal\n\nFive tries per minute.';
+const _five = 'Five tries per minute.';
+
+/// A `get_answer` reply with one answer for each goal id and title.
+LeadOk _kept(
+  List<(List<(String, String)>, String)> answers, {
+  bool olderDropped = false,
+  bool endCut = false,
+}) => LeadOk({
+  'answers': [
+    for (final (goals, text) in answers)
+      <String, dynamic>{
+        'goals': [
+          for (final (id, title) in goals)
+            <String, dynamic>{'id': id, 'title': title},
+        ],
+        'text': text,
+        if (endCut) 'endCut': true,
+      },
+  ],
+  if (olderDropped) 'olderDropped': true,
+});
+
+final _one = _kept([
+  ([('t1-g1', _goal)], _five),
+]);
+final _two = _kept([
+  ([('t1-g1', _goal)], _five),
+  ([('t1-g2', _second)], 'Ten an hour.'),
+]);
 
 class _Bridge {
-  LeadOutcome answer = const LeadOk({'text': _text});
+  LeadOutcome answer = _one;
   Completer<LeadOutcome>? held;
   List<Map<String, Object?>> record = const [];
   final asked = <Map<String, Object?>>[];
@@ -120,23 +148,11 @@ final _loading = find.descendant(
 void main() {
   setUpAll(loadCarbonFonts);
 
-  test('only the heading of a lone answer is left out', () {
-    const report = '## Limits\n\nFive.\n';
-    expect(leadAnswerBody('## A b\n\n$report', goals: ['A \n b']), report);
-    expect(leadAnswerBody('## A · B\n\n$report', goals: ['A', 'B']), report);
-    // Without the goals, the report's own heading could be a second answer.
-    expect(leadAnswerBody('## A\n\n$report'), '## A\n\n$report');
-    expect(leadAnswerBody('## A\n\nFive.'), 'Five.');
-    const dropped = 'Older answers were left out.\n\n## A\n\nFive.';
-    expect(leadAnswerBody(dropped, goals: ['A']), dropped);
-  });
-
-  test('a goal is covered by a heading that names it, whole', () {
-    bool covers(String text, String goal) =>
-        leadAnswerCovers(AsyncData(text), goal: goal);
-    expect(covers('## A · B c\n\nFive.', 'B  c'), isTrue);
-    expect(covers('## A · B c\n\nFive.', 'B'), isFalse);
-    expect(covers('A\n\nFive.', 'A'), isFalse);
+  test('a goal is covered by an answer that has its id', () {
+    final answer = AsyncData(LeadAnswers.fromJson(_two.result)!);
+    expect(leadAnswerCovers(answer), isTrue);
+    expect(leadAnswerCovers(answer, goalId: 't1-g2'), isTrue);
+    expect(leadAnswerCovers(answer, goalId: _second), isFalse);
   });
 
   group('the task page', () {
@@ -186,7 +202,7 @@ void main() {
       await _pump(tester, bridge, _task());
       expect(find.text(kLeadCouldNotReach), findsOneWidget);
       expect(find.text(_proof), findsOneWidget);
-      bridge.answer = const LeadOk({'text': _text});
+      bridge.answer = _one;
       await tester.tap(leadButton(kLeadRetry));
       await tester.pump();
       await tester.pump();
@@ -198,9 +214,12 @@ void main() {
     testWidgets('an answer that is gone, or blank, offers no retry', (
       tester,
     ) async {
-      for (final outcome in const <LeadOutcome>[
-        LeadRefused('ANSWER_NOT_FOUND'),
-        LeadOk({'text': ' \n'}),
+      for (final outcome in <LeadOutcome>[
+        const LeadRefused('ANSWER_NOT_FOUND'),
+        const LeadOk({'answers': <Object?>[]}),
+        _kept([
+          ([('t1-g1', _goal)], ' \n'),
+        ]),
       ]) {
         await _pump(tester, _Bridge()..answer = outcome, _task());
         expect(find.text(kLeadAnswerNotFound), findsOneWidget);
@@ -209,7 +228,7 @@ void main() {
       }
     });
 
-    testWidgets('a reply without text is a failure', (tester) async {
+    testWidgets('a reply without answers is a failure', (tester) async {
       await _pump(tester, _Bridge()..answer = const LeadOk({}), _task());
       expect(find.text(kLeadRequestRefused), findsOneWidget);
       expect(leadButton(kLeadRetry), findsOneWidget);
@@ -234,9 +253,7 @@ void main() {
       expect(_said('Five tries per minute.'), findsOneWidget);
       expect(_loading, findsNothing);
 
-      bridge.held!.complete(
-        const LeadOk({'text': '$_text\n\n## $_second\n\nTen an hour.'}),
-      );
+      bridge.held!.complete(_two);
       await tester.pump();
       await tester.pump();
       expect(_said('Five tries per minute.'), findsOneWidget);
@@ -273,21 +290,73 @@ void main() {
       expect(_said(_goal), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
 
-      final bridge = _Bridge()
-        ..answer = const LeadOk({
-          'text': '$_text\n\n## $_second\n\nTen an hour.',
-        });
-      await _pump(tester, bridge, _task(), followUp: true);
+      await _pump(tester, _Bridge()..answer = _two, _task(), followUp: true);
       expect(_said(_goal), findsNWidgets(2));
       expect(_said(_second), findsNWidgets(2));
       expect(find.text(_secondProof), findsNothing);
+      // Each title is over its own answer.
+      final page = find.byType(LeadAnswerSection);
+      double top(String words) => tester
+          .getTopLeft(find.descendant(of: page, matching: _said(words)))
+          .dy;
+      expect(top(_goal), lessThan(top(_five)));
+      expect(top(_five), lessThan(top(_second)));
+      expect(top(_second), lessThan(top('Ten an hour.')));
+    });
+
+    testWidgets('a report keeps its own headings, whatever they say', (
+      tester,
+    ) async {
+      final bridge = _Bridge()
+        ..answer = _kept([
+          ([('t1-g1', _goal)], '## $_second\n\n$_five'),
+        ]);
+      await _pump(tester, bridge, _task(), followUp: true);
+      expect(_said(_second), findsNWidgets(2));
+      // The heading is not an answer to the goal of that name.
+      expect(find.text(_secondProof), findsOneWidget);
+    });
+
+    testWidgets('one answer to two goals covers both', (tester) async {
+      final bridge = _Bridge()
+        ..answer = _kept([
+          ([('t1-g1', _goal), ('t1-g2', _second)], _five),
+        ]);
+      await _pump(tester, bridge, _task(), followUp: true);
+      expect(find.text(_proof), findsNothing);
+      expect(find.text(_secondProof), findsNothing);
+      expect(_said(_goal), findsOneWidget);
+    });
+
+    testWidgets('says what was left out, and then names the goal', (
+      tester,
+    ) async {
+      await _pump(tester, _Bridge(), _task());
+      expect(find.text(kLeadAnswersDropped), findsNothing);
+      expect(find.text(kLeadAnswerEndCut), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+
+      final bridge = _Bridge()
+        ..answer = _kept(
+          [
+            ([('t1-g1', _goal)], _five),
+          ],
+          olderDropped: true,
+          endCut: true,
+        );
+      await _pump(tester, bridge, _task());
+      expect(find.text(kLeadAnswersDropped), findsOneWidget);
+      expect(find.text(kLeadAnswerEndCut), findsOneWidget);
+      expect(_said(_goal), findsNWidgets(2));
     });
 
     testWidgets('a moment without a state keeps the reader in place', (
       tester,
     ) async {
       final long = [for (var i = 0; i < 120; i++) 'Point $i.'].join('\n\n');
-      final bridge = _Bridge()..answer = LeadOk({'text': long});
+      final bridge = _Bridge()..answer = _kept([
+          ([('t1-g2', _second)], long),
+        ]);
       final rig = await _pump(tester, bridge, _task(), phone: true);
       final page = find.byType(LeadAnswerSection);
       await tester.dragFrom(const Offset(195, 600), const Offset(0, -1000));
@@ -319,7 +388,9 @@ void main() {
       tester,
     ) async {
       final long = [for (var i = 0; i < 120; i++) 'Point $i.'].join('\n\n');
-      final bridge = _Bridge()..answer = LeadOk({'text': long});
+      final bridge = _Bridge()..answer = _kept([
+          ([('t1-g1', _goal)], long),
+        ]);
       await _pump(tester, bridge, _task(), phone: true);
       expect(tester.takeException(), isNull);
       final last = _said('Point 119.');
@@ -387,7 +458,7 @@ void main() {
       await tester.pump();
       expect(find.text(_proof), findsOneWidget);
       expect(find.text(kLeadCouldNotReach), findsOneWidget);
-      bridge.answer = const LeadOk({'text': _text});
+      bridge.answer = _one;
       await tester.tap(leadButton(kLeadRetry));
       await tester.pump();
       await tester.pump();

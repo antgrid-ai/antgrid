@@ -21,7 +21,6 @@ const CAUSE = "The parser drops the last line when the file has no trailing newl
 const MIDDLE = "The split happens in readLines.";
 const FILLER = "The other callers were read and are not affected.\n".repeat(200);
 const REPORT = `${CAUSE}\n${FILLER}${MIDDLE}\n${FILLER}Not verified: none\nNot done: the fix, which I was told not to make`;
-const ANSWER = `## ${GOAL}\n\n${REPORT}`;
 
 const rigs = leadRigs("lead-folder");
 afterEach(() => rigs.teardown());
@@ -121,9 +120,10 @@ describe("gate: lead task in the project folder", () => {
     const readAnswer = async () => {
       const answer = await leadRequest(app, projectId, { kind: "get_answer", taskId });
       if (!answer.ok) throw new Error(JSON.stringify(answer.error));
-      return (answer.result!.text as string).trimEnd();
+      return answer.result;
     };
-    expect(await readAnswer()).toBe(ANSWER);
+    const kept = { answers: [{ goals: [{ id: finished.goals[0].id, title: GOAL }], text: REPORT }] };
+    expect(await readAnswer()).toEqual(kept);
     expect(done.needsYou.some((n: any) => n.kind === "lead_question" && n.resolvedAt === undefined)).toBe(false);
 
     // A fix found by a folder task reaches the user as a suggestion to OK, not as a started task.
@@ -151,14 +151,14 @@ describe("gate: lead task in the project folder", () => {
     await app.openProjectStream(projectId, 20_000);
     const back = await waitState(r, (s) => s.tasks.some((t: any) => t.id === taskId), 60_000);
     expect(back.tasks.find((t: any) => t.id === taskId)).toMatchObject({ state: "done", answeredAt: finished.answeredAt });
-    expect(await readAnswer()).toBe(ANSWER);
+    expect(await readAnswer()).toEqual(kept);
 
     const closed = await leadRequest(app, projectId, { kind: "close_task", taskId });
     expect(closed.ok).toBe(true);
     await waitState(r, (s) => !s.tasks.some((t: any) => t.id === taskId && t.closedAt === undefined) && !s.workers.some((w: any) => w.taskId === taskId));
     const listed = await leadRequest(app, projectId, { kind: "list_done", offset: 0, limit: 10 });
     expect(listed.result?.rows).toMatchObject([{ id: taskId, answer: true }]);
-    expect(await readAnswer()).toBe(ANSWER);
+    expect(await readAnswer()).toEqual(kept);
     expect(existsSync(projectDir)).toBe(true);
     expect(readFileSync(join(projectDir, "antgrid.yaml"), "utf8").length).toBeGreaterThan(0);
     expect(await git(projectDir, ["status", "--porcelain=v1", "-uall"])).toBe("");

@@ -497,7 +497,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   reads the copy by evidence id through `get_evidence`; a path never crosses the wire and the reply
   is never cached by the request replay.
 - **What a folder task finds is kept as a file.** The report that proves a goal goes to
-  `lead-answers/<taskId>.md` beside the store (`src/lead/answers.ts`). `isAnswered`
+  `lead-answers/<taskId>.json` beside the store (`src/lead/answers.ts`) as the agent's own Markdown,
+  with the ids of the goals it proved; which goal it settles is read from those, never from the text. `isAnswered`
   (`src/lead/contracts.ts`) is mirrored by hand in the app's `LeadTaskModel`.
 - **A tracker is written only on the user's words.** `propose_todos` with a tracker source needs
   `askedBy` and `askedQuote` from an authorizing user message (`NOT_ASKED` otherwise); an update to

@@ -44,7 +44,7 @@ import {
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
-import { addAnswer, readAnswer, type UndoAnswer } from "../answers";
+import { addAnswer, readAnswers, type UndoAnswer } from "../answers";
 import { draftDigest } from "../draft-digest";
 import { checkDeclaredWait, declaredWaitEnded, declaredWaitFact, deadDep, depBlocked, holdsSlot, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
 import {
@@ -1671,7 +1671,7 @@ function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly
     .at(-1);
   if (!cited) return undefined;
   try {
-    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { title: goal.title, report: cited.text, titles: task.goals.map((g) => g.title) });
+    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { goal, report: cited.text });
   } catch (err) {
     log.warn({ taskId: task.id, code: (err as NodeJS.ErrnoException | undefined)?.code }, "lead_answer_write_failed");
     return undefined;
@@ -2201,9 +2201,9 @@ export async function getEvidenceAction(
 
 /** Found by id alone: the file outlives the task's row in the store. */
 export function getAnswerAction(ctx: LeadCtx, input: { taskId: string }): Result {
-  const text = readAnswer(ctx.deps.abDir, ctx.projectId, input.taskId);
-  if (text === undefined) throw new LeadRefusal("ANSWER_NOT_FOUND", "No answer is kept for that task.");
-  return { text };
+  const kept = readAnswers(ctx.deps.abDir, ctx.projectId, input.taskId);
+  if (!kept) throw new LeadRefusal("ANSWER_NOT_FOUND", "No answer is kept for that task.");
+  return { ...kept };
 }
 
 export function getTaskAction(ctx: LeadCtx, input: { taskId: string }): Result {

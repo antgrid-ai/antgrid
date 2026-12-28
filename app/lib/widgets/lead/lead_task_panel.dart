@@ -380,7 +380,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                   line.isEmpty ||
                   (!g.waived &&
                       answer != null &&
-                      leadAnswerCovers(answer, goal: g.title))
+                      leadAnswerCovers(answer, goalId: g.id))
               ? const SizedBox.shrink()
               : Text(line, style: _mono(t));
         case LeadGoalState.active:
@@ -740,10 +740,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           ],
           if (task.hasAnswer) ...[
             const SizedBox(height: CarbonSpacing.spacing06),
-            LeadAnswerSection(
-              taskId: task.id,
-              goals: [for (final g in allGoals) g.title],
-            ),
+            LeadAnswerSection(taskId: task.id),
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
           const SizedBox(height: CarbonSpacing.spacing04),

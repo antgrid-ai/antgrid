@@ -465,6 +465,9 @@ String leadBranchStays(List<String> branches, {required bool unmerged}) {
 
 const String kLeadAnswerHeading = 'Answer';
 const String kLeadAnswerNotFound = 'This answer is no longer on your computer.';
+const String kLeadAnswersDropped =
+    'Older answers were left out to save space.';
+const String kLeadAnswerEndCut = 'The rest of this answer was too long to keep.';
 
 // ---- Done record -----------------------------------------------------------
 

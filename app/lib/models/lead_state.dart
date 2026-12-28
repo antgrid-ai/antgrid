@@ -3229,6 +3229,61 @@ class LeadDonePage {
   }
 }
 
+/// A goal an answer settled, titled as it was then.
+typedef LeadAnswerGoal = ({String id, String title});
+
+/// One report that proved goals of a task without a branch.
+@immutable
+class LeadAnswer {
+  const LeadAnswer({
+    required this.goals,
+    required this.text,
+    this.endCut = false,
+  });
+
+  final List<LeadAnswerGoal> goals;
+
+  /// The agent's own Markdown.
+  final String text;
+
+  /// The end was too long for the bridge to keep.
+  final bool endCut;
+
+  static LeadAnswer? fromJson(Map<String, dynamic> json) {
+    final text = json['text'];
+    if (text is! String || text.trim().isEmpty) return null;
+    return LeadAnswer(
+      goals: _list(json['goals'], (g) {
+        final id = g['id'];
+        final title = g['title'];
+        return id is String && title is String ? (id: id, title: title) : null;
+      }),
+      text: text,
+      endCut: json['endCut'] == true,
+    );
+  }
+}
+
+/// A `get_answer` result, oldest first.
+@immutable
+class LeadAnswers {
+  const LeadAnswers({required this.answers, this.olderDropped = false});
+
+  final List<LeadAnswer> answers;
+
+  /// Older answers went to make room.
+  final bool olderDropped;
+
+  static LeadAnswers? fromJson(Map<String, dynamic> json) {
+    final answers = json['answers'];
+    if (answers is! List) return null;
+    return LeadAnswers(
+      answers: _list(answers, LeadAnswer.fromJson),
+      olderDropped: json['olderDropped'] == true,
+    );
+  }
+}
+
 /// Why a closed task's copy is still on disk.
 enum LeadKeptCopyReason {
   uncommitted('uncommitted'),

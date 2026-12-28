@@ -420,6 +420,12 @@ void main() {
     _expectRead(_tsKeys('LeadDonePageSchema'), 'LeadDonePage');
   });
 
+  test('the kept answer shapes are mirrored', () {
+    expect(_tsKeys('LeadAnswerSchema'), {'goals', 'text', 'endCut'});
+    _expectRead(_tsKeys('LeadAnswerSchema'), 'LeadAnswer');
+    _expectRead(_tsKeys('LeadAnswersSchema'), 'LeadAnswers');
+  });
+
   test('the kept copy shapes and reasons are mirrored', () {
     expect(_tsKeys('LeadKeptCopySchema'), containsAll(['copyId', 'seen']));
     _expectRead(_tsKeys('LeadKeptCopySchema'), 'LeadKeptCopy');

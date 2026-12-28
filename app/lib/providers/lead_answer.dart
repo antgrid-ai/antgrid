@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../lead/lead_ui_api.dart';
+import '../models/lead_state.dart';
 import '../services/lead_service.dart' show LeadActionKind;
 import 'provider_retry.dart';
 
@@ -19,10 +20,10 @@ class LeadAnswerFailure implements Exception {
   };
 }
 
-/// The answer of a task, open or closed, as Markdown. Read again when a
-/// follow-up adds to it, and a failure of that keeps the text already read as
+/// What a task, open or closed, found; never empty. Read again when a
+/// follow-up adds to it, and a failure of that keeps what was already read as
 /// the value beside the error. Every error is a [LeadAnswerFailure].
-final leadAnswerProvider = FutureProvider.autoDispose.family<String, String>((
+final leadAnswerProvider = FutureProvider.autoDispose.family<LeadAnswers, String>((
   ref,
   taskId,
 ) async {
@@ -30,7 +31,7 @@ final leadAnswerProvider = FutureProvider.autoDispose.family<String, String>((
     (s) => s?.taskById(taskId)?.answeredAt,
   );
   final read = ref.read(answeredAt);
-  // Not watched: a reconnect briefly has no state, and the text is the same
+  // Not watched: a reconnect briefly has no state, and the answer is the same
   // after it.
   ref.listen(answeredAt, (_, at) {
     if (at != null && at != read) ref.invalidateSelf();
@@ -43,10 +44,10 @@ final leadAnswerProvider = FutureProvider.autoDispose.family<String, String>((
           'taskId': taskId,
         });
   if (outcome is! LeadOk) throw LeadAnswerFailure(outcome);
-  final text = outcome.result['text'];
-  if (text is! String) throw const LeadAnswerFailure(LeadRefused('INTERNAL'));
-  if (text.trim().isEmpty) {
+  final kept = LeadAnswers.fromJson(outcome.result);
+  if (kept == null) throw const LeadAnswerFailure(LeadRefused('INTERNAL'));
+  if (kept.answers.isEmpty) {
     throw const LeadAnswerFailure(LeadRefused('ANSWER_NOT_FOUND'));
   }
-  return text;
+  return kept;
 }, retry: noProviderRetry);

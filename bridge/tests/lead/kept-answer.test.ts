@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { answerPath, readAnswer } from "../../src/lead/answers";
+import { dirname } from "node:path";
+import { answerPath, readAnswers } from "../../src/lead/answers";
 import { autoCloseFinished } from "../../src/lead/commands/tasks";
 import { DAY_MS, GET_STATE_RESULT_CHARS, isAnswered, isAnswerNew, type LeadStoreState } from "../../src/lead/contracts";
 import { doneLogPath, doneRecordFor } from "../../src/lead/done-log";
@@ -15,7 +15,9 @@ afterEach(() => rig?.cleanup());
 const ctxOf = () => (rig.svc as unknown as { ctx: LeadCtx }).ctx;
 const leadEvents = () => rig.injected.filter((l) => l.kind === "lead-event").map((l) => l.text).join("\n");
 const mutate = (fn: (d: LeadStoreState) => void) => ctxOf().mutate(fn);
-const stored = (taskId: string) => readAnswer(rig.abDir, "p", taskId);
+const stored = (taskId: string) => readAnswers(rig.abDir, "p", taskId);
+/** What is kept, as each answer's goal titles and text. */
+const said = (taskId: string) => stored(taskId)?.answers.map((a) => [...a.goals.map((g) => g.title), a.text]);
 const ask = (taskId: string, who = LOCAL) => rig.svc.request({ kind: "get_answer", taskId } as never, who);
 
 const goal = (msgId: string, title: string) => ({
@@ -53,13 +55,10 @@ describe("marking a goal done", () => {
     expect(JSON.stringify(r)).not.toContain("filler");
     expect(isAnswered(task())).toBe(true);
     expect(task().answeredAt).toBe(task().finishedAt!);
-    const text = stored(taskId)!;
-    expect(text.startsWith("## Find the cause\n\nThe clock drifts between the two calls.\n")).toBe(true);
-    expect(text).toContain("MIDDLE-FACT");
-    expect(text.endsWith("Not verified: none\nNot done: none\n")).toBe(true);
-    expect(text).not.toContain("\u001b");
-    expect((await ask(taskId)).text).toBe(text);
-    expect((await ask(taskId, REMOTE)).text).toBe(text);
+    const { id, title } = task().goals[0]!;
+    expect(stored(taskId)).toEqual({ answers: [{ goals: [{ id, title }], text: LONG.slice(0, LONG.lastIndexOf("\nNow:")) }] });
+    expect(await ask(taskId)).toEqual({ ...stored(taskId) });
+    expect(await ask(taskId, REMOTE)).toEqual({ ...stored(taskId) });
   });
 
   test("the newest report with the cited words is the one kept", async () => {
@@ -68,15 +67,15 @@ describe("marking a goal done", () => {
     await report("The clock drifts. Second look.", 2_000);
     await report("Tidied my notes.", 3_000);
     expect((await done(0, "The clock drifts.")).ok).toBe(true);
-    expect(stored(taskId)).toBe("## Find the cause\n\nThe clock drifts. Second look.\n");
+    expect(said(taskId)).toEqual([["Find the cause", "The clock drifts. Second look."]]);
   });
 
-  test("two goals proved by one report share a section", async () => {
+  test("two goals proved by one report share an answer", async () => {
     const { taskId, report, done } = await folderTask(["Find the cause", "Name the fix"]);
     await report("The clock drifts. Freeze it.");
     await done(0, "The clock drifts.");
     await done(1, "Freeze it.");
-    expect(stored(taskId)).toBe("## Find the cause · Name the fix\n\nThe clock drifts. Freeze it.\n");
+    expect(said(taskId)).toEqual([["Find the cause", "Name the fix", "The clock drifts. Freeze it."]]);
   });
 
   test("a follow-up adds its answer, and the task is not answered while it is open", async () => {
@@ -90,7 +89,7 @@ describe("marking a goal done", () => {
     await report("Freeze it.");
     await done(1, "Freeze it.");
     expect(isAnswered(task())).toBe(true);
-    expect(stored(taskId)).toBe("## Find the cause\n\nThe clock drifts.\n\n## Name the fix\n\nFreeze it.\n");
+    expect(said(taskId)).toEqual([["Find the cause", "The clock drifts."], ["Name the fix", "Freeze it."]]);
   });
 
   test("a follow-up that ends without an answer is not told as answered", async () => {
@@ -138,7 +137,7 @@ describe("marking a goal done", () => {
     const ctx = ctxOf() as { mutate: unknown };
     const real = ctx.mutate;
     ctx.mutate = async () => {
-      expect(stored(taskId)).toContain("The clock drifts.");
+      expect(said(taskId)).toEqual([["Find the cause", "The clock drifts."]]);
       throw new Error("no");
     };
     await done(0, "The clock drifts.").catch(() => {});
@@ -176,6 +175,12 @@ async function answered() {
   return t;
 }
 
+/** Puts these in place of what is kept, each under a goal of its own. */
+function keep(taskId: string, texts: string[], olderDropped = false) {
+  const answers = texts.map((text, n) => ({ goals: [{ id: `k${n}`, title: `Goal ${n}` }], text }));
+  writeFileSync(answerPath(rig.abDir, "p", taskId)!, JSON.stringify({ answers, ...(olderDropped ? { olderDropped } : {}) }));
+}
+
 /** Only the done record is left, as after the store has made room. */
 async function dropTask(taskId: string) {
   await mutate((d) => {
@@ -202,7 +207,7 @@ describe("where a kept answer shows", () => {
 
   test("the timer marks an answered task Done after the user's period, and the answer stays", async () => {
     const { taskId, task } = await answered();
-    const text = stored(taskId);
+    const kept = stored(taskId);
     const finishAt = async (at: number) => {
       await mutate((d) => {
         d.tasks[0]!.finishedAt = at;
@@ -215,7 +220,7 @@ describe("where a kept answer shows", () => {
     expect(task().closedAt).toBeUndefined();
     await finishAt(Date.now() - 6 * DAY_MS);
     expect(task().closedAt).toBeDefined();
-    expect((await ask(taskId)).text).toBe(text);
+    expect(await ask(taskId)).toEqual({ ...kept });
   });
 
   test("it is there after a restart, and after the store has dropped the task", async () => {
@@ -223,7 +228,7 @@ describe("where a kept answer shows", () => {
     expect((await dropTask(taskId)).answer).toBe(true);
     const again = restartedService(rig);
     await again.svc.start();
-    expect((await again.svc.request({ kind: "get_answer", taskId } as never, LOCAL)).text).toBe(stored(taskId));
+    expect(await again.svc.request({ kind: "get_answer", taskId } as never, LOCAL)).toEqual({ ...stored(taskId) });
     expect(await again.svc.request({ kind: "list_done", offset: 0, limit: 10 } as never, LOCAL)).toMatchObject({ rows: [{ id: taskId, answer: true }] });
   });
 });
@@ -241,7 +246,8 @@ describe("the orchestrator reading it", () => {
     expect(entry).toMatchObject({ id: taskId, answerKept: true });
     expect(JSON.stringify(entry)).not.toContain("zebra");
     const full = (await read(id, { taskIds: [taskId] })).tasks[0];
-    expect(full.answer).toBe(stored(taskId));
+    expect(full.answers).toEqual(stored(taskId)!.answers);
+    expect(full.olderAnswersDropped).toBeUndefined();
     expect(full.answerKept).toBeUndefined();
   });
 
@@ -249,20 +255,46 @@ describe("the orchestrator reading it", () => {
     const { id, taskId } = await answered();
     await dropTask(taskId);
     const r = await read(id, { taskIds: [taskId, "nope"] });
-    expect(r.tasks).toMatchObject([{ id: taskId, title: "Flaky login", recordOnly: true, noBranch: true, answer: stored(taskId) }]);
+    expect(r.tasks).toMatchObject([{ id: taskId, title: "Flaky login", recordOnly: true, noBranch: true, answers: stored(taskId)!.answers }]);
     expect(r.notFound).toEqual(["nope"]);
   });
 
   test("a very long answer is cut in the middle, within the size of a result", async () => {
     const { id, taskId } = await answered();
-    writeFileSync(answerPath(rig.abDir, "p", taskId)!, `## A\n\nSTART${"x".repeat(200_000)}END\n`);
+    keep(taskId, [`START${"x".repeat(200_000)}END`]);
     for (const dropped of [false, true]) {
       if (dropped) await dropTask(taskId);
       const r = await read(id, { taskIds: [taskId] });
       expect(JSON.stringify({ ok: true, result: r }).length).toBeLessThanOrEqual(GET_STATE_RESULT_CHARS);
-      expect(r.tasks[0].answer).toMatch(/START[^]*characters of this answer left out here[^]*END/);
-      expect(r.omitted.join(" ")).toContain("The kept answer is cut where marked.");
+      expect(r.tasks[0].answers).toMatchObject([{ text: expect.stringMatching(/START[^]*characters of this answer left out here[^]*END/) }]);
+      expect(r.omitted.join(" ")).toContain("The kept answers are cut where marked.");
     }
+  });
+
+  test("several long answers are cut each in its own middle, and a short one stays whole", async () => {
+    const { id, taskId } = await answered();
+    keep(taskId, [`A1${"x".repeat(90_000)}A2`, "Short.", `C1${"x".repeat(90_000)}C2`], true);
+    for (const dropped of [false, true]) {
+      if (dropped) await dropTask(taskId);
+      const r = await read(id, { taskIds: [taskId] });
+      expect(JSON.stringify({ ok: true, result: r }).length).toBeLessThanOrEqual(GET_STATE_RESULT_CHARS);
+      const { answers, olderAnswersDropped } = r.tasks[0];
+      expect(answers.map((a: any) => a.goals[0].id)).toEqual(["k0", "k1", "k2"]);
+      expect(answers[0].text).toMatch(/^A1[^]*characters of this answer left out here[^]*A2$/);
+      expect(answers[1].text).toBe("Short.");
+      expect(answers[2].text).toMatch(/^C1[^]*characters of this answer left out here[^]*C2$/);
+      expect(olderAnswersDropped).toBe(true);
+    }
+  });
+
+  test("more answers than fit at any length leave out the oldest and say how many", async () => {
+    const { id, taskId } = await answered();
+    keep(taskId, Array.from({ length: 300 }, (_, n) => `${n} ${"x".repeat(500)}`));
+    const r = await read(id, { taskIds: [taskId] });
+    expect(JSON.stringify({ ok: true, result: r }).length).toBeLessThanOrEqual(GET_STATE_RESULT_CHARS);
+    const { answers } = r.tasks[0];
+    expect(answers.at(-1).goals[0].id).toBe("k299");
+    expect(r.omitted.join(" ")).toContain(`${300 - answers.length} older kept answers of this task are not listed.`);
   });
 
   test("the last report is given once: in the answer, or by itself while no answer has it", async () => {
@@ -272,7 +304,7 @@ describe("the orchestrator reading it", () => {
     expect(read1.text).toContain("ask the agent if you need them");
     await done(0, "The clock drifts between the two calls.");
     const row = (await read(id, { taskIds: [taskId] })).tasks[0];
-    expect(row.answer).toContain("The clock drifts");
+    expect(row.answers[0].text).toContain("The clock drifts");
     expect(row.workers[0].lastReport).toEqual({ at: read1.at });
     await report("One more thing.");
     expect((await read(id, { taskIds: [taskId] })).tasks[0].workers[0].lastReport.text).toBe("One more thing.");
@@ -283,7 +315,7 @@ describe("the orchestrator reading it", () => {
     rmSync(answerPath(rig.abDir, "p", taskId)!);
     const row = (await read(id, { taskIds: [taskId] })).tasks[0];
     expect(row).toMatchObject({ id: taskId, answerKept: true });
-    expect(row.answer).toBeUndefined();
+    expect(row.answers).toBeUndefined();
   });
 
   test("search finds words that are only in the answer, in the store and in the record", async () => {
@@ -295,7 +327,7 @@ describe("the orchestrator reading it", () => {
     await dropTask(taskId);
     const r = await read(id, { search: "flaky zebra" });
     expect(r.matches).toMatchObject([{ id: taskId, recordOnly: true, answerKept: true }]);
-    expect(r.omitted.join(" ")).toContain("taskIds reads the answer of one marked answerKept");
+    expect(r.omitted.join(" ")).toContain("taskIds reads the answers of one marked answerKept");
   });
 
   test("a search reads a bounded number of answers and says how many it left", async () => {
@@ -303,8 +335,7 @@ describe("the orchestrator reading it", () => {
     const rows = Array.from({ length: 130 }, (_, n) => ({
       id: `old${n}`, title: "Old", state: "done", finishedAt: n + 1, closedAt: n + 1, n: 1, m: 1, branches: [], mergedInto: [], noBranch: true, answer: true,
     }));
-    const folder = dirname(answerPath(rig.abDir, "p", "x")!);
-    for (const r of rows) writeFileSync(join(folder, `${r.id}.md`), "## A\n\ngiraffe\n");
+    for (const r of rows) keep(r.id, ["giraffe"]);
     writeFileSync(doneLogPath(rig.abDir, "p"), rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
     const r = await read(id, { search: "giraffe" });
     expect(r.matches[0].id).toBe("old129");

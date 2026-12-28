@@ -1270,7 +1270,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answer (answerKept elsewhere says there is one). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review, or as Answered when its answer is kept, until they or the timer mark it Done; closesAt is when the timer will.",
+      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answers, oldest first, each with the goals it settled (answerKept elsewhere says there are some). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review, or as Answered when its answer is kept, until they or the timer mark it Done; closesAt is when the timer will.",
     input: S({
       taskIds: z.array(Id).min(1).max(GET_STATE_TASK_IDS_MAX).optional().describe("Tasks to read in full."),
       messageIds: z.array(Id).min(1).max(GET_STATE_MESSAGE_IDS_MAX).optional().describe("The user's messages to read in full."),
@@ -1981,6 +1981,24 @@ export const LeadDonePageSchema = z.object({
 });
 export type LeadDonePage = z.infer<typeof LeadDonePageSchema>;
 
+/** One report that proved goals of a task without a branch. */
+export const LeadAnswerSchema = z.object({
+  /** The goals it settled, titled as they were then: the record of a task the store has dropped names none. */
+  goals: z.array(z.object({ id: Id, title: z.string() })).min(1),
+  /** The agent's own Markdown. */
+  text: z.string().min(1),
+  /** The end was too long to keep. */
+  endCut: z.literal(true).optional(),
+});
+export type LeadAnswer = z.infer<typeof LeadAnswerSchema>;
+/** `get_answer`, and the file it reads (answers.ts): oldest first. */
+export const LeadAnswersSchema = z.object({
+  answers: z.array(LeadAnswerSchema).min(1),
+  /** Older answers went to make room. */
+  olderDropped: z.literal(true).optional(),
+});
+export type LeadAnswers = z.infer<typeof LeadAnswersSchema>;
+
 export const LeadAdvertSummarySchema = z.object({
   open: z.boolean(),
   status: z.enum(["running", "paused", "stopped", "closed"]),
@@ -2100,7 +2118,6 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     evidenceId: Str(8, 40),
     offset: z.number().int().nonnegative().optional(),
   }),
-  // Answers { text }, Markdown: one section per answer, oldest first, headed by the titles of the goals it settled.
   S({ kind: z.literal("get_answer"), taskId: Id }),
   S({ kind: z.literal("todo_move"), taskId: Id, toPosition: z.number().int().min(1) }),
   S({ kind: z.literal("todo_drop"), taskId: Id }),
