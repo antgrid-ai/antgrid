@@ -55,6 +55,7 @@ import {
   atStopNote,
   citeStopWords,
   claimedNewBranches,
+  defaultBase,
   raiseCleanupHeld,
   recleanCopies,
   copyInUseRefusal,
@@ -444,7 +445,7 @@ export async function startWorker(
     ];
     return {
       workerId: entry.id,
-      ...(branch !== null ? { branch } : {}),
+      ...(branch !== null ? { branch } : { folder: await folderFacts(ctx) }),
       ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
       ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
@@ -461,6 +462,23 @@ export async function startWorker(
     }
     throw err;
   }
+}
+
+/** What the agent will read, and what a later copy would start from: the two differ when the
+ *  user is on another branch or has uncommitted work, and a finding then may not hold in the copy. */
+async function folderFacts(ctx: LeadCtx): Promise<Record<string, unknown>> {
+  const [branch, commit, status, base] = await Promise.all([
+    gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]),
+    gitOut(ctx, ctx.projectPath, ["rev-parse", "--short", "HEAD"]),
+    gitOut(ctx, ctx.projectPath, ["status", "--porcelain=v1", "-uall"]),
+    defaultBase(ctx).catch(() => null),
+  ]);
+  return {
+    branch,
+    commit,
+    ...(status !== null ? { uncommittedFiles: status.split("\n").filter((l) => l.length > 0).length } : {}),
+    ...(base !== null ? { newCopiesStartFrom: base } : {}),
+  };
 }
 
 const branchTakenText = (name: string): string =>

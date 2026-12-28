@@ -124,7 +124,8 @@ export const WORKER_PREAMBLE = WORKER_PREAMBLE_LINES.join("\n");
 const PROJECT_WORKER_PREAMBLE_LINES = [
   WORKER_PREAMBLE_LINES[0]!,
   "- You work in the user's own project folder ({checkoutPath}), not a copy. Other work may change it while you read. Change no files, commit nothing, switch no branches, stash nothing, and run nothing that writes. Run commands only in this folder.",
-  "- Report what you find. If something needs fixing, say so in your report and do not fix it.",
+  // Below REPORT_HEAD_CHARS + REPORT_TAIL_CHARS, because an agent overshoots a limit it is given.
+  "- Put the whole answer in your final report, conclusion first, in under 5,000 characters: the middle of a longer one does not reach the orchestrator. If something needs fixing, say so there and do not fix it.",
   ...WORKER_PREAMBLE_LINES.slice(-3),
 ];
 

@@ -1513,7 +1513,7 @@ export const LEAD_TOOL_SPECS = [
     name: "start_task",
     area: "tasks",
     description:
-      "Starts a draft because the user's message asks for the work. Cite the message and quote the words that ask. Refused for a task that works in the user's own folder (only the user starts it) and for a to-do item (start_items).",
+      "Starts a draft because the user's message asks for the work. Cite the message and quote the words that ask. Refused for a to-do item (start_items).",
     input: S({ taskId: Id, userMessageId: Id, quote: Str(3, 500) }),
   },
   {
@@ -1535,7 +1535,7 @@ export const LEAD_TOOL_SPECS = [
     name: "start_worker",
     area: "workers",
     description:
-      `Starts the task's one agent in its own copy of the project and sends it the instruction with every goal of the task and what each expects. The task must be started and not on hold. A second start is refused while the task still has an agent: send_to_worker reaches the running one, and restart_worker continues a stopped one. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
+      `Starts the task's one agent, in its own copy of the project or, for a task without a branch, in the user's folder, and sends it the instruction with every goal of the task and what each expects. The task must be started and not on hold. A second start is refused while the task still has an agent: send_to_worker reaches the running one, and restart_worker continues a stopped one. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
     input: S({
       taskId: Id,
       tool: WorkerToolInput,

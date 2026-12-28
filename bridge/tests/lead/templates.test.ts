@@ -635,7 +635,8 @@ test("a project-folder preamble says the folder is the user's, changes nothing a
   expect(pre.startsWith("You are working on one part of a task for the user")).toBe(true);
   expect(pre).toContain("the user's own project folder (/proj), not a copy");
   expect(pre).toContain("Change no files, commit nothing, switch no branches, stash nothing");
-  expect(pre).toContain("say so in your report and do not fix it");
+  expect(pre).toContain("Put the whole answer in your final report, conclusion first, in under 5,000 characters");
+  expect(pre).toContain("say so there and do not fix it");
   expect(pre).not.toContain("bring ");
   expect(pre).not.toContain("Commit your work");
   expect(pre).not.toContain("{");

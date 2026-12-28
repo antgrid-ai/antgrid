@@ -484,7 +484,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
 - **A folder task shares the user's folder.** A task made with `noBranch` runs its one worker in the
   project folder itself (checkout kind `project`, no gitRoots, no worktree). Nothing but the
   worker's instruction and the vendor mode keeps it from writing there, so it is a documented limit
-  like the rest of containment; the bridge refuses only a base, a new branch or a merge or pull
+  like the rest of containment. The Lead starts one on the user's words like any other task, a direct
+  question included; the bridge refuses only a base, a new branch or a merge or pull
   request goal on it (`NO_BRANCH_TASK`), and closing it never removes the folder.
 - **A stop after a goal is told to the agent, not forced on it.** Nothing pauses an agent that works
   on past one. A `user` stop is the user's: the Lead passes, weakens, removes or drops it only with

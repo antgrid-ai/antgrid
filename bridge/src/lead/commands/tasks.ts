@@ -349,7 +349,7 @@ function namesBranch(quote: string, branch: string): boolean {
 }
 
 /** development when it exists, else the branch the project folder is on. */
-async function defaultBase(ctx: LeadCtx): Promise<string | null> {
+export async function defaultBase(ctx: LeadCtx): Promise<string | null> {
   if (await localBranchExists(ctx, "development")) return "development";
   const head = await gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]);
   return head !== null && branchNameOk(head) ? head : null;
@@ -1905,9 +1905,6 @@ export async function startTaskOnWords(
   const b = t.todos;
   if (isOpenItem(t) || (b !== undefined && (b.needsOk || b.pending || b.fromFile || b.link))) {
     throw new LeadRefusal("INVALID_ARGUMENT", `${t.title} is a to-do item; items start with start_items.`);
-  }
-  if (t.noBranch) {
-    throw new LeadRefusal("NO_BRANCH_TASK", `${t.title} works in the user's own folder; only the user starts it.`);
   }
   const asked = t.goals.some((g) => g.sourceMessageId === m.id) || citesTask(m, t.id);
   if (!asked) throw new LeadRefusal("MESSAGE_NOT_ASKING", `That message is not one ${t.title} was made from.`);

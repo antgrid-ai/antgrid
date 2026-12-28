@@ -99,7 +99,8 @@ test("state is read after compaction and before acting on all of something", () 
 
 test("an unclear message is discussion, and an unclear detail takes the likelier reading", () => {
   says("Take the reading that costs least if it is wrong.", "answer it, start nothing, file nothing",
-    "When it plainly is a request and only the details are open, take the likelier reading", "for one task as well as for several, so the user confirms it with one OK");
+    "answer it yourself when a few reads settle it, otherwise start a task without a branch for it and say so",
+    "When a message plainly is a request and only the details are open, take the likelier reading", "for one task as well as for several, so the user confirms it with one OK");
 });
 
 test("an unanswered question waits, and only the work that depends on it", () => {
