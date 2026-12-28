@@ -123,7 +123,7 @@ export async function findCodexRolloutPath(threadId: string, codexHome?: string)
 export async function readLastCodexMessages(path: string, n: number, codexHome?: string): Promise<string[]> {
   if (n <= 0) return []; // slice(-0) === slice(0) — the whole array, not none
   const own = await readOwnMessages(path, n);
-  if (own.compacted || own.msgs.length >= n) return own.msgs.slice(-n);
+  if (own.compacted || !own.continues || own.msgs.length >= n) return own.msgs.slice(-n);
   return [...await readBaseMessages(path, n - own.msgs.length, codexHome ?? codexHomeDir()), ...own.msgs].slice(-n);
 }
 
@@ -131,6 +131,9 @@ interface Conversation {
   msgs: string[];
   /** A compaction checkpoint was read, so anything older left the context. */
   compacted: boolean;
+  /** The first record was read and names a base. Without it the read may have
+   * stopped short, and the base's messages would follow a silent gap. */
+  continues: boolean;
 }
 
 async function readOwnMessages(path: string, n: number): Promise<Conversation> {
@@ -139,7 +142,7 @@ async function readOwnMessages(path: string, n: number): Promise<Conversation> {
     try {
       return conversationIn(new TextDecoder().decode(await Bun.zstdDecompress(await readFile(path))));
     } catch {
-      return { msgs: [], compacted: false };
+      return { msgs: [], compacted: false, continues: false };
     }
   }
   // Widened until it HAS n — same bound, same reason, as the Claude reader. A
@@ -147,13 +150,15 @@ async function readOwnMessages(path: string, n: number): Promise<Conversation> {
   // traffic this drops, so the share of a byte window that survives to here is
   // small and varies by session.
   let compacted = false;
+  let continues = false;
   const parse = (raw: string) => {
     const read = conversationIn(raw);
     compacted ||= read.compacted;
+    continues ||= read.continues;
     return read.msgs;
   };
   const msgs = await readTailUntil(path, n, parse, { keepOversized: readsLine });
-  return { msgs, compacted };
+  return { msgs, compacted, continues };
 }
 
 // Finding a base scans the store and reading one streams it from its start.
@@ -219,7 +224,7 @@ const PAYLOAD_TYPE = /"payload":\{"type":"([a-z_]+)"/;
 const ITEM_TYPE = /"item":\{"type":"([A-Za-z]+)"/;
 const readsLine = (head: string) => {
   const type = LINE_TYPE.exec(head)?.[1];
-  if (type === "compacted") return true;
+  if (type === "compacted" || type === "session_meta") return true;
   if (type !== "event_msg") return false;
   const payload = PAYLOAD_TYPE.exec(head)?.[1];
   if (payload === undefined || payload === "user_message" || payload === "agent_message") return true;
@@ -231,6 +236,7 @@ const readsLine = (head: string) => {
 function conversationIn(raw: string): Conversation {
   let out: string[] = [];
   let compacted = false;
+  let continues = false;
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     let obj: any;
@@ -242,6 +248,7 @@ function conversationIn(raw: string): Conversation {
       compacted = true;
       continue;
     }
+    if (obj?.type === "session_meta" && obj.payload?.history_base) continues = true;
     if (obj?.type !== "event_msg") continue;
     const p = obj.payload;
     if (p?.type === "item_completed") {
@@ -261,7 +268,7 @@ function conversationIn(raw: string): Conversation {
       if (text) out.push(text);
     }
   }
-  return { msgs: out, compacted };
+  return { msgs: out, compacted, continues };
 }
 
 /** The turns a compaction checkpoint keeps verbatim in retained_context, user

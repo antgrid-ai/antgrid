@@ -352,6 +352,12 @@ test("a compaction in either file hides everything before it", async () => {
   expect(await messages(inLeaf.home)).toEqual(["kept turn", "new"]);
 });
 
+test("a thread too long to read to its start does not splice its base's turns in front", async () => {
+  const output = { timestamp: "t", type: "response_item", payload: { type: "function_call_output", output: "x".repeat(200_000) } };
+  const { home } = makeReverted([pagedUser("old")], [], [pagedUser("unread"), ...Array(30).fill(output), pagedAgent("new")]);
+  expect(await messages(home)).toEqual(["new"]);
+});
+
 test("a base that is missing or points back at its own file leaves the thread's own turns", async () => {
   const missing = makeReverted([pagedUser("one")], [], [pagedUser("two")]);
   rmSync(missing.path);
