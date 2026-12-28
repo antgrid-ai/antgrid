@@ -979,8 +979,9 @@ function refuseConfirmedItem(task: LeadTask): void {
 }
 
 /** Takes back everything finishing a task recorded, with the mark of a removal that did not complete: the checks it relaxes are safe only while nobody works in the copy. */
-function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "queued"): void {
+function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "queued", at: number): void {
   task.state = state;
+  task.reopenedAt = at;
   delete task.finishedAt;
   delete task.doneSummary;
   delete task.doneWithoutProof;
@@ -990,7 +991,7 @@ function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "que
 /** Puts a finished task back to work to take a goal that ends it (a merge, a push, a pull request). It goes
  *  straight to working rather than waiting for a slot: its agent and copy already exist. */
 function reopenForEnding(d: LeadStoreState, task: LeadTask, goal: LeadGoal, messageId: string, at: number): void {
-  unfinishTask(d, task, "working");
+  unfinishTask(d, task, "working", at);
   task.reopenedAfterDone = { at, goalId: goal.id, userMessageId: messageId };
   task.now = { text: `Working on: ${goal.title}`.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
   hist(task, at, "task_reopened", `Reopened: ${goal.title}`.slice(0, 200), goal.id);
@@ -2167,7 +2168,7 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     clearPrFor(task, goal.id);
     hist(task, at, "goal_reopened", `Goal reopened: ${goal.title}`, goal.id);
     if (task.state === "done") {
-      unfinishTask(d, task, "queued");
+      unfinishTask(d, task, "queued", at);
       hist(task, at, "task_reopened", "Task reopened.");
     }
     ctx.idleTold.delete(task.id);

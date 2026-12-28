@@ -814,6 +814,8 @@ export const LeadTaskSchema = z.object({
   doneWithoutProof: z.boolean().optional(),
   /** Set when a finished task was reopened to take an ending goal (a merge, a pull request, a push). */
   reopenedAfterDone: z.object({ at: Ms, goalId: Id, userMessageId: Id }).optional(),
+  /** When a finished task last went back to work, for a new goal or for one the user reopened. */
+  reopenedAt: Ms.optional(),
   /** Set when the Lead proves a pull request goal with the link from the agent's report. */
   pr: z.object({ url: Str(1, 500), at: Ms, goalId: Id }).optional(),
   history: z.array(HistoryEventSchema).max(MAX_HISTORY_PER_TASK),
@@ -830,8 +832,8 @@ export const isAnswered = (t: Pick<LeadTask, "noBranch" | "answeredAt"> & { stat
   t.noBranch === true && t.state === "done" && t.answeredAt !== undefined;
 
 /** False when the answer is from before the task was last reopened, so what finished it now left none. */
-export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAfterDone">): boolean =>
-  t.answeredAt !== undefined && t.answeredAt > (t.reopenedAfterDone?.at ?? 0);
+export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAt">): boolean =>
+  t.answeredAt !== undefined && t.answeredAt > (t.reopenedAt ?? 0);
 
 /** The branch the task's work starts from. */
 export function taskBaseBranch(task: Pick<LeadTask, "base">): string | undefined {

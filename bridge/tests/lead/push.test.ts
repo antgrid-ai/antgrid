@@ -155,8 +155,8 @@ describe("lead push planner", () => {
 
   test("a follow-up that ends with nothing kept is not announced as an answer", async () => {
     const r = rig();
-    r.task("T1", "Slow reconnect", { noBranch: true, answeredAt: 5, reopenedAfterDone: { at: 7 } });
-    r.task("T2", "Flaky login", { noBranch: true, answeredAt: 9, reopenedAfterDone: { at: 7 } });
+    r.task("T1", "Slow reconnect", { noBranch: true, answeredAt: 5, reopenedAt: 7 });
+    r.task("T2", "Flaky login", { noBranch: true, answeredAt: 9, reopenedAt: 7 });
     r.planner.seed();
     for (const t of r.wire.tasks) t.state = "done";
     await r.fire();

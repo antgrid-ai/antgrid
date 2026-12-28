@@ -114,6 +114,22 @@ describe("marking a goal done", () => {
     expect(leadEvents()).toContain("the user sees the task as Answered with its earlier answer");
   });
 
+  test("a goal the user reopened and then waived is not told as answered again", async () => {
+    const { id, task, report, done } = await folderTask();
+    await report("The clock drifts.");
+    await done(0, "The clock drifts.");
+    await Bun.sleep(5);
+    const goalId = task().goals[0]!.id;
+    await rig.svc.request({ kind: "reopen_goal", goalId } as never, LOCAL);
+    expect(isAnswered(task())).toBe(false);
+    await rig.call(id, "mark_goal_done", { goalId, summary: "x", askUser: true });
+    const card = rig.svc.state().needsYou.find((n) => n.kind === "no_proof" && n.resolvedAt === undefined)!;
+    await rig.svc.request({ kind: "answer_needs_you", needsYouId: card.id, choice: "mark_done_anyway" } as never, LOCAL);
+    expect(isAnswered(task())).toBe(true);
+    expect(isAnswerNew(task())).toBe(false);
+    expect(leadEvents()).toContain("the user sees the task as Answered with its earlier answer");
+  });
+
   test("a citation that is refused keeps nothing", async () => {
     const { taskId, task, report, done } = await folderTask();
     await report("The clock drifts.");
