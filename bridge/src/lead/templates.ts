@@ -752,7 +752,7 @@ function startedWhere(a: EventArgs): string {
  *    itself was restarted, else it was handed to a fresh agent), `untold` (`last`: the
  *    dropped goal was the last unfinished one, with `copy`/`inTurn`), `undelivered` (quoted
  *    titles of dropped goals whose line was taken back, with `copy`/`inTurn`), `clean`/`fresh`
- *    (`1`/`0`), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
+ *    (`1`/`0`), `answered` (`1` when its answer is kept), `resumed`/`withdrawn`/`interrupted` (already joined), `to` (a tool id, with `from`). */
 export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } = {
   task_started: (a) =>
     `Task "${t(a)}" started. Its goals: ${oneLine(a.goals, 2000) || "none"}.${Number(a.agents) > 0 ? ` Its agent is still ${Number(a.folder) === 1 ? "in the project folder" : "in its copy"}; a second agent on one task is refused.` : " Its agent has not started."}${startedWhere(a)}`,
@@ -767,7 +767,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>
-    `Task "${t(a)}" ${TASK_DONE_PHRASE} The user sees it as Ready for review until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${untoldDrops(a)}${taskDoneFacts(a)}`,
+    `Task "${t(a)}" ${TASK_DONE_PHRASE}${Number(a.answered) === 1 ? " Its answer is kept, and the user sees the task as Answered" : " The user sees it as Ready for review"} until they, or the timer, mark it Done.${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${untoldDrops(a)}${taskDoneFacts(a)}`,
   no_progress: (a) =>
     `Task "${t(a)}" made no progress over several agent turns. Nothing is held, and what happens next is your call.`,
   user_stepped_in: (a) =>

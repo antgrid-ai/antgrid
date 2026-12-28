@@ -7,7 +7,7 @@ import { z } from "zod";
 import { logger } from "../logger";
 import { MAX_DELIVERY_CHARS } from "../session-bus/delivery";
 import { todoItemView, todosSummary, firstUnfinishedDep } from "./todo-order";
-import { LEAD_LINE_TASK_IDS_MAX, STATE_BLOCK_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
+import { isAnswered, LEAD_LINE_TASK_IDS_MAX, STATE_BLOCK_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
 import { stopAt, unpassedStop, workFollows } from "./stops";
 import { deadDep, lastReportAt, slotUsage, type SlotUsage } from "./slots";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions } from "./decisions";
@@ -67,7 +67,7 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number, slots: Slo
     id: task.id,
     title: task.title,
     // A finished task is not Done to the user until they, or the timer, close it.
-    stateWord: task.state === "done" && task.closedAt === undefined ? "Ready for review" : task.state,
+    stateWord: task.state !== "done" || task.closedAt !== undefined ? task.state : isAnswered(task) ? "Answered" : "Ready for review",
     closed: task.closedAt !== undefined,
     // Whether the process is alive is not in the store, so only a recorded stop is shown.
     ...(agent ? { agent: { id: agent.sessionId, stopped: agent.stoppedAt !== undefined || agent.wantRunning === false } } : {}),

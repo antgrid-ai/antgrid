@@ -1,6 +1,6 @@
 import { logger } from "../logger";
 import type { ComposedPush, LeadPushEvent } from "../push/compose";
-import type { LeadNeedsYouKind, LeadServiceApi, LeadStateWire } from "./contracts";
+import { isAnswered, type LeadNeedsYouKind, type LeadServiceApi, type LeadStateWire } from "./contracts";
 import { needsYouQuestion } from "./lead-advert";
 import { clockLabel } from "./turn-outcome";
 
@@ -177,6 +177,10 @@ export class LeadPushPlanner {
 
   private emitDone(w: LeadStateWire, t: WireTask): void {
     const summary = ("doneSummary" in t ? t.doneSummary : undefined)?.trim();
+    if (isAnswered(t)) {
+      this.send(w, "done", t.id, `${t.title}: the answer is ready`, summary ? `${finish(summary)} Tap to read it.` : "Tap to read it.");
+      return;
+    }
     // A task that works in the project folder has no branch to open: like a report-only task, its result is the report.
     const reportOnly = ("reportOnly" in t && t.reportOnly) || ("noBranch" in t && t.noBranch === true);
     const body = summary ? `${finish(summary)} ${reportOnly ? "Tap to read them." : "Tap to open."}` : "Tap to open.";

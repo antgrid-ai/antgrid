@@ -13,6 +13,7 @@ import {
   USER_TEXT_MAX,
   authorizes,
   citesTask,
+  isAnswered,
   keepRecentImports,
   uncite,
   type TodosChange,
@@ -1544,6 +1545,7 @@ export function onTaskFinishedForTodos(d: LeadStoreState, task: LeadTask): { arg
     args: {
       t: task.title,
       ...(task.noBranch ? { noBranch: 1, id: task.id } : {}),
+      ...(isAnswered(task) ? { answered: 1 } : {}),
       todos: open.length,
       hold: hold ? 1 : 0,
       waited: waited.join(", "),

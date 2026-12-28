@@ -826,7 +826,7 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
 
 /** Finished with a kept answer, so there is something to read and nothing to review. */
-export const isAnswered = (t: Pick<LeadTask, "noBranch" | "state" | "answeredAt">): boolean =>
+export const isAnswered = (t: Pick<LeadTask, "noBranch" | "answeredAt"> & { state: string }): boolean =>
   t.noBranch === true && t.state === "done" && t.answeredAt !== undefined;
 
 /** The branch the task's work starts from. */
@@ -1264,7 +1264,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answer (answerKept elsewhere says there is one). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review until they or the timer mark it Done; closesAt is when the timer will.",
+      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answer (answerKept elsewhere says there is one). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review, or as Answered when its answer is kept, until they or the timer mark it Done; closesAt is when the timer will.",
     input: S({
       taskIds: z.array(Id).min(1).max(GET_STATE_TASK_IDS_MAX).optional().describe("Tasks to read in full."),
       messageIds: z.array(Id).min(1).max(GET_STATE_MESSAGE_IDS_MAX).optional().describe("The user's messages to read in full."),

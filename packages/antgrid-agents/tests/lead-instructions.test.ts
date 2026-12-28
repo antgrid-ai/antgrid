@@ -172,6 +172,11 @@ test("a finished task takes more work as a goal, and only the user or the timer 
     "only they, or the timer after their period, mark it Done", "mark_goal_done is for goals, never for this");
 });
 
+test("a task without a branch ends in an answer, and a follow-up is one more goal on it", () => {
+  says("which Antgrid keeps and the user sees as Answered", "A follow-up is a goal on the same task unless the answer already covers it.",
+    "Where it goes next is the user's call");
+});
+
 test("decisions are the user's words, as wide as those words, and the newest wins", () => {
   says("Your choices and an agent's are never decisions", '("always", "in this project")', "lead for what they want to hear from you",
     "Name the decision they replace in supersedes", "the message a decision came from never takes it back", "A decision made before its task exists has taskId null");

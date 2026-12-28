@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { answerPath, readAnswer } from "../../src/lead/answers";
-import { GET_STATE_RESULT_CHARS, isAnswered, type LeadStoreState } from "../../src/lead/contracts";
+import { autoCloseFinished } from "../../src/lead/commands/tasks";
+import { DAY_MS, GET_STATE_RESULT_CHARS, isAnswered, type LeadStoreState } from "../../src/lead/contracts";
 import { doneLogPath, doneRecordFor } from "../../src/lead/done-log";
 import { leadAdvertSummary } from "../../src/lead/lead-advert";
 import type { LeadCtx } from "../../src/lead/service";
@@ -171,6 +172,24 @@ describe("where a kept answer shows", () => {
     expect(leadAdvertSummary(rig.svc.state())).toMatchObject({ tasks: 0, unfinished: 0 });
     await mutate((d) => void delete d.tasks[0]!.answeredAt);
     expect(leadAdvertSummary(rig.svc.state())).toMatchObject({ tasks: 1, unfinished: 0 });
+  });
+
+  test("the timer marks an answered task Done after the user's period, and the answer stays", async () => {
+    const { taskId, task } = await answered();
+    const text = stored(taskId);
+    const finishAt = async (at: number) => {
+      await mutate((d) => {
+        d.tasks[0]!.finishedAt = at;
+        d.userMessages = [];
+        d.cleanup = { lastPassAt: Date.now() - 1_000 };
+      });
+      await autoCloseFinished(ctxOf(), () => false);
+    };
+    await finishAt(Date.now() - 4 * DAY_MS);
+    expect(task().closedAt).toBeUndefined();
+    await finishAt(Date.now() - 6 * DAY_MS);
+    expect(task().closedAt).toBeDefined();
+    expect((await ask(taskId)).text).toBe(text);
   });
 
   test("it is there after a restart, and after the store has dropped the task", async () => {

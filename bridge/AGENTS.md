@@ -536,8 +536,9 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   before the task can close), on the hourly tick and once at start-up, whether or not the Lead is
   open. `cleanup-rules.ts` owns the period and the grace given after a long absence or a shorter
   period. Besides it, the Lead's own wakes and the return after a usage limit are the only timers.
-- **Ready for review is not Done.** A `done` task that is not closed is shown as Ready for review;
-  only the user or the cleanup timer closes it, and only a closed one is Done. A closed done or
+- **Ready for review is not Done.** A `done` task that is not closed is shown as Ready for review,
+  or as Answered when `isAnswered` says so; the timer treats both alike. Only the user or the cleanup
+  timer closes it, and only a closed one is Done. A closed done or
   cancelled task that had started is also written to the done record beside the store (`done-log.ts`),
   which outlives pruning; `list_done` pages it with or without an open Lead.
 - **At the agent limit an idle finished agent gives way.** Starting one stops the agent of a done or

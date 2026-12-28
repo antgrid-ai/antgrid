@@ -69,12 +69,23 @@ describe("what the Lead reads about finished and dead tasks", () => {
     expect(head(store({ tasks: [task({ id: "t", state: "done", finishedAt: 2, closedAt: 3 })] }))).toContain(" · done · closed");
   });
 
+  test("a finished task with a kept answer reads Answered until it is closed", () => {
+    const answered = { id: "t", state: "done", finishedAt: 2, noBranch: true, answeredAt: 2 } as const;
+    expect(head(store({ tasks: [task(answered)] }))).toContain(" · Answered");
+    expect(head(store({ tasks: [task({ ...answered, closedAt: 3 })] }))).toContain(" · done · closed");
+    expect(head(store({ tasks: [task({ ...answered, state: "working" })] }))).toContain(" · working");
+    expect(head(store({ tasks: [task({ ...answered, answeredAt: undefined })] }))).toContain(" · Ready for review");
+  });
+
   test("get_state tells the Lead how the user sees a done task", () => {
-    expect(LEAD_TOOL_SPECS.find((t) => t.name === "get_state")!.description).toContain("shown to the user as Ready for review until they or the timer mark it Done");
+    expect(LEAD_TOOL_SPECS.find((t) => t.name === "get_state")!.description).toContain("shown to the user as Ready for review, or as Answered when its answer is kept, until they or the timer mark it Done");
   });
 
   test("the finished-task event names who marks it Done", () => {
     expect(LEAD_EVENT.task_done({ t: "Fix" })).toContain("Ready for review until they, or the timer, mark it Done.");
+    const answered = LEAD_EVENT.task_done({ t: "Fix", noBranch: 1, answered: 1 });
+    expect(answered).toContain("is done. Its answer is kept, and the user sees the task as Answered until they, or the timer, mark it Done.");
+    expect(answered).not.toContain("Ready for review");
   });
 
   test("a wait on a cancelled or removed task says it cannot end", () => {
