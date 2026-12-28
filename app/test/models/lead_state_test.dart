@@ -1087,11 +1087,13 @@ void main() {
     expect(task(answeredAt: 'soon').isAnswered, isFalse);
   });
 
-  test('the task detail reads answeredAt', () {
+  test('the task detail reads answeredAt and reopenedAt', () {
     LeadTaskDetailModel detail(Map<String, Object?> patch) =>
         LeadTaskDetailModel.fromJson({...leadDetailJson(), ...patch})!;
     expect(detail({'answeredAt': 7}).answeredAt, 7);
     expect(detail(const {}).answeredAt, isNull);
+    expect(detail({'reopenedAt': 8}).reopenedAt, 8);
+    expect(detail(const {}).reopenedAt, isNull);
   });
 
   test('a done record says whether its answer is kept', () {

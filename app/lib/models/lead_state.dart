@@ -2185,6 +2185,7 @@ class LeadTaskDetailModel {
     this.doneSummary,
     this.doneWithoutProof = false,
     this.reopenedAfterDone = false,
+    this.reopenedAt,
     this.base,
     this.newBranch,
     this.pr,
@@ -2230,6 +2231,9 @@ class LeadTaskDetailModel {
 
   /// A finished task was reopened to take an ending goal.
   final bool reopenedAfterDone;
+
+  /// When a finished task last went back to work, for any reason.
+  final int? reopenedAt;
 
   /// The branch the task's agent works from.
   final LeadTaskBaseModel? base;
@@ -2311,6 +2315,7 @@ class LeadTaskDetailModel {
       doneSummary: _str(json['doneSummary']),
       doneWithoutProof: _bool(json['doneWithoutProof']),
       reopenedAfterDone: json['reopenedAfterDone'] is Map,
+      reopenedAt: _int(json['reopenedAt']),
       base: base is Map<String, dynamic>
           ? LeadTaskBaseModel.fromJson(base)
           : null,
