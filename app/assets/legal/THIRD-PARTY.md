@@ -99,7 +99,7 @@ ships to users.
 
 | Field | Value |
 |---|---|
-| Package | `@anthropic-ai/claude-agent-sdk` 0.3.201, and the platform package `@anthropic-ai/claude-agent-sdk-win32-x64` 0.3.201 |
+| Package | `@anthropic-ai/claude-agent-sdk` 0.3.346, and the platform package `@anthropic-ai/claude-agent-sdk-win32-x64` 0.3.346 |
 | `license` field | `SEE LICENSE IN README.md` |
 | `LICENSE.md`, in full | `© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.` |
 
@@ -479,7 +479,7 @@ redistributed inside it.
 
 | Package | Version | Licence | Copyright holder |
 |---|---|---|---|
-| `@anthropic-ai/claude-agent-sdk` | 0.3.201 | proprietary — see above | Anthropic PBC |
+| `@anthropic-ai/claude-agent-sdk` | 0.3.346 | proprietary — see above | Anthropic PBC |
 | `@inquirer/prompts` | 8.4.2 | MIT | Copyright (c) 2025 Simon Boudrias |
 | `@opencode/client` | 2.2.5 | MIT | declared in `package.json`; the published package ships no licence file |
 | `@xterm/addon-serialize` | 0.14.0 | MIT | The xterm.js authors; declared in `package.json`, the published package ships no licence file |
