@@ -19,7 +19,9 @@ import { codexNoDaemonArgs } from "./help";
 import type { HookInjectCtx, HookPostCtx, LaunchAugmentation } from "../types";
 
 const CODEX_HOOK_TIMEOUT = 600;
-const CODEX_INTERRUPT_HOOK_TIMEOUT = 1;
+// The longest codex allows an Interrupt hook: it clamps a larger value to 3 and
+// hashes the clamped one, and 1 s (its default) is shorter than a bridge spawn.
+const CODEX_INTERRUPT_HOOK_TIMEOUT = 3;
 
 function tomlBasicString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -30,8 +32,10 @@ export function buildCodexNotifyInjection(
 ): string[] {
   const commandFor = (event: string) =>
     hookShellCommand(command, "codex", event);
-  const def = (event: string, commandEvent: string) =>
-    `hooks.${event}=[{hooks=[{type="command",command="${tomlBasicString(commandFor(commandEvent))}"}]}]`;
+  const def = (event: string, commandEvent: string, timeoutSec?: number) => {
+    const timeout = timeoutSec === undefined ? "" : `,timeout=${timeoutSec}`;
+    return `hooks.${event}=[{hooks=[{type="command",command="${tomlBasicString(commandFor(commandEvent))}"${timeout}}]}]`;
+  };
 
   const events: Array<{ event: string; label: string; commandEvent: string; timeoutSec?: number }> = [
     { event: "Stop", label: EVENT_LABELS.Stop, commandEvent: "stop" },
@@ -55,11 +59,11 @@ export function buildCodexNotifyInjection(
     // 0.177.4; never fires for an Esc that only closes a picker or an idle
     // prompt). Codex runs no Stop hook for an aborted turn.
     //
-    // Its default timeout is 1 s, not 600, and the trust hash only matches that
-    // value: an explicit `timeout=` in the def made codex list the hook as
-    // modified at 5 and at 600 alike (measured, 0.177.4). A bridge spawn slower
-    // than 1 s (measured 1.7 s on Windows) is cut off, so the transcript
-    // confirmation stays armed behind this hook (registry.ts transcriptInterrupt).
+    // Its default timeout is 1 s, not 600. A bridge spawn slower than that
+    // (measured 1.7 s on Windows) is killed, posts nothing and prints "Hook
+    // failed" under the interrupted turn, so the def asks for the maximum. A
+    // spawn slower than even that is cut off, so the transcript confirmation
+    // stays armed behind this hook (registry.ts transcriptInterrupt).
     { event: "Interrupt", label: EVENT_LABELS.Interrupt, commandEvent: "interrupt", timeoutSec: CODEX_INTERRUPT_HOOK_TIMEOUT },
   ];
   const stateEntries = events
@@ -74,8 +78,8 @@ export function buildCodexNotifyInjection(
     .join(",");
 
   const args: string[] = [];
-  for (const { event, commandEvent } of events) {
-    args.push("-c", def(event, commandEvent));
+  for (const { event, commandEvent, timeoutSec } of events) {
+    args.push("-c", def(event, commandEvent, timeoutSec));
   }
   args.push("-c", `hooks.state={${stateEntries}}`);
   return args;

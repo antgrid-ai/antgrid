@@ -160,6 +160,18 @@ test("a prompt typed mid-turn is a user event; task notifications and peer hand-
   expect(events.find((e) => e.kind === "user" && e.text === "also cover the empty file")?.at).toBe("claude-code.jsonl:3");
 });
 
+// A prompt with a pasted image is written as content parts instead of a string.
+test("a prompt typed mid-turn with an image keeps its text", async () => {
+  const events = await parse([
+    user("fix the header"),
+    { type: "attachment", isSidechain: false, attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: [
+      { type: "text", text: "[Image #1] match this picture" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+    ] } },
+  ]);
+  expect(genuine(events)).toEqual(["fix the header", "[Image #1] match this picture"]);
+});
+
 test("a queued prompt flushes a pending prompt command ahead of it", async () => {
   const events = await parse([
     user("<command-name>/fix</command-name><command-args>repair the parser</command-args>"),

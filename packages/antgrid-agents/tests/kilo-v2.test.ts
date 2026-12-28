@@ -46,12 +46,15 @@ describe("Kilo line gate", () => {
   });
 });
 
-test("Kilo 2 resolves its store through OPENCODE_DB under kilo2/", () => {
+test("Kilo 2 resolves its store through KILO2_DB, then OPENCODE_DB, under kilo2/", () => {
   const data = join("scratch", "xdg");
   expect(resolveKiloDbPath({ XDG_DATA_HOME: data }, "v2")).toBe(join(data, "kilo2", "kilo2-v2.db"));
   expect(resolveKiloDbPath({ XDG_DATA_HOME: data, OPENCODE_DB: "other.db", KILO_DB: "ignored.db" }, "v2"))
     .toBe(join(data, "kilo2", "other.db"));
   expect(resolveKiloDbPath({ XDG_DATA_HOME: data, OPENCODE_DB: ":memory:" }, "v2")).toBeUndefined();
+  expect(resolveKiloDbPath({ XDG_DATA_HOME: data, KILO2_DB: "own.db", OPENCODE_DB: "other.db" }, "v2"))
+    .toBe(join(data, "kilo2", "own.db"));
+  expect(resolveKiloDbPath({ XDG_DATA_HOME: data, KILO2_DB: ":memory:", OPENCODE_DB: "other.db" }, "v2")).toBeUndefined();
   expect(resolveKiloDbPath({ XDG_DATA_HOME: data, KILO_DB: "x.db", OPENCODE_DB: "ignored.db" })).toBe(join(data, "kilo", "x.db"));
   expect(resolveKiloDbPath({ XDG_DATA_HOME: data })).toBe(join(data, "kilo", "kilo.db"));
 });
@@ -59,10 +62,10 @@ test("Kilo 2 resolves its store through OPENCODE_DB under kilo2/", () => {
 describe("headless naming spawn", () => {
   const transcript = () => agentSpec("kilo")!.headless!.transcript! as HeadlessCommand;
 
-  test("Kilo 2 runs --standalone and keeps both store variables in memory", () => {
+  test("Kilo 2 runs --standalone and keeps every store variable in memory", () => {
     setKiloVersionProbe(() => V2_OUTPUT);
     expect(transcript().cmd("p", "m/x")).toEqual(["kilo", "run", "--standalone", "--agent", "plan", "--model", "m/x", "p"]);
-    expect(transcript().env).toMatchObject({ KILO_DB: ":memory:", OPENCODE_DB: ":memory:" });
+    expect(transcript().env).toMatchObject({ KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" });
   });
 
   test("Kilo 7.x never receives the flag it rejects", () => {

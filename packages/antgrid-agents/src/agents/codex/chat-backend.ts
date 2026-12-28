@@ -100,6 +100,9 @@ export interface CodexDriverOpts {
   platform?: NodeJS.Platform;
 }
 
+// The only trace of the reviewer ending a turn: the turn itself completes as a plain interrupt.
+const REVIEW_STOP = /rejected too many approval requests/i;
+
 export class CodexDriver extends ChatSession {
   // codex names its own turns (turn/started) and its mappers build whole items,
   // so neither is the session's to invent. thread/read filters the in-flight
@@ -142,6 +145,10 @@ export class CodexDriver extends ChatSession {
   // from a summaryPartAdded event that codex may not emit.
   private reasoningChannel = new Map<string, "content" | "summary">();
   private reasoningSummaryIndex = new Map<string, number>();
+  // itemId -> why Codex's own reviewer refused it. The refused item itself carries no reason.
+  private reviewRefusals = new Map<string, string>();
+  // Codex's warning that it is ending the turn after repeated refusals.
+  private reviewStopWarning: string | undefined;
 
   // ── Background terminals ──────────────────────────────────────────────────
   // Live commandExecution items by itemId. Entries outlive turn end (codex
@@ -753,6 +760,8 @@ export class CodexDriver extends ChatSession {
     this.reasoningChannel.clear();
     this.reasoningSummaryIndex.clear();
     this.structuredPlanTurns.clear();
+    this.reviewRefusals.clear();
+    this.reviewStopWarning = undefined;
     // The prompts these groups covered are withdrawn by the session's own
     // retraction pass; only the rpcId index is ours to drop.
     this.retractors.clear();
@@ -797,10 +806,14 @@ export class CodexDriver extends ChatSession {
       const turn = p?.turn ?? {};
       const turnId: string = turn.id ?? this.activeTurnId ?? "";
       if (turnId && !this.turnOrder.includes(turnId)) this.turnOrder.push(turnId);
-      const stopReason = mapTurnStatusToStopReason(turn.status ?? "completed");
-      const error = turn.error
-        ? mapCodexError(turn.error.codexErrorInfo ?? turn.error, turn.error.message ?? "turn failed")
-        : undefined;
+      // Codex reports its reviewer ending a turn as a plain interrupt, which reads as the user's own stop.
+      const reviewStop = turn.status === "interrupted" && !this.cancelRequested ? this.reviewStopWarning : undefined;
+      const stopReason = reviewStop ? "error" : mapTurnStatusToStopReason(turn.status ?? "completed");
+      const error = reviewStop
+        ? agentError({ category: "unknown", message: reviewStop, retryable: false, provider: "codex" })
+        : turn.error
+          ? mapCodexError(turn.error.codexErrorInfo ?? turn.error, turn.error.message ?? "turn failed")
+          : undefined;
       this.closeTurn({ stopReason, turnId, ...(error ? { error } : {}) });
       // codex defers a commandExecution's item/completed to REAL process exit,
       // so anything still open at turn close is by definition running in the
@@ -856,10 +869,34 @@ export class CodexDriver extends ChatSession {
       const item = mapThreadItem(p?.item, { cwd: this.cwd });
       if (!item) return;
       if (stopped) item.status = "cancelled"; // we killed it — codex's "failed" is our stop
+      const refusal = this.reviewRefusals.get(item.itemId);
+      // A review that timed out, or refused an MCP call, leaves the item "failed" rather than "declined".
+      // An exit code means the command ran and only later input to it was refused.
+      const refused = p?.item?.status === "declined" || (p?.item?.status === "failed" && p.item.exitCode == null);
+      if (refusal !== undefined && refused && !stopped) {
+        item.error = agentError({ category: "unknown", message: refusal, retryable: false, provider: "codex" });
+      }
       this.emitItem(item.itemId, item as unknown as Record<string, unknown>, {
         turnId: p?.turnId ?? this.activeTurnId ?? "",
         added: false,
       });
+    });
+
+    this.ep.onNotification("item/autoApprovalReview/completed", (p) => {
+      const status = p?.review?.status;
+      if (typeof p?.targetItemId !== "string") return;
+      if (status === "timedOut") {
+        this.reviewRefusals.set(p.targetItemId, "Codex's automatic review timed out.");
+      } else if (status === "denied") {
+        const rationale = typeof p.review.rationale === "string" ? p.review.rationale.trim() : "";
+        const outcome = "Codex's automatic review rejected this";
+        this.reviewRefusals.set(p.targetItemId, rationale ? `${outcome}: ${rationale}` : `${outcome}.`);
+      }
+    });
+    this.ep.onNotification("guardianWarning", (p) => {
+      // Every review warns, approvals included, and subagent threads share this connection.
+      if (p?.threadId !== undefined && p.threadId !== this.threadId) return;
+      if (typeof p?.message === "string" && REVIEW_STOP.test(p.message)) this.reviewStopWarning = p.message;
     });
 
     // Structured plan: replaces any text-blob plan for the turn (codex's own

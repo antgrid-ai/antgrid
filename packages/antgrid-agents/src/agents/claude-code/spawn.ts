@@ -171,6 +171,9 @@ export function leadOptions(lead: DriverLeadProfile, platform: NodeJS.Platform =
     // Claude falls back to its own default mode when auto is unavailable (model, plan, provider or disableAutoMode):
     // every call off the allow list then reaches canUseTool as a card. The init check accepts only those two modes.
     permissionMode: "auto" as const,
+    // The SDK's default sends servers over stdin and refuses to start on a Claude Code older than 2.1.326.
+    // On argv they work with any version, and `env` above holds only placeholders, never a secret.
+    mcpServersDelivery: "argv" as const,
     systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: lead.instructions },
   };
 }
@@ -200,9 +203,9 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
           allowDangerouslySkipPermissions: true,
         }
         : {}),
-      // Owning the spawn is the only way to drop the SDK's forced default mode
-      // (see nativeClaudeArgs). It also turns the SDK's `stderr` option inert,
-      // so stderr is read here.
+      // Owning the spawn gives us the exit code and the argv (see
+      // nativeClaudeArgs). It also turns the SDK's `stderr` option inert, so
+      // stderr is read here.
       spawnClaudeCodeProcess: (options) => {
         const child = spawn(options.command, chosenDefault ? options.args : nativeClaudeArgs(options.args),
           { cwd: options.cwd, env: options.env, signal: options.signal, stdio: "pipe", windowsHide: true });
@@ -227,8 +230,9 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
   return { query: q, controller };
 }
 
-// The pinned SDK emits --permission-mode default even when no mode is selected.
-// Leave that choice to the CLI so permissions.defaultMode in native settings
+// SDK 0.3.201 passed --permission-mode default even when no mode was selected;
+// 0.3.346 passes nothing. This keeps an SDK that forces it again from taking
+// the choice from the CLI so permissions.defaultMode in native settings
 // remains effective; explicit Antgrid bypass and live mode picks still win.
 export function nativeClaudeArgs(args: string[]): string[] {
   const result = [...args];
