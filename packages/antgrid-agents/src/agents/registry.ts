@@ -578,10 +578,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       transcript: {
         cmd: (prompt, model) =>
           ["kilo", "run", ...(installedKiloLine("kilo") === "v2" ? [OPENCODE_STANDALONE] : []), "--agent", "plan", ...(model ? ["--model", model] : []), prompt],
-        // Kilo 2 has no KILO_DB and reads OPENCODE_DB; setting both keeps the
-        // store in memory on either line. Without --standalone a 2.x run would
-        // also start the user's shared service holding this variable.
-        env: { KILO_DB: ":memory:", OPENCODE_DB: ":memory:" },
+        // Kilo 2 ignores KILO_DB and reads KILO2_DB, then OPENCODE_DB. All three
+        // are set so the store stays in memory on either line, even when the
+        // user's own environment points KILO2_DB at a file. Without --standalone
+        // a 2.x run would also start the user's shared service holding them.
+        env: { KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" },
         noHistory: "ephemeral-store",
         // No usage descriptor. `kilo run --format json` exists and its event
         // shape was read out of the shipped binary, but no successful run has
