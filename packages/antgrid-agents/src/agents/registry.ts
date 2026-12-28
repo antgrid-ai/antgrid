@@ -663,6 +663,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       "Trust this folder?", "Trust folder or repository?", "Welcome to Mistral Vibe",
       "Legacy Vibe API keys are retiring", "Switching to Mistral account sign-in",
     ],
+    // On Windows 3.x folds a key within 60 ms of a run of three or more into one
+    // paste, Enter included (vibe/cli-rust/src/key_burst.rs). On 3.2.7 and 3.2.9
+    // 20 and 30 ms never submitted and 45 ms did 1 time in 4; 3.2.9 took every
+    // submit from 60 ms up. 2.24.5 has no such window.
+    submitGapMs: { win32: 250 },
     // No headless entry, and `-p --agent ask` must not come back as one. Read
     // against mistralai/mistral-vibe v2.24.5: `ask` is the APPROVAL-gated
     // profile ("Requires approval for tool executions"), not a read-only one —
