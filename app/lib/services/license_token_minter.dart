@@ -38,7 +38,8 @@ class LicenseTokenMinter {
 
   _CachedToken? _cached;
   Future<String>? _minting;
-  ({Object error, StackTrace stack, DateTime retryAt})? _renewalFailure;
+  ({Object error, StackTrace stack, DateTime retryAt, bool refused})?
+  _renewalFailure;
   int _renewalAttempts = 0;
   bool _revoked = false;
 
@@ -96,7 +97,9 @@ class LicenseTokenMinter {
     final token = body['access_token'] as String?;
     final expiresIn = body['expires_in'];
     if (token == null || expiresIn is! int) {
-      throw Exception('oauth: malformed token response (no access_token)');
+      throw const _TokenRequestException(
+        'oauth: malformed token response (no access_token)',
+      );
     }
     final issuedAt = _now();
     final lifetime = Duration(seconds: expiresIn);
@@ -113,7 +116,8 @@ class LicenseTokenMinter {
   /// The cached token until 80% of its lifetime, then a fresh one; concurrent
   /// callers share a single mint, and a failed renewal falls back to the
   /// cached token while it is unexpired. Failed renewals back off independently
-  /// of lease polling, honoring longer server retry delays.
+  /// of lease polling, honoring longer server retry delays; one the server
+  /// never answered backs off only while the cached token can stand in for it.
   ///
   /// For callers on a timer: lease polling must not mint at its own frequency.
   Future<String> token() async {
@@ -125,7 +129,13 @@ class LicenseTokenMinter {
     }
     try {
       final failure = _renewalFailure;
-      if (failure != null && _now().isBefore(failure.retryAt)) {
+      // With no token to serve, the callers' own pacing is backoff enough.
+      // Replaying an unanswered request to them would keep a phone that
+      // resumed before its network did offline for over a minute after the
+      // network returned.
+      if (failure != null &&
+          _now().isBefore(failure.retryAt) &&
+          (failure.refused || _isUsable(cached))) {
         Error.throwWithStackTrace(failure.error, failure.stack);
       }
       return await (_minting ??= _renewToken().whenComplete(
@@ -135,11 +145,14 @@ class LicenseTokenMinter {
       rethrow;
     } catch (_) {
       final fallback = _cached;
-      if (fallback == null || !_now().isBefore(fallback.expiresAt)) rethrow;
+      if (fallback == null || !_isUsable(fallback)) rethrow;
       fallback.reused = true;
       return fallback.value;
     }
   }
+
+  bool _isUsable(_CachedToken? token) =>
+      token != null && _now().isBefore(token.expiresAt);
 
   Future<String> _renewToken() async {
     try {
@@ -147,11 +160,13 @@ class LicenseTokenMinter {
     } on DeviceRevokedException {
       rethrow;
     } catch (error, stack) {
-      _renewalAttempts = (_renewalAttempts + 1).clamp(1, 4);
+      final refused = error is _TokenRequestException;
+      if (refused) _renewalAttempts = (_renewalAttempts + 1).clamp(1, 4);
+      final attempts = refused ? _renewalAttempts : 1;
       // Older servers reset their OAuth bucket after 60 seconds of silence.
       // Leave a margin so lease polling cannot keep it occupied after failure.
       var delay = Duration(
-        seconds: (65 * (1 << (_renewalAttempts - 1))).clamp(65, 300),
+        seconds: (65 * (1 << (attempts - 1))).clamp(65, 300),
       );
       if (error is _TokenRequestException) {
         final retryAfter = error.retryAfter;
@@ -161,6 +176,7 @@ class LicenseTokenMinter {
         error: error,
         stack: stack,
         retryAt: _now().add(delay),
+        refused: refused,
       );
       Error.throwWithStackTrace(error, stack);
     }
@@ -242,6 +258,8 @@ bool _isInvalidClient(String response) {
   }
 }
 
+/// The token endpoint answered and issued nothing, unlike a request that never
+/// got an answer.
 final class _TokenRequestException implements Exception {
   const _TokenRequestException(this.message, {this.retryAfter});
 
