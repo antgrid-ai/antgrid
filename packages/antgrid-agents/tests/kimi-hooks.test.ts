@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inject, toPosts } from "../src/agents/kimi/hooks";
+import { events, inject, toPosts, turnBoundaryEvents } from "../src/agents/kimi/hooks";
 
 const dirs: string[] = [];
 const parse = (text: string) => Bun.TOML.parse(text) as Record<string, unknown>;
@@ -21,12 +21,12 @@ test("Kimi hook injection preserves user TOML and replaces its own command on re
   expect(inject(ctx).observation?.titles).toBe(true);
   const first = readFileSync(path, "utf8");
   expect(first.startsWith(original)).toBe(true);
-  expect((parse(first).hooks as any[])).toHaveLength(5);
+  expect((parse(first).hooks as any[])).toHaveLength(6);
   inject(ctx);
   expect(readFileSync(path, "utf8")).toBe(first);
   inject({ ...ctx, hookCommand: { binary: "new-bridge", preargs: ["hook"] } });
   const updated = parse(readFileSync(path, "utf8"));
-  expect((updated.hooks as any[])).toHaveLength(5);
+  expect((updated.hooks as any[])).toHaveLength(6);
   expect((updated.hooks as any[])[0].command).toBe("user-hook");
   expect((updated.hooks as any[])[1].command).toContain("new-bridge");
   expect(updated.providers).toEqual({ test: { api_key: "fixture" } });
@@ -43,9 +43,9 @@ test("Kimi hook injection extends an empty inline hooks array and keeps followin
   expect(inject(ctx).observation?.titles).toBe(true);
   const parsed = parse(readFileSync(path, "utf8"));
   expect(parsed.identity).toEqual({ name: "Example" });
-  expect((parsed.hooks as any[])).toHaveLength(4);
+  expect((parsed.hooks as any[])).toHaveLength(5);
   inject(ctx);
-  expect((parse(readFileSync(path, "utf8")).hooks as any[])).toHaveLength(4);
+  expect((parse(readFileSync(path, "utf8")).hooks as any[])).toHaveLength(5);
 });
 
 test("Kimi hook injection does not mistake marker text inside a user string for its own block", () => {
@@ -71,7 +71,7 @@ test("Kimi hook injection recognises its own hooks by command, with or without m
   expect(inject(ctx).observation?.titles).toBe(true);
   const settled = readFileSync(path, "utf8");
   const parsed = parse(settled);
-  expect((parsed.hooks as any[]).map((hook) => hook.command)).toEqual(["user-hook", ...Array(4).fill(expect.stringContaining("C:/Program Files/antgrid.exe"))]);
+  expect((parsed.hooks as any[]).map((hook) => hook.command)).toEqual(["user-hook", ...Array(5).fill(expect.stringContaining("C:/Program Files/antgrid.exe"))]);
   expect(parsed.providers).toEqual({ a: { key: "v" } });
   inject(ctx);
   expect(readFileSync(path, "utf8")).toBe(settled);
@@ -112,7 +112,7 @@ test("Kimi declares turn start and end hooks, installs each once, and reports th
   expect(obs.turnStart && obs.turnEnd).toBe(true);
   inject(ctx);
   const hooks = parse(readFileSync(path, "utf8")).hooks as any[];
-  expect(hooks.map((hook) => hook.event)).toEqual(["SessionStart", "UserPromptSubmit", "Stop", "Interrupt"]);
+  expect(hooks.map((hook) => hook.event)).toEqual(["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt"]);
   const base = { port: 1234, terminalId: "terminal", readStdin: async () => '{"session_id":"s1"}' };
   expect(await toPosts({ agent: "kimi", event: "user-prompt" }, base)).toEqual([{ port: 1234, path: "/turn-start", body: { terminalId: "terminal" } }]);
   const stop = await toPosts({ agent: "kimi", event: "stop" }, base);
@@ -120,4 +120,32 @@ test("Kimi declares turn start and end hooks, installs each once, and reports th
   expect((stop[1] as any).body.event).toBe("turn_end");
   expect(((await toPosts({ agent: "kimi", event: "interrupt" }, base))[0] as any).body.event).toBe("turn_interrupted");
   expect(await toPosts({ agent: "kimi", event: "stop" }, { ...base, terminalId: undefined })).toEqual([]);
+});
+
+test("a Kimi turn that dies on a provider error is closed by StopFailure, which Stop never follows", async () => {
+  const payload = { hook_event_name: "StopFailure", session_id: "session_test", client_type: "kimi_code_cli", session_title: "Test", agent_id: "main", error_type: "APIStatusError", error_message: "synthetic bad request" };
+  const ctx = { port: 1234, terminalId: "terminal", readStdin: async () => JSON.stringify(payload) };
+  expect(events as readonly string[]).toContain("stop-failure");
+  expect(turnBoundaryEvents.end as readonly string[]).toContain("stop-failure");
+  expect(await toPosts({ agent: "kimi", event: "stop-failure" }, ctx)).toEqual([
+    { port: 1234, path: "/handler-event", body: { terminalId: "terminal", agent: "kimi", event: "turn_failed", transcriptPath: "", sessionId: "session_test", errorClass: "APIStatusError" } },
+    { port: 1234, path: "/notify", body: { type: "error", agent: "kimi", terminalId: "terminal", message: "synthetic bad request" } },
+  ]);
+});
+
+test("a Kimi subagent finishing does not end the turn of the session that started it", async () => {
+  const wire = (agent: string) => `C:/home/.kimi-code/sessions/wd_proj_000000000000/session_test/agents/${agent}/wire.jsonl`;
+  const stop = (agent: string, named: boolean) => ({
+    hook_event_name: "Stop", session_id: "session_test", client_type: "kimi_code_cli", session_title: "Test",
+    ...(named ? { agent_id: agent } : {}), turn_id: 0, step: 1, finish_reason: "completed", transcript_path: wire(agent), stop_hook_active: false,
+  });
+  const post = (event: string, payload: object) => toPosts({ agent: "kimi", event }, { port: 1234, terminalId: "terminal", readStdin: async () => JSON.stringify(payload) });
+  // 2.10 names the agent only in the transcript path; 2.11 adds agent_id.
+  for (const named of [false, true]) {
+    expect(await post("stop", stop("agent-0", named))).toEqual([]);
+    expect((await post("stop", stop("main", named))).map((p) => p.path)).toEqual(["/notify", "/handler-event"]);
+  }
+  const cancelled = { hook_event_name: "Interrupt", session_id: "session_test", turn_id: 0, reason: "cancelled" };
+  expect(await post("interrupt", { ...cancelled, agent_id: "agent-0" })).toEqual([]);
+  expect(await post("interrupt", { ...cancelled, agent_id: "main" })).toHaveLength(1);
 });
