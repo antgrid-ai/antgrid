@@ -920,13 +920,18 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   if (!worker || !task || worker.gone) return;
 
   const outcome = turnOutcome(info);
-  const tail = clipReport(stripAnsi(info.reportTail));
+  const report = stripAnsi(info.reportTail);
+  const tail = clipReport(report);
   // A failed turn's tail is stale text from an earlier turn, so it is neither cited nor reported.
   if (!outcome.failed) {
     const ringBuf = ctx.reports.get(sessionId) ?? [];
     ringBuf.push(tail);
     if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
     ctx.reports.set(sessionId, ringBuf);
+    if (worker.checkoutKind === "project") {
+      const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, clipped: tail, text: report }];
+      ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
+    }
   }
 
   const cwd = worker.profile.checkoutPath;

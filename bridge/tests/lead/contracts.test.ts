@@ -468,6 +468,13 @@ test("the triage_message description states what it files", () => {
   expect(LEAD_TOOL_SPECS.some((t) => t.name === ("describe_approval" as string))).toBe(false);
 });
 
+test("get_answer is a user action that names a task and nothing else", () => {
+  expect(LEAD_ERRORS.ANSWER_NOT_FOUND).toBe(404);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer", taskId: "t" }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer", taskId: "t", path: "/etc/passwd" }).success).toBe(false);
+  expect(LeadActionSchema.safeParse({ kind: "get_answer" }).success).toBe(false);
+});
+
 test("the evidence and no-branch contract: codes, limits and extensions", () => {
   expect(LEAD_ERRORS).toMatchObject({
     EVIDENCE_REQUIRED: 422, EVIDENCE_NOT_IN_REPORT: 422, EVIDENCE_NOT_ALLOWED: 403,

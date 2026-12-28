@@ -44,6 +44,7 @@ import {
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
+import { addAnswer, readAnswer, type UndoAnswer } from "../answers";
 import { draftDigest } from "../draft-digest";
 import { checkDeclaredWait, declaredWaitEnded, declaredWaitFact, deadDep, depBlocked, holdsSlot, queuedCause, slotUsage, slotsText, waitReaches } from "../slots";
 import {
@@ -1659,6 +1660,23 @@ function goalUnsettled(goal: LeadGoal): void {
   if (goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "This goal was dropped.");
 }
 
+/** Keeps the report the citation came from. A failure is logged and holds nothing up: the goal is proved either way. */
+function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly LeadWorker[], citation: string): UndoAnswer | undefined {
+  if (!task.noBranch) return undefined;
+  const cited = rows
+    .flatMap((w) => ctx.fullReports.get(w.sessionId) ?? [])
+    .filter((r) => checkCitation(citation, [reportForCitation(r.clipped)]))
+    .sort((a, b) => a.at - b.at)
+    .at(-1);
+  if (!cited) return undefined;
+  try {
+    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { title: goal.title, report: cited.text, titles: task.goals.map((g) => g.title) });
+  } catch (err) {
+    log.warn({ taskId: task.id, code: (err as NodeJS.ErrnoException | undefined)?.code }, "lead_answer_write_failed");
+    return undefined;
+  }
+}
+
 const CITATION_NEXT = "If a report gives the confirmation, quote it verbatim; if none does, ask the agent for the missing part.";
 
 export async function markGoalDone(
@@ -1741,6 +1759,8 @@ export async function markGoalDone(
     }
   }
 
+  const undoAnswer = keepAnswer(ctx, task, goal, rows, citation);
+
   const done = await ctx.mutate((d) => {
     const found = findGoal(d, goal.id);
     unfinished(found.task);
@@ -1762,6 +1782,7 @@ export async function markGoalDone(
     found.goal.proofLine = input.summary.slice(0, 120);
     found.goal.citation = citation;
     if (copied.length > 0) found.goal.evidence = copied;
+    if (undoAnswer) found.task.answeredAt = at;
     hist(found.task, at, "goal_done", `Goal done: ${found.goal.title}`, goal.id);
     if (prUrl !== undefined) found.task.pr = { url: prUrl, at, goalId: goal.id };
     const opened = prUrl !== undefined ? (found.task.newBranch?.name ?? d.workers.find((w) => w.taskId === found.task.id && !w.gone)?.branch ?? "") : undefined;
@@ -1774,6 +1795,7 @@ export async function markGoalDone(
     if (stopAt(found.task)) ctx.idleTold.delete(found.task.id);
     return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "", note: atStopNote(found.task) };
   }).catch(async (err: unknown) => {
+    undoAnswer?.();
     await removeEvidenceFiles(storeDir, copied);
     throw err;
   });
@@ -2174,6 +2196,13 @@ export async function getEvidenceAction(
   const offset = input.offset ?? 0;
   const chunk = await readEvidenceChunk(evidenceStoreDir(ctx.deps.abDir, ctx.projectId, task.id), ev, offset);
   return { name: ev.name, mediaType: ev.mediaType, size: chunk.size, offset, data: chunk.data, eof: chunk.eof };
+}
+
+/** Found by id alone: the file outlives the task's row in the store. */
+export function getAnswerAction(ctx: LeadCtx, input: { taskId: string }): Result {
+  const text = readAnswer(ctx.deps.abDir, ctx.projectId, input.taskId);
+  if (text === undefined) throw new LeadRefusal("ANSWER_NOT_FOUND", "No answer is kept for that task.");
+  return { text };
 }
 
 export function getTaskAction(ctx: LeadCtx, input: { taskId: string }): Result {

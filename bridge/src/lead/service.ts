@@ -107,6 +107,7 @@ import {
   discardDraft,
   dropGoal,
   editDraft,
+  getAnswerAction,
   getEvidenceAction,
   getTaskAction,
   hist,
@@ -263,6 +264,8 @@ export interface LeadCtx {
   readonly outbox: SessionBusDeliveryQueue;
   readonly approvedLines: Set<string>;
   readonly reports: Map<string, string[]>;
+  /** The same reports whole, only for agents in the user's folder: there the report is the result. */
+  readonly fullReports: Map<string, { at: number; clipped: string; text: string }[]>;
   readonly bridgeStopped: Set<string>;
   readonly promptOptions: Map<string, WorkerPermissionInfo["options"]>;
   /** `${sessionId}\0${questionId}` of a question answered in the agent's own session whose card is not yet resolved; it makes a card answer arriving meanwhile lose. */
@@ -423,6 +426,7 @@ export class LeadService implements LeadServiceHost {
       outbox,
       approvedLines: new Set(),
       reports,
+      fullReports: new Map(),
       bridgeStopped: new Set(),
       promptOptions: new Map(),
       answeredInSession: new Set(),
@@ -791,6 +795,7 @@ export class LeadService implements LeadServiceHost {
       case "get_task": return getTaskAction(c, a);
       case "list_done": return { ...this.doneLog.page(a.offset, a.limit) };
       case "get_evidence": return getEvidenceAction(c, a);
+      case "get_answer": return getAnswerAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
       case "undo_decision": return undoDecision(c, u, a);

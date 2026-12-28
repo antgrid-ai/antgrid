@@ -101,6 +101,7 @@ export const LEAD_ERRORS = {
   EVIDENCE_NOT_FOUND: 404,
   EVIDENCE_TOO_LARGE: 413,
   NO_BRANCH_TASK: 422,
+  ANSWER_NOT_FOUND: 404,
   // new branches
   BRANCH_EXISTS: 409,
   BRANCH_NAME_INVALID: 400,
@@ -790,6 +791,8 @@ export const LeadTaskSchema = z.object({
   waitingOnTaskId: Id.optional(),
   /** The one worker runs in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
+  /** When what the task found was last kept (answers.ts); it stays set while a follow-up is worked on. */
+  answeredAt: Ms.optional(),
   /** The branch the task's work starts from. */
   base: LeadTaskBaseSchema.optional(),
   /** The branch the user asked the task's agent to work on; one task per name. */
@@ -821,6 +824,10 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 
 /** Nothing more will be done on it, whether or not it is closed yet. */
 export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
+
+/** Finished with a kept answer, so there is something to read and nothing to review. */
+export const isAnswered = (t: Pick<LeadTask, "noBranch" | "state" | "answeredAt">): boolean =>
+  t.noBranch === true && t.state === "done" && t.answeredAt !== undefined;
 
 /** The branch the task's work starts from. */
 export function taskBaseBranch(task: Pick<LeadTask, "base">): string | undefined {
@@ -1257,7 +1264,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report and what proved each done goal. With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review until they or the timer mark it Done; closesAt is when the timer will.",
+      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answer (answerKept elsewhere says there is one). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review until they or the timer mark it Done; closesAt is when the timer will.",
     input: S({
       taskIds: z.array(Id).min(1).max(GET_STATE_TASK_IDS_MAX).optional().describe("Tasks to read in full."),
       messageIds: z.array(Id).min(1).max(GET_STATE_MESSAGE_IDS_MAX).optional().describe("The user's messages to read in full."),
@@ -1695,6 +1702,8 @@ export const LeadTaskWire = z.object({
   newBranch: z.string().max(200).optional(),
   /** The agent works in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
+  /** Set when `get_answer` has something to give; the task is answered once it is also done. */
+  answeredAt: Ms.optional(),
   /** The issue this task's to-do item came from. */
   link: LeadTodoLinkSchema.optional(),
   /** Set when the Lead proved the pull request goal with the agent's link. */
@@ -1953,6 +1962,8 @@ export const LeadDoneRecordSchema = z.object({
   mergedInto: z.array(z.string().max(200)).max(5),
   pr: z.string().max(500).optional(),
   noBranch: z.literal(true).optional(),
+  /** `get_answer` still has what the task found. */
+  answer: z.literal(true).optional(),
   /** Copies still on disk after the close. Only when above zero. */
   copiesKept: z.number().int().positive().optional(),
 });
@@ -2081,6 +2092,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     evidenceId: Str(8, 40),
     offset: z.number().int().nonnegative().optional(),
   }),
+  // Answers { text }, Markdown: one section per answer, oldest first, headed by the titles of the goals it settled.
+  S({ kind: z.literal("get_answer"), taskId: Id }),
   S({ kind: z.literal("todo_move"), taskId: Id, toPosition: z.number().int().min(1) }),
   S({ kind: z.literal("todo_drop"), taskId: Id }),
   S({ kind: z.literal("todo_ok"), taskId: Id, digest: z.string().min(1).max(64).optional() }),

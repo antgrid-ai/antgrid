@@ -56,6 +56,7 @@ export function doneRecordFor(state: Pick<LeadStoreState, "workers">, task: Lead
     mergedInto: branchTexts(mergedTargets(task), 5),
     ...(task.pr ? { pr: task.pr.url } : {}),
     ...(task.noBranch ? { noBranch: true as const } : {}),
+    ...(task.answeredAt !== undefined ? { answer: true as const } : {}),
     ...(copiesKept > 0 ? { copiesKept } : {}),
   };
 }
