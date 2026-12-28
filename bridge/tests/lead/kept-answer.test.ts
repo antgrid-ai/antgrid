@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { answerPath, readAnswer } from "../../src/lead/answers";
 import { autoCloseFinished } from "../../src/lead/commands/tasks";
-import { DAY_MS, GET_STATE_RESULT_CHARS, isAnswered, type LeadStoreState } from "../../src/lead/contracts";
+import { DAY_MS, GET_STATE_RESULT_CHARS, isAnswered, isAnswerNew, type LeadStoreState } from "../../src/lead/contracts";
 import { doneLogPath, doneRecordFor } from "../../src/lead/done-log";
 import { leadAdvertSummary } from "../../src/lead/lead-advert";
 import type { LeadCtx } from "../../src/lead/service";
@@ -13,6 +13,7 @@ let rig: Rig;
 afterEach(() => rig?.cleanup());
 
 const ctxOf = () => (rig.svc as unknown as { ctx: LeadCtx }).ctx;
+const leadEvents = () => rig.injected.filter((l) => l.kind === "lead-event").map((l) => l.text).join("\n");
 const mutate = (fn: (d: LeadStoreState) => void) => ctxOf().mutate(fn);
 const stored = (taskId: string) => readAnswer(rig.abDir, "p", taskId);
 const ask = (taskId: string, who = LOCAL) => rig.svc.request({ kind: "get_answer", taskId } as never, who);
@@ -96,6 +97,21 @@ describe("marking a goal done", () => {
     await done(1, "Freeze it.");
     expect(isAnswered(task())).toBe(true);
     expect(stored(taskId)).toBe("## Find the cause\n\nThe clock drifts.\n\n## Name the fix\n\nFreeze it.\n");
+  });
+
+  test("a follow-up that ends without an answer is not told as answered", async () => {
+    const { id, msgId, taskId, task, report, done } = await folderTask();
+    await report("The clock drifts.");
+    await done(0, "The clock drifts.");
+    expect(leadEvents()).toContain("Its answer is kept, and the user sees the task as Answered");
+    await Bun.sleep(5);
+    await rig.call(id, "add_goal", { taskId, ...goal(msgId, "Name the fix") });
+    await rig.call(id, "mark_goal_done", { goalId: task().goals[1]!.id, summary: "x", askUser: true });
+    const card = rig.svc.state().needsYou.find((n) => n.kind === "no_proof" && n.resolvedAt === undefined)!;
+    await rig.svc.request({ kind: "answer_needs_you", needsYouId: card.id, choice: "mark_done_anyway" } as never, LOCAL);
+    expect(isAnswered(task())).toBe(true);
+    expect(isAnswerNew(task())).toBe(false);
+    expect(leadEvents()).toContain("the user sees the task as Answered with its earlier answer");
   });
 
   test("a citation that is refused keeps nothing", async () => {
@@ -237,6 +253,19 @@ describe("the orchestrator reading it", () => {
       expect(r.tasks[0].answer).toMatch(/START[^]*characters of this answer left out here[^]*END/);
       expect(r.omitted.join(" ")).toContain("The kept answer is cut where marked.");
     }
+  });
+
+  test("the last report is given once: in the answer, or by itself while no answer has it", async () => {
+    const { id, taskId, report, done } = await folderTask();
+    await report(LONG);
+    const read1 = (await read(id, { taskIds: [taskId] })).tasks[0].workers[0].lastReport;
+    expect(read1.text).toContain("ask the agent if you need them");
+    await done(0, "The clock drifts between the two calls.");
+    const row = (await read(id, { taskIds: [taskId] })).tasks[0];
+    expect(row.answer).toContain("The clock drifts");
+    expect(row.workers[0].lastReport).toEqual({ at: read1.at });
+    await report("One more thing.");
+    expect((await read(id, { taskIds: [taskId] })).tasks[0].workers[0].lastReport.text).toBe("One more thing.");
   });
 
   test("a file that is gone does not fail the read", async () => {

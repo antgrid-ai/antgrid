@@ -829,6 +829,10 @@ export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state 
 export const isAnswered = (t: Pick<LeadTask, "noBranch" | "answeredAt"> & { state: string }): boolean =>
   t.noBranch === true && t.state === "done" && t.answeredAt !== undefined;
 
+/** False when the answer is from before the task was last reopened, so what finished it now left none. */
+export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAfterDone">): boolean =>
+  t.answeredAt !== undefined && t.answeredAt > (t.reopenedAfterDone?.at ?? 0);
+
 /** The branch the task's work starts from. */
 export function taskBaseBranch(task: Pick<LeadTask, "base">): string | undefined {
   return task.base?.branch;
@@ -1621,7 +1625,7 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides.",
+      "Marks a goal done from a citation: a verbatim part of a report of this task's agents, which must give the confirmation the goal expects. A pull request goal takes the http or https link in the citation. A goal marked needsEvidence also takes evidence: file paths exactly as a report wrote them; only files of known text, image and PDF types are kept, and not secrets. On a task without a branch, the whole report the citation is in is kept, and it is what the user reads as the answer. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser true, without a citation, puts the question of marking it done anyway to the user, who decides.",
     input: S({
       goalId: Id,
       summary: Str(1, 60).describe("One line shown to the user on the goal."),
@@ -1984,6 +1988,8 @@ export const LeadAdvertSummarySchema = z.object({
   tasks: z.number().int().nonnegative(),
   /** Tasks proposed but not started. */
   drafts: z.number().int().nonnegative(),
+  /** Finished tasks that ended in an answer; not in `tasks`. */
+  answered: z.number().int().positive().optional(),
   unfinished: z.number().int().nonnegative(),
   needsYou: z.number().int().nonnegative(),
   needsYouItems: z

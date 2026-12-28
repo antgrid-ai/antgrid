@@ -1,6 +1,6 @@
 import { logger } from "../logger";
 import type { ComposedPush, LeadPushEvent } from "../push/compose";
-import { isAnswered, type LeadNeedsYouKind, type LeadServiceApi, type LeadStateWire } from "./contracts";
+import { isAnswered, isAnswerNew, type LeadNeedsYouKind, type LeadServiceApi, type LeadStateWire } from "./contracts";
 import { needsYouQuestion } from "./lead-advert";
 import { clockLabel } from "./turn-outcome";
 
@@ -178,6 +178,11 @@ export class LeadPushPlanner {
   private emitDone(w: LeadStateWire, t: WireTask): void {
     const summary = ("doneSummary" in t ? t.doneSummary : undefined)?.trim();
     if (isAnswered(t)) {
+      const stored = this.deps.api.state().tasks.find((x) => x.id === t.id);
+      if (stored && !isAnswerNew(stored)) {
+        this.send(w, "done", t.id, `${t.title} is finished`, summary ? `${finish(summary)} Tap to open.` : "Tap to open.");
+        return;
+      }
       this.send(w, "done", t.id, `${t.title}: the answer is ready`, summary ? `${finish(summary)} Tap to read it.` : "Tap to read it.");
       return;
     }

@@ -13,7 +13,7 @@ import {
   type LeadWorker,
   type UserMessage,
 } from "../contracts";
-import { readAnswer } from "../answers";
+import { holdsReport, readAnswer } from "../answers";
 import { autoCloseDueAt } from "../cleanup-rules";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions } from "../decisions";
 import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
@@ -640,7 +640,10 @@ function shrinkRecord(record: TaskRecord, body: Row, notes: string[], answer: Re
   const goals = record.goals as Row[];
   const workers = record.workers as Row[];
   const over = () => sizeOf(body) > LIMIT;
-  const reports = workers.flatMap((w) => (w.lastReport ? [w.lastReport as { text: string }] : []));
+  const reports = workers.flatMap((w) => {
+    const last = w.lastReport as { text?: string } | undefined;
+    return last?.text !== undefined ? [last as { text: string }] : [];
+  });
   const full = reports.map((r) => r.text);
   // An answer over this size is what is too large, and cutting the reports first would lose them for nothing.
   answer.cut(ANSWER_CHARS.slice(0, 1));
@@ -703,6 +706,12 @@ async function readTasks(ctx: LeadCtx, ids: readonly string[]): Promise<Result> 
     if (text !== undefined) {
       delete row.answerKept;
       row.answer = text;
+      for (const w of record?.workers ?? []) {
+        const last = w.lastReport as { at: number } | undefined;
+        const report = ctx.fullReports.get(w.workerId as string)?.at(-1)?.text;
+        // The whole report is in the answer, and a cut copy says to ask the agent for the rest.
+        if (last && report !== undefined && holdsReport(text, report)) w.lastReport = { at: last.at };
+      }
     }
     tasks.push(row);
     if (sizeOf(body) <= LIMIT) continue;

@@ -16,16 +16,6 @@ export const ANSWER_CUT = "The rest of this answer was too long to keep.";
 const CUT_END = `\n\n${ANSWER_CUT}`;
 const TITLES = " · ";
 
-interface Section {
-  heading: string;
-  body: string;
-}
-
-interface Answers {
-  dropped: boolean;
-  sections: Section[];
-}
-
 /** Undefined for an id the bridge never issues, so none can name a path. */
 export function answerPath(abDir: string, projectId: string, taskId: string): string | undefined {
   if (!/^[A-Za-z0-9_-]+$/.test(taskId)) return undefined;
@@ -46,25 +36,40 @@ export function readAnswer(abDir: string, projectId: string, taskId: string): st
 
 const headingOf = (title: string): string => title.replace(/\s+/g, " ").trim();
 
-/** `titles` are the task's goal titles: a report can have headings of its own, and only these start a section. */
-function parse(text: string, titles: readonly string[]): Answers {
-  const known = new Set(titles.map(headingOf));
-  const isOurs = (h: string): boolean => known.has(h) || h.split(TITLES).every((t) => known.has(t));
-  const lines = text.split("\n");
-  const found: { heading: string; lines: string[] }[] = [];
-  lines.forEach((line, i) => {
-    const heading = line.startsWith("## ") && lines[i + 1] === "" && (i === 0 || lines[i - 1] === "") ? line.slice(3) : undefined;
-    if (heading !== undefined && (found.length === 0 || isOurs(heading))) found.push({ heading, lines: [] });
-    else found.at(-1)?.lines.push(line);
-  });
-  return {
-    dropped: text.startsWith(ANSWERS_DROPPED),
-    sections: found.map((s) => ({ heading: s.heading, body: s.lines.join("\n").replace(/^\n+/, "").trimEnd() })),
-  };
+/** A report as it is kept: whole, without its closing Now line. */
+const kept = (report: string): string =>
+  withoutClosingNow(report.replace(/\r\n?/g, "\n")).replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+
+/** Whether a kept answer has all of this report. */
+export const holdsReport = (answer: string, report: string): boolean => answer.includes(kept(report));
+
+const isOurs = (heading: string, titles: ReadonlySet<string>): boolean =>
+  titles.has(heading) || heading.split(TITLES).every((t) => titles.has(t));
+
+/** Where sections start. A report can have headings of its own, so after the first only the task's goal titles count. */
+function sectionStarts(text: string, titles: ReadonlySet<string>): number[] {
+  return [...text.matchAll(/^## (.*)\n\n/gm)]
+    .filter((m, i) => i === 0 || (isOurs(m[1]!, titles) && text.startsWith("\n\n", m.index - 2)))
+    .map((m) => m.index);
 }
 
-const render = (a: Answers): string =>
-  `${[...(a.dropped ? [ANSWERS_DROPPED] : []), ...a.sections.map((s) => `## ${s.heading}\n\n${s.body}`)].join("\n\n")}\n`;
+/** The section that already holds this report. A report may use the goal titles as its own
+ *  headings, which look like more sections, so the whole report is matched as it stands. */
+function sectionWith(text: string, report: string, starts: readonly number[]): { start: number; cut: boolean } | undefined {
+  // Only a file with one section is ever cut.
+  if (text.endsWith(`${CUT_END}\n`)) {
+    const start = starts[0]!;
+    return report.startsWith(text.slice(text.indexOf("\n", start) + 2, -CUT_END.length - 1)) ? { start, cut: true } : undefined;
+  }
+  for (const start of starts) {
+    const body = text.indexOf("\n", start) + 2;
+    const end = body + report.length;
+    if (text.startsWith(report, body) && (end === text.length - 1 || starts.includes(end + 2))) return { start, cut: false };
+  }
+  return undefined;
+}
+
+const isFull = (text: string): boolean => Buffer.byteLength(text) >= ANSWER_FILE_MAX_BYTES;
 
 function cutBytes(text: string, max: number): string {
   const bytes = Buffer.from(text);
@@ -75,24 +80,39 @@ function cutBytes(text: string, max: number): string {
   return bytes.toString("utf8", 0, end).trimEnd();
 }
 
-const uncut = (body: string): string => (body.endsWith(CUT_END) ? body.slice(0, -CUT_END.length) : body);
+function cutEnd(text: string): string {
+  const whole = text.endsWith(`${CUT_END}\n`) ? text.slice(0, -CUT_END.length - 1) : text.trimEnd();
+  return `${cutBytes(whole, ANSWER_FILE_MAX_BYTES - 2 - Buffer.byteLength(CUT_END))}${CUT_END}\n`;
+}
 
-const isSameReport = (body: string, report: string): boolean =>
-  body === report || (body.endsWith(CUT_END) && report.startsWith(uncut(body)));
+/** Drops from the oldest section on, never past the start of the newest one. */
+function dropOldest(text: string, newest: number, starts: readonly number[]): string {
+  if (!isFull(text)) return text;
+  let kept = text;
+  for (const at of starts.slice(1).filter((s) => s <= newest)) {
+    kept = `${ANSWERS_DROPPED}\n\n${text.slice(at)}`;
+    if (!isFull(kept)) return kept;
+  }
+  return cutEnd(kept);
+}
 
-function fit(a: Answers): string {
-  const size = (): number => Buffer.byteLength(render(a));
-  while (size() >= ANSWER_FILE_MAX_BYTES && a.sections.length > 1) {
-    a.sections.shift();
-    a.dropped = true;
+/** The file with one more report in it. */
+function withAnswer(before: string | undefined, title: string, report: string, titles: ReadonlySet<string>): string {
+  const section = `## ${title}\n\n${report}\n`;
+  if (before === undefined) return dropOldest(section, 0, [0]);
+  const starts = sectionStarts(before, titles);
+  const same = sectionWith(before, report, starts);
+  if (!same) {
+    const text = `${before}\n${section}`;
+    return dropOldest(text, before.length + 1, sectionStarts(text, titles));
   }
-  if (size() >= ANSWER_FILE_MAX_BYTES) {
-    const only = a.sections[0]!;
-    const body = uncut(only.body);
-    only.body = "";
-    only.body = cutBytes(body, ANSWER_FILE_MAX_BYTES - 1 - size() - Buffer.byteLength(CUT_END)) + CUT_END;
-  }
-  return render(a);
+  const headingEnd = before.indexOf("\n", same.start);
+  const heading = before.slice(same.start + "## ".length, headingEnd);
+  if (`${TITLES}${heading}${TITLES}`.includes(`${TITLES}${title}${TITLES}`)) return before;
+  const text = `${before.slice(0, headingEnd)}${TITLES}${title}${before.slice(headingEnd)}`;
+  if (!isFull(text)) return text;
+  // A title is not worth dropping an answer for.
+  return same.cut ? cutEnd(text) : before;
 }
 
 /** Puts the file back as it was, unless something else was added since. Never throws. */
@@ -106,18 +126,10 @@ export function addAnswer(
   a: { title: string; report: string; titles: readonly string[] },
 ): UndoAnswer | undefined {
   const path = answerPath(abDir, projectId, taskId);
-  const report = withoutClosingNow(a.report.replace(/\r\n?/g, "\n")).replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
-  if (path === undefined || report.trim() === "") return undefined;
-  const title = headingOf(a.title);
+  const report = kept(a.report);
+  if (path === undefined || report === "") return undefined;
   const before = readAnswer(abDir, projectId, taskId);
-  const answers = before === undefined ? { dropped: false, sections: [] } : parse(before, a.titles);
-  const last = answers.sections.at(-1);
-  if (last && isSameReport(last.body, report)) {
-    if (!`${TITLES}${last.heading}${TITLES}`.includes(`${TITLES}${title}${TITLES}`)) last.heading += `${TITLES}${title}`;
-  } else {
-    answers.sections.push({ heading: title, body: report });
-  }
-  const after = fit(answers);
+  const after = withAnswer(before, headingOf(a.title), report, new Set(a.titles.map(headingOf)));
   const write = (text: string): void => atomicWriteFile(path, text, { fileMode: 0o600 });
   write(after);
   return () => {

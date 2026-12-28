@@ -496,13 +496,9 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   symlinks, inside a worker's folder or the task's evidence inbox (`src/lead/evidence.ts`). The app
   reads the copy by evidence id through `get_evidence`; a path never crosses the wire and the reply
   is never cached by the request replay.
-- **What a folder task finds is kept as a file.** `mark_goal_done` on a `noBranch` task adds the
-  worker's whole report to `lead-answers/<taskId>.md` beside the store (`src/lead/answers.ts`) and
-  sets `answeredAt`; a failed write is logged and the goal is still marked. Such a task, once done,
-  is answered (`isAnswered`): there is something to read and nothing to review, so the advert does
-  not count it. The file lives as long as the done record: nothing prunes it when the store drops
-  the task. The app reads it by task id through `get_answer`, never cached by the request replay,
-  and the Lead through `get_state`.
+- **What a folder task finds is kept as a file.** The report that proves a goal goes to
+  `lead-answers/<taskId>.md` beside the store (`src/lead/answers.ts`). `isAnswered`
+  (`src/lead/contracts.ts`) is mirrored by hand in the app's `LeadTaskModel`.
 - **A tracker is written only on the user's words.** `propose_todos` with a tracker source needs
   `askedBy` and `askedQuote` from an authorizing user message (`NOT_ASKED` otherwise); an update to
   the tracker is a worker goal, or the Lead's own call through the user's connectors when the user

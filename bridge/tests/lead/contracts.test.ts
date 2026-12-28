@@ -573,6 +573,7 @@ test("the tool descriptions state the no-branch and evidence rules", () => {
   expect(text("create_task")).toContain("must change nothing");
   expect(text("create_task")).toContain("takes no base, newBranch, merge goal or pull request goal");
   expect(text("mark_goal_done")).toContain("needsEvidence");
+  expect(text("mark_goal_done")).toContain("On a task without a branch, the whole report the citation is in is kept, and it is what the user reads as the answer.");
   expect(text("propose_todos")).toContain("tracker");
 });
 

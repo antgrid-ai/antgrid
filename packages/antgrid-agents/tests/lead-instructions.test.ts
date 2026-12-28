@@ -173,7 +173,7 @@ test("a finished task takes more work as a goal, and only the user or the timer 
 });
 
 test("a task without a branch ends in an answer, and a follow-up is one more goal on it", () => {
-  says("which Antgrid keeps and the user sees as Answered", "A follow-up is a goal on the same task unless the answer already covers it.",
+  says("A task without a branch ends in an answer.", "or as Answered when its answer is kept", "A follow-up the answer already covers needs no new goal.",
     "Where it goes next is the user's call");
 });
 

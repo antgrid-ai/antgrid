@@ -83,9 +83,11 @@ describe("what the Lead reads about finished and dead tasks", () => {
 
   test("the finished-task event names who marks it Done", () => {
     expect(LEAD_EVENT.task_done({ t: "Fix" })).toContain("Ready for review until they, or the timer, mark it Done.");
-    const answered = LEAD_EVENT.task_done({ t: "Fix", noBranch: 1, answered: 1 });
+    const answered = LEAD_EVENT.task_done({ t: "Fix", noBranch: 1, answered: "now" });
     expect(answered).toContain("is done. Its answer is kept, and the user sees the task as Answered until they, or the timer, mark it Done.");
     expect(answered).not.toContain("Ready for review");
+    const older = LEAD_EVENT.task_done({ t: "Fix", noBranch: 1, answered: "before" });
+    expect(older).toContain("is done. Nothing was kept for what finished it now, so the user sees the task as Answered with its earlier answer until they");
   });
 
   test("a wait on a cancelled or removed task says it cannot end", () => {

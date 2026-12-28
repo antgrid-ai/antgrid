@@ -59,6 +59,44 @@ describe("the answer file", () => {
     expect(read()).toBe(`## Find the cause · Name the fix\n\n${report}\n`);
   });
 
+  test("a report that uses the goal titles as its headings is kept once for all of them", () => {
+    const report = "## Find the cause\n\nIt drifts.\n\n## Name the fix\n\nFreeze it.";
+    for (const t of ["Find the cause", "Name the fix", "Name the fix"]) add(t, report);
+    expect(read()).toBe(`## Find the cause · Name the fix\n\n${report}\n`);
+    add("Name the fix", "Something new.");
+    expect(read()).toBe(`## Find the cause · Name the fix\n\n${report}\n\n## Name the fix\n\nSomething new.\n`);
+  });
+
+  test("a report is known again with another one after it", () => {
+    add("Find the cause", "A.");
+    add("Name the fix", "B.");
+    add("Check A · B", "A.");
+    expect(read()).toBe("## Find the cause · Check A · B\n\nA.\n\n## Name the fix\n\nB.\n");
+  });
+
+  test("a report that only starts like a kept one is a new answer", () => {
+    add("Find the cause", "It drifts.\n\nBy an hour.");
+    add("Name the fix", "It drifts.");
+    expect(read()).toBe("## Find the cause\n\nIt drifts.\n\nBy an hour.\n\n## Name the fix\n\nIt drifts.\n");
+  });
+
+  test("a full file does not drop an answer to name one more goal", () => {
+    const a = "a".repeat(100_000);
+    add("Find the cause", a);
+    add("Name the fix", "b".repeat(ANSWER_FILE_MAX_BYTES - Buffer.byteLength(read()!) - 25));
+    const before = read()!;
+    expect(before).toContain(a);
+    add("Check A · B", a);
+    expect(read()).toBe(before);
+  });
+
+  test("a full file never drops into the newest report, whatever headings it has", () => {
+    add("Find the cause", "a".repeat(210_000));
+    const report = `Both.\n\n## Find the cause\n\n${"b".repeat(60_000)}\n\n## Name the fix\n\nFreeze it.`;
+    add("Name the fix", report);
+    expect(read()).toBe(`${ANSWERS_DROPPED}\n\n## Name the fix\n\n${report}\n`);
+  });
+
   test("a goal title holding the separator is still one title", () => {
     add("Check A · B", "x");
     add("Check A · B", "x");

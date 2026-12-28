@@ -732,17 +732,18 @@ test("the worker preamble asks for a report that leads with the claim", () => {
   expect(pre).toContain("then what you ran and its result");
 });
 
-test("an agent in the user's folder, which commits nothing, is asked to lead with what it found", () => {
+test("an agent in the user's folder, which commits nothing, is asked for the whole answer in every report", () => {
   const pre = renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true });
   expect(pre).toContain("commit nothing");
-  expect(pre).toContain("leads with the claim (what you did or found,");
-  expect(pre).not.toContain("the commit, pushed or not");
+  expect(pre).toContain("when you are asked to add or confirm something, give the whole answer again with it");
+  expect(pre.split("\n").at(-1)).toStartWith("- End every turn with that report, then what you ran and its result. Put two lines last,");
+  expect(pre).not.toMatch(/concise|pushed/);
 });
 
-test("every instruction the lead relays repeats the claim-first report", () => {
-  for (const inProjectFolder of [false, true]) {
-    const text = renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder });
-    expect(text).toContain("end with a concise report as you were asked: lead with the claim");
-    expect(text).not.toContain("short summary of what changed");
-  }
+test("every instruction the lead relays repeats the report the agent was asked for", () => {
+  const copy = renderLeadInstruction({ taskTitle: "T", text: "x" });
+  expect(copy).toContain("end with a concise report as you were asked: lead with the claim, then what you ran and its result");
+  const folder = renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder: true });
+  expect(folder).toContain("end with a report as you were asked: the whole answer to the goal it is about, not only what is new, conclusion first, then what you ran and its result");
+  expect(folder).not.toContain("concise");
 });
