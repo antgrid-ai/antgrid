@@ -720,7 +720,7 @@ String leadRowDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
 /// The sidebar row's count: open tasks, else what waits for review, and the
 /// drafts waiting on the user. Finished work beside open work is left out, and
 /// answers show only when nothing else does.
-String leadRowCount({
+String? leadRowCount({
   required int open,
   required int toReview,
   required int drafts,
@@ -734,7 +734,7 @@ String leadRowCount({
     if (drafts > 0) leadRowDrafts(drafts),
   ];
   if (parts.isNotEmpty) return parts.join(' · ');
-  return answered > 0 ? leadStatusAnswered(answered) : kLeadRowNoOpenTasks;
+  return answered > 0 ? leadStatusAnswered(answered) : null;
 }
 const String kLeadRowNoOpenTasks = 'No open tasks';
 const String kLeadRowNeedsYouTitle = 'A task needs you';
