@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundledPluginPath, materializeAgentAssets } from "../src/plugin-root";
+import { bundledPluginPath, materializeAgentAssets, refreshInstalledHooks } from "../src/plugin-root";
 
 test("materialized assets match their source and have stable content addresses", () => {
   const dir = mkdtempSync(join(tmpdir(), "antgrid-assets-"));
@@ -13,6 +13,31 @@ test("materialized assets match their source and have stable content addresses",
       expect(readFileSync(join(first, file), "utf8")).toBe(readFileSync(join(import.meta.dir, "../assets", file), "utf8"));
     }
     expect(() => bundledPluginPath(dir, "..", "outside")).toThrow("Unknown bundled agent asset");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hook scripts installed by an earlier version are brought up to date in place", () => {
+  const dir = mkdtempSync(join(tmpdir(), "antgrid-assets-"));
+  try {
+    const old = join(dir, "agent-assets", "a".repeat(64));
+    const foreign = join(dir, "agent-assets", "not-a-digest");
+    for (const root of [old, foreign]) {
+      mkdirSync(join(root, "hooks"), { recursive: true });
+      writeFileSync(join(root, "hooks", "on-stop"), "old");
+    }
+    mkdirSync(join(old, "opencode"));
+    writeFileSync(join(old, "opencode", "plugin.ts"), "old");
+
+    refreshInstalledHooks(dir);
+
+    expect(readFileSync(join(old, "hooks", "on-stop"), "utf8"))
+      .toBe(readFileSync(join(import.meta.dir, "../assets/hooks/on-stop"), "utf8"));
+    expect(readFileSync(join(old, "opencode", "plugin.ts"), "utf8")).toBe("old");
+    expect(existsSync(join(old, "hooks", "on-notification"))).toBe(false);
+    expect(readFileSync(join(foreign, "hooks", "on-stop"), "utf8")).toBe("old");
+    expect(() => refreshInstalledHooks(join(dir, "missing"))).not.toThrow();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

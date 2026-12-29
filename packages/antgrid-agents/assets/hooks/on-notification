@@ -4,6 +4,12 @@
 # Reads hook event JSON from stdin to determine notification type.
 set -euo pipefail
 
+# Copilot runs a project's Claude hooks too, and our Copilot plugin already
+# reports its turns. Only Copilot's own hook runner sets COPILOT_PROJECT_DIR.
+# COPILOT_CLI is no substitute: a Claude Code started from Copilot's shell
+# inherits it, and its hooks must still report.
+[ -z "${COPILOT_PROJECT_DIR:-}" ] || exit 0
+
 # Resolves $PORT (env-first, file fallback, numeric-validated) or exits 0.
 source "${BASH_SOURCE[0]%/*}/_resolve-api-port.sh"
 

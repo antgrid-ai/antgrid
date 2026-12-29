@@ -101,6 +101,7 @@ import { WORKTREE_SESSIONS_SUPPORTED } from "./worktree-capability";
 import { SchedulerService, SchedulerLaunchError, type SchedulerAuthor, type SchedulerGuard } from "./scheduler/service";
 import { ScheduleInputSchema, SchedulePatchSchema, isActiveRun, publicSchedule, type Schedule, type ScheduleInput, type SchedulePatch, type SchedulerRun } from "./scheduler/models";
 import { SchedulerRefusal, type AgentCaller, type SchedulerAgentMethod } from "./scheduler/agent";
+import { refreshInstalledHooks } from "antgrid-agents/assets";
 import { agentSpec, schedulingModesForAgent } from "antgrid-agents/builtins";
 import { baseSlotDeviceId } from "./relay-slot";
 import { SchedulerRequestSchemas } from "./scheduler/requests";
@@ -1085,6 +1086,7 @@ export class HostServer {
       ...(this.opts.ownerBuild ? { ownerBuild: this.opts.ownerBuild } : {}),
     });
     log.info(`host control plane ready on 127.0.0.1:${listener.port}; host.json written`);
+    refreshInstalledHooks(resolveAbDir());
     // Open the always-on remote control plane only when the machine has remote
     // config (device auth + relay endpoints). Local-only hosts have no relay.
     // Best-effort: a control-plane open failure (e.g. the OAuth mint throwing in

@@ -64,6 +64,8 @@ including historical replay timestamps. Replays remain atomic batches.
 Assets use Bun text imports so compiled executables carry their contents.
 `materializeAgentAssets` writes content-addressed files into host-selected storage.
 Do not delete an old content directory while an external agent may still use it.
+`refreshInstalledHooks` updates the `hooks/` scripts inside those old directories,
+because project settings files written by the installer keep pointing at them.
 
 Run tests and typechecks from the workspace root:
 
