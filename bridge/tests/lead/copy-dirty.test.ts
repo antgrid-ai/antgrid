@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyDirty, copyState } from "../../src/lead/cleanup-rules";
@@ -38,6 +38,18 @@ describe("copyDirty", () => {
     writeFileSync(join(r, "readme.txt"), "readme\r\n");
     await git(r, ["add", "readme.txt"]);
     expect(await copyDirty(defaultLeadGit, r)).toBe(false);
+  });
+
+  test("a binary rewritten with the same bytes is not work beside a line-ending change", async () => {
+    const r = await repo();
+    const bin = join(r, "icon.bin");
+    await commitFile(r, "icon.bin", "a\0b", "binary");
+    const later = new Date(Date.now() + 10_000);
+    utimesSync(bin, later, later);
+    writeFileSync(join(r, "readme.txt"), "readme\r\n");
+    expect(await copyDirty(defaultLeadGit, r)).toBe(false);
+    writeFileSync(bin, "a\0c");
+    expect(await copyDirty(defaultLeadGit, r)).toBe(true);
   });
 
   test("a real edit is work, staged or not", async () => {

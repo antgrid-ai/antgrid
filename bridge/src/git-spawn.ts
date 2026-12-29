@@ -26,9 +26,10 @@
 // the lock (the bridge exiting mid-poll) can leave an empty `index.lock` that
 // blocks every later write in that checkout. The cost: `--name-only`,
 // `--name-status` and `--raw` against the working tree then also list files
-// whose timestamp changed and content did not, so read those from `status` or
-// `--numstat`. It is passed to `diff` alone because git hands `-c` settings
-// down to hooks, and a user's commit hook may rely on one of those forms.
+// whose timestamp changed and content did not, and `--numstat` and `--stat` do
+// so for binary files, so read those from `status` or the patch. It is passed
+// to `diff` alone because git hands `-c` settings down to hooks, and a user's
+// commit hook may rely on one of those forms.
 //
 // `GIT_TERMINAL_PROMPT=0` turns a credential prompt into a failure. Nothing
 // here has a terminal on which to answer one, so a prompt could only ever
