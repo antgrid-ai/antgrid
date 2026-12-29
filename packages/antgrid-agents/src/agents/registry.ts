@@ -18,7 +18,6 @@ import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES as CLAUDE_PERMISSION_MODES }
 import { resolveClaudeTranscriptTitle } from "./claude-code/title";
 import { codexThreadExistsSync, resolveCodexThreadTitle } from "./codex/title";
 import { copilotSessionExistsSync, resolveCopilotSessionTitle } from "./github-copilot/title";
-import { injectConfig } from "./config-inject";
 import { ETX } from "./types";
 import * as antigravityHooks from "./antigravity/hooks";
 import * as claudeHooks from "./claude-code/hooks";
