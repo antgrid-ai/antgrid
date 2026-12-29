@@ -891,11 +891,12 @@ const String kLeadDecisionGone = 'That decision is no longer there.';
 
 // ---- Triage and lead questions ---------------------------------------------
 
-String leadTriageMoreFor(String s) => 'More for $s';
-String leadTriageMoreForSent(String s) => 'More for $s · sent to its agent';
-String leadTriageNewGoalOn(String s) => 'New goal on $s';
-const String kLeadTriageNewTask = 'New task';
-String leadTriageNewTasks(int n) => 'New tasks · $n';
+// Each is followed by the task's name.
+const String kLeadTriageMoreFor = 'More for';
+const String kLeadTriageSentTo = 'Sent to';
+const String kLeadTriageNewGoalOn = 'New goal on';
+const String kLeadTriageNewTask = 'New task:';
+String leadTriageNewTasks(int n) => '$n new tasks';
 const String kLeadTryAgain = 'Try again';
 const String kLeadMakeThisATask = 'Make this a task';
 String leadAddThisTo(String s) => 'Add this to $s';

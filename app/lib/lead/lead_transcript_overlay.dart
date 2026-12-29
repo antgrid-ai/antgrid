@@ -10,7 +10,6 @@ import 'lead_reply_actions.dart';
 import 'lead_user_prefix.dart';
 
 const kLeadRowConfirm = 'lead.confirm';
-const kLeadRowTriage = 'lead.triage';
 const kLeadRowLeadAnswered = 'lead.answered';
 const kLeadRowDecision = 'lead.decision';
 const kLeadRowAnswerTo = 'lead.answer_to';
@@ -25,6 +24,9 @@ const kLeadRowStopped = 'lead.stopped';
 const kLeadRowCompacting = 'lead.compacting';
 
 const kLeadReplyMenu = 'lead.reply_menu';
+
+/// What the message a reply answers started or changed, under that reply.
+const kLeadReplyFooter = 'lead.reply_footer';
 
 typedef LeadConfirmPayload = ({
   LeadTaskModel task,
@@ -66,14 +68,12 @@ String? leadTakeoverFrom(String text) {
   return text.substring(kLeadTakeoverPrefix.length, end);
 }
 
-// Within one insertion point: a link right after the reply it belongs to, then
-// task rows, then the time-placed rows, so a later row never jumps a card. The
-// caption of an answer sorts last because it sits above the bubble that follows
-// the earlier turn's rows.
-const int _rankTriage = 0;
-const int _rankTask = 1;
-const int _rankTimed = 2;
-const int _rankAnswerTo = 3;
+// Within one insertion point: task rows, then the time-placed rows, so a later
+// row never jumps a card. The caption of an answer sorts last because it sits
+// above the bubble that follows the earlier turn's rows.
+const int _rankTask = 0;
+const int _rankTimed = 1;
+const int _rankAnswerTo = 2;
 
 // Sorts unanchored tasks (by when they were asked) after the anchored ones that
 // share the tail position, which sort by their order.
@@ -308,8 +308,13 @@ class LeadRowMerger {
       };
     }
     final targets = _replyTargets(base);
-    final answered = targets.values.toSet();
-    // Triage rows, after the Lead's first reply to the owner's message.
+    final closing = <String, MessageRowData>{};
+    for (final row in out) {
+      if (row is! MessageRowData) continue;
+      final messageId = targets[row.item.itemId];
+      if (messageId != null) closing.putIfAbsent(messageId, () => row);
+    }
+    final footers = <String, LeadTriageContent>{};
     ids.forEach((messageId, userIndex) {
       final m = messageById[messageId];
       if (m == null) return;
@@ -324,39 +329,33 @@ class LeadRowMerger {
           ), key: messageId),
         );
       }
-      final triage = _triage[messageId];
-      if (triage == null) return;
       final end = turnEnd(userIndex);
-      for (var i = userIndex + 1; i < end; i++) {
-        final r = out[i];
-        if (r is MessageRowData && !r.isUser) {
-          add(
-            i + 1,
-            _rankTriage,
-            0,
-            TranscriptRow.extension(kLeadRowTriage, triage, key: messageId),
-          );
-          // The reply's menu has to act on the message whose line sits by it,
-          // though a hidden delivery ended that message's turn.
-          if (!answered.contains(messageId)) {
-            final reply = out
-                .getRange(i, end)
-                .whereType<MessageRowData>()
-                .firstWhereOrNull((r) => r.isReply);
-            if (reply != null) {
-              targets.putIfAbsent(reply.item.itemId, () => messageId);
-            }
-          }
-          break;
-        }
-      }
+      final replies = out
+          .getRange(userIndex + 1, end)
+          .whereType<MessageRowData>()
+          .where((r) => !targets.containsKey(r.item.itemId));
+      // A hidden delivery can end the message's turn before its closing reply.
+      // Only a later message shows that no closing reply will come, so until
+      // then nothing is placed that would have to move.
+      final reply =
+          closing[messageId] ??
+          replies.firstWhereOrNull((r) => r.isReply) ??
+          (end < tail ? replies.lastOrNull : null);
+      if (reply == null) return;
+      targets[reply.item.itemId] = messageId;
+      final triage = _triage[messageId];
+      if (triage != null) footers[reply.item.itemId] = triage;
     });
     for (final (i, row) in out.indexed) {
-      if (row is! MessageRowData || !row.isReply) continue;
-      out[i] = row.withReplyMenu((
-        kind: kLeadReplyMenu,
-        target: targets[row.item.itemId] ?? '',
-      ));
+      if (row is! MessageRowData) continue;
+      if (!row.isReply && !targets.containsKey(row.item.itemId)) continue;
+      final footer = footers[row.item.itemId];
+      out[i] = row.withReplyChrome(
+        menu: (kind: kLeadReplyMenu, target: targets[row.item.itemId] ?? ''),
+        footer: footer == null
+            ? null
+            : (kind: kLeadReplyFooter, payload: footer),
+      );
     }
 
     // Plan cards hang from the message that asked for the plan.

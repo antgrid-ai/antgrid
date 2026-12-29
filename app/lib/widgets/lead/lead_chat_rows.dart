@@ -4,6 +4,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_open_task.dart';
 import '../../lead/lead_primary.dart';
 import '../../lead/lead_reply_actions.dart';
 import '../../lead/lead_strings.dart';
@@ -11,41 +12,154 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../lead/open_lead.dart' show openLeadChat;
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart' show LeadTaskGroup;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
 import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/relative_time.dart' show clockTime;
 import '../carbon_disclosure_button.dart';
+import '../transcript/rows/message_row.dart' show MessageFooter;
+import '../transcript/transcript_carbon_kit.dart'
+    show transcriptFooterLineHeight;
 
-/// What sits under an owner message: what it started, changed or was passed on
-/// to, and what the Lead took for granted.
-class LeadTriageLine extends StatelessWidget {
-  const LeadTriageLine({super.key, required this.content});
+/// What sits under the reply to an owner message: what the message started,
+/// changed or was passed on to, and what the Lead took for granted.
+MessageFooter leadTriageFooter(String sessionId, LeadTriageContent content) {
+  final (:retried, :assumed, :task, :newTasks) = content;
+  final said = retried
+      ? kLeadTryAgainDone
+      : assumed == null
+      ? null
+      : leadAssumed(assumed);
+  if (said != null && task == null && newTasks == null) {
+    return (note: null, line: _TriageText(said, last: true));
+  }
+  return (
+    note: said == null ? null : _TriageText(said),
+    line: _TriageLink(sessionId: sessionId, content: content),
+  );
+}
 
-  final LeadTriageContent content;
+TextStyle _quiet(CarbonThemeData theme) =>
+    theme.typography.body.copyWith(color: theme.colors.textSecondary);
+
+class _TriageText extends StatelessWidget {
+  const _TriageText(this.text, {this.last = false});
+
+  final String text;
+
+  /// Nothing follows, so the row's actions sit beside its last line.
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    final quiet = theme.typography.body.copyWith(
-      color: theme.colors.textSecondary,
+    final style = _quiet(CarbonTheme.of(context));
+    final textLine =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
+    final inset = (transcriptFooterLineHeight(context) - textLine) / 2;
+    return Padding(
+      padding: EdgeInsets.only(top: inset, bottom: last ? inset : 0),
+      child: Text(text, style: style),
     );
-    if (content.retried) return Text(kLeadTryAgainDone, style: quiet);
-    final (retried: _, :tag, :assumed) = content;
+  }
+}
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (tag != null) CarbonTag(label: tag, size: CarbonTagSize.small),
-        if (assumed != null)
-          Padding(
-            padding: EdgeInsets.only(
-              top: tag == null ? 0 : CarbonSpacing.spacing02,
-            ),
-            child: Text(leadAssumed(assumed), style: quiet),
+class _TriageLink extends ConsumerWidget {
+  const _TriageLink({required this.sessionId, required this.content});
+
+  final String sessionId;
+  final LeadTriageContent content;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final link = switch ((content.task, content.newTasks)) {
+      (final task?, _) => _TaskPhrase(
+        task: task,
+        style: _quiet(CarbonTheme.of(context)),
+        onOpen: () => switch (task.openId) {
+          final taskId? => openLeadTask(
+            context,
+            ref,
+            sessionId: sessionId,
+            taskId: taskId,
           ),
-      ],
+          null => openLeadTasks(
+            context,
+            ref,
+            sessionId,
+            group: LeadTaskGroup.upNext,
+          ),
+        },
+      ),
+      (_, final count?) => CarbonLink(
+        label: leadTriageNewTasks(count),
+        onPressed: () => openLeadTasks(context, ref, sessionId),
+      ),
+      _ => const SizedBox.shrink(),
+    };
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: transcriptFooterLineHeight(context),
+      ),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: 1,
+        heightFactor: 1,
+        child: link,
+      ),
+    );
+  }
+}
+
+/// A few quiet words, then the task's name, which opens it.
+class _TaskPhrase extends StatelessWidget {
+  const _TaskPhrase({
+    required this.task,
+    required this.style,
+    required this.onOpen,
+  });
+
+  final LeadTriageTask task;
+  final TextStyle style;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final prefix = task.prefix;
+    final name = task.name;
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          // Capped so that large text cannot push the name off the line.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+            child: ExcludeSemantics(
+              child: Text(
+                prefix,
+                style: style,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          // Stands for a space, so it grows with the text.
+          SizedBox(
+            width: MediaQuery.textScalerOf(
+              context,
+            ).scale(CarbonSpacing.spacing02),
+          ),
+          Flexible(
+            child: CarbonLink(
+              label: name,
+              semanticLabel: '$prefix $name',
+              onPressed: onOpen,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

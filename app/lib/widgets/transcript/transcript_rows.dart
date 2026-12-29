@@ -31,6 +31,10 @@ class ExtensionRowData extends TranscriptRow {
 /// values keep a row's widget.
 typedef TranscriptReplyMenuRef = ({String kind, String target});
 
+/// Names a registered footer builder and what it shows under a reply. A record
+/// so that equal values keep a row's widget.
+typedef TranscriptFooterRef = ({String kind, Object payload});
+
 class MessageRowData extends TranscriptRow {
   final AgentItem item;
   final String turnId;
@@ -46,6 +50,9 @@ class MessageRowData extends TranscriptRow {
 
   /// Puts the Copy action in a menu with others; null keeps the plain button.
   final TranscriptReplyMenuRef? replyMenu;
+
+  /// Shown under the text, its last line shared with the row's actions.
+  final TranscriptFooterRef? footer;
   const MessageRowData(
     this.item, {
     this.turnId = '',
@@ -54,16 +61,22 @@ class MessageRowData extends TranscriptRow {
     this.usage,
     this.isReply = false,
     this.replyMenu,
+    this.footer,
   });
 
-  MessageRowData withReplyMenu(TranscriptReplyMenuRef menu) => MessageRowData(
+  /// This row as a reply, even one its turn did not close with.
+  MessageRowData withReplyChrome({
+    required TranscriptReplyMenuRef menu,
+    TranscriptFooterRef? footer,
+  }) => MessageRowData(
     item,
     turnId: turnId,
     isUser: isUser,
     timestamp: timestamp,
     usage: usage,
-    isReply: isReply,
+    isReply: true,
     replyMenu: menu,
+    footer: footer,
   );
 
   @override

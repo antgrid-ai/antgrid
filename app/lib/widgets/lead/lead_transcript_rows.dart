@@ -52,7 +52,11 @@ void registerLeadTranscript() {
   if (_registered) return;
   _registered = true;
   registerTranscriptRowBuilder(kLeadRowConfirm, _confirmRow);
-  registerTranscriptRowBuilder(kLeadRowTriage, _triageRow);
+  registerTranscriptFooter(
+    kLeadReplyFooter,
+    (sessionId, payload) =>
+        leadTriageFooter(sessionId, payload as LeadTriageContent),
+  );
   registerTranscriptRowBuilder(kLeadRowLeadAnswered, _leadAnsweredRow);
   registerTranscriptRowBuilder(kLeadRowAnswerTo, _answerToRow);
   registerTranscriptRowBuilder(kLeadRowDecision, _decisionRow);
@@ -141,9 +145,6 @@ Widget _confirmRow(BuildContext context, String sessionId, Object payload) {
     ),
   );
 }
-
-Widget _triageRow(BuildContext context, String sessionId, Object payload) =>
-    _band(LeadTriageLine(content: payload as LeadTriageContent));
 
 Widget _leadAnsweredRow(BuildContext context, String sessionId, Object payload) {
   final p = payload as ({LeadAnswerSummary answer, LeadTaskModel task});
@@ -399,6 +400,7 @@ TranscriptSessionExtras? _extras(
       ),
       composer: const _ClosedChatLine(),
       allowRevert: false,
+      replyActionsAtEnd: true,
       showPermissionPrompts: false,
     );
   }
@@ -408,6 +410,7 @@ TranscriptSessionExtras? _extras(
     // tied to the first state frame, and the tree keeps one shape.
     return TranscriptSessionExtras(
       allowRevert: false,
+      replyActionsAtEnd: true,
       wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
       showPermissionPrompts: false,
     );
@@ -478,6 +481,7 @@ TranscriptSessionExtras? _extras(
     );
   }
   return TranscriptSessionExtras(
+    replyActionsAtEnd: true,
     rows: (base) => _withMarks(
       sessionId,
       _withReady(

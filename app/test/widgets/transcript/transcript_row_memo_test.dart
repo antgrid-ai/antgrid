@@ -57,7 +57,7 @@ void main() {
         item,
         isUser: false,
         isReply: true,
-      ).withReplyMenu((kind: 'demo', target: target));
+      ).withReplyChrome(menu: (kind: 'demo', target: target));
       memo.widgetFor(row('u1'), 0, 0, build);
       memo.widgetFor(row('u1'), 0, 0, build);
       expect(builds, 1);
@@ -69,6 +69,22 @@ void main() {
         0,
         build,
       );
+      expect(builds, 3);
+    });
+
+    test('message rows reuse their widget for an equal footer only', () {
+      final item = _item('a');
+      MessageRowData row(Object? payload) =>
+          MessageRowData(item, isUser: false, isReply: true).withReplyChrome(
+            menu: (kind: 'demo', target: 'u1'),
+            footer: payload == null ? null : (kind: 'demo', payload: payload),
+          );
+      memo.widgetFor(row((name: 'x', at: (id: 't1'))), 0, 0, build);
+      memo.widgetFor(row((name: 'x', at: (id: 't1'))), 0, 0, build);
+      expect(builds, 1);
+      memo.widgetFor(row((name: 'x', at: (id: 't2'))), 0, 0, build);
+      expect(builds, 2);
+      memo.widgetFor(row(null), 0, 0, build);
       expect(builds, 3);
     });
 

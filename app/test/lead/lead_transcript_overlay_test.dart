@@ -22,7 +22,8 @@ MessageRowData _user(int n, {String? text, int? minute}) => MessageRowData(
   timestamp: minute == null ? null : DateTime(2026, 12, 12, 10, minute),
 );
 
-MessageRowData _reply(int n, {int? minute}) => MessageRowData(
+MessageRowData _reply(int n, {int? minute, bool isReply = true}) =>
+    MessageRowData(
   AgentItem(
     itemId: 'a$n',
     kind: 'message',
@@ -32,8 +33,16 @@ MessageRowData _reply(int n, {int? minute}) => MessageRowData(
   ),
   turnId: 't$n',
   isUser: false,
+  isReply: isReply,
   timestamp: minute == null ? null : DateTime(2026, 12, 12, 10, minute),
 );
+
+/// The line each reply carries, by the reply's item id.
+Map<String, LeadTriageContent> _lines(List<TranscriptRow> rows) => {
+  for (final r in rows.whereType<MessageRowData>())
+    if (r.footer case (kind: kLeadReplyFooter, :final payload))
+      r.item.itemId: payload as LeadTriageContent,
+};
 
 ToolCallRowData _tool(int n) => ToolCallRowData(
   AgentItem(itemId: 'tool$n', kind: 'tool_call', toolKind: 'execute'),
@@ -202,7 +211,7 @@ void main() {
 
   test("a new state refreshes a message's line", () {
     final merger = LeadRowMerger();
-    LeadTriageContent line(int? notThisAt) =>
+    LeadTriageContent line(int? notThisAt) => _lines(
         merger
                 .merge(
                   base,
@@ -220,11 +229,8 @@ void main() {
                     ],
                   ),
                   raw: false,
-                )
-                .whereType<ExtensionRowData>()
-                .singleWhere((r) => r.kind == kLeadRowTriage)
-                .payload
-            as LeadTriageContent;
+                ),
+      )['a1']!;
     expect(line(null).retried, isFalse);
     expect(line(9).retried, isTrue);
   });
@@ -418,28 +424,90 @@ void main() {
   Map<String, Object?> read() =>
       leadTriageJson(outcome: 'follow_up', taskIds: ['t1']);
 
-  test('triage row follows the first reply to the message it reads', () {
-    final out = LeadRowMerger().merge(
-      base,
-      _state(
-        [_task('t1', 1)],
-        userMessages: [
-          leadUserMessageJson(_id(2), taskId: 't1', triage: read()),
-        ],
-      ),
-      raw: false,
+  group('the line under a reply', () {
+    LeadStateModel state(List<int> messages) => _state(
+      [_task('t1', 1)],
+      userMessages: [for (final n in messages) _msg(n, triage: read())],
     );
-    expect(_labels(out), [
-      'u1',
-      'a1',
-      'u2',
-      'a2',
-      'lead.triage:${_id(2)}',
-      'working',
-    ]);
+
+    for (final raw in [false, true]) {
+      test('is on the closing reply whose menu acts on its message, '
+          'raw=$raw', () {
+        final out = LeadRowMerger().merge(
+          [_user(1), _reply(1, isReply: false), _reply(2), _user(3), _reply(3)],
+          state([1]),
+          raw: raw,
+        );
+        expect(_labels(out), ['u1', 'a1', 'a2', 'u3', 'a3']);
+        expect(_lines(out), {
+          'a2': (
+            retried: false,
+            assumed: null,
+            task: (prefix: 'More for', name: 'Tt1', openId: 't1'),
+            newTasks: null,
+          ),
+        });
+        final a2 = out.whereType<MessageRowData>().firstWhere(
+          (r) => r.item.itemId == 'a2',
+        );
+        expect(a2.replyMenu?.target, _id(1));
+      });
+    }
+
+    test('waits while the reply is still being written', () {
+      final running = LeadRowMerger().merge(
+        [_user(1), _reply(1, isReply: false), _working],
+        state([1]),
+        raw: false,
+      );
+      expect(_labels(running), ['u1', 'a1', 'working']);
+      expect(_lines(running), isEmpty);
+    });
+
+    test('of a message steered over in one turn is on the last text before '
+        'the next message', () {
+      final rows = <TranscriptRow>[
+        _user(1),
+        _reply(1, isReply: false),
+        _reply(2, isReply: false),
+        _user(2),
+        _reply(3),
+      ];
+      final out = LeadRowMerger().merge(rows, state([1, 2]), raw: false);
+      expect(_labels(out), ['u1', 'a1', 'a2', 'u2', 'a3']);
+      expect(_lines(out).keys, ['a2', 'a3']);
+      final a2 = out.whereType<MessageRowData>().firstWhere(
+        (r) => r.item.itemId == 'a2',
+      );
+      // Without this the row would not draw the menu.
+      expect(a2.isReply, isTrue);
+      expect(a2.replyMenu?.target, _id(1));
+    });
+
+    test('of a message sent twice shows once, on the first closing reply', () {
+      final again = MessageRowData(
+        _user(1).item.copyWith(itemId: 'u1again'),
+        turnId: 't1again',
+        isUser: true,
+      );
+      final out = LeadRowMerger().merge(
+        [_user(1), _reply(1), again, _reply(3)],
+        state([1]),
+        raw: false,
+      );
+      expect(_lines(out).keys, ['a1']);
+    });
+
+    test('is not in a closed chat', () {
+      final out = LeadRowMerger().filterOnly([
+        _user(1),
+        _reply(1),
+      ], raw: false);
+      expect(_lines(out), isEmpty);
+    });
   });
 
-  test('a reading with nothing to say adds no triage row', () {
+  test('a reading with nothing to say adds no line', () {
     final out = LeadRowMerger().merge(
       base,
       _state(
@@ -451,7 +519,7 @@ void main() {
       ),
       raw: false,
     );
-    expect(_labels(out).any((l) => l.startsWith('lead.triage')), isFalse);
+    expect(_lines(out), isEmpty);
   });
 
   test('draft confirm is full only when it is the only task', () {
@@ -571,7 +639,7 @@ void main() {
       expect(_labels(raw), ['u1', 'a1', 'u3', 'u4']);
     });
 
-    test('the triage row follows the first reply', () {
+    test('what the reading assumed is a line of its own', () {
       final out = LeadRowMerger().merge(
         base,
         _full(
@@ -590,13 +658,10 @@ void main() {
         ),
         raw: false,
       );
-      expect(
-        _labels(out),
-        ['u1', 'a1', 'u2', 'a2', 'lead.triage:${_id(2)}', 'working'],
-      );
+      expect(_lines(out)['a2']?.assumed, 'the staging server');
     });
 
-    test('an unanswered message gets no triage row', () {
+    test('an unanswered message gets no line', () {
       final out = LeadRowMerger().merge(
         [_user(1), _working],
         _full(const [], userMessages: [_msg(1)]),
@@ -705,7 +770,6 @@ void main() {
         [
           'u1',
           'a1',
-          'lead.triage:${_id(1)}',
           'lead.plan:p1',
           'u2',
           'a2',
@@ -860,8 +924,43 @@ void main() {
         ),
         raw: false,
       );
-      expect(_labels(out), contains('$kLeadRowTriage:${_id(1)}'));
+      expect(_lines(out).keys, ['a3']);
       expect(menus(out), {'a3': _id(1)});
+    });
+
+    // Neither has a line, and both can still be corrected.
+    for (final (name, triage) in [
+      ('unread message', null),
+      ('discussion', leadTriageJson(outcome: 'discussion', taskIds: [])),
+    ]) {
+      test('a hidden report does not cost a $name its menu', () {
+        final out = LeadRowMerger().merge(
+          [rows[0], rows[3], rows[4], rows[5], rows[6]],
+          _state(const [], userMessages: [_msg(1, triage: triage)]),
+          raw: false,
+        );
+        expect(_lines(out), isEmpty);
+        expect(menus(out), {'report': _id(1), 'a2': _id(2)});
+      });
+
+      test('a $name steered over keeps its menu', () {
+        final out = LeadRowMerger().merge(
+          [rows[0], rows[1], rows[5], rows[6]],
+          _state(const [], userMessages: [_msg(1, triage: triage)]),
+          raw: false,
+        );
+        expect(_lines(out), isEmpty);
+        expect(menus(out), {'step': _id(1), 'a2': _id(2)});
+      });
+    }
+
+    test('a report after the reply leaves the message its own reply', () {
+      final out = LeadRowMerger().merge(
+        rows.sublist(0, 5),
+        _state(const [], userMessages: [_msg(1)]),
+        raw: false,
+      );
+      expect(menus(out), {'step': null, 'a1': _id(1), 'report': ''});
     });
 
     test('a past chat keeps the copy button', () {

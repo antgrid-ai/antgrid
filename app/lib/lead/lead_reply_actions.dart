@@ -2,53 +2,88 @@ import '../models/lead_state.dart';
 import 'lead_strings.dart';
 import 'lead_ui_api.dart' show leadTaskActive;
 
-/// Only a message that started or changed a task, or was passed to an agent,
-/// is tagged.
-String? _tag(LeadStateModel s, LeadUserMessageModel m) {
-  final triage = m.triage;
-  if (triage == null) return null;
-  final names = [for (final id in triage.taskIds) ?s.shortNameOf(id)];
-  final first = names.isEmpty ? null : names.first;
-  switch (triage.outcome) {
-    case LeadTriageOutcome.followUp:
-      if (first == null) return null;
-      return triage.forwardedAt != null
-          ? leadTriageMoreForSent(first)
-          : leadTriageMoreFor(first);
-    case LeadTriageOutcome.newGoal:
-      return first == null ? null : leadTriageNewGoalOn(first);
-    case LeadTriageOutcome.newAsk:
-      // Each new task records its own id as the reading, so the tasks a
-      // message started are its citations, not the reading's last list.
-      final cited = <String>{
-        ...triage.taskIds,
-        ...m.alsoTaskIds,
-        if (m.binding == 'lead') ?m.taskId,
-      };
-      if (cited.length > 1) return leadTriageNewTasks(cited.length);
-      return kLeadTriageNewTask;
-    case LeadTriageOutcome.discussion:
-    case LeadTriageOutcome.unclear:
-    case LeadTriageOutcome.unknown:
-      return null;
-  }
-}
+/// The task or to-do a line names. [openId] is null for a to-do, which has no
+/// page of its own and opens where it is listed.
+typedef LeadTriageTask = ({String prefix, String name, String? openId});
 
-typedef LeadTriageContent = ({bool retried, String? tag, String? assumed});
+/// [task] and [newTasks] are never both set; [newTasks] is above one.
+typedef LeadTriageContent = ({
+  bool retried,
+  String? assumed,
+  LeadTriageTask? task,
+  int? newTasks,
+});
+
+/// The tasks and to-dos of [ids] a line can speak of. A draft is not one: its
+/// confirm card is already in the chat.
+List<({String name, String? openId})> _named(
+  LeadStateModel s,
+  Iterable<String> ids,
+) => [
+  for (final id in ids)
+    if (s.shortNameOf(id) case final name?)
+      if (s.taskById(id)?.state != LeadTaskState.draft)
+        (name: name, openId: s.taskById(id)?.id),
+];
+
+/// What [m] started. An older task it only added to is bound to it the same way,
+/// so the citations alone would call that one new.
+Iterable<String> _startedBy(LeadStateModel s, LeadUserMessageModel m) {
+  final read = m.triage!.taskIds;
+  // Each new task records its own id as the reading, so the tasks a message
+  // started are among its citations, not only in the reading's last list.
+  final cited = {
+    ...read,
+    ...m.alsoTaskIds,
+    if (m.binding == 'lead') ?m.taskId,
+  };
+  return cited.where((id) {
+    final task = s.taskById(id);
+    if (task != null) return task.firstMessageId == m.id || task.asked >= m.at;
+    // A to-do carries no time, and a reading may name an older one the message
+    // is not bound to.
+    return s.todoById(id)?.firstMessageId == m.id ||
+        (read.contains(id) &&
+            (m.taskId == id || m.alsoTaskIds.contains(id)));
+  });
+}
 
 /// What the line under the reply to [m] says; null when there is no line.
 LeadTriageContent? leadTriageContent(
   LeadStateModel s,
   LeadUserMessageModel m,
 ) {
-  if (m.triage?.notThisAt != null) {
-    return (retried: true, tag: null, assumed: null);
+  final triage = m.triage;
+  if (triage == null) return null;
+  if (triage.notThisAt != null) {
+    return (retried: true, assumed: null, task: null, newTasks: null);
   }
-  final tag = _tag(s, m);
-  final assumed = m.triage?.assumed;
+  final (prefix, ids) = switch (triage.outcome) {
+    LeadTriageOutcome.followUp => (
+      triage.forwardedAt != null ? kLeadTriageSentTo : kLeadTriageMoreFor,
+      triage.taskIds,
+    ),
+    LeadTriageOutcome.newGoal => (kLeadTriageNewGoalOn, triage.taskIds),
+    LeadTriageOutcome.newAsk => (kLeadTriageNewTask, _startedBy(s, m)),
+    LeadTriageOutcome.discussion ||
+    LeadTriageOutcome.unclear ||
+    LeadTriageOutcome.unknown => ('', const <String>[]),
+  };
+  final named = _named(s, ids);
+  final several =
+      triage.outcome == LeadTriageOutcome.newAsk && named.length > 1;
+  final task = named.isEmpty || several
+      ? null
+      : (prefix: prefix, name: named.first.name, openId: named.first.openId);
+  final assumed = triage.assumed;
   final said = assumed != null && assumed.isNotEmpty ? assumed : null;
-  if (tag == null && said == null) return null;
-  return (retried: false, tag: tag, assumed: said);
+  if (task == null && !several && said == null) return null;
+  return (
+    retried: false,
+    assumed: said,
+    task: task,
+    newTasks: several ? named.length : null,
+  );
 }
 
 typedef LeadReplyActions = ({
