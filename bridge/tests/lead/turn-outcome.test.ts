@@ -26,6 +26,7 @@ test("error categories map to kinds and labels", () => {
     [{ category: "server_error", message: "x" }, "outage", "failed: service unavailable"],
     [{ category: "network", message: "x" }, "outage", "failed: service unavailable"],
     [{ category: "context_overflow", message: "x" }, "context_full", "failed: context full"],
+    [{ category: "content_filter", message: "x" }, "unknown", "failed: error"],
     [{ category: "quota_exceeded", message: "x" }, "usage_limit", "failed: usage limit, no reset time given"],
     [{ category: "aborted", message: "x" }, "cancelled", "cancelled"],
   ];
