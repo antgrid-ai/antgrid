@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(13);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(14);
 });
 
 test("rejects an empty or malformed tool list", () => {
@@ -182,8 +182,13 @@ test("decisions are the user's words, as wide as those words, and the newest win
     "Name the decision they replace in supersedes", "the message a decision came from never takes it back", "A decision made before its task exists has taskId null");
 });
 
+test("a plan comes after the answer it depends on", () => {
+  says("propose it in a later turn, once the answer reaches you", "and other work goes on");
+  omits("The user can OK the plan while a question is open");
+});
+
 test("the to-do list runs and changes only by the user's word", () => {
-  says("Only items the user confirmed can run.", "pass its needsYouId in questionIds", "Goals, splits, merges and drops need their words, or wait as a proposal for their OK.",
+  says("Only items the user confirmed can run.", "pass the needsYouId in questionIds", "Goals, splits, merges and drops need their words, or wait as a proposal for their OK.",
     "keep going starts nothing until your turn on that event ends", "A file or a tracker is imported when the user asks",
     "Items on the list change only through update_todos");
 });
