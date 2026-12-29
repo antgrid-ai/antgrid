@@ -125,6 +125,7 @@ describe("agy workspace trust", () => {
       ["a parent", cliHome(dirname(project))], ["a longer name", cliHome(`${project}-2`)],
       ["odd entries", cliHome(null, 1, "", ".")], ["another type", text('{"trustedWorkspaces":true}')],
       ["broken", text("{ broken")], ["not an object", text("null")],
+      ["text after the settings", text(`${JSON.stringify({ trustedWorkspaces: [project] })} x`)],
     ];
     for (const [what, home] of untrusted) expect([what, (await start(home)).args]).toEqual([what, []]);
     expect(probes).toBe(0);

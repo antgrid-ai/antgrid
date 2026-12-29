@@ -69,9 +69,9 @@ function trustedCopyFolders({ managedCopy, cwd }: TerminalLaunchRequest, cliHome
 }
 
 /** Read on every launch, because the user can answer agy's prompt at any time.
- *  Settings that cannot be read say nothing about trust, so they grant none. */
+ *  Settings that are not plain JSON grant none: agy may refuse them too. */
 function userTrusts(folder: string, cliHome: string): boolean {
-  const saved: unknown = Bun.JSONC.parse(readFileSync(join(cliHome, "settings.json"), "utf8"));
+  const saved: unknown = JSON.parse(readFileSync(join(cliHome, "settings.json"), "utf8"));
   const entries = saved && typeof saved === "object" ? (saved as { trustedWorkspaces?: unknown }).trustedWorkspaces : undefined;
   if (!Array.isArray(entries)) return false;
   // Entries are compared as text and never looked up on disk: one can name a
