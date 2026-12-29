@@ -65,7 +65,11 @@ function managedLaunchFolders({ managedCopy, cwd }: TerminalLaunchRequest): stri
 export async function runHelp(command: string, request: TerminalLaunchRequest, timeoutMs = 10_000): Promise<string> {
   request.signal.throwIfAborted();
   const host = agentHost();
-  const launch = toolSpawnArgs(command, ["--help"], process.env);
+  // Only Windows needs the resolved path, for a .cmd shim. Elsewhere a version
+  // manager's link picks the tool by the name it is called with.
+  const launch = process.platform === "win32"
+    ? toolSpawnArgs(command, ["--help"], process.env)
+    : { cmd: [command, "--help"], env: process.env };
   const proc = Bun.spawn(launch.cmd, {
     cwd: request.cwd, env: launch.env, ...processGroupSpawn(),
     stdin: "ignore", stdout: "pipe", stderr: "pipe",

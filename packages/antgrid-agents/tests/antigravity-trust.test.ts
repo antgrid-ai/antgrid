@@ -177,6 +177,17 @@ describe("agy workspace trust", () => {
     expect(await Promise.resolve(pending).then(() => "launched", () => "cancelled")).toBe("cancelled");
   });
 
+  test.skipIf(process.platform === "win32")("asks a version manager's link by the name agy", async () => {
+    const copy = scratch();
+    const bin = scratch();
+    const manager = join(bin, "manager");
+    writeFileSync(manager, "#!/bin/sh\n[ \"$(basename \"$0\")\" = agy ] && echo '  --settings   Settings for this session only' >&2\n");
+    chmodSync(manager, 0o755);
+    symlinkSync(manager, join(bin, "agy"));
+    process.env.PATH = `${bin}${delimiter}${realPath}`;
+    expect((await launch(copy, { managedCopy: copy })).args).toEqual(trust(copy));
+  });
+
   test("reads the option from the usage text the installed agy prints on stderr", async () => {
     const copy = scratch();
     const bin = scratch();
