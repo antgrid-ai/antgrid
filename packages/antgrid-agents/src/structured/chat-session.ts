@@ -147,6 +147,10 @@ export abstract class ChatSession implements StructuredDriver {
 
   // --- turn lifecycle ---
   protected activeTurnId: string | null = null;
+  /** The newest turn that ended, for a frame that arrives between turns: the
+   *  app never closes or moves a turn named "", so an item sent there stays
+   *  above every later message. */
+  protected lastTurnId: string | null = null;
   /** How many turns this session has minted. Protected because claude keys its
    *  compaction marker off it when the SDK's chunk carries no uuid. */
   protected turnCounter = 0;
@@ -447,6 +451,7 @@ export abstract class ChatSession implements StructuredDriver {
   /** Turn-boundary teardown without a turn-end frame — for a reset that ends the
    *  turn by discarding it (opencode's revert) rather than by finishing it. */
   protected endTurn(): void {
+    this.lastTurnId = this.activeTurnId ?? this.lastTurnId;
     this.activeTurnId = null;
     this.cancelRequested = false;
     // Per-turn item state is only meaningful within a turn; clearing it keeps
@@ -506,6 +511,11 @@ export abstract class ChatSession implements StructuredDriver {
    *  claude's background tasks, the one case the per-turn clear cannot serve. */
   protected cachedItem(itemId: string): Record<string, unknown> | undefined {
     return this.itemCache.get(itemId);
+  }
+
+  /** Whether the open turn already sent [itemId]. */
+  protected itemSeen(itemId: string): boolean {
+    return this.seenItems.has(itemId);
   }
 
   protected emitDelta(itemId: string, textChunk: string, turnId: string): void {

@@ -93,6 +93,14 @@ function parseTranscript(raw: string): any[] {
     } catch {
       continue; // partial/corrupt line — skip, don't fail the whole read
     }
+    // A user entry nobody typed (a finished background task, a subagent's
+    // hand-back) opens a turn of its own: one that arrives mid-turn is written
+    // as an attachment. Only the boundary is kept, since the live path shows no
+    // prompt for it. Ahead of the isMeta drop, which some of them carry.
+    if (entry?.type === "user" && entry.isSidechain !== true && isNonHumanOrigin(entry)) {
+      out.push({ type: "user", uuid: entry.uuid, timestamp: entry.timestamp, message: { role: "user", content: "" } });
+      continue;
+    }
     // Subagent (Task) sidechain turns and injected meta turns are not part of
     // the user-visible main thread — the live/in-memory path never records
     // them, so drop them here to keep disk backfill at parity.
@@ -105,10 +113,6 @@ function parseTranscript(raw: string): any[] {
     }
     if (entry?.type !== "user" && entry?.type !== "assistant") continue;
     if (isLocalCommandNoise(entry)) continue;
-    // A background task's `<task-notification>` is written as a flagless user
-    // entry; only its origin says nobody typed it. The live path never records
-    // one, so replaying it would open a turn the session never had.
-    if (isNonHumanOrigin(entry)) continue;
     out.push(entry);
   }
   // Cap AFTER filtering so the budget counts real messages, not queue-operation

@@ -1980,6 +1980,126 @@ describe("ClaudeDriver background tasks", () => {
   });
 });
 
+// Chunk order as CLI 2.1.358 sends it when background work finishes.
+describe("ClaudeDriver turns Claude starts itself", () => {
+  const text = (uuid: string, t: string, parent?: string) =>
+    ({ type: "assistant", uuid, parent_tool_use_id: parent ?? null, message: { content: [{ type: "text", text: t }] } });
+  const call = (uuid: string, id: string, name: string, input: object, parent?: string) =>
+    ({ type: "assistant", uuid, parent_tool_use_id: parent ?? null, message: { content: [{ type: "tool_use", id, name, input }] } });
+  const toolResult = (id: string, content: string, parent?: string) =>
+    ({ type: "user", parent_tool_use_id: parent ?? null, message: { content: [{ type: "tool_result", tool_use_id: id, content }] } });
+  const result = (kind: string) =>
+    ({ type: "result", subtype: "success", is_error: false, origin: { kind }, usage: { input_tokens: 1, output_tokens: 1 } });
+  const settled = { type: "system", subtype: "task_notification", task_id: "task-1", tool_use_id: "tu1", status: "completed", summary: "exited 0" };
+
+  /** A prompted turn that launched a background task and ended. */
+  async function waiting(tool: "Bash" | "Agent", opts?: Parameters<typeof makeDriver>[0]) {
+    const made = makeDriver(opts);
+    await made.driver.start();
+    made.fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "m", slash_commands: [], skills: [] });
+    await made.driver.prompt("run the tests");
+    made.fake.emit(call("u1", "tu1", tool, { run_in_background: true }));
+    made.fake.emit({ type: "system", subtype: "task_started", task_id: "task-1", tool_use_id: "tu1", description: "tests" });
+    made.fake.emit(toolResult("tu1", "started"));
+    made.fake.emit(text("u2", "waiting"));
+    made.fake.emit(result("human"));
+    await flush();
+    return made;
+  }
+  const turnFrames = (sent: AbMessage[]) => sent
+    .filter((m) => m.type === "agent:turn-start" || m.type === "agent:turn-end")
+    .map((m) => [m.type.slice("agent:turn-".length), (m as any).turnId]);
+  const turnsOf = (sent: AbMessage[], itemId: string) => [...new Set(sent
+    .filter((m: any) => (m.type === "agent:item-added" || m.type === "agent:item-updated") && m.itemId === itemId)
+    .map((m: any) => m.turnId))];
+
+  it("opens and ends a turn of its own, holding its items", async () => {
+    const { driver, sent, fake } = await waiting("Bash");
+    fake.emit(settled);
+    fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "m", slash_commands: [], skills: [] });
+    await flush();
+    expect(driver.liveTurnId()).toBeNull();
+    fake.emit(text("u3", "all tests pass"));
+    await flush();
+    expect(driver.liveTurnId()).toBe("turn-1");
+    fake.emit(result("task-notification"));
+    await flush();
+    expect(turnFrames(sent)).toEqual([["start", "turn-0"], ["end", "turn-0"], ["start", "turn-1"], ["end", "turn-1"]]);
+    expect(turnsOf(sent, "msg:u3")).toEqual(["turn-1"]);
+    expect(turnsOf(sent, "tool:tu1")).toEqual(["turn-0"]);
+    expect(driver.liveTurnId()).toBeNull();
+  });
+
+  it("can be stopped like any other turn", async () => {
+    const { driver, sent, fake } = await waiting("Bash");
+    fake.emit(text("u3", "looking"));
+    await flush();
+    expect(await driver.cancel("turn-1")).toBe(true);
+    expect(fake.control.interrupt).toBe(1);
+    fake.emit(result("task-notification"));
+    await flush();
+    expect(sent.filter((m) => m.type === "agent:turn-end").at(-1)).toMatchObject({ turnId: "turn-1", stopReason: "cancelled" });
+  });
+
+  it("keeps a background subagent's steps in the turn that launched it, opening none", async () => {
+    const { driver, sent, fake } = await waiting("Agent");
+    fake.emit(call("s1", "sub1", "Bash", { command: "echo hi" }, "tu1"));
+    await flush();
+    expect(driver.liveTurnId()).toBeNull();
+    // Another turn runs and ends while the subagent's call is still open.
+    await driver.prompt("anything else?");
+    fake.emit(text("u4", "no"));
+    fake.emit(result("human"));
+    fake.emit(toolResult("sub1", "hi", "tu1"));
+    fake.emit(text("s2", "hi", "tu1"));
+    await flush();
+    expect(turnFrames(sent)).toEqual([["start", "turn-0"], ["end", "turn-0"], ["start", "turn-1"], ["end", "turn-1"]]);
+    expect(turnsOf(sent, "tool:sub1")).toEqual(["turn-0"]);
+    expect(turnsOf(sent, "msg:s2")).toEqual(["turn-0"]);
+    const last = sent.filter((m: any) => m.itemId === "tool:sub1").at(-1) as any;
+    expect(last.item).toMatchObject({ title: "Bash", status: "completed" });
+  });
+
+  it("a failed /compact answers without opening a turn, and the next self-started turn still opens", async () => {
+    const { driver, sent, fake } = await waiting("Bash");
+    const { finished } = driver.beginCompaction();
+    fake.emit(text("c1", "Error: No messages to compact"));
+    fake.emit(result("human"));
+    await finished;
+    expect(turnFrames(sent)).toEqual([["start", "turn-0"], ["end", "turn-0"]]);
+    expect(turnsOf(sent, "msg:c1")).toEqual(["turn-0"]);
+    fake.emit(text("u3", "done"));
+    await flush();
+    expect(driver.liveTurnId()).toBe("turn-1");
+  });
+
+  it("a snapshot carries it as a turn of its own: live while it runs, ended after", async () => {
+    const disk = [
+      { type: "user", uuid: "p1", message: { role: "user", content: "run the tests" } },
+      { type: "assistant", uuid: "u2", message: { content: [{ type: "text", text: "waiting" }] } },
+      { type: "user", uuid: "n1", message: { role: "user", content: "" } },
+    ];
+    const { driver, fake } = await waiting("Bash", { cwd: "/repo", readTranscript: () => disk });
+    fake.emit(text("u3", "first"));
+    await flush();
+    const shape = (frames: AbMessage[]) => frames
+      .filter((m) => m.type !== "agent:usage")
+      .map((m: any) => [m.type.slice("agent:".length), m.turnId, ...(m.itemId ? [m.itemId] : [])]);
+    const earlier = [
+      ["turn-start", "resumed:0"], ["item-added", "resumed:0", "umsg:p1"], ["item-added", "resumed:0", "msg:u2"], ["turn-end", "resumed:0"],
+    ];
+    // Not on disk yet: the finished turn before it keeps its own identity.
+    expect(shape(await driver.getTranscriptSnapshot())).toEqual(earlier);
+    disk.push({ type: "assistant", uuid: "u3", message: { content: [{ type: "text", text: "first" }] } });
+    expect(shape(await driver.getTranscriptSnapshot())).toEqual([...earlier, ["turn-start", "turn-1"], ["item-added", "turn-1", "msg:u3"]]);
+    fake.emit(result("task-notification"));
+    await flush();
+    expect(shape(await driver.getTranscriptSnapshot())).toEqual([
+      ...earlier, ["turn-start", "resumed:1"], ["item-added", "resumed:1", "msg:u3"], ["turn-end", "resumed:1"],
+    ]);
+  });
+});
+
 describe("createDriver memory preapproval", () => {
   async function spawnedWith(args: string[]) {
     const { createDriver } = await import("../../packages/antgrid-agents/src/agents/claude-code/driver");
