@@ -8,7 +8,6 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
-import '../../providers/lead_answer.dart';
 import '../../providers/lead_done.dart';
 import '../../providers/now_ticker.dart';
 import '../../providers/sessions.dart';
@@ -70,21 +69,22 @@ class LeadPageRule extends StatelessWidget {
 
 /// A link to a task's pull request.
 class LeadPrLink extends StatelessWidget {
-  const LeadPrLink._(this._url);
+  const LeadPrLink._(this._url, this._label);
 
   final String _url;
+  final String _label;
 
   /// Null when [url] is not a web address: the text comes from an agent, and
   /// only a web page is safe to hand to the system.
-  static LeadPrLink? forUrl(String? url) {
+  static LeadPrLink? forUrl(String? url, {String label = kLeadOpenPr}) {
     final uri = url == null ? null : Uri.tryParse(url);
     final web = uri != null && (uri.scheme == 'https' || uri.scheme == 'http');
-    return web ? LeadPrLink._(url!) : null;
+    return web ? LeadPrLink._(url!, label) : null;
   }
 
   @override
   Widget build(BuildContext context) => CarbonLink(
-    label: kLeadOpenPr,
+    label: _label,
     onPressed: () => unawaited(openExternalUrl(context, _url)),
   );
 }
@@ -136,11 +136,6 @@ class _LeadDoneTaskBodyState extends ConsumerState<LeadDoneTaskBody> {
         if (next != null) ref.invalidate(leadKeptCopiesProvider(r.id));
       });
     }
-    // The summary is the answer in one line.
-    final summary =
-        r.answer && leadAnswerCovers(ref.watch(leadAnswerProvider(r.id)))
-        ? null
-        : r.summary;
     final where = [
       if (r.branches.isNotEmpty)
         Text(leadDoneOnBranch(leadJoinAnd(r.branches)), style: body),
@@ -163,13 +158,20 @@ class _LeadDoneTaskBodyState extends ConsumerState<LeadDoneTaskBody> {
             leadDoneRecordWhen(r, leadDayAt(leadTime(r.closedAt), now)),
             style: quiet,
           ),
-          if (summary != null && summary.isNotEmpty) ...[
-            const SizedBox(height: CarbonSpacing.spacing05),
-            LeadSelectable(child: Text(summary, style: body)),
-          ],
           if (r.answer) ...[
             const SizedBox(height: CarbonSpacing.spacing06),
-            LeadAnswerSection(taskId: r.id),
+            LeadResultSection(
+              taskId: r.id,
+              heading: r.noBranch ? kLeadAnswerHeading : kLeadResultHeading,
+              hasReport: true,
+              // The summary is the report in one line.
+              summary: r.summary,
+            ),
+            LeadLeftOpen(taskId: r.id),
+          ] else if (r.summary case final summary?
+              when summary.isNotEmpty) ...[
+            const SizedBox(height: CarbonSpacing.spacing05),
+            LeadSelectable(child: Text(summary, style: body)),
           ],
           if (where.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),

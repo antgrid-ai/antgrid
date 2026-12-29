@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../lead/lead_fixtures.dart';
+import 'lead_row_states.dart';
 
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
@@ -106,6 +107,28 @@ void main() {
     'desktop': const Size(1280, 800),
   }.entries) {
     group(entry.key, () {
+      testWidgets('a group header shows hover, press and focus, and folds '
+          'once', (tester) async {
+        await _pump(tester, size: entry.value, state: _allGroups());
+        final header = find.byWidgetPredicate(
+          (w) => w is CarbonInteraction && w.label == 'Working · 1',
+        );
+        var open = true;
+        await expectLeadRowStates(
+          tester,
+          header,
+          phone: entry.key == 'phone',
+          acted: (how) {
+            open = !open;
+            expect(
+              tester.widget<CarbonInteraction>(header).expanded,
+              open,
+              reason: how,
+            );
+          },
+        );
+      });
+
       testWidgets('groups run in order with counts, closed folded', (
         tester,
       ) async {

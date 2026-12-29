@@ -264,7 +264,7 @@ export interface LeadCtx {
   readonly outbox: SessionBusDeliveryQueue;
   readonly approvedLines: Set<string>;
   readonly reports: Map<string, string[]>;
-  /** The same reports whole, only for agents in the user's folder: there the report is the result. */
+  /** The same reports uncut, for the file that keeps what proved a goal (answers.ts). */
   readonly fullReports: Map<string, { at: number; text: string }[]>;
   readonly bridgeStopped: Set<string>;
   readonly promptOptions: Map<string, WorkerPermissionInfo["options"]>;

@@ -584,10 +584,7 @@ void main() {
         state: _state(tasks: [_ready()], doneCount: 0),
       );
       await _open(tester, rig, 't1');
-      expect(
-        find.text('Ready for review · 3 of 3 goals done'),
-        findsOneWidget,
-      );
+      expect(find.text('Ready for review'), findsOneWidget);
 
       rig.bridge.record = [
         leadDoneRecordJson(

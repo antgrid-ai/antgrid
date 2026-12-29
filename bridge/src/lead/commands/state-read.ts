@@ -60,6 +60,9 @@ export async function getState(ctx: LeadCtx, input: { taskIds?: string[]; messag
 // One task
 // ---------------------------------------------------------------------------
 
+/** Every task keeps its reports for the app; the Lead is offered them only where the report is the result. */
+const keptForLead = (task: LeadTask): boolean => task.noBranch === true && task.answeredAt !== undefined;
+
 async function workerFacts(ctx: LeadCtx, task: LeadTask, w: LeadWorker): Promise<Row> {
   const report = ctx.reports.get(w.sessionId);
   const lastReport = report && report.length > 0 && w.lastReportAt !== undefined
@@ -141,7 +144,7 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
       ...(g.evidence && g.evidence.length > 0 ? { evidence: g.evidence.map((e) => ({ name: e.name, bytes: e.bytes })) } : {}),
     })),
     ...(stopped ? { atStop: { goalId: stopped.id, kind: stopped.stop!.kind } } : {}),
-    ...(task.answeredAt !== undefined ? { answerKept: true } : {}),
+    ...(keptForLead(task) ? { answerKept: true } : {}),
     ...(task.noBranch ? { noBranch: true, folder: "works in the user's project folder, no branch, changes nothing" } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
@@ -177,7 +180,9 @@ const doneRecords = (ctx: LeadCtx): LeadDoneRecord[] =>
 /** Undefined also when the file cannot be read, which must not fail the rest of a read. */
 function keptAnswers(ctx: LeadCtx, taskId: string): LeadAnswers | undefined {
   try {
-    return readAnswers(ctx.deps.abDir, ctx.projectId, taskId);
+    const kept = readAnswers(ctx.deps.abDir, ctx.projectId, taskId);
+    // Which report is newest is the app's question.
+    return kept && { ...kept, answers: kept.answers.map(({ at: _at, ...answer }) => answer) };
   } catch {
     return undefined;
   }
@@ -305,7 +310,7 @@ function finishedEntry(state: LeadStoreState, task: LeadTask): { row: Row; open:
       id: task.id,
       title: task.title,
       finishedAt: task.finishedAt,
-      ...(task.answeredAt !== undefined ? { answerKept: true } : {}),
+      ...(keptForLead(task) ? { answerKept: true } : {}),
       ...(closesAt !== undefined ? { closesAt } : {}),
       ...(task.pr ? { pr: task.pr.url } : {}),
       ...(branches.length === 1 ? { branch: branches[0] } : branches.length > 1 ? { branches } : {}),
@@ -697,7 +702,7 @@ async function readTasks(ctx: LeadCtx, ids: readonly string[]): Promise<Result> 
   const asked = [...new Set(ids)];
   const stored = new Map(state.tasks.map((t) => [t.id, t]));
   // All that is left of a task the store dropped is its done record, worth reading here only for its answer.
-  const recorded = new Map((asked.every((id) => stored.has(id)) ? [] : doneRecords(ctx)).filter((r) => r.answer).map((r) => [r.id, r]));
+  const recorded = new Map((asked.every((id) => stored.has(id)) ? [] : doneRecords(ctx)).filter((r) => r.noBranch && r.answer).map((r) => [r.id, r]));
   const found = asked.filter((id) => stored.has(id) || recorded.has(id));
   const notFound = asked.filter((id) => !found.includes(id));
   if (found.length === 0) {
@@ -809,7 +814,7 @@ function whereWork(r: LeadDoneRecord): Row {
     ...(r.mergedInto.length > 0 ? { mergedInto: r.mergedInto } : {}),
     ...(r.pr ? { pr: r.pr } : {}),
     ...(r.noBranch ? { noBranch: true } : {}),
-    ...(r.answer ? { answerKept: true } : {}),
+    ...(r.noBranch && r.answer ? { answerKept: true } : {}),
   };
 }
 
@@ -866,7 +871,7 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
         state: t.state,
         closed: t.closedAt !== undefined,
         ...(t.finishedAt !== undefined ? { finishedAt: t.finishedAt } : {}),
-        ...(t.answeredAt !== undefined ? { answerKept: true } : {}),
+        ...(keptForLead(t) ? { answerKept: true } : {}),
         ...(record ? whereWork(record) : {}),
       },
     });

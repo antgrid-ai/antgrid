@@ -127,7 +127,7 @@ const String kLeadNewTask = 'New task';
 const String kLeadRename = 'Rename';
 const String kLeadTaskTitleField = 'Task title';
 const String kLeadNewGoalField = 'New goal';
-const String kLeadFollowUpField = 'Follow-up';
+const String kLeadFollowUpField = 'Follow up';
 String leadGoalFieldLabel(int i) => 'Goal $i';
 const String kLeadEdit = 'Edit';
 const String kLeadRemove = 'Remove';
@@ -355,7 +355,6 @@ String leadOwnCopy(String branch) => 'its own copy · $branch';
 // ---- Finished task ---------------------------------------------------------
 
 const String kLeadReview = 'Review';
-const String kLeadRead = 'Read';
 const String kLeadMarkDone = 'Mark done';
 const String kLeadRemoveCopy = 'Remove copy';
 const String kLeadRemoveFromList = 'Remove from list';
@@ -363,11 +362,6 @@ const String kLeadAskOnFinished = 'Ask for a change, a merge or a pull request';
 const String kLeadReopenGoal = 'Reopen a goal';
 
 String leadDoneOnBranch(String branch) => 'The work is on $branch';
-/// "The work is on {branch} · {area} · {area}"; either half may be absent.
-String leadDoneWhere(String? branch, List<String> areas) => [
-  if (branch != null) leadDoneOnBranch(branch),
-  ...areas,
-].join(' · ');
 
 /// What pressing [action] (the button's own label) deletes and keeps, from
 /// `close_preview`. Null when it touches no copy: a task in the project
@@ -426,18 +420,44 @@ String leadFinishedAt(String at) => 'Finished $at';
 
 const String kLeadPrOpened = 'PR opened';
 
-/// The second line of a "Ready for review" or "Research" row.
+/// The second line of a "Ready for review" or "Research" row: what came of the
+/// task, or how far it got when nothing says that.
 String leadReadyRowLine({
-  required bool answered,
+  required String? result,
   required int n,
   required int m,
+}) => result != null && result.isNotEmpty
+    ? result
+    : m > 0
+    ? _goalsDone(n, m)
+    : '';
+
+/// Where a finished task's work is, as far as the task itself says.
+String leadReadyRowWhere({
   required bool prOpened,
-  required bool closesToday,
-}) => [
-  if (answered) kLeadStateAnswered else if (m > 0) _goalsDone(n, m),
-  if (prOpened) kLeadPrOpened,
-  if (closesToday) leadMarkedDoneAfter('today'),
-].join(' · ');
+  required bool merged,
+  required bool answered,
+  required bool noBranch,
+}) => prOpened
+    ? kLeadPrOpened
+    : merged
+    ? kLeadMerged
+    : answered
+    ? kLeadStateAnswered
+    : noBranch
+    ? kLeadNoBranchTag
+    : kLeadOnItsBranch;
+
+/// Whether [line], a row's own result, already tells of the pull request or
+/// the merge that [where] names.
+bool leadReadyRowSays(String line, String where) => switch (where) {
+  kLeadPrOpened => RegExp(r'\b(PR|pull request)\b', caseSensitive: false),
+  kLeadMerged => RegExp(r'\bmerged\b', caseSensitive: false),
+  _ => null,
+}?.hasMatch(line) ?? false;
+
+const String kLeadMerged = 'Merged';
+const String kLeadOnItsBranch = 'On its branch';
 
 /// "Mark done without answering?", for whichever button closes the task.
 String leadCloseAskTitle(String action) => '$action without answering?';
@@ -464,10 +484,26 @@ String leadBranchStays(List<String> branches, {required bool unmerged}) {
 // ---- Answer ----------------------------------------------------------------
 
 const String kLeadAnswerHeading = 'Answer';
-const String kLeadAnswerNotFound = 'This answer is no longer on your computer.';
+const String kLeadAnswerNotFound = 'This report is no longer on your computer.';
 const String kLeadAnswersDropped =
-    'Older answers were left out to save space.';
-const String kLeadAnswerEndCut = 'The rest of this answer was too long to keep.';
+    'Older reports were left out to save space.';
+const String kLeadAnswerEndCut = 'The rest of this report was too long to keep.';
+
+// ---- Finished task ---------------------------------------------------------
+
+const String kLeadResultHeading = 'Result';
+const String kLeadShowFullReport = 'Show full report';
+const String kLeadShowLess = 'Show less';
+const String kLeadLeftOpenHeading = 'Left open by the agent';
+const String kLeadNotVerified = 'Not verified';
+const String kLeadNotDone = 'Not done';
+const String kLeadGoalsHeading = 'Goals';
+const String kLeadFollowUp = 'Follow up';
+
+/// "Ready for review · Merged into main"; [word] alone when nothing merged.
+String leadReviewStatus(String word, List<String> mergedInto) =>
+    mergedInto.isEmpty ? word : '$word · ${leadMergedInto(mergedInto)}';
+String leadOnBranch(String branch) => 'on $branch';
 
 // ---- Done record -----------------------------------------------------------
 
@@ -1014,6 +1050,12 @@ const String kLeadTurnOnKeepGoing = 'Turn on keep going';
 const String kLeadLandsOnNewPrefix = 'Works on new branch ';
 const String kLeadFromSep = ' · from ';
 const String kLeadOpenPr = 'Open pull request';
+
+/// The pull request by its number, where the address gives one.
+String leadPrLabel(String url) {
+  final number = RegExp(r'/pull/(\d+)').firstMatch(url)?.group(1);
+  return number == null ? kLeadOpenPr : 'PR #$number';
+}
 
 // ---- Lead unavailable ------------------------------------------------------
 

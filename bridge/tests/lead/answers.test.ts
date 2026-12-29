@@ -14,7 +14,8 @@ const FIX = { id: "g2", title: "Name the fix" };
 const CHECK = { id: "g3", title: "Check it" };
 type Goal = typeof CAUSE;
 
-const add = (goal: Goal, report: string, taskId = "t1") => addAnswer(dir, "p", taskId, { goal, report });
+const AT = 1_000;
+const add = (goal: Goal, report: string, taskId = "t1", at = AT) => addAnswer(dir, "p", taskId, { goal, report, at });
 const read = (taskId = "t1") => readAnswers(dir, "p", taskId);
 const size = () => statSync(answerPath(dir, "p", "t1")!).size;
 
@@ -47,7 +48,7 @@ describe("the answer file", () => {
       expect(read()).toBeUndefined();
     }
     add(FIX, "Two.");
-    expect(read()).toEqual({ answers: [{ goals: [FIX], text: "Two." }] });
+    expect(read()).toEqual({ answers: [{ goals: [FIX], text: "Two.", at: AT }] });
   });
 
   test("one entry per report, oldest first, without the closing Now line", () => {
@@ -55,8 +56,8 @@ describe("the answer file", () => {
     add(FIX, "Freeze it.\r\nNow: an early line stays\r\nDone.");
     expect(read()).toEqual({
       answers: [
-        { goals: [CAUSE], text: "The clock.\n\nNot verified: none\nNot done: none" },
-        { goals: [FIX], text: "Freeze it.\nNow: an early line stays\nDone." },
+        { goals: [CAUSE], text: "The clock.\n\nNot verified: none\nNot done: none", at: AT },
+        { goals: [FIX], text: "Freeze it.\nNow: an early line stays\nDone.", at: AT },
       ],
     });
   });
@@ -65,12 +66,18 @@ describe("the answer file", () => {
     add(CAUSE, "Both here.");
     add(FIX, "Both here.");
     add(FIX, "Both here.");
-    expect(read()).toEqual({ answers: [{ goals: [CAUSE, FIX], text: "Both here." }] });
+    expect(read()).toEqual({ answers: [{ goals: [CAUSE, FIX], text: "Both here.", at: AT }] });
     add(CAUSE, "Something new.");
     add(CHECK, "Both here.");
     expect(read()).toEqual({
-      answers: [{ goals: [CAUSE, FIX, CHECK], text: "Both here." }, { goals: [CAUSE], text: "Something new." }],
+      answers: [{ goals: [CAUSE, FIX, CHECK], text: "Both here.", at: AT }, { goals: [CAUSE], text: "Something new.", at: AT }],
     });
+  });
+
+  test("a goal proved late by an earlier report keeps that report's own time", () => {
+    add(FIX, "Second report.", "t1", 2_000);
+    add(CAUSE, "First report.", "t1", 1_000);
+    expect(read()!.answers.map((a) => [a.text, a.at])).toEqual([["Second report.", 2_000], ["First report.", 1_000]]);
   });
 
   test("goals with one title stay apart, and a report's own headings mean nothing", () => {
@@ -78,7 +85,7 @@ describe("the answer file", () => {
     const report = `## ${CAUSE.title}\n\nIt drifts.\n\n## ${CHECK.title}\n\nIt passes.`;
     add(CAUSE, report);
     add(twin, "Freeze it.");
-    expect(read()).toEqual({ answers: [{ goals: [CAUSE], text: report }, { goals: [twin], text: "Freeze it." }] });
+    expect(read()).toEqual({ answers: [{ goals: [CAUSE], text: report, at: AT }, { goals: [twin], text: "Freeze it.", at: AT }] });
   });
 
   test("a report that only starts like a kept one is a new answer", () => {
@@ -145,7 +152,7 @@ describe("the answer file", () => {
     first();
     expect(read()!.answers).toHaveLength(2);
     second();
-    expect(read()).toEqual({ answers: [{ goals: [CAUSE], text: "One." }] });
+    expect(read()).toEqual({ answers: [{ goals: [CAUSE], text: "One.", at: AT }] });
     first();
     expect(read()).toBeUndefined();
   });

@@ -421,7 +421,7 @@ void main() {
   });
 
   test('the kept answer shapes are mirrored', () {
-    expect(_tsKeys('LeadAnswerSchema'), {'goals', 'text', 'endCut'});
+    expect(_tsKeys('LeadAnswerSchema'), {'goals', 'text', 'at', 'endCut'});
     _expectRead(_tsKeys('LeadAnswerSchema'), 'LeadAnswer');
     _expectRead(_tsKeys('LeadAnswersSchema'), 'LeadAnswers');
   });

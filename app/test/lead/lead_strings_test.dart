@@ -59,15 +59,6 @@ void main() {
     expect(leadTaskStateWord(task(null)), 'Ready for review');
     expect(leadErrorText('ANSWER_NOT_FOUND'), kLeadAnswerNotFound);
     expect(kLeadNotifyDone, 'When a task finishes');
-    String line({required bool closesToday}) => leadReadyRowLine(
-      answered: true,
-      n: 1,
-      m: 1,
-      prOpened: false,
-      closesToday: closesToday,
-    );
-    expect(line(closesToday: false), 'Answered');
-    expect(line(closesToday: true), 'Answered · ${leadMarkedDoneAfter('today')}');
   });
 
   test('error codes map to fixed text and never echo a message', () {
@@ -335,15 +326,55 @@ void main() {
     );
   });
 
-  test('a ready row says goals, a pull request, and a close due today', () {
-    expect(
-      leadReadyRowLine(answered: false, n: 3, m: 3, prOpened: false, closesToday: false),
-      '3 of 3 goals done',
+  test('a ready row says what came of it', () {
+    String line(String? result, {int m = 3}) =>
+        leadReadyRowLine(result: result, n: m, m: m);
+    expect(line(null), '3 of 3 goals done');
+    expect(line(''), '3 of 3 goals done');
+    expect(line(null, m: 0), '');
+    expect(line('Timeout raised to 30s'), 'Timeout raised to 30s');
+  });
+
+  test('a ready row says where the work is', () {
+    String where({
+      bool pr = false,
+      bool merged = false,
+      bool answered = false,
+      bool folder = false,
+    }) => leadReadyRowWhere(
+      prOpened: pr,
+      merged: merged,
+      answered: answered,
+      noBranch: folder,
     );
+    expect(where(pr: true, merged: true), 'PR opened');
+    expect(where(merged: true), 'Merged');
+    expect(where(answered: true, folder: true), 'Answered');
+    // Nothing was kept to read, so it waits for review like any other.
+    expect(where(folder: true), 'Project folder');
+    expect(where(), 'On its branch');
+  });
+
+  test('a ready row knows when its result already says where', () {
+    expect(leadReadyRowSays('PR #397 open into main', kLeadPrOpened), isTrue);
+    expect(leadReadyRowSays('Opened a pull request', kLeadPrOpened), isTrue);
+    expect(leadReadyRowSays('Improved the login', kLeadPrOpened), isFalse);
+    expect(leadReadyRowSays('Merged as 32506fef', kLeadMerged), isTrue);
+    expect(leadReadyRowSays('PR #397 pushed', kLeadMerged), isFalse);
+    expect(leadReadyRowSays('Merged, on its branch', kLeadOnItsBranch), isFalse);
+  });
+
+  test('a finished task says where it merged and names its pull request', () {
+    expect(leadReviewStatus('Ready for review', const []), 'Ready for review');
     expect(
-      leadReadyRowLine(answered: false, n: 3, m: 3, prOpened: true, closesToday: true),
-      '3 of 3 goals done · PR opened · Marked done automatically after today',
+      leadReviewStatus('Ready for review', const ['main']),
+      'Ready for review · Merged into main',
     );
+    expect(leadPrLabel('https://github.com/o/r/pull/41'), 'PR #41');
+    expect(leadPrLabel('https://example.com/change/9'), 'Open pull request');
+    expect(kLeadAnswerNotFound, isNot(contains('answer')));
+    expect(kLeadAnswersDropped, isNot(contains('answer')));
+    expect(kLeadAnswerEndCut, isNot(contains('answer')));
   });
 
   test('a wait on a task that is gone does not promise it will end', () {

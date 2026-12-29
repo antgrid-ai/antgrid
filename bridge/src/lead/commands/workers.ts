@@ -16,12 +16,14 @@ import {
   LeadRefusal,
   DEFAULT_CLEANUP_AFTER_DAYS,
   MAX_WORKERS_PER_LEAD,
+  REPORT_TAIL_CHARS,
   type LeadClientInfo,
   type LeadStoreState,
   type LeadTask,
   type LeadWorker,
   type WorkerTurnEndInfo,
 } from "../contracts";
+import { ANSWER_FILE_MAX_BYTES } from "../answers";
 import { nextLeadBranch } from "../branch-names";
 import { ensureEvidenceInbox, evidenceInboxDir } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome, type LineIdPrefix } from "../outbound-gate";
@@ -101,6 +103,12 @@ export { closeTask } from "./tasks";
 
 const log = logger.child({ component: "lead" });
 const REPORT_RING = 20;
+
+// A message has no size limit of its own. The head is past what the answer file takes, so it still reads as cut there, and the tail keeps its last lines citable.
+const boundedReport = (report: string): string =>
+  report.length <= ANSWER_FILE_MAX_BYTES + REPORT_TAIL_CHARS
+    ? report
+    : `${report.slice(0, ANSWER_FILE_MAX_BYTES)}\n${report.slice(-REPORT_TAIL_CHARS)}`;
 
 // ---------------------------------------------------------------------------
 // The gate
@@ -932,10 +940,8 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     ringBuf.push(tail);
     if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
     ctx.reports.set(sessionId, ringBuf);
-    if (worker.checkoutKind === "project") {
-      const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: report }];
-      ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
-    }
+    const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: boundedReport(report) }];
+    ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
   }
 
   const cwd = worker.profile.checkoutPath;

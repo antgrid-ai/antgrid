@@ -1663,7 +1663,6 @@ function goalUnsettled(goal: LeadGoal): void {
 
 /** Keeps the report the citation came from. A failure is logged and holds nothing up: the goal is proved either way. */
 function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly LeadWorker[], citation: string): UndoAnswer | undefined {
-  if (!task.noBranch) return undefined;
   const cited = rows
     .flatMap((w) => ctx.fullReports.get(w.sessionId) ?? [])
     .filter((r) => checkCitation(citation, [reportForCitation(clipReport(r.text))]))
@@ -1671,7 +1670,7 @@ function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly
     .at(-1);
   if (!cited) return undefined;
   try {
-    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { goal, report: cited.text });
+    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { goal, report: cited.text, at: cited.at });
   } catch (err) {
     log.warn({ taskId: task.id, code: (err as NodeJS.ErrnoException | undefined)?.code }, "lead_answer_write_failed");
     return undefined;
@@ -2525,6 +2524,8 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
         if (fate === "gone") w.gone = true;
       }
     });
+    // No goal is proved after this. A folder task's stay: get_state reads them to leave out a report its answers already hold.
+    if (!task.noBranch) for (const id of rowFate.keys()) ctx.fullReports.delete(id);
   }
   return { removed, kept, held, branches: [...branches] };
 }

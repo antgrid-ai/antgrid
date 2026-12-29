@@ -25,10 +25,15 @@ const double _fenceHeight = 1.5;
 class TranscriptMarkdownCache {
   TranscriptMarkdown? _last;
 
-  TranscriptMarkdown of(String data, {TextStyle? prose}) {
+  TranscriptMarkdown of(String data, {TextStyle? prose, bool flush = false}) {
     final last = _last;
-    if (last != null && last.data == data && last.prose == prose) return last;
-    return _last = TranscriptMarkdown(data: data, prose: prose);
+    if (last != null &&
+        last.data == data &&
+        last.prose == prose &&
+        last.flush == flush) {
+      return last;
+    }
+    return _last = TranscriptMarkdown(data: data, prose: prose, flush: flush);
   }
 }
 
@@ -41,7 +46,15 @@ class TranscriptMarkdownCache {
 class TranscriptMarkdown extends ConsumerWidget {
   final String data;
   final TextStyle? prose;
-  const TranscriptMarkdown({super.key, required this.data, this.prose});
+
+  /// Draws without the margin over and under each block.
+  final bool flush;
+  const TranscriptMarkdown({
+    super.key,
+    required this.data,
+    this.prose,
+    this.flush = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -88,7 +101,7 @@ class TranscriptMarkdown extends ConsumerWidget {
     return MarkdownBlock(
       data: data,
       selectable: false,
-      generator: markdownTranscriptGenerator,
+      generator: flush ? markdownValueGenerator : markdownTranscriptGenerator,
       config: MarkdownConfig(
         configs: [
           PConfig(textStyle: body),

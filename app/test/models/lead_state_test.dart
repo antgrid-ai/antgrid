@@ -1095,6 +1095,32 @@ void main() {
     expect(task(state: 'working').hasAnswer, isTrue);
     expect(task(answeredAt: null).isAnswered, isFalse);
     expect(task(answeredAt: 'soon').isAnswered, isFalse);
+
+    // A task with a branch keeps a report and is still reviewed.
+    final branch = LeadTaskModel.fromJson(
+      leadTaskJson('b', state: 'done', answeredAt: 5),
+    )!;
+    expect(branch.hasAnswer, isTrue);
+    expect(branch.isAnswered, isFalse);
+    // For a task with a branch the bridge sends only the newer field.
+    final sent = LeadTaskModel.fromJson({
+      ...leadTaskJson('b', state: 'done'),
+      'reportAt': 6,
+    })!;
+    expect((sent.answeredAt, sent.isAnswered), (6, false));
+  });
+
+  test('the newest report is the one sent last, not the one cited last', () {
+    String newest(List<int?> times) => LeadAnswers.fromJson({
+      'answers': [
+        for (final (i, at) in times.indexed)
+          {'goals': <Object?>[], 'text': '$i', 'at': ?at},
+      ],
+    })!.newest.text;
+    expect(newest([5, 3]), '0');
+    expect(newest([3, 5]), '1');
+    expect(newest([null, null]), '1');
+    expect(newest([5, null]), '1');
   });
 
   test('the task detail reads answeredAt and reopenedAt', () {

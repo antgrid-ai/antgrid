@@ -2466,8 +2466,10 @@ class LeadTaskModel {
   /// the earlier answer readable meanwhile.
   bool get hasAnswer => answeredAt != null;
 
-  /// Finished with an answer to read rather than work to review.
-  bool get isAnswered => state == LeadTaskState.done && hasAnswer;
+  /// Finished with an answer to read rather than work to review. A task with a
+  /// branch keeps a report too, and is still reviewed.
+  bool get isAnswered =>
+      state == LeadTaskState.done && hasAnswer && noBranch;
 
   /// The branch a draft's agent will work from; a started task's frame does
   /// not carry it.
@@ -2585,7 +2587,9 @@ class LeadTaskModel {
       routineCount: _int(json['routineCount']) ?? 0,
       reportOnly: _bool(json['reportOnly']),
       summaryHash: summaryHash,
-      answeredAt: _int(json['answeredAt']),
+      // A bridge without `reportAt` keeps reports only for tasks it sends
+      // `answeredAt` for.
+      answeredAt: _int(json['reportAt']) ?? _int(json['answeredAt']),
     );
   }
 }
@@ -3251,12 +3255,13 @@ class LeadDonePage {
 /// A goal an answer settled, titled as it was then.
 typedef LeadAnswerGoal = ({String id, String title});
 
-/// One report that proved goals of a task without a branch.
+/// One report that proved goals of a task.
 @immutable
 class LeadAnswer {
   const LeadAnswer({
     required this.goals,
     required this.text,
+    this.at,
     this.endCut = false,
   });
 
@@ -3264,6 +3269,9 @@ class LeadAnswer {
 
   /// The agent's own Markdown.
   final String text;
+
+  /// When the agent sent the report; null when the bridge did not note it.
+  final int? at;
 
   /// The end was too long for the bridge to keep.
   final bool endCut;
@@ -3278,17 +3286,24 @@ class LeadAnswer {
         return id is String && title is String ? (id: id, title: title) : null;
       }),
       text: text,
+      at: _int(json['at']),
       endCut: json['endCut'] == true,
     );
   }
 }
 
-/// A `get_answer` result, oldest first.
+/// A `get_answer` result, in the order the goals were proved.
 @immutable
 class LeadAnswers {
   const LeadAnswers({required this.answers, this.olderDropped = false});
 
   final List<LeadAnswer> answers;
+
+  /// The report the agent sent last. A goal proved late can cite an earlier
+  /// report, so the last in the list is only the best guess without the times.
+  LeadAnswer get newest => answers.reduce(
+    (a, b) => (a.at ?? 0) > (b.at ?? a.at ?? 0) ? a : b,
+  );
 
   /// Older answers went to make room.
   final bool olderDropped;

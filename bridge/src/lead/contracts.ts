@@ -833,9 +833,9 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 /** Nothing more will be done on it, whether or not it is closed yet. */
 export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
 
-/** Finished with a kept answer, so there is something to read and nothing to review. */
-export const isAnswered = (t: Pick<LeadTask, "answeredAt"> & { state: string }): boolean =>
-  t.state === "done" && t.answeredAt !== undefined;
+/** Finished without a branch and with a kept answer, so there is something to read and nothing to review. */
+export const isAnswered = (t: Pick<LeadTask, "answeredAt" | "noBranch"> & { state: string }): boolean =>
+  t.state === "done" && t.noBranch === true && t.answeredAt !== undefined;
 
 /** False when the answer is from before the task was last reopened, so what finished it now left none. */
 export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAt">): boolean =>
@@ -1720,7 +1720,9 @@ export const LeadTaskWire = z.object({
   newBranch: z.string().max(200).optional(),
   /** The agent works in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
-  /** Set when `get_answer` has something to give; the task is answered once it is also done. */
+  /** Set when `get_answer` has something to give: when a report was last kept. */
+  reportAt: Ms.optional(),
+  /** The same time, only on a task without a branch: an older app shows any done task that has it as answered. */
   answeredAt: Ms.optional(),
   /** The issue this task's to-do item came from. */
   link: LeadTodoLinkSchema.optional(),
@@ -1994,12 +1996,14 @@ export const LeadDonePageSchema = z.object({
 });
 export type LeadDonePage = z.infer<typeof LeadDonePageSchema>;
 
-/** One report that proved goals of a task without a branch. */
+/** One report that proved goals of a task. */
 export const LeadAnswerSchema = z.object({
   /** The goals it settled, titled as they were then: the record of a task the store has dropped names none. */
   goals: z.array(z.object({ id: Id, title: z.string() })).min(1),
   /** The agent's own Markdown. */
   text: z.string().min(1),
+  /** When the agent sent it: answers are in the order their goals were proved. Absent on an older one. */
+  at: Ms.optional(),
   /** The end was too long to keep. */
   endCut: z.literal(true).optional(),
 });

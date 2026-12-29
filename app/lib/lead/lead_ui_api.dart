@@ -877,7 +877,7 @@ String? leadClosePreviewText(LeadTaskModel task, LeadClosePreviewView p) =>
       notOnBranch: p.keptFor(LeadCopyKeptReason.noBranch),
     );
 
-/// The line on when the bridge closes [task] by itself; null when it will not,
+/// The sentence on when the bridge closes [task] by itself; null when it will not,
 /// or when that would change nothing the user can see.
 String? leadClosesLine(
   LeadTaskModel task,
@@ -887,8 +887,10 @@ String? leadClosesLine(
   final at = task.closesAt;
   if (at == null) return null;
   final day = leadCloseDay(leadTime(at), now);
-  if (task.state != LeadTaskState.cancelled) return leadMarkedDoneAfter(day);
-  return (preview?.removable ?? 0) > 0 ? leadCopyRemovedAfter(day) : null;
+  if (task.state != LeadTaskState.cancelled) {
+    return '${leadMarkedDoneAfter(day)}.';
+  }
+  return (preview?.removable ?? 0) > 0 ? '${leadCopyRemovedAfter(day)}.' : null;
 }
 
 /// `close_preview`, keyed by [leadClosePreviewKey].

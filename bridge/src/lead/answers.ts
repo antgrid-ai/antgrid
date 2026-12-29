@@ -1,4 +1,4 @@
-// What a task in the user's own folder found, one file per task beside the done
+// The reports that proved a task's goals, one file per task beside the done
 // record. Like that record it outlives the task's row in the store and a reset,
 // and goes with the project's data folder.
 
@@ -69,10 +69,10 @@ function fit(kept: LeadAnswers): LeadAnswers {
   return cut(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, room), { stream: true }).trimEnd());
 }
 
-function withAnswer(before: LeadAnswers | undefined, goal: LeadAnswer["goals"][number], text: string): LeadAnswers {
-  if (!before) return fit({ answers: [{ goals: [goal], text }] });
+function withAnswer(before: LeadAnswers | undefined, goal: LeadAnswer["goals"][number], text: string, at: number): LeadAnswers {
+  if (!before) return fit({ answers: [{ goals: [goal], text, at }] });
   const same = before.answers.find((a) => (a.endCut ? text.startsWith(a.text) : a.text === text));
-  if (!same) return fit({ ...before, answers: [...before.answers, { goals: [goal], text }] });
+  if (!same) return fit({ ...before, answers: [...before.answers, { goals: [goal], text, at }] });
   if (same.goals.some((g) => g.id === goal.id)) return before;
   const after = { ...before, answers: before.answers.map((a) => (a === same ? { ...a, goals: [...a.goals, goal] } : a)) };
   // Naming one more goal is not worth dropping an answer for.
@@ -87,13 +87,13 @@ export function addAnswer(
   abDir: string,
   projectId: string,
   taskId: string,
-  a: { goal: { id: string; title: string }; report: string },
+  a: { goal: { id: string; title: string }; report: string; at: number },
 ): UndoAnswer | undefined {
   const path = answerPath(abDir, projectId, taskId);
   const text = keptText(a.report);
   if (path === undefined || text === "") return undefined;
   const before = readFile(path);
-  const after = JSON.stringify(withAnswer(parse(before), { id: a.goal.id, title: a.goal.title }, text));
+  const after = JSON.stringify(withAnswer(parse(before), { id: a.goal.id, title: a.goal.title }, text, a.at));
   const write = (contents: string): void => atomicWriteFile(path, contents, { fileMode: 0o600 });
   write(after);
   return () => {

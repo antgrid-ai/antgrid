@@ -12,6 +12,7 @@ import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
 import 'lead_done_rows.dart';
+import 'lead_row_press.dart';
 import 'lead_task_card_row.dart';
 import 'lead_todo_rows.dart';
 import 'lead_worker_settings.dart';
@@ -227,9 +228,7 @@ class _LeadTasksBodyState extends ConsumerState<LeadTasksBody> {
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: t.controlHeight),
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: s.hovered ? t.colors.layerHover01 : null,
-            ),
+            decoration: BoxDecoration(color: leadRowFill(context, s)),
             child: Row(
               children: [
                 CarbonIcon(

@@ -12,6 +12,7 @@ import 'package:antgrid/widgets/lead/lead_stop_line.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -305,8 +306,9 @@ void main() {
       ],
       detailPatch: {'state': 'done'},
     );
-    expect(find.textContaining('The work is on feat/rate'), findsOneWidget);
-    expect(find.text('Open pull request'), findsOneWidget);
+    // The dot stands between the line and the link.
+    expect(find.text('on feat/rate ·'), findsOneWidget);
+    expect(find.text('PR #7'), findsOneWidget);
   });
 
   testWidgets('no Step in without a handler', (tester) async {
@@ -807,6 +809,12 @@ void main() {
       (ref) => Stream.value(DateTime(2026, 12, 12, 11)),
     );
 
+    Future<void> openFollowUp(WidgetTester tester) async {
+      await tester.pumpAndSettle();
+      await tester.tap(button('Follow up'));
+      await tester.pumpAndSettle();
+    }
+
     Future<void> pumpFinished(
       WidgetTester tester,
       String state, {
@@ -896,37 +904,42 @@ void main() {
           );
           await tester.pump();
           final order = [
-            find.text('Ready for review · 1 of 4 goals done'),
-            find.text('Finished today at 09:12'),
+            find.text('Ready for review'),
+            find.text(
+              phone
+                  ? 'Finished today at 09:12'
+                  : 'Finished today at 09:12 · on fix/login-timeout',
+            ),
+            find.text('Goals'),
             // A done goal, on the phone too.
             find.text('Rate-limit relay hello per IP'),
-            find.text('The work is on fix/login-timeout'),
             find.text('Open the diff'),
-            find.text('Ask for a change, a merge or a pull request'),
+            button('Mark done'),
             find.text(
               "Mark done deletes this task's copy, including files git "
-              'ignores, such as .env. The branch is kept.',
+              'ignores, such as .env. The branch is kept. '
+              'Marked done automatically after Dec 29.',
             ),
-            button('Mark done'),
-            find.text('Marked done automatically after Dec 29'),
           ];
           final ys = [for (final f in order) tester.getTopLeft(f).dy];
           expect([...ys]..sort(), ys);
           expect(ys.toSet(), hasLength(ys.length));
 
           final mark = tester.getRect(button('Mark done'));
-          final reopen = tester.getRect(button('Reopen a goal'));
-          expect(reopen.top, mark.top);
-          expect(reopen.left, greaterThan(mark.left));
+          final follow = tester.getRect(button('Follow up'));
+          expect(follow.top, mark.top);
+          expect(follow.left, greaterThan(mark.left));
+          expect(button('Reopen a goal'), findsNothing);
+          expect(find.byType(CarbonTextInput), findsNothing);
           expect(
             tester.widget<CarbonButton>(button('Mark done')).kind,
             CarbonButtonKind.primary,
           );
           if (phone) {
             expect(mark.height, 48);
-            expect((mark.left, reopen.right), (16, 390 - 16));
+            expect((mark.left, follow.right), (16, 390 - 16));
           } else {
-            expect(reopen.right, lessThan(400 - 16));
+            expect(follow.right, lessThan(400 - 16));
           }
         },
       );
@@ -940,9 +953,10 @@ void main() {
       await pumpFinished(tester, 'done', phone: true, reply: closing);
       await tester.pump();
       final mark = tester.getRect(button('Mark done'));
-      final reopen = tester.getRect(button('Reopen a goal'));
-      expect(reopen.top, greaterThanOrEqualTo(mark.bottom));
-      expect((mark.width, reopen.width), (390 - 32, 390 - 32));
+      final follow = tester.getRect(button('Follow up'));
+      expect(follow.top, greaterThanOrEqualTo(mark.bottom));
+      expect((mark.width, follow.width), (390 - 32, 390 - 32));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('the message box on a ready task says it to that task', (
@@ -950,13 +964,22 @@ void main() {
     ) async {
       final sent = <Map<String, Object?>>[];
       await pumpFinished(tester, 'done', sent: sent, reply: closing);
-      await tester.enterText(find.byType(EditableText), 'merge it');
-      final send = find.byWidgetPredicate(
-        (w) => w is CarbonButton && w.semanticLabel == 'Send',
+      await openFollowUp(tester);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+        isTrue,
       );
-      await tester.ensureVisible(send);
-      await tester.tap(send);
+      expect(
+        find.text('Ask for a change, a merge or a pull request'),
+        findsOneWidget,
+      );
+      expect(button('Mark done'), findsNothing);
+      await tester.enterText(find.byType(EditableText), 'merge it');
+      await tester.pump();
+      await tester.tap(button('Send'));
       await tester.pumpAndSettle();
+      expect(find.byType(CarbonTextInput), findsNothing);
+      expect(button('Mark done'), findsOneWidget);
       expect(
         sent,
         anyElement(
@@ -964,6 +987,123 @@ void main() {
         ),
       );
       expect(sent.where((a) => a['kind'] == 'add_to_task'), isEmpty);
+    });
+
+    testWidgets('a follow-up that fails keeps the text and the field', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await pumpFinished(
+        tester,
+        'done',
+        sent: sent,
+        reply: (a) =>
+            a['kind'] == 'say' ? const LeadUnreachable() : closing(a),
+      );
+      await openFollowUp(tester);
+      await tester.enterText(find.byType(EditableText), 'merge it');
+      await tester.pump();
+      await tester.tap(button('Send'));
+      await tester.pumpAndSettle();
+      expect(sent.where((a) => a['kind'] == 'say'), hasLength(1));
+      expect(find.text('merge it'), findsOneWidget);
+    });
+
+    for (final escape in [false, true]) {
+      testWidgets(
+        '${escape ? 'Escape' : 'Cancel'} closes the follow-up, keeps what was '
+        'typed and stays on the page',
+        (tester) async {
+          var backs = 0;
+          await _pump(
+            tester,
+            onBack: () => backs++,
+            extraOverrides: [clock],
+            reply: closing,
+            tasks: t1With({'state': 'done'}),
+            detailPatch: {'state': 'done'},
+          );
+          await openFollowUp(tester);
+          await tester.enterText(find.byType(EditableText), 'merge it');
+          if (escape) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          } else {
+            await tester.tap(button('Cancel'));
+          }
+          await tester.pumpAndSettle();
+          expect(backs, 0);
+          expect(find.byType(CarbonTextInput), findsNothing);
+          await openFollowUp(tester);
+          expect(find.text('merge it'), findsOneWidget);
+        },
+      );
+    }
+
+    for (final several in [false, true]) {
+      testWidgets(
+        'Reopen a goal is in the menu, ${several ? 'asking which' : 'at once'}',
+        (tester) async {
+          final sent = <Map<String, Object?>>[];
+          final goal =
+              (leadDetailJson()['goals']! as List).first
+                  as Map<String, Object?>;
+          await _pump(
+            tester,
+            sent: sent,
+            extraOverrides: [clock],
+            reply: closing,
+            tasks: t1With({'state': 'done'}),
+            detailPatch: {
+              'state': 'done',
+              'goals': [
+                goal,
+                if (several) {...goal, 'id': 't1-g2', 'title': 'And signup?'},
+              ],
+            },
+          );
+          await tester.pump();
+          await tester.tap(
+            find.byWidgetPredicate((w) => w is CarbonOverflowMenu),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Reopen a goal'));
+          await tester.pumpAndSettle();
+          if (several) {
+            expect(sent.where((a) => a['kind'] == 'reopen_goal'), isEmpty);
+            await tester.tap(find.text('And signup?').last);
+            await tester.pumpAndSettle();
+          }
+          expect(
+            sent,
+            anyElement(containsPair('goalId', several ? 't1-g2' : 't1-g1')),
+          );
+        },
+      );
+    }
+
+    testWidgets('a short window scrolls the footer with the page', (
+      tester,
+    ) async {
+      await pumpFinished(tester, 'done', phone: true, reply: closing);
+      await tester.pumpAndSettle();
+      final scroll = find.byType(SingleChildScrollView);
+      expect(
+        find.ancestor(of: button('Mark done'), matching: scroll),
+        findsOneWidget,
+      );
+      // Pinned: the scroll holding the footer is not the page's.
+      expect(
+        find.descendant(of: scroll.first, matching: button('Mark done')),
+        findsNothing,
+      );
+      tester.platformDispatcher.textScaleFactorTestValue = 4;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: scroll.first, matching: button('Mark done')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('Mark done with nothing open closes at once', (tester) async {
@@ -1094,7 +1234,7 @@ void main() {
       );
       await tester.pump();
       expect(
-        find.text('Its copy is removed automatically after today'),
+        find.textContaining('Its copy is removed automatically after today.'),
         findsOneWidget,
       );
     });

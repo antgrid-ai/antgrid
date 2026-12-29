@@ -542,12 +542,12 @@ void main() {
       expect(leadClosePreviewText(d, none), isNull);
       expect(
         leadClosesLine(d, null, now),
-        'Marked done automatically after Dec 29',
+        'Marked done automatically after Dec 29.',
       );
       expect(leadClosesLine(s.taskById('n')!, null, now), isNull);
       expect(
         leadClosesLine(c, copy, now),
-        'Its copy is removed automatically after Dec 29',
+        'Its copy is removed automatically after Dec 29.',
       );
       expect(leadClosesLine(c, none, now), isNull);
     });

@@ -242,15 +242,17 @@ void main() {
               needsYouIds: ['ny'],
             ),
             leadTaskJson('again', noBranch: true, answeredAt: 5),
+            // A kept report does not take a branch task out of review.
+            leadTaskJson('b', state: 'done', finishedAt: 50, answeredAt: 50),
           ],
         ),
       );
       List<String> ids(LeadTaskGroup g) => [for (final t in v.groups[g]!) t.id];
       expect(ids(LeadTaskGroup.research), ['a2', 'a1']);
-      expect(ids(LeadTaskGroup.ready), ['r']);
+      expect(ids(LeadTaskGroup.ready), ['r', 'b']);
       expect(ids(LeadTaskGroup.needsYou), ['q']);
       expect(ids(LeadTaskGroup.working), ['again']);
-      expect((v.toReview, v.answered), (1, 2));
+      expect((v.toReview, v.answered), (2, 2));
       expect(
         LeadTaskGroup.research.index,
         LeadTaskGroup.ready.index + 1,

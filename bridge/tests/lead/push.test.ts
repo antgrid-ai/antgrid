@@ -153,6 +153,15 @@ describe("lead push planner", () => {
     ]);
   });
 
+  test("a task with a branch and a kept report is ready for review", async () => {
+    const r = rig();
+    r.task("T1", "Fix login", { doneSummary: "Login works" });
+    r.planner.seed();
+    Object.assign(r.wire.tasks[0]!, { state: "done", answeredAt: 5 });
+    await r.fire();
+    expect(r.sent.map((s) => [s.c.title, s.c.body])).toEqual([["Fix login is ready for review", "Login works. Tap to open."]]);
+  });
+
   test("a follow-up that ends with nothing kept is not announced as an answer", async () => {
     const r = rig();
     r.task("T1", "Slow reconnect", { noBranch: true, answeredAt: 5, reopenedAt: 7 });
