@@ -139,14 +139,20 @@ test("claude env disables claude's own background agent view", () => {
 
 test("kilo env points KILO_TUI_CONFIG at an attention-enabled config file", () => {
   const base = mkdtempSync(join(tmpdir(), "ab-known-agents-"));
-  const env = resolveAgentEnv("kilo", base);
+  // The developer's own Kilo settings decide this too; read an empty folder instead.
+  const prev = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = base;
+  try {
+    const path = resolveAgentEnv("kilo", base).KILO_TUI_CONFIG;
+    expect(path).toBeTruthy();
+    expect(existsSync(path!)).toBe(true);
 
-  const path = env.KILO_TUI_CONFIG;
-  expect(path).toBeTruthy();
-  expect(existsSync(path!)).toBe(true);
-
-  const cfg = JSON.parse(readFileSync(path!, "utf8"));
-  expect(cfg.attention.enabled).toBe(true);
+    const cfg = JSON.parse(readFileSync(path!, "utf8"));
+    expect(cfg.attention.enabled).toBe(true);
+  } finally {
+    if (prev === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = prev;
+  }
 });
 
 test("entry-only agents get no extra launch env", () => {
