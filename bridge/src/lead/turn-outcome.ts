@@ -13,6 +13,7 @@ export type TurnOutcomeKind =
   | "outage"
   | "sign_in"
   | "context_full"
+  | "content_filter"
   | "unknown";
 
 export const FAILURE_EXCERPT_CHARS = 200;
@@ -58,15 +59,16 @@ export function turnOutcome(info: WorkerTurnEndInfo): TurnOutcome {
   if (cls?.kind === "turn_failed") return withText({ kind: "outage" });
   if (category === "auth") return withText({ kind: "sign_in" });
   if (category === "context_overflow") return withText({ kind: "context_full" });
+  if (category === "content_filter") return withText({ kind: "content_filter" });
   if (category === "aborted") return withText({ kind: "cancelled" });
   return withText({ kind: "unknown" });
 }
 
-/** Only these two need the owner. A wait fixes a limit or an outage, a cancel
+/** Only these need the owner. A wait fixes a limit or an outage, a cancel
  *  was someone's choice, and a full context is the Lead's to handle with a
  *  fresh agent. */
 export function escalatesToUser(o: Pick<TurnOutcome, "kind">): boolean {
-  return o.kind === "sign_in" || o.kind === "unknown";
+  return o.kind === "sign_in" || o.kind === "content_filter" || o.kind === "unknown";
 }
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -100,6 +102,8 @@ export function turnOutcomeLabel(o: TurnOutcome, now: number): string {
       return "failed: sign-in";
     case "context_full":
       return "failed: context full";
+    case "content_filter":
+      return "failed: blocked by content filter";
     default:
       return "failed: error";
   }
