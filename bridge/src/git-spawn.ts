@@ -14,12 +14,21 @@
 // command and handed back to the next as a pathspec matches nothing.
 //
 // `GIT_OPTIONAL_LOCKS=0` suppresses only the OPPORTUNISTIC lock — the index
-// refresh that a read like `status` or `diff` writes back as a courtesy. The
+// refresh that a read like `status` writes back as a courtesy. The
 // bridge polls git on a per-checkout cadence ladder in the same working tree
 // the user's coding agent is committing from, so that courtesy write is a race
 // for `index.lock` a background read has no business entering. Every verb that
 // genuinely needs the lock still takes it; this removes only the taking git
 // would have done unasked.
+//
+// `diff.autoRefreshIndex=false` does the same for `diff`, whose courtesy write
+// ignores `GIT_OPTIONAL_LOCKS`. Beyond the race, a `diff` killed while it holds
+// the lock (the bridge exiting mid-poll) can leave an empty `index.lock` that
+// blocks every later write in that checkout. The cost: `--name-only`,
+// `--name-status` and `--raw` against the working tree then also list files
+// whose timestamp changed and content did not, so read those from `status` or
+// `--numstat`. It is passed to `diff` alone because git hands `-c` settings
+// down to hooks, and a user's commit hook may rely on one of those forms.
 //
 // `GIT_TERMINAL_PROMPT=0` turns a credential prompt into a failure. Nothing
 // here has a terminal on which to answer one, so a prompt could only ever
@@ -71,7 +80,9 @@ function gitEnv(opts: GitSpawnOptions): Record<string, string | undefined> {
  * Everything else wants [runGit].
  */
 export function spawnGit(cwd: string, args: string[], opts: GitSpawnOptions = {}) {
-  return Bun.spawn(["git", "-c", "core.quotepath=false", ...args], {
+  const config = ["-c", "core.quotepath=false"];
+  if (args[0] === "diff") config.push("-c", "diff.autoRefreshIndex=false");
+  return Bun.spawn(["git", ...config, ...args], {
     cwd,
     env: gitEnv(opts),
     stdout: "pipe",
