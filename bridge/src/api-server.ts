@@ -66,7 +66,7 @@ export interface CallerCheckout {
 
 export interface AgentContext {
   acceptsHookRun?: (terminalId: string | undefined, runId: string | undefined) => boolean;
-  /** Whether the user typed into this terminal after [raisedAt]. */
+  /** Whether this terminal's agent has reported its prompts over since [raisedAt]. */
   answeredSince?: (terminalId: string, raisedAt: number) => boolean;
   manager: () => TerminalManager | null;
   config: () => AbConfig;
@@ -655,8 +655,8 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           log.info("Absorbed an idle nudge for %s: nothing on record waits on the user", parsed.data.terminalId);
           return json({ ok: true, stale: true });
         }
-        // The keystroke that answered it found nothing to clear, so recording it
-        // now would leave the session waiting on a prompt that is gone.
+        // Recording it now would leave the session waiting on a prompt that is
+        // gone, with nothing left to clear it.
         if (parsed.data.raisedAt !== undefined
           && parsed.data.terminalId
           && ctx.answeredSince?.(parsed.data.terminalId, parsed.data.raisedAt)) {

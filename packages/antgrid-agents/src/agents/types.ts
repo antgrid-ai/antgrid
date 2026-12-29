@@ -707,9 +707,11 @@ export interface AgentSpec {
   inferTurnStart?: boolean;
   /** The CLI reports its turn and attention states as OSC 7501 program status
    *  once the terminal answers its probe. The bridge turns those reports into
-   *  turn and notification signals for this agent. Set only where no hook
-   *  already reports the same facts, or each would fire twice. */
-  programStatus?: boolean;
+   *  turn and notification signals for this agent. Set to true only where no
+   *  hook already reports the same facts, or each would fire twice.
+   *  `"prompts-end"` is for an agent whose hooks report a prompt but not its
+   *  answer: only the end of its blocked state is used, to clear the prompt. */
+  programStatus?: true | "prompts-end";
   prepareTerminal?: (request: TerminalLaunchRequest) => PreparedTerminalLaunch | Promise<PreparedTerminalLaunch>;
   discoveryPaths?: () => string[];
   normalizeTerminalNotification?: (notice: { title?: string; body?: string }) => { type: "permission_request"; message: string };

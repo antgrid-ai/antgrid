@@ -39,7 +39,10 @@ export function runProjectIntegrationSetup(ctx: {
 
 
   function hookEntry(script: string) {
-    return { type: "command", command: `bash "${bundledPluginPath(ctx.assetDirectory, "hooks", script)}"`, timeout: 5 };
+    const path = bundledPluginPath(ctx.assetDirectory, "hooks", script);
+    // Every shell that may run this accepts forward slashes on Windows.
+    const portable = process.platform === "win32" ? path.replaceAll("\\", "/") : path;
+    return { type: "command", command: `bash "${portable}"`, timeout: 5 };
   }
 
   function buildHooks(stopEvent: string, notifMatcher: string) {

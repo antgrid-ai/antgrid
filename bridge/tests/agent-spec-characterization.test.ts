@@ -1045,6 +1045,10 @@ describe("hook posts", () => {
       expect(await hookPosts({ agent: name, event: "notification", stdin: JSON.stringify(question) })).toEqual([
         { port: PORT, path: "/notify", body: { type: "question", agent: "github-copilot", terminalId: TERM, message: "Information requested" } },
       ]);
+      // The time only helps to spot a late alert, so an unexpected form of it must not cost the alert.
+      expect(await hookPosts({ agent: name, event: "notification", stdin: JSON.stringify({ ...question, timestamp: "2026-12-29T16:35:30.092Z" }) })).toEqual([
+        { port: PORT, path: "/notify", body: { type: "question", agent: "github-copilot", terminalId: TERM, message: "Information requested" } },
+      ]);
     });
 
     test("a notification that asks for nothing, or that cannot be read, is not an alert", async () => {

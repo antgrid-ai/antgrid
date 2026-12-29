@@ -36,6 +36,7 @@ test("starting a claude tool session injects --plugin-dir", () => {
   const s = sm.create(undefined, { tool: "claude-code" });
   sm.start(s.id);
   expect(tm.spawns[0].args).toContain("--plugin-dir");
+  expect(tm.spawns[0].env.ANTGRID_ALERTS_TERMINAL_ID).toBe(s.id);
 });
 
 // The most fragile path the feature adds: a codex session WITH per-session args

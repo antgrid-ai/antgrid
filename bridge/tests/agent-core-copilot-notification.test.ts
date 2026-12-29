@@ -26,7 +26,15 @@ beforeEach(() => {
   const bin = scratch();
   const script = join(bin, "alerts.js");
   const alert = (body: string) => `\\x1b]777;notify;GitHub Copilot;${body}\\x07`;
-  writeFileSync(script, `process.stdout.write("${alert("Needs permission: Run a shell command")}${alert("Needs information: Red or blue?")}${alert("Needs path access: read x")}${alert("Needs URL access: y")}${alert("Agent finished: done")}");\nsetTimeout(() => {}, 20_000);\n`);
+  writeFileSync(script, `process.stdout.write("${alert("Needs permission: Run a shell command")}${alert("Needs information: Red or blue?")}${alert("Needs path access: read x")}${alert("Needs URL access: y")}${alert("Agent finished: done")}");
+// B and W move the state line; the alert after it shows the bridge has read it.
+process.stdin.setRawMode?.(true);
+process.stdin.on("data", (d) => {
+  const state = { B: "blocked:app=copilot:kind=permission", W: "working:app=copilot" }[String(d)];
+  if (state) process.stdout.write("\\x1b]7501;state=" + state + "\\x07" + "${alert("Agent finished: ")}".replace("\\x07", state + "\\x07"));
+});
+setTimeout(() => {}, 20_000);
+`);
   const windows = process.platform === "win32";
   const file = join(bin, windows ? "copilot.cmd" : "copilot");
   writeFileSync(file, windows ? `@"${process.execPath}" "${script}"\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`);
@@ -84,7 +92,15 @@ async function startSession() {
   })).json();
   const pushes = () => sent.flatMap((m) => m.type === "notification:push" && m.sessionId === sessionId ? [m.notificationType] : []);
   const type = (data: string) => bus.dispatchInbound(createMessage("terminal:input", { terminalId: sessionId, data }), "control", "loopback");
-  return { bodies, post, pushes, type, waitFor, sessionId, replies, turnEnds };
+  /** Copilot's own state line, as it writes it with its alerts off too. */
+  const reportState = async (key: "B" | "W") => {
+    const state = key === "B" ? "blocked" : "working";
+    const count = () => bodies().filter((body) => body?.startsWith(`Agent finished: ${state}`)).length;
+    const before = count();
+    type(key);
+    await waitFor(`the ${state} state`, () => count() > before);
+  };
+  return { bodies, post, pushes, type, waitFor, sessionId, replies, turnEnds, reportState };
 }
 
 test("Copilot's own prompt alerts are dropped while our plugin reports prompts", async () => {
@@ -101,15 +117,45 @@ test("Copilot's own prompt alerts pass when our plugin could not be loaded", asy
 
 test("a prompt answered before its alert arrives raises none, and a later one does", async () => {
   spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
-  const { post, pushes, type, waitFor, replies } = await startSession();
+  const { post, pushes, reportState } = await startSession();
   const raisedAt = Date.now() - 1_000;
-  type("y");
-  await waitFor("the key press", () => replies.length > 0);
+  await reportState("B");
+  await reportState("W");
   expect(await post("/notify", { type: "permission_request", message: "Run command: a", raisedAt })).toEqual({ ok: true, stale: true });
   expect(await post("/notify", { type: "permission_request", message: "Run command: b", raisedAt: Date.now() + 1 })).toEqual({ ok: true });
   // A clock in another unit is not taken for an old prompt.
   expect(await post("/notify", { type: "permission_request", message: "Run command: c", raisedAt: 1 })).toEqual({ ok: true });
   expect(pushes()).toEqual(["permission_request", "permission_request"]);
+}, 30_000);
+
+test("answering one of two Copilot prompts leaves the session waiting on the other", async () => {
+  spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
+  const { post, pushes, type, sessionId, replies, turnEnds, reportState } = await startSession();
+  const raisedAt = Date.now() - 1_000;
+  await reportState("B");
+  replies.length = 0;
+  // An arrow key, then the answer to the first. Copilot still says it is blocked.
+  type("\x1b[B");
+  type("1");
+  expect(await post("/notify", { type: "permission_request", message: "Path permission needed: x", raisedAt })).toEqual({ ok: true });
+  expect(await post("/notify", { type: "permission_request", message: "Fetch URL: y", raisedAt: raisedAt + 3 })).toEqual({ ok: true });
+  expect(pushes()).toEqual(["permission_request", "permission_request"]);
+  // The main agent's turn can end while a background agent still asks.
+  await post("/handler-event", { event: "turn_end", closesPrompts: true });
+  expect({ replies, turnEnds }).toEqual({ replies: [], turnEnds: [sessionId] });
+  await reportState("W");
+  // Once by the state line. The key that moved the stand-in came while blocked.
+  expect(replies).toEqual([sessionId]);
+}, 30_000);
+
+test("typing before a Copilot alert arrives does not drop it", async () => {
+  spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
+  const { post, pushes, type, waitFor, replies } = await startSession();
+  const raisedAt = Date.now() - 1_000;
+  type("and then");
+  await waitFor("the key press", () => replies.length > 0);
+  expect(await post("/notify", { type: "permission_request", message: "Run command: a", raisedAt })).toEqual({ ok: true });
+  expect(pushes()).toEqual(["permission_request"]);
 }, 30_000);
 
 test("the end of a Copilot turn clears a prompt nobody reported as answered", async () => {

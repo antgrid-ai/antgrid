@@ -13,6 +13,8 @@ test("chat spawn augment stamps slot id and api port for claude", () => {
   expect(aug.env.ANTGRID_TERMINAL_ID).toBe("slot-123");
   expect(aug.env.ANTGRID_API_PORT).toBe("8790");
   expect(aug.args).toContain("--plugin-dir");
+  // The plugin reports this chat's alerts, so the project's hooks must not.
+  expect(aug.env.ANTGRID_ALERTS_TERMINAL_ID).toBe("slot-123");
 });
 
 test("chat spawn augment adds MCP without replacing native settings", () => {
