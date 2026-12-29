@@ -191,8 +191,18 @@ describe("augmentAgentLaunch", () => {
     });
 
     test.each([
+      ['{"mouse":false,}'],
+      ['// quiet mouse\n{"mouse":false}'],
+      ['{"mouse":false, /* todo */ "attention":{"enabled":true,}}'],
+    ])("turn on over an inline value OpenCode accepts but strict JSON does not: %s", (value) => {
+      const content = JSON.parse(launchWith({ ...OWN_CONFIG, [KEY]: value }).env[KEY]);
+      expect(content).toMatchObject({ mouse: false, attention: { notifications: true } });
+    });
+
+    test.each([
       ['{"attention":{"notifications":false}}'],
       ['{"attention":{"notifications":true}}'],
+      ['{"attention":{"notifications":false,},} // quiet'],
       ["not json"],
     ])("leave the user's own inline value %s alone", (value) => {
       expect(launchWith({ ...OWN_CONFIG, [KEY]: value }).env[KEY]).toBeUndefined();

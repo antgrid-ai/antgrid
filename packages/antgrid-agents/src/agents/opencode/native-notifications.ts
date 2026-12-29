@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { logger } from "../../host";
-import { isRecord, ownConfig } from "./mcp";
+import { isRecord } from "./mcp";
 
 const log = logger.child({ component: "agent-launch" });
 
@@ -20,7 +20,7 @@ const CLI_CONFIG_CONTENT = "OPENCODE_CLI_CONFIG_CONTENT";
  * there has to be read here: set blindly, it would override an opt-out.
  */
 export function nativeNotificationsEnv(): Record<string, string> {
-  const content = ownConfig(process.env[CLI_CONFIG_CONTENT]);
+  const content = ownContent(process.env[CLI_CONFIG_CONTENT]);
   if (!content) {
     log.warn("%s is set but is not a JSON object; leaving OpenCode notifications as configured", CLI_CONFIG_CONTENT);
     return {};
@@ -28,6 +28,18 @@ export function nativeNotificationsEnv(): Record<string, string> {
   if (choosesNotifications(content) || savedConfigChooses()) return {};
   const attention = isRecord(content.attention) ? content.attention : {};
   return { [CLI_CONFIG_CONTENT]: JSON.stringify({ ...content, attention: { ...attention, notifications: true } }) };
+}
+
+/** OpenCode reads this variable as leniently as cli.json: comments and a
+ *  trailing comma are accepted. */
+function ownContent(value: string | undefined): Record<string, unknown> | null {
+  if (!value?.trim()) return {};
+  try {
+    const parsed: unknown = Bun.JSONC.parse(value);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 /** `enabled` is OpenCode 1's master switch. OpenCode 2 ignores it but carries it
