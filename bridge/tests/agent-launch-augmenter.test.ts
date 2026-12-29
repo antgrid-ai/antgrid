@@ -203,6 +203,7 @@ describe("augmentAgentLaunch", () => {
       ['{"attention":{"notifications":false}}'],
       ['{"attention":{"notifications":true}}'],
       ['{"attention":{"notifications":false,},} // quiet'],
+      ['{"attention":false}'],
       ["not json"],
     ])("leave the user's own inline value %s alone", (value) => {
       expect(launchWith({ ...OWN_CONFIG, [KEY]: value }).env[KEY]).toBeUndefined();
@@ -213,6 +214,10 @@ describe("augmentAgentLaunch", () => {
       ["cli.json", '{\n  // quiet\n  "attention": { "notifications": false, },\n}'],
       ["cli.json", '{"attention":{"notifications":true}}'],
       ["cli.json", '{"attention":{"enabled":false}}'],
+      ["cli.json", '{"attention":{"enabled":"false"}}'],
+      ["cli.json", '{"attention":false}'],
+      ["cli.json", '{"attention":"off"}'],
+      ["cli.json", '{"attention":null}'],
       ["cli.json", "{ broken"],
       ["tui.json", '{"attention":{"enabled":false}}'],
     ])("leave a choice saved in %s alone: %s", (name, text) => {

@@ -43,10 +43,13 @@ function ownContent(value: string | undefined): Record<string, unknown> | null {
 }
 
 /** `enabled` is OpenCode 1's master switch. OpenCode 2 ignores it but carries it
- *  into cli.json when it migrates a tui.json, so it still records an opt-out. */
-function choosesNotifications(config: Record<string, unknown>): boolean {
-  const attention = isRecord(config.attention) ? config.attention : {};
-  return attention.notifications !== undefined || attention.enabled === false;
+ *  into cli.json when it migrates a tui.json, so it still records an opt-out.
+ *  A value of the wrong type, such as `"attention": false`, is one too. */
+function choosesNotifications({ attention }: Record<string, unknown>): boolean {
+  if (attention === undefined) return false;
+  if (!isRecord(attention)) return true;
+  return attention.notifications !== undefined
+    || (attention.enabled !== undefined && attention.enabled !== true);
 }
 
 /** A file that is there but cannot be read counts as a choice: what it says is
