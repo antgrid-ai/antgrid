@@ -1,3 +1,4 @@
+import 'package:antgrid/lead/lead_reply_actions.dart';
 import 'package:antgrid/lead/lead_transcript_overlay.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/models/lead_state.dart';
@@ -117,6 +118,18 @@ LeadStateModel _full(
   },
 })!;
 
+Map<String, Object?> _changeSet(
+  int minute,
+  List<Map<String, Object?>> changes, {
+  String? offered,
+}) => leadChangeSetJson(
+  'c1',
+  at: leadAt(10, minute),
+  nextUp: offered == null ? 'none' : 'offered',
+  nextUpTaskId: offered,
+  changes: changes,
+);
+
 Map<String, Object?> _decision(String id, int minute) => {
   'id': id,
   'text': 'Use the new API',
@@ -185,6 +198,35 @@ void main() {
       raw: false,
     );
     expect(identical(two.whereType<MessageRowData>().first.item, first.item), isTrue);
+  });
+
+  test("a new state refreshes a message's line", () {
+    final merger = LeadRowMerger();
+    LeadTriageContent line(int? notThisAt) =>
+        merger
+                .merge(
+                  base,
+                  _state(
+                    [_task('t1', 1)],
+                    userMessages: [
+                      _msg(
+                        1,
+                        triage: leadTriageJson(
+                          outcome: 'follow_up',
+                          taskIds: ['t1'],
+                          notThisAt: notThisAt,
+                        ),
+                      ),
+                    ],
+                  ),
+                  raw: false,
+                )
+                .whereType<ExtensionRowData>()
+                .singleWhere((r) => r.kind == kLeadRowTriage)
+                .payload
+            as LeadTriageContent;
+    expect(line(null).retried, isFalse);
+    expect(line(9).retried, isTrue);
   });
 
   test('drops report and event deliveries', () {
@@ -331,11 +373,9 @@ void main() {
     expect(_labels(out), [
       'u1',
       'a1',
-      'lead.triage:${_id(1)}',
       'lead.confirm:tx',
       'u2',
       'a2',
-      'lead.triage:${_id(2)}',
       'working',
     ]);
   });
@@ -375,60 +415,43 @@ void main() {
     expect(_labels(out), ['u1', 'a1', 'u2', 'a2', 'working']);
   });
 
-  test('triage row follows the first Orchestrator reply to an orchestrator-bound '
-      'message', () {
+  Map<String, Object?> read() =>
+      leadTriageJson(outcome: 'follow_up', taskIds: ['t1']);
+
+  test('triage row follows the first reply to the message it reads', () {
     final out = LeadRowMerger().merge(
       base,
       _state(
         [_task('t1', 1)],
         userMessages: [
-          leadUserMessageJson(_id(1), taskId: 't1', binding: 'explicit'),
-          leadUserMessageJson(_id(2), binding: 'lead'),
+          leadUserMessageJson(_id(2), taskId: 't1', triage: read()),
         ],
       ),
       raw: false,
     );
-    expect(
-      _labels(out),
-      [
-        'u1',
-        'a1',
-        'u2',
-        'a2',
-        'lead.triage:${_id(2)}',
-        'working',
-      ],
-    );
+    expect(_labels(out), [
+      'u1',
+      'a1',
+      'u2',
+      'a2',
+      'lead.triage:${_id(2)}',
+      'working',
+    ]);
   });
 
-  test("triage row hidden for a started task's message", () {
+  test('a reading with nothing to say adds no triage row', () {
     final out = LeadRowMerger().merge(
       base,
       _state(
         [_task('t1', 1)],
         userMessages: [
           leadUserMessageJson(_id(1), taskId: 't1', binding: 'lead'),
+          leadUserMessageJson(_id(2), triage: leadTriageJson()),
         ],
       ),
       raw: false,
     );
     expect(_labels(out).any((l) => l.startsWith('lead.triage')), isFalse);
-  });
-
-  test('triage row shows for a later orchestrator-bound message to a started '
-      'task', () {
-    final out = LeadRowMerger().merge(
-      base,
-      _state(
-        [_task('t1', 1)],
-        userMessages: [
-          leadUserMessageJson(_id(1), taskId: 't1', binding: 'explicit'),
-          leadUserMessageJson(_id(2), taskId: 't1', binding: 'lead'),
-        ],
-      ),
-      raw: false,
-    );
-    expect(_labels(out), contains('lead.triage:${_id(2)}'));
   });
 
   test('draft confirm is full only when it is the only task', () {
@@ -560,6 +583,7 @@ void main() {
                 'outcome': 'new_goal',
                 'taskIds': const <String>[],
                 'at': leadAt(10, 2),
+                'assumed': 'the staging server',
               },
             ),
           ],
@@ -570,39 +594,6 @@ void main() {
         _labels(out),
         ['u1', 'a1', 'u2', 'a2', 'lead.triage:${_id(2)}', 'working'],
       );
-      final payload =
-          out.whereType<ExtensionRowData>().single.payload
-              as ({
-                String userMessageId,
-                String? currentTaskId,
-                bool isNewTaskDraft,
-                bool wrongTaskMenu,
-                LeadStateModel state,
-              });
-      expect(payload.wrongTaskMenu, isFalse);
-    });
-
-    test('an unbound replied chat message gets a Discussion row without the '
-        'menu', () {
-      final out = LeadRowMerger().merge(
-        base,
-        _full(const [], userMessages: [_msg(1)]),
-        raw: false,
-      );
-      expect(
-        _labels(out),
-        ['u1', 'a1', 'lead.triage:${_id(1)}', 'u2', 'a2', 'working'],
-      );
-      final payload =
-          out.whereType<ExtensionRowData>().single.payload
-              as ({
-                String userMessageId,
-                String? currentTaskId,
-                bool isNewTaskDraft,
-                bool wrongTaskMenu,
-                LeadStateModel state,
-              });
-      expect(payload.wrongTaskMenu, isFalse);
     });
 
     test('an unanswered message gets no triage row', () {
@@ -612,30 +603,6 @@ void main() {
         raw: false,
       );
       expect(_labels(out), ['u1', 'working']);
-    });
-
-    test('an orchestrator-bound message keeps the menu on its triage row', () {
-      final out = LeadRowMerger().merge(
-        base,
-        _full(
-          [_task('t1', 1)],
-          userMessages: [_msg(2, binding: 'lead')],
-        ),
-        raw: false,
-      );
-      final row = out.whereType<ExtensionRowData>().firstWhere(
-        (e) => e.kind == kLeadRowTriage,
-      );
-      expect(
-        (row.payload as ({
-          String userMessageId,
-          String? currentTaskId,
-          bool isNewTaskDraft,
-          bool wrongTaskMenu,
-          LeadStateModel state,
-        })).wrongTaskMenu,
-        isTrue,
-      );
     });
 
     test('the answer caption sits above the answer bubble', () {
@@ -726,7 +693,9 @@ void main() {
         base,
         _full(
           const [],
-          userMessages: [_msg(1, binding: 'lead')],
+          userMessages: [
+            _msg(1, triage: leadTriageJson(assumed: 'the staging server')),
+          ],
           plans: [_plan('p1', askedBy: _id(1), minute: 59)],
         ),
         raw: false,
@@ -760,7 +729,9 @@ void main() {
         timedRows,
         _full(
           const [],
-          userMessages: [_msg(1, binding: 'lead')],
+          userMessages: [
+            _msg(1, triage: leadTriageJson(assumed: 'the staging server')),
+          ],
           plans: [
             _plan('old', askedBy: _id(1), minute: 1),
             _plan('new', askedBy: _id(1), minute: 12),
@@ -783,12 +754,7 @@ void main() {
         _full(
           const [],
           changeSets: [
-            {
-              'id': 'c1',
-              'at': leadAt(10, 5),
-              'nextUp': 'none',
-              'changes': const <Object>[],
-            },
+            _changeSet(5, [leadChangeLineJson('ready', 'x')]),
           ],
         ),
         raw: false,
@@ -831,5 +797,217 @@ void main() {
         'a2',
       ]);
     });
+  });
+
+  group('the reply menu', () {
+    MessageRowData reply(String id, {bool isReply = true}) => MessageRowData(
+      AgentItem(itemId: id, kind: 'message', role: 'assistant', text: id),
+      isUser: false,
+      isReply: isReply,
+    );
+    Map<String, String?> menus(List<TranscriptRow> rows) => {
+      for (final r in rows.whereType<MessageRowData>())
+        if (!r.isUser) r.item.itemId: r.replyMenu?.target,
+    };
+    final rows = <TranscriptRow>[
+      _user(1),
+      reply('step', isReply: false),
+      reply('a1'),
+      _user(3, text: '$kLeadReportPrefix${'Rate limit'}", goal(s) none.'),
+      reply('report'),
+      _user(2),
+      reply('a2'),
+    ];
+
+    for (final raw in [false, true]) {
+      test('names the message each reply answers, raw=$raw', () {
+        final out = LeadRowMerger().merge(
+          rows,
+          _state(const []),
+          raw: raw,
+        );
+        expect(menus(out), {
+          'step': null,
+          'a1': _id(1),
+          'report': '',
+          'a2': _id(2),
+        });
+      });
+    }
+
+    test("a hidden report ends the message's turn", () {
+      final out = LeadRowMerger().merge(
+        [rows[0], rows[3], rows[4]],
+        _state(const []),
+        raw: false,
+      );
+      expect(menus(out), {'report': ''});
+    });
+
+    test("a reply carrying a message's line acts on that message", () {
+      final out = LeadRowMerger().merge(
+        [_user(1), _tool(1), _user(2, text: '$kLeadReportPrefix done'), reply('a3')],
+        _state(
+          [_task('t1', 1)],
+          userMessages: [
+            _msg(
+              1,
+              taskId: 't1',
+              binding: 'lead',
+              triage: leadTriageJson(outcome: 'follow_up', taskIds: ['t1']),
+            ),
+          ],
+        ),
+        raw: false,
+      );
+      expect(_labels(out), contains('$kLeadRowTriage:${_id(1)}'));
+      expect(menus(out), {'a3': _id(1)});
+    });
+
+    test('a past chat keeps the copy button', () {
+      final out = LeadRowMerger().filterOnly(rows, raw: false);
+      expect(menus(out).values, everyElement(isNull));
+    });
+  });
+
+  group('after a fresh start', () {
+    final freshAt = leadAt(10, 30);
+    final rows = <TranscriptRow>[_user(1, minute: 40), _reply(1, minute: 41)];
+
+    LeadStateModel state({
+      int? since,
+      int minute = 10,
+      String planStatus = 'confirmed',
+      String? askedBy,
+      int? confirmedMinute,
+      Map<String, Object?>? changeSet,
+      List<Map<String, Object?>> items = const [],
+    }) => leadStateFixture(
+      lead: {
+        'sessionId': 's-lead',
+        'tool': 'claude',
+        'status': 'running',
+        'concurrency': 3,
+        'freshAt': ?since,
+      },
+      tasks: [_task('t1', 1), _draft('td', 1)],
+      approvals: const [],
+      needsYou: [
+        leadNeedsYouJson(
+          id: 'ny9',
+          kind: 'cancel_confirm',
+          since: leadAt(10, minute),
+        ),
+      ],
+      userMessages: const [],
+      decisions: [_decision('d', minute)],
+      leadAnswers: [leadAnswerJson(at: leadAt(10, minute))],
+      todos: leadTodosJson(
+        items: items,
+        plans: [
+          {
+            ..._plan('p', askedBy: askedBy, minute: minute),
+            'status': planStatus,
+            'confirmedAt': ?confirmedMinute == null
+                ? null
+                : leadAt(10, confirmedMinute),
+          },
+        ],
+        changeSets: [
+          changeSet ?? _changeSet(minute, [leadChangeLineJson('ready', 'x')]),
+        ],
+      ),
+    );
+
+    Iterable<String> cards(LeadStateModel s) => _labels(
+      LeadRowMerger().merge(rows, s, raw: false),
+    ).where((l) => l.startsWith('lead.'));
+
+    const kept = ['lead.confirm:td', 'lead.cancel_confirm:ny9'];
+    const history = [
+      'lead.plan:p',
+      'lead.answered:la1',
+      'lead.decision:d',
+      'lead.todo_changes:c1',
+    ];
+
+    test('cards from before it go, those that wait on the user stay', () {
+      expect(cards(state(since: freshAt)), unorderedEquals(kept));
+    });
+
+    test('with no fresh time everything shows', () {
+      expect(cards(state()), unorderedEquals([...kept, ...history]));
+    });
+
+    test('cards made since it show', () {
+      expect(
+        cards(state(since: freshAt, minute: 30)),
+        unorderedEquals([...kept, ...history]),
+      );
+    });
+
+    test('a plan confirmed since it, or still waiting, stays', () {
+      for (final s in [
+        state(since: freshAt, confirmedMinute: 35),
+        state(since: freshAt, planStatus: 'waiting'),
+      ]) {
+        expect(cards(s), contains('lead.plan:p'));
+      }
+    });
+
+    test('a waiting plan anchored to a message stays, a confirmed one goes', () {
+      for (final (status, shown) in [('waiting', true), ('confirmed', false)]) {
+        final s = state(since: freshAt, planStatus: status, askedBy: _id(1));
+        expect(cards(s).contains('lead.plan:p'), shown, reason: status);
+      }
+    });
+
+    test('a change set that still needs the user stays', () {
+      for (final (set, item) in [
+        (_changeSet(10, const [], offered: 'x'), leadTodoItemJson('x')),
+        (
+          _changeSet(10, [leadChangeLineJson('suggested', 'x')]),
+          leadTodoItemJson('x', suggested: true),
+        ),
+        (
+          _changeSet(10, [leadChangeLineJson('drop_proposed', 'x')]),
+          leadTodoItemJson('x', needsOkReason: 'drop'),
+        ),
+      ]) {
+        expect(
+          cards(state(since: freshAt, changeSet: set, items: [item])),
+          contains('lead.todo_changes:c1'),
+        );
+      }
+      // The same lines once the user has answered them.
+      for (final kind in ['suggested', 'drop_proposed']) {
+        expect(
+          cards(
+            state(
+              since: freshAt,
+              changeSet: _changeSet(10, [leadChangeLineJson(kind, 'x')]),
+              items: [leadTodoItemJson('x')],
+            ),
+          ),
+          isNot(contains('lead.todo_changes:c1')),
+          reason: kind,
+        );
+      }
+    });
+  });
+
+  test('a change set that would draw nothing makes no row', () {
+    for (final set in [
+      _changeSet(5, const []),
+      _changeSet(5, [leadChangeLineJson('reworded', 'x')]),
+      _changeSet(5, const [], offered: 'gone'),
+    ]) {
+      final out = LeadRowMerger().merge(
+        base,
+        _full(const [], changeSets: [set]),
+        raw: false,
+      );
+      expect(_labels(out), ['u1', 'a1', 'u2', 'a2', 'working']);
+    }
   });
 }

@@ -1,5 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_reply_actions.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_time.dart';
 import 'package:antgrid/util/relative_time.dart' show clockTime;
@@ -23,11 +24,10 @@ import '../../lead/lead_fixtures.dart';
 Future<List<Map<String, Object?>>> _mount(
   WidgetTester tester,
   Widget child, {
-  bool phone = false,
   List<Override> overrides = const [],
 }) async {
   final sent = <Map<String, Object?>>[];
-  tester.view.physicalSize = phone ? const Size(390, 844) : const Size(800, 900);
+  tester.view.physicalSize = const Size(800, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -46,7 +46,7 @@ Future<List<Map<String, Object?>>> _mount(
         builder: appToastHostBuilder,
         home: Scaffold(
           body: AbCarbonScope(
-            density: phone ? CarbonDensity.touch : CarbonDensity.compact,
+            density: CarbonDensity.compact,
             child: Align(child: child),
           ),
         ),
@@ -73,140 +73,28 @@ LeadStateModel _withMessage(
       tasks ??
       [
         leadTaskJson('t1', title: 'First task', order: 1, short: 'First'),
-        leadTaskJson(
-          't2',
-          title: 'Second task',
-          order: 2,
-          state: 'paused',
-          short: 'Second',
-        ),
         leadTaskJson('t3', title: 'Third task', order: 3, short: 'Third'),
-        leadTaskJson('t4', title: 'Finished task', order: 4, state: 'done'),
       ],
   userMessages: [message],
 );
 
-Widget _line(
-  LeadStateModel state, {
-  String? currentTaskId,
-  bool draft = false,
-  bool menu = false,
-}) => LeadTriageLine(
-  userMessageId: 'um1',
-  currentTaskId: currentTaskId,
-  isNewTaskDraft: draft,
-  wrongTaskMenu: menu,
-  state: state,
-);
+LeadTriageContent? _content(LeadStateModel state) =>
+    leadTriageContent(state, state.userMessageById('um1')!);
+
+Widget _line(LeadStateModel state) =>
+    LeadTriageLine(content: _content(state)!);
 
 Map<String, Object?> _msg({
   Map<String, Object?>? triage,
   String? taskId,
-  String binding = 'lead',
 }) => leadUserMessageJson(
   'um1',
   taskId: taskId,
-  binding: binding,
+  binding: 'lead',
   triage: triage,
 );
 
 void main() {
-  testWidgets('wrong task picker lists open tasks then Make it a separate task',
-      (tester) async {
-    final sent = await _mount(
-      tester,
-      _line(
-        _withMessage(_msg(taskId: 't1')),
-        currentTaskId: 't1',
-        menu: true,
-      ),
-    );
-    await tester.tap(find.text(kLeadWrongTask));
-    await tester.pumpAndSettle();
-
-    final second = find.text(leadPickerRow('Second task', kLeadStatePaused));
-    final third = find.text(leadPickerRow('Third task', kLeadStateWorking));
-    final separate = find.text(kLeadMakeSeparateTask);
-    expect(second, findsOneWidget);
-    expect(third, findsOneWidget);
-    expect(separate, findsOneWidget);
-    expect(find.textContaining('First task'), findsNothing);
-    expect(find.textContaining('Finished task'), findsNothing);
-    expect(
-      tester.getTopLeft(second).dy,
-      lessThan(tester.getTopLeft(third).dy),
-    );
-    expect(
-      tester.getTopLeft(third).dy,
-      lessThan(tester.getTopLeft(separate).dy),
-    );
-
-    await tester.tap(separate);
-    await tester.pumpAndSettle();
-    expect(sent.single['kind'], LeadActionKind.rebindMessage);
-    expect(sent.single['userMessageId'], 'um1');
-    expect(sent.single['taskId'], isNull);
-  });
-
-  testWidgets('an orchestrator-bound message moves to the picked task', (tester) async {
-    final sent = await _mount(
-      tester,
-      _line(_withMessage(_msg()), menu: true),
-    );
-    await tester.tap(find.text(kLeadWrongTask));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(leadPickerRow('Third task', kLeadStateWorking)));
-    await tester.pumpAndSettle();
-    expect(sent.single['kind'], LeadActionKind.rebindMessage);
-    expect(sent.single['taskId'], 't3');
-  });
-
-  testWidgets('the wrong-task link is absent without the menu flag', (
-    tester,
-  ) async {
-    await _mount(
-      tester,
-      _line(
-        _withMessage(_msg(taskId: 't1', binding: 'explicit')),
-        currentTaskId: 't1',
-      ),
-    );
-    expect(find.text(kLeadWrongTask), findsNothing);
-    expect(find.text(kLeadMakePartOfAnother), findsNothing);
-  });
-
-  testWidgets('new-task draft link omits the separate-task row', (tester) async {
-    await _mount(
-      tester,
-      _line(
-        _withMessage(_msg(taskId: 'draft')),
-        currentTaskId: 'draft',
-        draft: true,
-        menu: true,
-      ),
-    );
-    await tester.tap(find.text(kLeadMakePartOfAnother));
-    await tester.pumpAndSettle();
-    expect(find.text(kLeadMakeSeparateTask), findsNothing);
-    expect(
-      find.text(leadPickerRow('Second task', kLeadStatePaused)),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('new-task draft link hides when no task is open', (tester) async {
-    await _mount(
-      tester,
-      _line(
-        _withMessage(_msg(taskId: 'draft'), tasks: const []),
-        currentTaskId: 'draft',
-        draft: true,
-        menu: true,
-      ),
-    );
-    expect(find.text(kLeadMakePartOfAnother), findsNothing);
-  });
-
   group('triage tag', () {
     Future<void> tag(
       WidgetTester tester,
@@ -221,13 +109,15 @@ void main() {
       expect(find.text(expected), findsOneWidget);
     }
 
-    testWidgets('discussion with and without a task', (tester) async {
-      await tag(tester, leadTriageJson(), kLeadTriageDiscussion);
-      await tag(
-        tester,
+    test('a discussion, a question or an unknown reading has no line', () {
+      for (final triage in [
+        leadTriageJson(),
         leadTriageJson(taskIds: ['t1']),
-        leadTriageDiscussionOn('First'),
-      );
+        leadTriageJson(outcome: 'unclear'),
+        leadTriageJson(outcome: 'later'),
+      ]) {
+        expect(_content(_withMessage(_msg(triage: triage))), isNull);
+      }
     });
 
     testWidgets('follow up, before and after it was sent', (tester) async {
@@ -243,7 +133,7 @@ void main() {
       );
     });
 
-    testWidgets('new goal, new task, several tasks, research, asking', (
+    testWidgets('new goal, new task, several tasks', (
       tester,
     ) async {
       await tag(
@@ -260,11 +150,6 @@ void main() {
         tester,
         leadTriageJson(outcome: 'new_ask', taskIds: ['t1', 't3']),
         leadTriageNewTasks(2),
-      );
-      await tag(
-        tester,
-        leadTriageJson(outcome: 'unclear'),
-        kLeadTriageAsking,
       );
     });
 
@@ -303,88 +188,14 @@ void main() {
               triage: leadTriageJson(outcome: 'new_ask', taskIds: ['t3']),
             ),
           ),
-          currentTaskId: 't1',
         ),
       );
       expect(find.text(leadTriageNewTasks(2)), findsOneWidget);
     });
 
-    testWidgets('an unread message on a task shows no tag', (tester) async {
-      await _mount(
-        tester,
-        _line(_withMessage(_msg(taskId: 't1')), currentTaskId: 't1', menu: true),
-      );
-      expect(find.byType(CarbonTag), findsNothing);
-      expect(find.text(kLeadWrongTask), findsOneWidget);
+    test('an unread message has no line', () {
+      expect(_content(_withMessage(_msg(taskId: 't1'))), isNull);
     });
-
-    testWidgets('an unread, unbound chat message reads as a discussion', (
-      tester,
-    ) async {
-      final sent = await _mount(
-        tester,
-        _line(
-          _withMessage(
-            leadUserMessageJson('um1', binding: 'x')..remove('binding'),
-          ),
-        ),
-      );
-      expect(find.text(kLeadTriageDiscussion), findsOneWidget);
-      expect(find.text(kLeadNotThis), findsOneWidget);
-      await tester.tap(find.text(kLeadMakeThisATask));
-      await tester.pump();
-      expect(sent.single['kind'], LeadActionKind.makeTaskFrom);
-    });
-
-    testWidgets('an unknown reading shows no tag', (tester) async {
-      await _mount(
-        tester,
-        _line(_withMessage(_msg(triage: leadTriageJson(outcome: 'later')))),
-      );
-      expect(find.byType(CarbonTag), findsNothing);
-    });
-  });
-
-  testWidgets('Not this sends notThis', (tester) async {
-    final sent = await _mount(
-      tester,
-      _line(
-        _withMessage(
-          _msg(triage: leadTriageJson(outcome: 'follow_up', taskIds: ['t1'])),
-        ),
-      ),
-    );
-    await tester.tap(find.text(kLeadNotThis));
-    await tester.pump();
-    expect(sent.single['kind'], LeadActionKind.notThis);
-    expect(sent.single['userMessageId'], 'um1');
-  });
-
-  testWidgets('Make this a task sends makeTaskFrom for a taskless discussion', (
-    tester,
-  ) async {
-    final sent = await _mount(
-      tester,
-      _line(_withMessage(_msg(triage: leadTriageJson(), binding: 'lead'))),
-    );
-    await tester.tap(find.text(kLeadMakeThisATask));
-    await tester.pump();
-    expect(sent.single['kind'], LeadActionKind.makeTaskFrom);
-    expect(sent.single['userMessageId'], 'um1');
-  });
-
-  testWidgets('Add this to moves a discussion onto its task', (tester) async {
-    final sent = await _mount(
-      tester,
-      _line(
-        _withMessage(_msg(triage: leadTriageJson(taskIds: ['t1']))),
-      ),
-    );
-    expect(find.text(kLeadMakeThisATask), findsNothing);
-    await tester.tap(find.text(leadAddThisTo('First')));
-    await tester.pump();
-    expect(sent.single['kind'], LeadActionKind.rebindMessage);
-    expect(sent.single['taskId'], 't1');
   });
 
   testWidgets('the Assumed line shows what the orchestrator took for granted', (
@@ -407,7 +218,7 @@ void main() {
     expect(find.text(leadAssumed('the staging server')), findsOneWidget);
   });
 
-  testWidgets('after Not this only the done line shows', (tester) async {
+  testWidgets('after Try again only the done line shows', (tester) async {
     await _mount(
       tester,
       _line(
@@ -421,38 +232,24 @@ void main() {
             ),
           ),
         ),
-        menu: true,
       ),
     );
-    expect(find.text(kLeadNotThisDone), findsOneWidget);
-    expect(find.text(kLeadNotThis), findsNothing);
-    expect(find.text(kLeadWrongTask), findsNothing);
+    expect(find.text(kLeadTryAgainDone), findsOneWidget);
     expect(find.byType(CarbonTag), findsNothing);
     expect(find.textContaining('Assumed'), findsNothing);
   });
 
-  testWidgets('phone links are at least 44 tall', (tester) async {
+  testWidgets('the line offers no links', (tester) async {
     await _mount(
       tester,
       _line(
         _withMessage(
-          _msg(triage: leadTriageJson(taskIds: ['t1'])),
+          _msg(triage: leadTriageJson(outcome: 'follow_up', taskIds: ['t1'])),
         ),
-        menu: true,
       ),
-      phone: true,
     );
-    for (final label in [leadAddThisTo('First'), kLeadNotThis, kLeadWrongTask]) {
-      final link = find.ancestor(
-        of: find.text(label),
-        matching: find.byType(CarbonLink),
-      );
-      expect(
-        tester.getSize(link).height,
-        greaterThanOrEqualTo(44),
-        reason: label,
-      );
-    }
+    expect(find.byType(CarbonTag), findsOneWidget);
+    expect(find.byType(CarbonLink), findsNothing);
   });
 
   group('orchestrator answered line', () {

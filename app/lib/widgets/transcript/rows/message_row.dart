@@ -28,8 +28,18 @@ const _kUserBlockWidthFactor = 0.8;
 
 const _kCopiedFor = Duration(milliseconds: 1500);
 
+const kCopyReplyLabel = 'Copy reply';
+const _kReplyMenuLabel = 'Reply options';
+
+/// Builds the entries a reply's menu shows after Copy.
+typedef ReplyMenuEntries =
+    List<CarbonMenuEntry> Function(BuildContext context, WidgetRef ref);
+
 class MessageRow extends StatefulWidget {
   final MessageRowData data;
+
+  /// Puts Copy in a menu with these entries; null leaves it a plain button.
+  final ReplyMenuEntries? replyMenu;
   final int rowIndex;
   final VoidCallback? onRevert;
   const MessageRow({
@@ -37,6 +47,7 @@ class MessageRow extends StatefulWidget {
     required this.data,
     required this.rowIndex,
     this.onRevert,
+    this.replyMenu,
   });
 
   @override
@@ -45,6 +56,21 @@ class MessageRow extends StatefulWidget {
 
 class _MessageRowState extends State<MessageRow> {
   bool _expanded = false;
+
+  // The open menu sits outside this row, so hover alone would hide its trigger.
+  bool _menuOpen = false;
+
+  void _setMenuOpen(bool open) {
+    if (mounted && open != _menuOpen) setState(() => _menuOpen = open);
+  }
+
+  // A menu unmounted while open never reports that it closed.
+  @override
+  void didUpdateWidget(MessageRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.replyMenu == null) _menuOpen = false;
+  }
+
   final _markdown = TranscriptMarkdownCache();
 
   // Copy source = what's on screen. When collapsed, the widget clips to
@@ -82,12 +108,11 @@ class _MessageRowState extends State<MessageRow> {
 
     if (!widget.data.isUser) {
       final canCopy = widget.data.isReply && text.isNotEmpty;
-      final copy = canCopy
-          ? _CopyReplyButton(
-              size: touch
-                  ? CarbonButtonSize.small
-                  : CarbonButtonSize.extraSmall,
+      final actions = canCopy
+          ? _ReplyActions(
               onCopy: () => selection.copySource(assistantSource(text)),
+              menu: widget.replyMenu,
+              onMenuOpenChanged: _setMenuOpen,
             )
           : null;
       final markdown = SelectableBlock(
@@ -102,7 +127,7 @@ class _MessageRowState extends State<MessageRow> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               markdown,
-              if (copy != null) SelectionContainer.disabled(child: copy),
+              if (actions != null) SelectionContainer.disabled(child: actions),
             ],
           ),
         );
@@ -115,11 +140,11 @@ class _MessageRowState extends State<MessageRow> {
             children: [
               markdown,
               _RevealedMeta(
-                visible: show,
+                visible: show || _menuOpen,
                 child: _MessageMetaRow(
                   when: widget.data.timestamp,
                   usage: widget.data.usage,
-                  actions: [?copy],
+                  actions: [?actions],
                 ),
               ),
             ],
@@ -251,18 +276,23 @@ class _RevealedMeta extends StatelessWidget {
 }
 
 /// Copies the whole reply and confirms with a checkmark for a moment, since the
-/// clipboard write is otherwise invisible.
-class _CopyReplyButton extends StatefulWidget {
-  const _CopyReplyButton({required this.size, required this.onCopy});
+/// clipboard write is otherwise invisible. With a [menu], Copy leads it.
+class _ReplyActions extends StatefulWidget {
+  const _ReplyActions({
+    required this.onCopy,
+    required this.menu,
+    required this.onMenuOpenChanged,
+  });
 
-  final CarbonButtonSize size;
   final Future<void> Function() onCopy;
+  final ReplyMenuEntries? menu;
+  final ValueChanged<bool> onMenuOpenChanged;
 
   @override
-  State<_CopyReplyButton> createState() => _CopyReplyButtonState();
+  State<_ReplyActions> createState() => _ReplyActionsState();
 }
 
-class _CopyReplyButtonState extends State<_CopyReplyButton> {
+class _ReplyActionsState extends State<_ReplyActions> {
   Timer? _revert;
   bool _copied = false;
 
@@ -283,12 +313,38 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
   });
 
   @override
-  Widget build(BuildContext context) => CarbonButton.iconOnly(
-    icon: CarbonIcon(_copied ? CarbonIcons.checkmark : CarbonIcons.copy),
-    semanticLabel: 'Copy reply',
-    size: widget.size,
-    onPressed: _copy,
-  );
+  Widget build(BuildContext context) {
+    final touch = CarbonTheme.of(context).isTouch;
+    final size = touch ? CarbonButtonSize.small : CarbonButtonSize.extraSmall;
+    final menu = widget.menu;
+    if (menu == null) {
+      return CarbonButton.iconOnly(
+        icon: CarbonIcon(_copied ? CarbonIcons.checkmark : CarbonIcons.copy),
+        semanticLabel: kCopyReplyLabel,
+        size: size,
+        onPressed: _copy,
+      );
+    }
+    return Consumer(
+      builder: (context, ref, _) {
+        final entries = menu(context, ref);
+        return CarbonOverflowMenu(
+          semanticLabel: _kReplyMenuLabel,
+          size: size,
+          // The touch trigger sits at the start edge of the reply.
+          alignment: touch
+              ? CarbonPopupAlignment.start
+              : CarbonPopupAlignment.end,
+          icon: _copied ? const CarbonIcon(CarbonIcons.checkmark) : null,
+          onOpenChanged: widget.onMenuOpenChanged,
+          entries: [
+            CarbonMenuItem(label: kCopyReplyLabel, onPressed: _copy),
+            if (entries.isNotEmpty) ...[const CarbonMenuDivider(), ...entries],
+          ],
+        );
+      },
+    );
+  }
 }
 
 /// Relative-time/usage/action line under a message, refreshing relative time on

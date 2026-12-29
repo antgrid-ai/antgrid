@@ -66,6 +66,43 @@ describe("start_fresh", () => {
     expect(rig.svc.wire().lead).not.toHaveProperty("freshFrom");
   });
 
+  test("sends when the conversation was started fresh, and a switch keeps that time", async () => {
+    rig = makeRig({ leadToolStatus: () => "ok" });
+    await openLeadRow(rig);
+    expect(rig.svc.wire().lead).not.toHaveProperty("freshAt");
+    await rig.svc.request({ kind: "switch_tool", tool: "codex" } as never, LOCAL);
+    expect(lead()).not.toHaveProperty("freshAt");
+    expect(rig.svc.wire().lead).not.toHaveProperty("freshAt");
+
+    await fresh();
+    expect(lead().freshAt).toBe(lead().openedAt);
+    expect(rig.svc.wire().lead).toMatchObject({ freshAt: lead().openedAt });
+
+    await ctxOf(rig).mutate((d) => { d.lead!.freshAt = 1_000; d.lead!.openedAt = 1_000; });
+    await rig.svc.request({ kind: "switch_tool", tool: "claude-code" } as never, LOCAL);
+    expect(lead().openedAt).toBeGreaterThan(1_000);
+    expect(rig.svc.wire().lead).toMatchObject({ freshAt: 1_000 });
+  });
+
+  test("a store with only the fresh-start mark sends the time the row opened, through a switch too", async () => {
+    rig = makeRig({ leadToolStatus: () => "ok" });
+    await openLeadRow(rig);
+    await ctxOf(rig).mutate((d) => { d.lead!.freshFrom = "older"; d.lead!.openedAt = 2_000; delete d.lead!.freshAt; });
+    expect(rig.svc.wire().lead).toMatchObject({ freshAt: 2_000 });
+    await rig.svc.request({ kind: "switch_tool", tool: "codex" } as never, LOCAL);
+    expect(rig.svc.wire().lead).toMatchObject({ freshAt: 2_000 });
+  });
+
+  test("a new open after a close forgets the fresh start", async () => {
+    rig = makeRig();
+    await openLeadRow(rig);
+    await fresh();
+    await rig.svc.request({ kind: "close" } as never, LOCAL);
+    await openLeadRow(rig);
+    expect(lead()).not.toHaveProperty("freshAt");
+    expect(rig.svc.wire().lead).not.toHaveProperty("freshAt");
+  });
+
   test("works mid-turn: the cut turn's line moves to the new Lead when that turn changed nothing", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);

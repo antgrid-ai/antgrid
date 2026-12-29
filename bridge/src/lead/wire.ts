@@ -7,6 +7,7 @@ import {
   LEAD_ANSWERS_WIRE_WINDOW_MS,
   LEAD_STATE_MAX_BYTES,
   LeadRefusal,
+  freshStartedAt,
   isReportOnly,
   SHORT_TITLE_MAX,
   TASK_WIRE_TARGET_BYTES,
@@ -485,6 +486,8 @@ function todosWire(state: LeadStoreState, leadUp: boolean): TodosWire {
   const dropped = state.tasks
     .filter((t) => t.todos?.dropped !== undefined)
     .sort((a, b2) => b2.todos!.dropped!.at - a.todos!.dropped!.at);
+  // A dropped item has no line to act on; the Dropped group still lists it.
+  const gone = new Set(dropped.map((t) => t.id));
 
   return {
     keepGoing: b.keepGoing,
@@ -509,11 +512,12 @@ function todosWire(state: LeadStoreState, leadUp: boolean): TodosWire {
       id: cs.id,
       at: cs.at,
       ...(cs.finishedTaskId ? { finishedTaskId: cs.finishedTaskId } : {}),
-      ...(cs.nextUpTaskId ? { nextUpTaskId: cs.nextUpTaskId } : {}),
-      nextUp: cs.nextUp,
+      ...(cs.nextUpTaskId && gone.has(cs.nextUpTaskId)
+        ? { nextUp: "none" as const }
+        : { ...(cs.nextUpTaskId ? { nextUpTaskId: cs.nextUpTaskId } : {}), nextUp: cs.nextUp }),
       changes: cs.changeIds.flatMap((id) => {
         const hit = changeIndex.get(id);
-        if (!hit) return [];
+        if (!hit || gone.has(hit.task.id)) return [];
         return [{
           kind: hit.change.kind,
           title: hit.task.title,
@@ -610,6 +614,8 @@ export function buildLeadStateWire(input: {
     input.running(lead.sessionId) &&
     !(lead.unavailable && lead.unavailable.wokenAt === undefined);
 
+  const freshAt = lead ? freshStartedAt(lead) : undefined;
+
   return fitFrame({
     projectId,
     at: now,
@@ -624,6 +630,7 @@ export function buildLeadStateWire(input: {
           quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
           ...(lead.freshFrom ? { freshFrom: lead.freshFrom } : {}),
+          ...(freshAt !== undefined ? { freshAt } : {}),
           ...(input.compacting ? { compacting: true } : {}),
         }
       : null,

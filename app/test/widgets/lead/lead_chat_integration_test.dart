@@ -24,6 +24,7 @@ import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
+import 'package:antgrid/widgets/transcript/rows/message_row.dart' show kCopyReplyLabel;
 import 'package:antgrid/widgets/lead/lead_start_button.dart';
 import 'package:antgrid/widgets/lead/lead_status_bar.dart';
 import 'package:antgrid/widgets/lead/lead_task_card_row.dart';
@@ -34,13 +35,15 @@ import 'package:antgrid/widgets/transcript/transcript_composer.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show MaterialApp, Scaffold;
 import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/widgets.dart'
-    show Size, SizedBox, Text, TextSelection;
+    show Widget, Size, SizedBox, Text, TextSelection, Visibility;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
 import '../../helpers/fake_agent_transport.dart';
+import '../../helpers/hover.dart';
 import '../../helpers/toast_host.dart';
 import 'button_looks.dart';
 import 'lead_chat_harness.dart';
@@ -1089,6 +1092,107 @@ void main() {
       );
       expect(find.text(kLeadStartedFresh), findsNothing);
       expect(find.textContaining(leadSwitchedFrom('Codex')), findsOneWidget);
+      await unmountLeadChat(tester);
+    });
+  });
+
+  group('the reply menu', () {
+    bool isReplyMenu(Widget w) =>
+        w is CarbonOverflowMenu && w.semanticLabel == 'Reply options';
+    final menu = find.byWidgetPredicate(isReplyMenu);
+    final copy = find.byWidgetPredicate(
+      (w) => w is CarbonButton && w.semanticLabel == kCopyReplyLabel,
+    );
+    LeadStateModel state() => leadStateFixture(
+      tasks: _tasks(),
+      approvals: const [],
+      needsYou: const [],
+      userMessages: [
+        leadUserMessageJson(harnessMessageId(2), binding: 'lead'),
+      ],
+    );
+
+    testWidgets('stands in for Copy on each reply, and moves its message', (
+      tester,
+    ) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        state: state(),
+        phone: true,
+      );
+      expect(menu, findsNWidgets(2));
+      await tester.tap(menu.last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(kLeadWrongTask));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text(leadPickerRow('Dark mode tokens', kLeadStateWorking)),
+      );
+      await tester.pumpAndSettle();
+      final moved = rig.sent.singleWhere(
+        (a) => a['kind'] == LeadActionKind.rebindMessage,
+      );
+      expect(moved['userMessageId'], harnessMessageId(2));
+      expect(moved['taskId'], 't2');
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('the footer stays shown while the menu is open', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: state(),
+      );
+      final trigger = find.byWidgetPredicate(
+        isReplyMenu,
+        skipOffstage: false,
+      );
+      bool shown() => tester
+          .widget<Visibility>(
+            find
+                .ancestor(of: trigger, matching: find.byType(Visibility))
+                .first,
+          )
+          .visible;
+      expect(shown(), isFalse);
+      await hoverRow(tester, find.text('reply 1'));
+      expect(shown(), isTrue);
+      await hoverRow(tester, menu);
+      await tester.tap(menu, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await hoverRow(tester, find.text(kCopyReplyLabel));
+      await tester.pumpAndSettle();
+      expect(shown(), isTrue);
+      await unmountLeadChat(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('a closed orchestrator chat keeps the copy button', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        state: leadStateFixture(lead: _closedLead),
+        phone: true,
+      );
+      expect(menu, findsNothing);
+      expect(copy, findsNWidgets(2));
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('an ordinary chat keeps the copy button', (tester) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        role: null,
+        sessionId: 'plain',
+        phone: true,
+      );
+      expect(menu, findsNothing);
+      expect(copy, findsNWidgets(2));
       await unmountLeadChat(tester);
     });
   });

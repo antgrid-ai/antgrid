@@ -72,7 +72,7 @@ test("a stop goes where later work would be costly to redo, and belongs to whoev
 
 test("rules only one kind of event needs are left to that event's message", () => {
   says("Antgrid passes goals, stops, replacements, drops and decisions to the agent itself, so do not repeat them.");
-  omits("tapped Not this", "a wake is due", "stopped unexpectedly", "two failed sign-ins", "Two errors in a row", "made no progress over");
+  omits("tapped Try again", "a wake is due", "stopped unexpectedly", "two failed sign-ins", "Two errors in a row", "made no progress over");
 });
 
 test("nothing but the user's own messages carries authority", () => {

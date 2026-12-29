@@ -27,6 +27,10 @@ class ExtensionRowData extends TranscriptRow {
   String get rowKey => 'ext:$kind:$key';
 }
 
+/// Names a registered reply menu and what it acts on. A record so that equal
+/// values keep a row's widget.
+typedef TranscriptReplyMenuRef = ({String kind, String target});
+
 class MessageRowData extends TranscriptRow {
   final AgentItem item;
   final String turnId;
@@ -39,6 +43,9 @@ class MessageRowData extends TranscriptRow {
   /// The settled turn's closing assistant message; it carries the turn's Copy
   /// action.
   final bool isReply;
+
+  /// Puts the Copy action in a menu with others; null keeps the plain button.
+  final TranscriptReplyMenuRef? replyMenu;
   const MessageRowData(
     this.item, {
     this.turnId = '',
@@ -46,7 +53,19 @@ class MessageRowData extends TranscriptRow {
     this.timestamp,
     this.usage,
     this.isReply = false,
+    this.replyMenu,
   });
+
+  MessageRowData withReplyMenu(TranscriptReplyMenuRef menu) => MessageRowData(
+    item,
+    turnId: turnId,
+    isUser: isUser,
+    timestamp: timestamp,
+    usage: usage,
+    isReply: isReply,
+    replyMenu: menu,
+  );
+
   @override
   String get rowKey => 'msg:${item.itemId}';
 }

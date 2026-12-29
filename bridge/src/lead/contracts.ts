@@ -1075,6 +1075,8 @@ export const LeadStoreStateSchema = z.object({
       openedAt: Ms,
       /** The Lead row a fresh start replaced; this row was given none of its conversation. */
       freshFrom: Id.optional(),
+      /** When the conversation now held was started fresh. Apart from `openedAt`, which a tool switch moves. */
+      freshAt: Ms.optional(),
       closedAt: Ms.optional(),
       unavailable: z
         .object({
@@ -1100,6 +1102,10 @@ export const LeadStoreStateSchema = z.object({
   cleanup: z.object({ lastPassAt: Ms, graceFrom: Ms.optional(), graceUntil: Ms.optional() }).optional(),
 });
 export type LeadStoreState = z.infer<typeof LeadStoreStateSchema>;
+
+/** A store written before `freshAt` has only the fresh start's mark, and its row opened at that start. */
+export const freshStartedAt = (lead: NonNullable<LeadStoreState["lead"]>): number | undefined =>
+  lead.freshAt ?? (lead.freshFrom ? lead.openedAt : undefined);
 
 // ---------------------------------------------------------------------------
 // Row predicates and fail-closed persisted parsers
@@ -1914,6 +1920,7 @@ export const LeadStateWireSchema = z.object({
       quietPushes: z.array(LeadQuietPushKindSchema).max(2),
       since: z.number().optional(),
       freshFrom: z.string().optional(),
+      freshAt: z.number().optional(),
       /** The user's compaction is running, so lines wait for it to end. */
       compacting: z.boolean().optional(),
     })

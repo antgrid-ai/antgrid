@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lead/lead_drafts.dart';
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_primary.dart';
+import '../../lead/lead_reply_actions.dart' show LeadTriageContent;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_transcript_overlay.dart';
 import '../../lead/lead_ui_api.dart';
@@ -36,6 +37,7 @@ import 'lead_decision_row.dart';
 import 'lead_needs_you_card.dart';
 import 'lead_plan_card.dart';
 import 'lead_ready_card.dart';
+import 'lead_reply_menu.dart';
 import 'lead_start_button.dart';
 import 'lead_step_in_bar.dart';
 import 'lead_status_bar.dart';
@@ -63,6 +65,11 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowStartedFresh, _startedFreshRow);
   registerTranscriptRowBuilder(kLeadRowStopped, _stoppedRow);
   registerTranscriptRowBuilder(kLeadRowCompacting, _compactingRow);
+  registerTranscriptReplyMenu(
+    kLeadReplyMenu,
+    (target) =>
+        (context, ref) => leadReplyMenuEntries(context, ref, target),
+  );
   registerTranscriptExtras(_extras);
   registerComposerOverride((ref, sessionId) {
     final mode = ref.watch(leadChatModeProvider(sessionId));
@@ -134,26 +141,8 @@ Widget _confirmRow(BuildContext context, String sessionId, Object payload) {
   );
 }
 
-Widget _triageRow(BuildContext context, String sessionId, Object payload) {
-  final p =
-      payload
-          as ({
-            String userMessageId,
-            String? currentTaskId,
-            bool isNewTaskDraft,
-            bool wrongTaskMenu,
-            LeadStateModel state,
-          });
-  return _band(
-    LeadTriageLine(
-      userMessageId: p.userMessageId,
-      currentTaskId: p.currentTaskId,
-      isNewTaskDraft: p.isNewTaskDraft,
-      wrongTaskMenu: p.wrongTaskMenu,
-      state: p.state,
-    ),
-  );
-}
+Widget _triageRow(BuildContext context, String sessionId, Object payload) =>
+    _band(LeadTriageLine(content: payload as LeadTriageContent));
 
 Widget _leadAnsweredRow(BuildContext context, String sessionId, Object payload) {
   final p = payload as ({LeadAnswerSummary answer, LeadTaskModel task});

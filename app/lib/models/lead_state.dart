@@ -481,6 +481,7 @@ class LeadRunModel {
     this.cleanupOptions = LeadCleanupAfter.legacyOptions,
     this.quietPushes = const {},
     this.freshFrom,
+    this.freshAt,
     this.compacting = false,
   });
 
@@ -509,6 +510,10 @@ class LeadRunModel {
 
   /// The Lead chat a fresh start replaced; null for one opened or switched.
   final String? freshFrom;
+
+  /// When the conversation this chat carries was started fresh; null when it
+  /// never was. It outlives a tool switch, unlike [freshFrom].
+  final int? freshAt;
 
   /// The user's compaction is running; lines wait until it ends.
   final bool compacting;
@@ -548,6 +553,7 @@ class LeadRunModel {
           : LeadCleanupAfter.legacyOptions,
       quietPushes: _quietPushes(json['quietPushes']),
       freshFrom: json['freshFrom'] is String ? json['freshFrom'] as String : null,
+      freshAt: _int(json['freshAt']),
       compacting: json['compacting'] == true,
     );
   }
@@ -3016,6 +3022,19 @@ class LeadStateModel {
 
   LeadTodoItemModel? todoById(String id) =>
       todos.items.firstWhereOrNull((i) => i.id == id);
+
+  LeadUserMessageModel? userMessageById(String id) =>
+      userMessages.firstWhereOrNull((m) => m.id == id);
+
+  /// The short name of a task or to-do. A confirmed to-do is cited by id like a
+  /// task but travels only in the to-do list, so the name is looked up in both.
+  String? shortNameOf(String id) {
+    final t = taskById(id);
+    if (t != null) return t.short.isEmpty ? t.title : t.short;
+    final i = todoById(id);
+    if (i != null) return i.short.isEmpty ? i.title : i.short;
+    return null;
+  }
 
   /// Live decisions a task carries.
   List<LeadDecisionModel> liveFor(String taskId) => [

@@ -578,4 +578,108 @@ void main() {
 
     expect(identical(await pumpRow('hi **bold** again'), first), isFalse);
   });
+
+  group('with a reply menu', () {
+    final data = MessageRowData(
+      _item(text: 'answer'),
+      isUser: false,
+      isReply: true,
+      timestamp: DateTime(2026, 7, 3, 12),
+    );
+    final menu = find.byType(CarbonOverflowMenu, skipOffstage: false);
+
+    Future<void> pumpRow(
+      WidgetTester tester, {
+      bool withMenu = true,
+      CarbonDensity density = CarbonDensity.compact,
+      TranscriptClipboardSink? sink,
+    }) => _pump(
+      tester,
+      MessageRow(
+        data: data,
+        rowIndex: 0,
+        replyMenu: withMenu
+            ? (context, ref) => [
+                CarbonMenuItem(label: 'Extra', onPressed: () {}),
+              ]
+            : null,
+      ),
+      density: density,
+      controller: sink == null
+          ? null
+          : TranscriptSelectionController(sink: sink),
+    );
+
+    Future<void> open(WidgetTester tester) async {
+      await tester.tap(menu, warnIfMissed: false);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Copy leads it and shows a checkmark for a moment', (
+      tester,
+    ) async {
+      final sink = _FakeSink();
+      await pumpRow(tester, density: CarbonDensity.touch, sink: sink);
+      await tester.pumpAndSettle();
+      expect(copyButton(), findsNothing);
+      final trigger = tester.getSize(
+        find.descendant(of: menu, matching: find.byType(CarbonButton)),
+      );
+      expect(trigger.width, greaterThanOrEqualTo(44));
+      expect(trigger.height, greaterThanOrEqualTo(44));
+
+      await open(tester);
+      expect(
+        tester.getTopLeft(find.text(kCopyReplyLabel)).dy,
+        lessThan(tester.getTopLeft(find.text('Extra')).dy),
+      );
+      await tester.tap(find.text(kCopyReplyLabel));
+      await tester.pumpAndSettle();
+      expect(sink.writes, hasLength(1));
+      final check = find.byWidgetPredicate(
+        (w) => w is CarbonIcon && w.icon == CarbonIcons.checkmark,
+      );
+      expect(check, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(check, findsNothing);
+    });
+
+    testWidgets('the footer stays shown only while it is open', (tester) async {
+      bool metaVisible() => tester
+          .widget<Visibility>(
+            find.ancestor(of: menu, matching: find.byType(Visibility)).first,
+          )
+          .visible;
+      Future<void> openByKey() async {
+        Focus.of(
+          tester.element(
+            find
+                .descendant(
+                  of: menu,
+                  matching: find.byType(CarbonIcon, skipOffstage: false),
+                )
+                .first,
+          ),
+        ).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Extra'), findsOneWidget);
+      }
+
+      await pumpRow(tester);
+      await tester.pumpAndSettle();
+      expect(metaVisible(), isFalse);
+      await openByKey();
+      expect(metaVisible(), isTrue);
+
+      // A menu unmounted while open never reports that it closed.
+      await pumpRow(tester, withMenu: false);
+      await tester.pumpAndSettle();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await pumpRow(tester);
+      await tester.pumpAndSettle();
+      expect(metaVisible(), isFalse);
+    });
+  });
 }

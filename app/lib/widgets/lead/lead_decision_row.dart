@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -66,18 +65,8 @@ class _LeadDecisionChatRowState extends ConsumerState<LeadDecisionChatRow> {
       return leadDecisionNotedProject(d.text);
     }
     if (d.scope == LeadDecisionScope.lead) return leadDecisionNotedLead(d.text);
-    // A confirmed plan's items are in the to-do list, not the task list, and
-    // their decisions are bound to them already.
     final id = d.taskId;
-    final task = id == null ? null : widget.state.taskById(id);
-    final item = id == null || task != null
-        ? null
-        : widget.state.todos.items.firstWhereOrNull((i) => i.id == id);
-    final name = task != null
-        ? (task.short.isEmpty ? task.title : task.short)
-        : item != null
-        ? (item.short.isEmpty ? item.title : item.short)
-        : null;
+    final name = id == null ? null : widget.state.shortNameOf(id);
     if (name == null) return leadDecisionNotedUnused(d.text);
     return leadDecisionNotedTask(name, d.text);
   }

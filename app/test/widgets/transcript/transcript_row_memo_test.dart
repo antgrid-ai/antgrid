@@ -51,6 +51,27 @@ void main() {
       expect(builds, 2);
     });
 
+    test('message rows reuse their widget for an equal reply menu only', () {
+      final item = _item('a');
+      MessageRowData row(String target) => MessageRowData(
+        item,
+        isUser: false,
+        isReply: true,
+      ).withReplyMenu((kind: 'demo', target: target));
+      memo.widgetFor(row('u1'), 0, 0, build);
+      memo.widgetFor(row('u1'), 0, 0, build);
+      expect(builds, 1);
+      memo.widgetFor(row('u2'), 0, 0, build);
+      expect(builds, 2);
+      memo.widgetFor(
+        MessageRowData(item, isUser: false, isReply: true),
+        0,
+        0,
+        build,
+      );
+      expect(builds, 3);
+    });
+
     test('extension rows reuse their widget while kind, key and payload are '
         'equal', () {
       ExtensionRowData row(Object payload, {String key = 'k'}) =>

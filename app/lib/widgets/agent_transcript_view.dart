@@ -64,6 +64,20 @@ final _rowBuilders = <String, TranscriptRowBuilder>{};
 void registerTranscriptRowBuilder(String kind, TranscriptRowBuilder builder) =>
     _rowBuilders[kind] = builder;
 
+/// Builds what a [MessageRowData.replyMenu] of the kind it was registered under
+/// adds to the reply's Copy action, for the ref's target.
+typedef TranscriptReplyMenuBuilder = ReplyMenuEntries Function(String target);
+
+final _replyMenuBuilders = <String, TranscriptReplyMenuBuilder>{};
+
+void registerTranscriptReplyMenu(
+  String kind,
+  TranscriptReplyMenuBuilder builder,
+) => _replyMenuBuilders[kind] = builder;
+
+ReplyMenuEntries? _replyMenuEntries(TranscriptReplyMenuRef? ref) =>
+    ref == null ? null : _replyMenuBuilders[ref.kind]?.call(ref.target);
+
 /// What one feature adds around a session's transcript; null leaves it
 /// untouched.
 class TranscriptSessionExtras {
@@ -118,6 +132,7 @@ void registerTranscriptExtras(TranscriptExtrasFor extrasFor) {
 @visibleForTesting
 void debugResetTranscriptExtensions() {
   _rowBuilders.clear();
+  _replyMenuBuilders.clear();
   _extrasFor = null;
 }
 
@@ -1000,6 +1015,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     MessageRowData r => MessageRow(
       data: r,
       rowIndex: rowIndex,
+      replyMenu: _replyMenuEntries(r.replyMenu),
       onRevert: r.isUser && _allowRevert
           ? () => detached(
               'AgentTranscriptView',

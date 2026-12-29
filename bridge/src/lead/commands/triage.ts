@@ -41,7 +41,7 @@ type Outcome = LeadMessageTriage["outcome"];
 
 const isOwnerChat = (m: UserMessage): boolean => (m.via === "chat" || m.via === "add_to_task") && m.trimmed !== true;
 
-/** Writes the Lead's reading onto a message. A fresh reading answers a Not this tap, so it clears it. */
+/** Writes the Lead's reading onto a message. A fresh reading answers a Try again tap, so it clears it. */
 export function setTriage(
   d: LeadStoreState,
   m: UserMessage,

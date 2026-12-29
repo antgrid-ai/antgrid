@@ -891,19 +891,17 @@ const String kLeadDecisionGone = 'That decision is no longer there.';
 
 // ---- Triage and lead questions ---------------------------------------------
 
-const String kLeadTriageDiscussion = 'Discussion';
-String leadTriageDiscussionOn(String s) => 'Discussion · $s';
 String leadTriageMoreFor(String s) => 'More for $s';
 String leadTriageMoreForSent(String s) => 'More for $s · sent to its agent';
 String leadTriageNewGoalOn(String s) => 'New goal on $s';
 const String kLeadTriageNewTask = 'New task';
 String leadTriageNewTasks(int n) => 'New tasks · $n';
-const String kLeadTriageAsking = 'Asking you';
-const String kLeadNotThis = 'Not this';
+const String kLeadTryAgain = 'Try again';
 const String kLeadMakeThisATask = 'Make this a task';
 String leadAddThisTo(String s) => 'Add this to $s';
 String leadAssumed(String t) => 'Assumed: $t';
-const String kLeadNotThisDone = 'You said not this · the orchestrator will re-read it';
+const String kLeadTryAgainDone =
+    'The orchestrator will read your message again';
 const String kLeadAskTitle = 'The orchestrator asks';
 const String kLeadAskRowTitle = 'Question from the orchestrator';
 String leadQuestionOfN(int i, int n) => 'Question $i of $n';
