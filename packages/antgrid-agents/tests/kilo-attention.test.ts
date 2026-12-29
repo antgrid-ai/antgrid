@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import * as os from "node:os";
 import { dirname, join } from "node:path";
 import { withAgentHost, type AgentHostServices } from "../src/host";
 import { resolveAgentEnv } from "../src/known-agents";
@@ -17,15 +17,20 @@ const host: AgentHostServices = {
 
 let root: string;
 let saved: Array<readonly [string, string | undefined]>;
+let homedirSpy: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
   saved = USER_ENV.map((key) => [key, process.env[key]] as const);
   for (const key of USER_ENV) delete process.env[key];
-  root = mkdtempSync(join(tmpdir(), "kilo-attention-"));
+  root = mkdtempSync(join(os.tmpdir(), "kilo-attention-"));
   process.env.HOME = process.env.USERPROFILE = join(root, "home");
+  // On Linux, Bun's homedir() does not follow a HOME set at runtime, so without
+  // this the tests would read the real home folder.
+  homedirSpy = spyOn(os, "homedir").mockReturnValue(join(root, "home"));
 });
 
 afterEach(() => {
+  homedirSpy.mockRestore();
   for (const [key, value] of saved) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
