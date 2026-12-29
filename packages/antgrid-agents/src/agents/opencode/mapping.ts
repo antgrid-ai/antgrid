@@ -86,17 +86,69 @@ const ERROR_BY_NAME: Record<string, ErrorClass> = {
   // carries its own type instead of provider.auth. Only the account owner can
   // fix it, so it stays out of the transient path as provider.auth did.
   "provider.go-access": { category: "auth", retryable: false },
+  "provider.rate-limit": { category: "rate_limited", retryable: true },
+  "provider.quota": { category: "quota_exceeded", retryable: false },
+  "provider.go-limit": { category: "quota_exceeded", retryable: false },
+  "provider.free-limit": { category: "quota_exceeded", retryable: false },
+  "provider.budget-limit": { category: "quota_exceeded", retryable: false },
+  "provider.model-budget-limit": { category: "quota_exceeded", retryable: false },
+  "provider.chatgpt-limit": { category: "quota_exceeded", retryable: false },
+  "provider.chatgpt-workspace-limit": { category: "quota_exceeded", retryable: false },
+  // The free allowance is spent while a free model is still selected. The Go
+  // subscription itself is in good standing, so this is not go-access's auth.
+  "provider.go-active": { category: "quota_exceeded", retryable: false },
+  "provider.content-filter": { category: "content_filter", retryable: false },
+  "provider.context-overflow": { category: "context_overflow", retryable: false },
   aborted: { category: "aborted", retryable: false },
 };
+
+const INVALID_REQUEST = "provider.invalid-request";
+
+const OVERFLOW_CODE = /"(?:code|type|error_type)"\s*:\s*"(?:context_length_exceeded|model_context_window_exceeded)"/i;
+const OVERFLOW_TEXT = [
+  /\bcontext[_ ]length[_ ]exceeded\b/i,
+  /\bmaximum context length (?:is|of)\b/i,
+  /\bexceed(?:s|ed)?\b.{0,40}\bcontext (?:window|length|limit|size)\b/i,
+  /\bcontext (?:window|limit)\b.{0,30}\bexceed(?:s|ed)\b/i,
+  /\blonger than the model'?s context length\b/i,
+  /\bprompt is too long\b/i,
+  /\binput is too long for (?:the )?(?:requested|selected) model\b/i,
+  /\binput token count\b.{0,40}\bexceeds the maximum\b/i,
+  /\btoo large for the model'?s configured input limit\b/i,
+];
+
+/** OpenCode 2 sends one type for a full context, an oversized body, too many
+ *  attachments and a bad parameter alike, so only the provider's own code or
+ *  wording can tell them apart. Prose is read from the message alone: a
+ *  response body can echo the user's prompt. */
+function isContextOverflow(err: any, message: string): boolean {
+  // Some gateways put the overflow code on a request over their byte cap.
+  const codeCounts = err?.data?.statusCode !== 413;
+  const body = err?.data?.response?.body;
+  return (codeCounts && typeof body === "string" && OVERFLOW_CODE.test(body))
+    || OVERFLOW_TEXT.some((pattern) => pattern.test(message));
+}
+
+/** Whether this failure ends the turn for good: waiting and sending the same
+ *  request again cannot succeed. A name we do not know is not final. */
+export function isFinalOpencodeFailure(err: any, category: AgentError["category"]): boolean {
+  return category === "auth" || category === "context_overflow" || category === "content_filter"
+    || err?.name === INVALID_REQUEST;
+}
 
 export function mapOpencodeError(err: any): AgentError {
   const name: string = typeof err === "string" ? err : (err?.name ?? "unknown");
   const message: string =
     (err && typeof err === "object" ? (err.data?.message ?? err.message) : undefined) ??
     (typeof err === "string" ? err : "agent error");
-  const mapped = byName(ERROR_BY_NAME, name);
+  const mapped = name === INVALID_REQUEST && isContextOverflow(err, message)
+    ? ERROR_BY_NAME["provider.context-overflow"]!
+    : byName(ERROR_BY_NAME, name);
+  const retryAfterMs: unknown = err?.data?.retryAfterMs;
   return agentError({
-    category: mapped.category, message, retryable: mapped.retryable, provider: "opencode", raw: err,
+    category: mapped.category, message, retryable: mapped.retryable,
+    ...(typeof retryAfterMs === "number" ? { retryAfterMs } : {}),
+    provider: "opencode", raw: err,
   });
 }
 

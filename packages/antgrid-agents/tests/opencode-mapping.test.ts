@@ -2,6 +2,7 @@ import { describe, it, expect } from "bun:test";
 import type { OpenCodeEvent } from "@opencode/client";
 import { mapPart, mapPlanEntries, mapTokens, mapOpencodeError, toolKind, opencodeToolDisplay } from "../src/agents/opencode/mapping";
 import { OpencodeV2Events } from "../src/agents/opencode/v2-events";
+import { AgentErrorSchema } from "../src/payloads";
 
 describe("opencode-mapping", () => {
   it("maps a text part to a message item with role", () => {
@@ -120,6 +121,81 @@ describe("opencode-mapping", () => {
     const refused = failed({ type: "provider.go-access", message: "Your OpenCode Go subscription is paused", status: 403,
       response: { body: "{\"reason\":\"paused\",\"workspace\":\"wrk_fixture\"}" } });
     expect(mapOpencodeError(refused)).toMatchObject({ category: "auth", retryable: false, message: "Your OpenCode Go subscription is paused" });
+  });
+
+  describe("OpenCode 2 provider errors", () => {
+    const mapped = (error: object) => mapOpencodeError(new OpencodeV2Events().normalize({
+      type: "session.execution.failed", id: "evt_fixture", created: 1, data: { sessionID: "ses_fixture", error },
+    } as unknown as OpenCodeEvent)[0]!.properties.error);
+
+    const table: Array<[type: string, category: string, retryable: boolean]> = [
+      ["provider.auth", "auth", false],
+      ["provider.go-access", "auth", false],
+      ["provider.rate-limit", "rate_limited", true],
+      ["provider.quota", "quota_exceeded", false],
+      ["provider.go-limit", "quota_exceeded", false],
+      ["provider.free-limit", "quota_exceeded", false],
+      ["provider.go-active", "quota_exceeded", false],
+      ["provider.budget-limit", "quota_exceeded", false],
+      ["provider.model-budget-limit", "quota_exceeded", false],
+      ["provider.chatgpt-limit", "quota_exceeded", false],
+      ["provider.chatgpt-workspace-limit", "quota_exceeded", false],
+      ["provider.content-filter", "content_filter", false],
+      ["provider.context-overflow", "context_overflow", false],
+      ["provider.invalid-request", "unknown", false],
+    ];
+    for (const [type, category, retryable] of table) {
+      it(`${type} -> ${category}, ${retryable ? "retryable" : "not retryable"}`, () => {
+        const error = mapped({ type, message: "Provider said no" });
+        expect(error).toMatchObject({ category, retryable, message: "Provider said no", provider: "opencode" });
+        expect(AgentErrorSchema.safeParse(error).success).toBe(true);
+      });
+    }
+
+    it("carries the wait the provider asked for", () => {
+      expect(mapped({ type: "provider.rate-limit", message: "slow down", status: 429, retryAfterMs: 45_000 }).retryAfterMs).toBe(45_000);
+      expect(mapped({ type: "provider.rate-limit", message: "slow down", status: 429 })).not.toHaveProperty("retryAfterMs");
+    });
+
+    const invalid = (message: string, body?: unknown, status = 400) => mapped({
+      type: "provider.invalid-request", message, status,
+      ...(body === undefined ? {} : { response: { body: typeof body === "string" ? body : JSON.stringify(body) } }),
+    }).category;
+
+    it("reads an invalid request as a context overflow when the provider's code says so", () => {
+      expect(invalid("Bad request", { error: { message: "Bad request", code: "context_length_exceeded" } })).toBe("context_overflow");
+      expect(invalid("Bad request", { error: { type: "model_context_window_exceeded" } })).toBe("context_overflow");
+    });
+
+    it("reads an invalid request as a context overflow when its message says so", () => {
+      for (const message of [
+        "This model's maximum context length is 131072 tokens. However, your messages resulted in 140000 tokens.",
+        "Your input exceeds the context window of this model. Please adjust your input and try again.",
+        "prompt is too long: 210000 tokens > 200000 maximum",
+        "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+        "The input (516368 tokens) is longer than the model's context length (262144 tokens).",
+        "[400003] Input tokens exceed the model context limit.",
+        "Input is too long for requested model.",
+      ]) expect(invalid(message)).toBe("context_overflow");
+      expect(invalid("The estimated number of input and maximum output tokens (900047) exceeded this model context window limit (32000).", undefined, 413))
+        .toBe("context_overflow");
+    });
+
+    it("leaves every other invalid request unknown", () => {
+      expect(invalid("The model `gpt-nope` does not exist", { error: { code: "model_not_found" } })).toBe("unknown");
+      expect(invalid("Unsupported parameter: 'temperature'", { error: { code: "unsupported_parameter" } })).toBe("unknown");
+      expect(invalid("messages.0.content: too many images")).toBe("unknown");
+      expect(invalid("max_tokens must be less than or equal to 4096")).toBe("unknown");
+      // An oversized body behind the overflow code.
+      expect(invalid("Request bodies must be at most 64 MiB", { error: { code: "context_length_exceeded" } }, 413)).toBe("unknown");
+      // The user's own words, echoed in a validation error.
+      const echoed = 'why did I get {"code":"context_length_exceeded"} and "prompt is too long"?';
+      expect(invalid("Invalid value for 'input'", { error: { code: "invalid_value", input: echoed } })).toBe("unknown");
+    });
+
+    it("does not read another failure's wording as a context overflow", () => {
+      expect(mapped({ type: "provider.unknown", message: "prompt is too long" }).category).toBe("unknown");
+    });
   });
 
   it("fixes toolKind for subagent, apply_patch and web search tools", () => {

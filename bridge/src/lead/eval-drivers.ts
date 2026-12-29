@@ -31,7 +31,7 @@ export const LeadEvalScriptSchema = z.object({
     once: z.boolean().default(true),
     /** Ends the turn as a failed one without making any call, as a vendor outage or limit does. */
     fail: z.object({
-      category: z.enum(["rate_limited", "server_error", "auth", "context_overflow", "quota_exceeded", "network", "aborted", "unknown"]),
+      category: z.enum(["rate_limited", "server_error", "auth", "context_overflow", "quota_exceeded", "content_filter", "network", "aborted", "unknown"]),
       message: z.string().optional(),
       retryAfterMs: z.number().int().positive().optional(),
     }).strict().optional(),
