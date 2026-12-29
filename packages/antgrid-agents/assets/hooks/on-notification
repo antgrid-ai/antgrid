@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # Resolves $PORT (env-first, file fallback, numeric-validated) or exits 0.
-source "${BASH_SOURCE[0]%/*}/_resolve-api-port.sh"
+source "${BASH_SOURCE[0]%[/\\]*}/_resolve-api-port.sh"
 
 # Try to parse notification type from stdin JSON
 NOTIFY_TYPE="permission_request"

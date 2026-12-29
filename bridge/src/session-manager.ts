@@ -13,6 +13,7 @@ import {
 import { injectsHookAliveProbe } from "./agent-runtime";
 import { agentSpec } from "./agent-runtime";
 import { DEFAULT_CHAT_AGENT } from "antgrid-agents/defaults";
+import { alertChannelEnv } from "./agents/project-hook-alerts";
 import { resolveApprovalPolicy } from "./agent-runtime";
 // Aliased: this module declares its own, unrelated `AgentSpec` (the launch
 // triple) right below.
@@ -2975,7 +2976,7 @@ export class SessionManager {
           args: launch.args,
           cwd: request.cwd,
           type: "agent",
-          env: { ...launch.env, ANTGRID_RUN_ID: runId },
+          env: { ...launch.env, ...alertChannelEnv(id, launch.observation), ANTGRID_RUN_ID: runId },
           // Spec intent AND this spawn's injection outcome, both decided in
           // known-agents.ts: notificationsInjected===false means the plugin channel
           // this spawn depends on (e.g. cursor-agent's hooks.json) failed to write,
