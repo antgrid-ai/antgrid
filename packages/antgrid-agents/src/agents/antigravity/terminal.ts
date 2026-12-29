@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
+import { agentHost, processGroupSpawn } from "../../host";
 import { prepareCliTerminalLaunch, type PreparedTerminalLaunch, type TerminalLaunchRequest } from "../terminal-launch";
 import { toolSpawnArgs } from "../windows-argv";
 
@@ -21,7 +22,10 @@ export function prepareAntigravityTerminal(
   if (!folders) return prepareCliTerminalLaunch(request);
   return (async () => {
     const command = request.tool ? "agy" : request.configured.command;
-    if (!offersSessionSettings(await readHelp(command, request).catch(() => ""))) return prepareCliTerminalLaunch(request);
+    const help = await readHelp(command, request).catch(() => "");
+    // Only a probe that failed by itself falls back to a plain launch.
+    request.signal.throwIfAborted();
+    if (!offersSessionSettings(help)) return prepareCliTerminalLaunch(request);
     // Leading, because agy honours only the last `--settings`: one the user
     // passes must win whole rather than be dropped for ours.
     return prepareCliTerminalLaunch(request, undefined, ["--settings", JSON.stringify({ trustedWorkspaces: folders })]);
@@ -55,13 +59,36 @@ function managedLaunchFolders({ managedCopy, cwd }: TerminalLaunchRequest): stri
   }
 }
 
-async function runHelp(command: string, request: TerminalLaunchRequest): Promise<string> {
+/** A wrapper script's child outlives the wrapper and keeps the output pipes
+ *  open, so the read is raced against the stop signal and the whole process
+ *  tree is killed, not only the process started here. */
+export async function runHelp(command: string, request: TerminalLaunchRequest, timeoutMs = 10_000): Promise<string> {
+  request.signal.throwIfAborted();
+  const host = agentHost();
   const launch = toolSpawnArgs(command, ["--help"], process.env);
   const proc = Bun.spawn(launch.cmd, {
-    cwd: request.cwd, env: launch.env, signal: request.signal, timeout: 10_000,
+    cwd: request.cwd, env: launch.env, ...processGroupSpawn(),
     stdin: "ignore", stdout: "pipe", stderr: "pipe",
   });
+  let finished = false;
+  let termination: Promise<void> | undefined;
+  const terminate = () => finished ? Promise.resolve() : termination ??= host.killChildTree(proc);
+  request.scope.registerCleanup(terminate);
+  const stop = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
+  let onStop!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    onStop = () => reject(stop.reason);
+    stop.addEventListener("abort", onStop, { once: true });
+  });
   // agy prints its usage on stderr.
-  const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-  return `${stdout}\n${stderr}`;
+  const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  try {
+    const [stdout, stderr] = await Promise.race([output, stopped]);
+    finished = true;
+    return `${stdout}\n${stderr}`;
+  } finally {
+    stop.removeEventListener("abort", onStop);
+    output.catch(() => {});
+    void terminate().catch(() => {});
+  }
 }

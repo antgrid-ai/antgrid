@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { offersSessionSettings, prepareAntigravityTerminal } from "../src/agents/antigravity/terminal";
+import { offersSessionSettings, prepareAntigravityTerminal, runHelp } from "../src/agents/antigravity/terminal";
 import type { TerminalLaunchRequest } from "../src/agents/terminal-launch";
 import { createAgentRunScope } from "../src/run-scope";
 import { withAgentHost, type AgentHostServices, type AgentLogger } from "../src/host";
@@ -46,6 +46,39 @@ function launch(cwd: string, overrides: Overrides, readHelp?: () => Promise<stri
     tool: "antigravity", configured: { name: "antigravity", command: "agy" }, cwd, storeDir: cwd,
     approvalPolicy: "default", conversation: { kind: "fresh" }, ...overrides, scope, signal: scope.signal,
   }, readHelp));
+}
+
+/** A wrapper script named agy whose child holds the output pipes open. */
+function stalledWrapper(): string {
+  const bin = scratch();
+  const child = join(bin, "stall.js");
+  writeFileSync(child, "setTimeout(() => {}, 20_000);\n");
+  const file = join(bin, process.platform === "win32" ? "agy.cmd" : "agy");
+  writeFileSync(file, process.platform === "win32"
+    ? `@"${process.execPath}" "${child}"\r\n`
+    : `#!/bin/sh\n"${process.execPath}" "${child}"\necho done\n`);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+/** Ends the child too, so no stalled process outlives the test. */
+const treeHost: AgentHostServices = {
+  ...host,
+  killChildTree: async (child) => {
+    if (process.platform === "win32") Bun.spawnSync(["taskkill", "/T", "/F", "/PID", String(child.pid)], { stdout: "ignore", stderr: "ignore" });
+    else try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
+  },
+};
+
+function probe(timeoutMs?: number) {
+  const command = stalledWrapper();
+  const scope = createAgentRunScope({ runId: "t", isCurrent: () => true, emit() {} });
+  const cwd = scratch();
+  const settled = withAgentHost(treeHost, () => runHelp(command, {
+    tool: "antigravity", configured: { name: "antigravity", command }, cwd, storeDir: cwd,
+    approvalPolicy: "default", conversation: { kind: "fresh" }, scope, signal: scope.signal,
+  }, timeoutMs)).then(() => "read", () => "stopped");
+  return { scope, settled };
 }
 
 const trust = (...folders: string[]) => ["--settings", JSON.stringify({ trustedWorkspaces: folders })];
@@ -114,6 +147,34 @@ describe("agy workspace trust", () => {
     Object.defineProperty(process, "platform", { ...realPlatform, value: "linux" });
     const prepared = await launch(copy, { managedCopy: copy, rawArgs: "--model x" }, async () => HELP_WITH);
     expect(prepared.command).toBe(`agy --settings '${trust(copy)[1]}' --model x`);
+  });
+
+  test("stopping the session ends the probe while a wrapper script's child still runs", async () => {
+    const { scope, settled } = probe();
+    await Bun.sleep(500);
+    const at = Date.now();
+    scope.cancel();
+    expect(await settled).toBe("stopped");
+    expect(Date.now() - at).toBeLessThan(2_000);
+    await scope.dispose();
+  });
+
+  test("a wrapper script that never answers is given up on after the time limit", async () => {
+    const at = Date.now();
+    const { scope, settled } = probe(500);
+    expect(await settled).toBe("stopped");
+    expect(Date.now() - at).toBeLessThan(5_000);
+    await scope.dispose();
+  });
+
+  test("a stop during the probe cancels the launch instead of starting without trust", async () => {
+    const copy = scratch();
+    const scope = createAgentRunScope({ runId: "t", isCurrent: () => true, emit() {} });
+    const pending = withAgentHost(host, () => prepareAntigravityTerminal({
+      tool: "antigravity", configured: { name: "antigravity", command: "agy" }, cwd: copy, storeDir: copy, managedCopy: copy,
+      approvalPolicy: "default", conversation: { kind: "fresh" }, scope, signal: scope.signal,
+    }, async () => { scope.cancel(); throw new Error("stopped"); }));
+    expect(await Promise.resolve(pending).then(() => "launched", () => "cancelled")).toBe("cancelled");
   });
 
   test("reads the option from the usage text the installed agy prints on stderr", async () => {
