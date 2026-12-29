@@ -83,7 +83,9 @@ const CopilotPayloadSchema = z.object({
 const NotificationPayloadSchema = z.object({
   notification_type: z.string().nullish(),
   message: z.string().nullish(),
-  timestamp: z.number().nullish(),
+  // Must not cost the alert if it changes shape: Copilot already writes its
+  // time as text in the hooks it runs for Claude's settings.
+  timestamp: z.number().nullish().catch(undefined),
 });
 
 // The two that block on the user. Copilot sends others through the same event,
@@ -109,8 +111,8 @@ export const turnBoundaryEvents = {
 export const provisionalTurnStart = true;
 
 // `/handler-event` carries only `turn_end`, which closes the work-status turn
-// without filing a notification. It takes an open prompt down with it: Copilot
-// reports a prompt but never that it was answered.
+// without filing a notification. It takes an open prompt down with it: no
+// Copilot hook reports a prompt as answered.
 export const posts = ["/session-title", "/turn-start", "/turn-activity", "/notify", "/handler-event"] as const;
 export const observation = { notifications: true, titles: true, handler: false, turnStart: true, turnEnd: true, hookAlive: false } as const;
 

@@ -2265,7 +2265,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // or mouse report is the viewer's VT engine answering a mode the guest
         // turned on, so it goes to the PTY and stops there.
         if (isTerminalReport(msg.data)) break;
-        lastTypedAt.set(msg.terminalId, Date.now());
         // Typing into a session counts as activity — float it up the drawer.
         // No-ops for non-session terminals (service PTYs).
         sessions?.touch(msg.terminalId);
@@ -2277,11 +2276,15 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // answer — so without this its "needs you" dot outlives the block. A
         // SUBMIT additionally means "prompt started", the only turn-start an
         // agent without a pre-turn hook can give us (see work-status.ts).
-        opts.onUserReply?.(msg.terminalId, {
-          submitted: isSubmitKeystroke(msg.data),
-          typed: hasTypedContent(msg.data),
-          command: opensCommandLine(msg.data),
-        });
+        // Not while the agent itself says it is still blocked: that key moved
+        // around in the prompt, or answered the first of several.
+        if (!agentPromptStates.get(msg.terminalId)?.blocked) {
+          opts.onUserReply?.(msg.terminalId, {
+            submitted: isSubmitKeystroke(msg.data),
+            typed: hasTypedContent(msg.data),
+            command: opensCommandLine(msg.data),
+          });
+        }
         // ...and lifts a session-bus no-progress halt. The halt waits on a human
         // looking; a human submitting into that session is the only such
         // signal a bridge can observe, and an agent cannot forge it because
@@ -3274,13 +3277,24 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     : null;
 
   /** An OSC 7501 report from an agent whose CLI declares it ({@link AgentSpec.programStatus}),
-   *  folded into the same turn and attention signals a hook would send. Other
-   *  agents are ignored: codex and copilot also emit 7501, but their hooks
-   *  already report these facts and a second source would fire each twice. */
+   *  folded into the same turn and attention signals a hook would send. An agent
+   *  whose hooks already report these facts must not send them twice: copilot's
+   *  report only says when its prompts are over, and codex's is ignored. */
   function handleProgramStatus(terminalId: string, status: ProgramStatus): void {
     const session = sessions?.get(terminalId);
     const tool = session?.tool ?? (session?.command ? undefined : terminalOwner(terminalId).runtime.config.agent?.tool);
-    if (!session || session.mode !== "terminal" || !tool || agentSpec(tool)?.programStatus !== true) return;
+    const use = tool ? agentSpec(tool)?.programStatus : undefined;
+    if (!session || session.mode !== "terminal" || !use) return;
+    if (use === "prompts-end") {
+      const was = agentPromptStates.get(terminalId);
+      if (status.state === "blocked") {
+        agentPromptStates.set(terminalId, { blocked: true, endedAt: was?.endedAt ?? 0 });
+      } else if (was?.blocked) {
+        agentPromptStates.set(terminalId, { blocked: false, endedAt: Date.now() });
+        opts.onUserReply?.(terminalId, { submitted: false, typed: false });
+      }
+      return;
+    }
     const signal = programStatusSignal(status);
     switch (signal.kind) {
       case "turn-start":
@@ -3399,8 +3413,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  of the CLI's second announcement of one block. See {@link OpenAgentPrompts}
    *  for why it is keyed by prompt and tool rather than by slot. */
   const openAgentPrompts = new OpenAgentPrompts();
-  /** When the user last typed into each session's terminal (epoch ms). */
-  const lastTypedAt = new Map<string, number>();
+  /** Whether each session's agent says a prompt is open, and when it last said
+   *  they were all over (epoch ms). Only for an agent that reports it, see
+   *  {@link AgentSpec.programStatus}; a session with no entry never has. */
+  const agentPromptStates = new Map<string, { blocked: boolean; endedAt: number }>();
 
   /** Watches a session's transcript for its agent's own interrupt marker after
    *  a lone Esc/Ctrl+C — see {@link shouldArmInterruptConfirm} and
@@ -4633,6 +4649,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // is reused by a same-id restart — a stale entry would silence the new
         // run's every block.
         openAgentPrompts.clear(id);
+        agentPromptStates.delete(id);
         sessions?.noteExited(id, runId);
         sessions?.noteResumeOutcome(id, runId, readOutputTail);
         // A pending confirmation's timer is unref'd, so a leaked one costs
@@ -5519,8 +5536,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     },
     // Bounded, so an agent that changed its clock's unit could never have every
     // alert taken for an old one.
-    answeredSince: (terminalId, raisedAt) =>
-      raisedAt > Date.now() - 60_000 && (lastTypedAt.get(terminalId) ?? 0) > raisedAt,
+    answeredSince: (terminalId, raisedAt) => {
+      const state = agentPromptStates.get(terminalId);
+      return state !== undefined && !state.blocked
+        && raisedAt > Date.now() - 60_000 && state.endedAt > raisedAt;
+    },
     manager: () => manager,
     config: () => config,
     project: () => project,
@@ -5615,8 +5635,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // independently. `turn_end` alone, never `turn_failed` — that is claude
       // a failed turn already reports itself through its own notification.
       if (body.event === "turn_end") {
-        // Ahead of the turn end, which leaves notifications alone on purpose.
-        if (body.closesPrompts) opts.onUserReply?.(body.terminalId, { submitted: false, typed: false });
+        // Ahead of the turn end, which leaves notifications alone on purpose. A
+        // background agent's prompt can outlive the main agent's turn.
+        if (body.closesPrompts && !agentPromptStates.get(body.terminalId)?.blocked) opts.onUserReply?.(body.terminalId, { submitted: false, typed: false });
         opts.onHookTurnEnd?.(body.terminalId);
       }
       if (body.event === "turn_interrupted") {

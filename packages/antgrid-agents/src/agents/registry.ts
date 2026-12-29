@@ -422,6 +422,9 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // "Needs permission: …". Reworded, the alert would come twice. It has a few
     // more, such as "Plan ready", which were not seen together with the hook.
     repeatsHookNotification: ({ body }) => /^Needs (?:permission|information|path access|URL access)\b/.test(body ?? ""),
+    // With several prompts open it stays blocked until the last is answered
+    // (1.0.121), also when its own terminal notifications are off.
+    programStatus: "prompts-end",
     titleSource: "structured",
     // Copilot's optional-value --resume drops a space-separated value.
     resume: (id) => [`--resume=${id}`],
