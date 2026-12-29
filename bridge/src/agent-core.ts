@@ -3398,11 +3398,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  `sweepCheckoutRuntime`. */
   const setupTerminalIds = new Set<string>();
 
+  const hookAlertTwins = new HookAlertTwins();
+
   /** What each slot's agent is displaying, feeding the api-server's suppression
    *  of the CLI's second announcement of one block. See {@link OpenAgentPrompts}
    *  for why it is keyed by prompt and tool rather than by slot. */
   const openAgentPrompts = new OpenAgentPrompts();
-  const hookAlertTwins = new HookAlertTwins();
 
   /** Watches a session's transcript for its agent's own interrupt marker after
    *  a lone Esc/Ctrl+C — see {@link shouldArmInterruptConfirm} and
