@@ -115,6 +115,21 @@ const OVERFLOW_TEXT = [
   /\binput is too long for (?:the )?(?:requested|selected) model\b/i,
   /\binput token count\b.{0,40}\bexceeds the maximum\b/i,
   /\btoo large for the model'?s configured input limit\b/i,
+  // OpenCode's own overflow list has these too. Its bare "too many tokens",
+  // "token limit exceeded" and "request_too_large" are left out: providers also
+  // word a rate limit or an oversized body that way.
+  /\bmaximum prompt length is \d/i,
+  /\bexceeds the limit of \d/i,
+  /\bexceeded model token limit\b/i,
+  /\btokens in request more than max tokens allowed\b/i,
+  /\btoo large for model with \d+ maximum context length\b/i,
+  /\brange of input length should be\b/i,
+  /\bgreater than the context length\b/i,
+  /\bcontext length is only \d+ tokens\b/i,
+  /\binput length\b.*\bexceeds\b.*\b(?:context|maximum input) length\b/i,
+  /\bprompt (?:too long|exceeds max length)\b/i,
+  /\bprompt has [\d,]+ tokens?, but the configured context size is \d/i,
+  /\bexceeds (?:the )?maximum allowed input length of \d/i,
 ];
 
 /** OpenCode 2 sends one type for a full context, an oversized body, too many

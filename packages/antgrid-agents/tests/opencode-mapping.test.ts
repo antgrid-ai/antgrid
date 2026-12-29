@@ -176,7 +176,16 @@ describe("opencode-mapping", () => {
         "The input (516368 tokens) is longer than the model's context length (262144 tokens).",
         "[400003] Input tokens exceed the model context limit.",
         "Input is too long for requested model.",
-      ]) expect(invalid(message)).toBe("context_overflow");
+        "This model's maximum prompt length is 131072 but the request contains 537812 tokens.",
+        "prompt token count of 135000 exceeds the limit of 128000",
+        "Invalid request: Your request exceeded model token limit: 262144 (requested: 263000)",
+        "tokens in request more than max tokens allowed",
+        "Prompt contains 40000 tokens, too large for model with 32768 maximum context length",
+        "Range of input length should be [1, 98304]",
+        "The number of tokens is greater than the context length.",
+        "Requested input length 40000 exceeds maximum input length 32768",
+        "Prompt has 9,000 tokens, but the configured context size is 8,192 tokens",
+      ]) expect([message, invalid(message)]).toEqual([message, "context_overflow"]);
       expect(invalid("The estimated number of input and maximum output tokens (900047) exceeded this model context window limit (32000).", undefined, 413))
         .toBe("context_overflow");
     });
@@ -186,6 +195,7 @@ describe("opencode-mapping", () => {
       expect(invalid("Unsupported parameter: 'temperature'", { error: { code: "unsupported_parameter" } })).toBe("unknown");
       expect(invalid("messages.0.content: too many images")).toBe("unknown");
       expect(invalid("max_tokens must be less than or equal to 4096")).toBe("unknown");
+      expect(invalid("Too many tokens per day, please wait before trying again")).toBe("unknown");
       // An oversized body behind the overflow code.
       expect(invalid("Request bodies must be at most 64 MiB", { error: { code: "context_length_exceeded" } }, 413)).toBe("unknown");
       // The user's own words, echoed in a validation error.
