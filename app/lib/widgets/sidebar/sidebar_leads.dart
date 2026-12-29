@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,10 @@ import 'sidebar_section_header.dart';
 
 /// A status dot is 8px on a pointer and 10px on touch, where the row grows.
 const double _touchDotSize = 10;
+
+/// Text scale past which what follows the name moves under it: beside it, the
+/// end slot does not shrink and would leave the name no legible width.
+const double _stackedTextScale = 1.3;
 
 typedef _Notify = ({bool done, bool exited});
 
@@ -261,7 +267,34 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
       if (needsYou) kLeadRowNeedsYouTitle,
     ].join(', ');
 
-    return CarbonSideNavLink(
+    final stacked =
+        MediaQuery.textScalerOf(context).scale(1) > _stackedTextScale;
+    final reviewLink = reviewOnly
+        ? _ReviewLink(
+            label: leadStatusToReview(summary.toReview),
+            semanticLabel: '$name, ${leadStatusToReview(summary.toReview)}',
+            onPressed: () => detached(
+              'SidebarLeads',
+              'open lead tasks failed',
+              () => _openReview(context, container),
+            ),
+          )
+        : null;
+    final helper = t.typography.helper.copyWith(color: muted);
+    final reviewLineHeight = math.max(
+      t.isTouch ? t.minTarget : 0.0,
+      MediaQuery.textScalerOf(context).scale(helper.fontSize!) * helper.height!,
+    );
+    final nameText = Text(name, maxLines: 1, overflow: TextOverflow.ellipsis);
+    // Beside the name rather than the link: the end slot does not shrink, and
+    // the two together overflow a narrow sidebar.
+    final beside = [
+      if (reviewOnly && summary.drafts > 0) leadRowDrafts(summary.drafts),
+      ?row.machineLabel,
+    ];
+    final under = [if (!reviewOnly) ?tasksText, ...beside].join(' · ');
+
+    final link = CarbonSideNavLink(
       label: spoken,
       current: current,
       onPressed: () => detached(
@@ -280,64 +313,57 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
               hollowFill: c.background.withValues(alpha: 0),
             )
           : const SizedBox.shrink(),
-      content: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-          // Beside the name rather than the link: the end slot does not
-          // shrink, and the two together overflow a narrow sidebar.
-          if (reviewOnly && summary.drafts > 0) ...[
-            const SizedBox(width: CarbonSpacing.spacing02),
-            Flexible(
-              child: Text(
-                leadRowDrafts(summary.drafts),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.typography.helper.copyWith(color: muted),
-              ),
+      content: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                nameText,
+                if (under.isNotEmpty)
+                  Text(
+                    under,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: helper,
+                  ),
+                if (reviewLink != null) SizedBox(height: reviewLineHeight),
+              ],
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: nameText),
+                for (final text in beside) ...[
+                  const SizedBox(width: CarbonSpacing.spacing02),
+                  Flexible(
+                    child: Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: helper,
+                    ),
+                  ),
+                ],
+              ],
             ),
-          ],
-          if (row.machineLabel != null) ...[
-            const SizedBox(width: CarbonSpacing.spacing02),
-            Flexible(
-              child: Text(
-                row.machineLabel!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.typography.helper.copyWith(color: muted),
-              ),
-            ),
-          ],
-        ],
-      ),
       // The side nav hides its marks under the hover actions unless they get a
       // slot of their own, and a link has to stay clickable.
       actionsMode: reviewOnly
           ? CarbonSideNavActions.reserved
           : CarbonSideNavActions.swap,
       trailing: [
-        if (reviewOnly)
-          _ReviewLink(
-            label: leadStatusToReview(summary.toReview),
-            semanticLabel:
-                '$name, ${leadStatusToReview(summary.toReview)}',
-            onPressed: () => detached(
-              'SidebarLeads',
-              'open lead tasks failed',
-              () => _openReview(context, container),
+        if (!stacked)
+          if (reviewLink != null)
+            reviewLink
+          else if (tasksText != null)
+            ExcludeSemantics(
+              child: Text(
+                tasksText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: helper,
+              ),
             ),
-          )
-        else if (tasksText != null)
-          ExcludeSemantics(
-            child: Text(
-              tasksText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.typography.helper.copyWith(color: muted),
-            ),
-          ),
       ],
       actions: [
         CarbonOverflowMenu(
@@ -418,11 +444,31 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
       ],
       keepActionsRevealed: _latched,
     );
+    if (!stacked || reviewLink == null) return link;
+    // Over the row, not in its content, which hides controls from keyboards and
+    // screen readers. The rest of the line still belongs to the row.
+    final nav = CarbonSideNavScope.of(context);
+    return Stack(
+      children: [
+        link,
+        PositionedDirectional(
+          // Under the name, past the slot the needs-you dot takes.
+          start:
+              nav.inset +
+              nav.depth * nav.stepFor(t) +
+              t.iconSize +
+              CarbonSpacing.spacing03,
+          bottom: CarbonSpacing.spacing02,
+          height: reviewLineHeight,
+          child: reviewLink,
+        ),
+      ],
+    );
   }
 }
 
-/// The "N to review" link in a Lead row's end slot. On touch the target around
-/// it is the row's full height, not the line of text.
+/// The "N to review" link of a Lead row. On touch the target around it is a
+/// full touch target, not the line of text.
 class _ReviewLink extends StatelessWidget {
   const _ReviewLink({
     required this.label,

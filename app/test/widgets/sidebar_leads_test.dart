@@ -102,6 +102,7 @@ void main() {
     OpenLeadSession? opener,
     String leadStatus = 'running',
     GlobalKey<ScaffoldState>? drawerOf,
+    double textScale = 1,
   }) async {
     final s = summary ?? _summary();
     final List<Override> o = [
@@ -146,6 +147,12 @@ void main() {
       ProviderScope(
         overrides: o,
         child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
           home: AbCarbonScope(
             density: density,
             child: Builder(
@@ -309,6 +316,68 @@ void main() {
     expect(size.height, greaterThanOrEqualTo(AbCarbonScope.touchTarget));
     expect(size.width, greaterThanOrEqualTo(AbCarbonScope.touchTarget));
   });
+
+  for (final density in [CarbonDensity.compact, CarbonDensity.touch]) {
+    group('at large text (${density.name})', () {
+      testWidgets('the count sits under the name', (tester) async {
+        await pump(tester, density: density, textScale: 2);
+        final name = tester.getRect(find.text('antgrid'));
+        final count = tester.getRect(find.text('4 open'));
+        expect(count.top, greaterThanOrEqualTo(name.bottom));
+        expect(count.left, name.left);
+      });
+
+      testWidgets('the review link sits under the name, inside the row', (
+        tester,
+      ) async {
+        await pump(
+          tester,
+          summary: _summary(tasks: 4, unfinished: 0, drafts: 1),
+          density: density,
+          textScale: 2,
+        );
+        final row = tester.getRect(find.byType(CarbonSideNavLink));
+        final name = tester.getRect(find.text('antgrid'));
+        final drafts = tester.getRect(find.text('1 draft'));
+        final link = tester.getRect(find.text('4 to review'));
+        expect(drafts.top, greaterThanOrEqualTo(name.bottom));
+        expect(link.top, greaterThanOrEqualTo(drafts.bottom));
+        expect(link.bottom, lessThanOrEqualTo(row.bottom));
+        expect(link.left, name.left);
+      });
+
+      testWidgets('the review link opens Tasks, the space beside it the chat', (
+        tester,
+      ) async {
+        var opened = 0;
+        await pump(
+          tester,
+          summary: _summary(tasks: 4, unfinished: 0),
+          density: density,
+          textScale: 2,
+          opener:
+              (container, {required registrationId, required sessionId}) async {
+                opened++;
+                return OpenSessionOutcome.opened;
+              },
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SidebarLeads)),
+        );
+        final row = tester.getRect(find.byType(CarbonSideNavLink));
+        final link = tester.getRect(find.text('4 to review'));
+        await tester.tapAt(Offset(row.left + 4, link.center.dy));
+        await tester.pumpAndSettle();
+        expect(warmed, 1);
+        expect(container.read(leadTasksRequestProvider), isNull);
+
+        await tester.tap(find.text('4 to review'));
+        await tester.pumpAndSettle();
+        expect(opened, 1);
+        expect(container.read(leadTasksRequestProvider), 'lead-row');
+      });
+    });
+  }
 
   testWidgets('finished tasks and drafts read as review then drafts', (
     tester,
