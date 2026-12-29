@@ -58,8 +58,8 @@ async function launchRequest(kind: CheckoutKind, workingDir?: string, linkedTo?:
 }
 
 it("names the copy Antgrid created, and launches inside it", async () => {
-  const { copy, request } = await launchRequest("managed-worktree", "app");
-  expect(request.managedCopy).toBe(copy);
+  const { project, copy, request } = await launchRequest("managed-worktree", "app");
+  expect(request.managedCopy).toEqual({ path: copy, projectPath: project });
   expect(request.cwd).toBe(join(copy, "app"));
 });
 

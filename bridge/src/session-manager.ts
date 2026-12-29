@@ -2897,7 +2897,8 @@ export class SessionManager {
       adapterOptions: this.opts.adapterOptions?.[tool],
       cwd: sessionAgentSpec.workingDir ? resolve(checkoutPath, sessionAgentSpec.workingDir) : checkoutPath,
       managedCopy: isManagedCheckoutKind(entry.checkoutKind) && checkoutPath !== this.projectPath
-        && isInWorktreeRoot(this.opts.storeDir, checkoutPath) ? checkoutPath : undefined,
+        && isInWorktreeRoot(this.opts.storeDir, checkoutPath)
+        ? { path: checkoutPath, projectPath: this.projectPath } : undefined,
       signal: controller.signal,
       scope,
     };

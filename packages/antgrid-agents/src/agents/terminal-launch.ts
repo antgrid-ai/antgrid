@@ -28,10 +28,10 @@ export interface TerminalLaunchRequest {
   readonly storeDir: string;
   readonly adapterOptions?: Record<string, unknown>;
   readonly cwd: string;
-  /** Root of the copy Antgrid created for this session, holding `cwd`. Absent
-   * in the user's own folder, and that absence is what keeps an agent's own
-   * folder-trust prompt there. */
-  readonly managedCopy?: string;
+  /** The copy Antgrid created for this session, holding `cwd`, and the project
+   * it is a copy of. Absent in the user's own folder, and that absence is what
+   * keeps an agent's own folder-trust prompt there. */
+  readonly managedCopy?: { readonly path: string; readonly projectPath: string };
   readonly signal: AbortSignal;
   readonly scope: AgentRunScope<TerminalAgentEvent>;
 }

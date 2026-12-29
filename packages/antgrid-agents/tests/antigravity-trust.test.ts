@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 
 import { offersSessionSettings, prepareAntigravityTerminal, runHelp } from "../src/agents/antigravity/terminal";
 import type { TerminalLaunchRequest } from "../src/agents/terminal-launch";
@@ -40,12 +40,24 @@ function scratch(): string {
 
 type Overrides = Partial<Omit<TerminalLaunchRequest, "scope" | "signal">>;
 
-function launch(cwd: string, overrides: Overrides, readHelp?: () => Promise<string>) {
+/** agy's own folder, with the workspaces the user trusts in it. */
+function cliHome(...trusted: unknown[]): string {
+  const dir = scratch();
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ trustedWorkspaces: trusted }));
+  return dir;
+}
+
+/** A copy of a project the user trusts in agy, unless `home` says otherwise. */
+function copyOf(copy: string, project = scratch()) {
+  return { managedCopy: { path: copy, projectPath: project }, home: cliHome(project) };
+}
+
+function launch(cwd: string, { home, ...overrides }: Overrides & { home?: string }, readHelp?: () => Promise<string>) {
   const scope = createAgentRunScope({ runId: "t", isCurrent: () => true, emit() {} });
   return withAgentHost(host, () => prepareAntigravityTerminal({
     tool: "antigravity", configured: { name: "antigravity", command: "agy" }, cwd, storeDir: cwd,
     approvalPolicy: "default", conversation: { kind: "fresh" }, ...overrides, scope, signal: scope.signal,
-  }, readHelp));
+  }, readHelp, home ?? cliHome()));
 }
 
 /** A wrapper script named agy whose child holds the output pipes open. */
@@ -87,7 +99,7 @@ describe("agy workspace trust", () => {
   test("a managed copy is trusted for the session, ahead of every other argument", async () => {
     const copy = scratch();
     const prepared = await launch(copy, {
-      managedCopy: copy, conversation: { kind: "resume", sessionId: "c1" }, initialPrompt: "fix it",
+      ...copyOf(copy), conversation: { kind: "resume", sessionId: "c1" }, initialPrompt: "fix it",
     }, async () => HELP_WITH);
     expect(prepared.args).toEqual([...trust(copy), "--conversation", "c1", "--prompt-interactive", "fix it"]);
     expect(prepared.promptArgCount).toBe(2);
@@ -101,18 +113,55 @@ describe("agy workspace trust", () => {
     expect(probes).toBe(0);
   });
 
+  test("a copy of a project the user has not trusted in agy keeps the prompt", async () => {
+    const copy = scratch();
+    const project = scratch();
+    const { managedCopy } = copyOf(copy, project);
+    let probes = 0;
+    const start = (home: string) => launch(copy, { managedCopy, home }, async () => { probes++; return HELP_WITH; });
+    const text = (settings: string) => { const dir = scratch(); writeFileSync(join(dir, "settings.json"), settings); return dir; };
+    const untrusted: [string, string][] = [
+      ["no settings file", scratch()], ["no entries", cliHome()], ["another folder", cliHome(scratch())],
+      ["a parent", cliHome(dirname(project))], ["a longer name", cliHome(`${project}-2`)],
+      ["odd entries", cliHome(null, 1, "", ".")], ["another type", text('{"trustedWorkspaces":true}')],
+      ["broken", text("{ broken")], ["not an object", text("null")],
+    ];
+    for (const [what, home] of untrusted) expect([what, (await start(home)).args]).toEqual([what, []]);
+    expect(probes).toBe(0);
+    expect((await start(cliHome(project))).args).toEqual(trust(copy));
+  });
+
+  test("the project is recognised by another spelling of its folder", async () => {
+    const copy = scratch();
+    const project = scratch();
+    const link = join(scratch(), "link");
+    symlinkSync(project, link, "junction");
+    const args = async (projectPath: string, entry: string) =>
+      (await launch(copy, { managedCopy: { path: copy, projectPath }, home: cliHome(entry) }, async () => HELP_WITH)).args;
+    expect(await args(link, project)).toEqual(trust(copy));
+    expect(await args(project, project + sep)).toEqual(trust(copy));
+    const upper = project.toUpperCase();
+    expect(await args(project, upper)).toEqual(process.platform === "win32" ? trust(copy) : []);
+  });
+
   test("an agy without the option, or one that cannot be read, launches as before", async () => {
     const copy = scratch();
     expect(offersSessionSettings(HELP_WITHOUT)).toBe(false);
-    expect((await launch(copy, { managedCopy: copy }, async () => HELP_WITHOUT)).args).toEqual([]);
-    expect((await launch(copy, { managedCopy: copy }, async () => { throw new Error("ENOENT"); })).args).toEqual([]);
+    expect((await launch(copy, copyOf(copy), async () => HELP_WITHOUT)).args).toEqual([]);
+    expect((await launch(copy, copyOf(copy), async () => { throw new Error("ENOENT"); })).args).toEqual([]);
   });
 
   test("trusts the folder agy starts in, not the root above it", async () => {
     const copy = scratch();
+    const project = scratch();
     const cwd = join(copy, "app");
     mkdirSync(cwd);
-    expect((await launch(cwd, { managedCopy: copy }, async () => HELP_WITH)).args).toEqual(trust(cwd));
+    mkdirSync(join(project, "app"));
+    const { managedCopy } = copyOf(copy, project);
+    const start = (home: string) => launch(cwd, { managedCopy, home }, async () => HELP_WITH);
+    expect((await start(cliHome(join(project, "app")))).args).toEqual(trust(cwd));
+    // agy would ask in the project's own `app` folder too.
+    expect((await start(cliHome(project))).args).toEqual([]);
   });
 
   test("a working directory linked out of the copy is not trusted", async () => {
@@ -120,32 +169,32 @@ describe("agy workspace trust", () => {
     const outside = scratch();
     const cwd = join(copy, "app");
     symlinkSync(outside, cwd, "junction");
-    expect((await launch(cwd, { managedCopy: copy }, async () => HELP_WITH)).args).toEqual([]);
+    expect((await launch(cwd, copyOf(copy), async () => HELP_WITH)).args).toEqual([]);
   });
 
   test("a copy reached through a link is trusted under both spellings", async () => {
     const real = scratch();
     const link = join(scratch(), "link");
     symlinkSync(real, link, "junction");
-    expect((await launch(link, { managedCopy: link }, async () => HELP_WITH)).args).toEqual(trust(link, real));
+    expect((await launch(link, copyOf(link), async () => HELP_WITH)).args).toEqual(trust(link, real));
   });
 
   test("a user's own --settings comes last, where agy reads it", async () => {
     const copy = scratch();
     const configured = await launch(copy, {
-      tool: undefined, managedCopy: copy, configured: { name: "antigravity", command: "agy", args: ["--settings", "mine.json"] },
+      tool: undefined, ...copyOf(copy), configured: { name: "antigravity", command: "agy", args: ["--settings", "mine.json"] },
     }, async () => HELP_WITH);
     expect(configured.args).toEqual([...trust(copy), "--settings", "mine.json"]);
 
     Object.defineProperty(process, "platform", { ...realPlatform, value: "win32" });
-    const raw = await launch(copy, { managedCopy: copy, rawArgs: "--settings mine.json" }, async () => HELP_WITH);
+    const raw = await launch(copy, { ...copyOf(copy), rawArgs: "--settings mine.json" }, async () => HELP_WITH);
     expect(raw.args).toEqual([...trust(copy), "--settings", "mine.json"]);
   });
 
   test("the POSIX shell line carries the JSON as one quoted word", async () => {
     const copy = scratch();
     Object.defineProperty(process, "platform", { ...realPlatform, value: "linux" });
-    const prepared = await launch(copy, { managedCopy: copy, rawArgs: "--model x" }, async () => HELP_WITH);
+    const prepared = await launch(copy, { ...copyOf(copy), rawArgs: "--model x" }, async () => HELP_WITH);
     expect(prepared.command).toBe(`agy --settings '${trust(copy)[1]}' --model x`);
   });
 
@@ -170,10 +219,11 @@ describe("agy workspace trust", () => {
   test("a stop during the probe cancels the launch instead of starting without trust", async () => {
     const copy = scratch();
     const scope = createAgentRunScope({ runId: "t", isCurrent: () => true, emit() {} });
+    const trusted = copyOf(copy);
     const pending = withAgentHost(host, () => prepareAntigravityTerminal({
-      tool: "antigravity", configured: { name: "antigravity", command: "agy" }, cwd: copy, storeDir: copy, managedCopy: copy,
+      tool: "antigravity", configured: { name: "antigravity", command: "agy" }, cwd: copy, storeDir: copy, managedCopy: trusted.managedCopy,
       approvalPolicy: "default", conversation: { kind: "fresh" }, scope, signal: scope.signal,
-    }, async () => { scope.cancel(); throw new Error("stopped"); }));
+    }, async () => { scope.cancel(); throw new Error("stopped"); }, trusted.home));
     expect(await Promise.resolve(pending).then(() => "launched", () => "cancelled")).toBe("cancelled");
   });
 
@@ -185,7 +235,7 @@ describe("agy workspace trust", () => {
     chmodSync(manager, 0o755);
     symlinkSync(manager, join(bin, "agy"));
     process.env.PATH = `${bin}${delimiter}${realPath}`;
-    expect((await launch(copy, { managedCopy: copy })).args).toEqual(trust(copy));
+    expect((await launch(copy, copyOf(copy))).args).toEqual(trust(copy));
   });
 
   test("reads the option from the usage text the installed agy prints on stderr", async () => {
@@ -198,6 +248,6 @@ describe("agy workspace trust", () => {
       : "#!/bin/sh\necho '  --settings   Settings for this session only' >&2\n");
     chmodSync(file, 0o755);
     process.env.PATH = `${bin}${delimiter}${realPath}`;
-    expect((await launch(copy, { managedCopy: copy })).args).toEqual(trust(copy));
+    expect((await launch(copy, copyOf(copy))).args).toEqual(trust(copy));
   });
 });

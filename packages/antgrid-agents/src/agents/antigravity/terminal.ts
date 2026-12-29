@@ -1,24 +1,28 @@
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { agentHost, processGroupSpawn } from "../../host";
 import { prepareCliTerminalLaunch, type PreparedTerminalLaunch, type TerminalLaunchRequest } from "../terminal-launch";
 import { toolSpawnArgs } from "../windows-argv";
+import { antigravityCliHome } from "./title";
 
 type ReadHelp = (command: string, request: TerminalLaunchRequest) => Promise<string>;
 
 /**
  * agy asks for workspace trust in every folder it has not seen, which is every
- * managed copy. `--settings` answers it for this process alone: agy never
- * writes the value to the user's settings.json, not even when the user saves
- * another setting from inside that session.
+ * managed copy. A copy holds the project's own content, so it is trusted only
+ * when the user already trusts the project itself in agy. `--settings` says so
+ * for this process alone: agy never writes the value to the user's
+ * settings.json, not even when the user saves another setting from inside that
+ * session.
  *
  * Any other folder is the user's own to trust, so it launches untouched.
  */
 export function prepareAntigravityTerminal(
   request: TerminalLaunchRequest,
   readHelp: ReadHelp = runHelp,
+  cliHome = antigravityCliHome(),
 ): PreparedTerminalLaunch | Promise<PreparedTerminalLaunch> {
-  const folders = managedLaunchFolders(request);
+  const folders = trustedCopyFolders(request, cliHome);
   if (!folders) return prepareCliTerminalLaunch(request);
   return (async () => {
     const command = request.tool ? "agy" : request.configured.command;
@@ -42,21 +46,39 @@ export function offersSessionSettings(help: string): boolean {
 }
 
 /**
+ * The spellings of the copy's launch folder to trust, or undefined to leave
+ * agy's prompt in place.
+ *
  * agy compares trust with the exact folder it starts in, so a parent's entry
  * does not cover it, and on POSIX it may see that folder with links resolved.
+ * The project is therefore asked about the same folder the session starts in.
  * A working directory whose real path leaves the copy, through a link the
  * repository carries, is not Antgrid's to trust.
  */
-function managedLaunchFolders({ managedCopy, cwd }: TerminalLaunchRequest): string[] | undefined {
+function trustedCopyFolders({ managedCopy, cwd }: TerminalLaunchRequest, cliHome: string): string[] | undefined {
   if (!managedCopy) return undefined;
   try {
     const real = realpathSync.native(cwd);
-    const inside = relative(realpathSync.native(managedCopy), real);
+    const inside = relative(realpathSync.native(managedCopy.path), real);
     if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return undefined;
+    if (!userTrusts(join(managedCopy.projectPath, inside), cliHome)) return undefined;
     return [...new Set([cwd, real])];
   } catch {
     return undefined;
   }
+}
+
+/** Read on every launch, because the user can answer agy's prompt at any time.
+ *  Settings that cannot be read say nothing about trust, so they grant none. */
+function userTrusts(folder: string, cliHome: string): boolean {
+  const saved: unknown = Bun.JSONC.parse(readFileSync(join(cliHome, "settings.json"), "utf8"));
+  const entries = saved && typeof saved === "object" ? (saved as { trustedWorkspaces?: unknown }).trustedWorkspaces : undefined;
+  if (!Array.isArray(entries)) return false;
+  // Entries are compared as text and never looked up on disk: one can name a
+  // network share that is offline, and the bridge would wait for it.
+  const spelling = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  const wanted = new Set([folder, realpathSync.native(folder)].map(spelling));
+  return entries.some((entry) => typeof entry === "string" && isAbsolute(entry) && wanted.has(spelling(entry)));
 }
 
 /** A wrapper script's child outlives the wrapper and keeps the output pipes
