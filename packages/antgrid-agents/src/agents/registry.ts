@@ -45,7 +45,7 @@ import { readTranscript as readOpencodeTranscript } from "./opencode/transcript"
 import { claudeFork } from "./claude-code/fork";
 import { codexFork } from "./codex/fork";
 import { opencodeFork } from "./opencode/fork";
-import { prepareKiloTerminal } from "./kilo/terminal";
+import { KILO_NO_DAEMON_ENV, prepareKiloTerminal } from "./kilo/terminal";
 import { installedKiloLine } from "./kilo/version";
 import { resolveOpencodeNamingModel } from "./opencode/naming-model";
 import { opencodeUpgradeArgs } from "./opencode/version";
@@ -580,7 +580,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
         // are set so the store stays in memory on either line, even when the
         // user's own environment points KILO2_DB at a file. Without --standalone
         // a 2.x run would also start the user's shared service holding them.
-        env: { KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" },
+        env: { ...KILO_NO_DAEMON_ENV, KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" },
         noHistory: "ephemeral-store",
         // No usage descriptor. `kilo run --format json` exists and its event
         // shape was read out of the shipped binary, but no successful run has
