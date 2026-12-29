@@ -31,6 +31,7 @@ import * as copilotHooks from "./github-copilot/hooks";
 import * as copilotMcp from "./github-copilot/mcp";
 import * as opencodeHooks from "./opencode/hooks";
 import * as kiloHooks from "./kilo/hooks";
+import { kiloAttentionEnv } from "./kilo/attention";
 import * as kimiHooks from "./kimi/hooks";
 import { kiloFork } from "./kilo/fork";
 import { prepareKimiTerminal } from "./kimi/terminal";
@@ -573,10 +574,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // Same reason as opencode's: Kilo routes to whatever providers the user
     // configured, so it names with the model Kilo would title its own sessions with.
     resolveNamingModel: resolveKiloNamingModel,
-    env: ({ abDir }) =>
-      injectConfig("KILO_TUI_CONFIG", abDir, "kilo-tui.json", {
-        attention: { enabled: true },
-      }),
+    env: ({ abDir }) => kiloAttentionEnv(abDir),
     headless: {
       // Kilo is an opencode fork down to the env-var names, so this is
       // opencode's entry with the prefix changed — see it for why "transcript"

@@ -49,7 +49,8 @@ export function listKnownTools(): string[] {
  *
  * Two safety rails (see `injectConfig`): if the user already set the env var we
  * leave it alone (their file wins), and if writing our file fails we omit the
- * var rather than aborting the launch.
+ * var rather than aborting the launch. Kilo has a third: a saved global opt-out
+ * is read first and the var omitted (see `kiloAttentionEnv`).
  */
 export function resolveAgentEnv(
   tool: string,
