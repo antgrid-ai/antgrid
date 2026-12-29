@@ -321,6 +321,91 @@ describe("propose and confirm", () => {
     expect(row(one).ask!.itemIndex).toBeUndefined();
   });
 
+  describe("an open question the Lead left off the plan", () => {
+    const ask = async (id: string, said: string, over: Record<string, unknown> = {}) => {
+      const r = await rig.call(id, "ask_user", { aboutMessageIds: [said], questions: [{ text: "Which?", options: [{ label: "A", recommended: true }, { label: "B" }] }], ...over });
+      expect(r.ok).toBe(true);
+      return String(((r as any).result as { needsYouId: string }).needsYouId);
+    };
+    const chatPlan = async (id: string, said: string, over: Record<string, unknown> = {}) => {
+      const goals = [{ title: "x", quote: "do thing", userMessageId: said, proof: { kind: "report" }, expects: "the report says it is done" }];
+      const r = await rig.call(id, "propose_todos", { source: { kind: "chat", userMessageIds: [said] }, intro: "x", items: [item(1, { goals }), item(2, { goals })], leftOut: [], ...over });
+      expect(r.ok).toBe(true);
+      return (r as any).result as { planId: string; addedQuestionIds?: string[] };
+    };
+    const plan = (planId: string) => state().todos.plans.find((p) => p.id === planId)!;
+
+    test("is added when it is about the same message, and the OK starts nothing until it is answered", async () => {
+      const id = await setup();
+      const said = await chat("do thing please");
+      const one = await ask(id, said);
+      const out = await chatPlan(id, said);
+      expect(out.addedQuestionIds).toEqual([one]);
+      expect(plan(out.planId).questionIds).toEqual([one]);
+      expect(rig.svc.wire().todos.plans.find((p) => p.id === out.planId)!.questionIds).toEqual([one]);
+      const done = (await confirm(out.planId)) as any;
+      expect(done.started).toBeUndefined();
+      expect(state().tasks.filter((t) => t.state !== "draft")).toHaveLength(0);
+    });
+
+    test("is left alone when it is about another message or a task's own", async () => {
+      const id = await setup();
+      const other = await chat("what about the docs?");
+      const said = await chat("do thing please");
+      await ask(id, other);
+      const first = await chatPlan(id, said);
+      expect(first.addedQuestionIds).toBeUndefined();
+      expect(plan(first.planId).questionIds).toEqual([]);
+      const out = (await confirm(first.planId)) as any;
+      expect(out.started).toBeDefined();
+      await ask(id, said, { taskId: out.taskIds[0] });
+      expect((await chatPlan(id, said)).addedQuestionIds).toBeUndefined();
+    });
+
+    test("is added to a file plan that names no message, and is not listed twice", async () => {
+      const id = await setup();
+      const one = await ask(id, await chat("which parser should we use?"));
+      const first = await propose(id, [item(1)]);
+      expect(plan(first).questionIds).toEqual([one]);
+      const second = await propose(id, [item(1)], { questionIds: [one] });
+      expect(plan(second).questionIds).toEqual([one]);
+    });
+
+    test("stays with the confirmed plan it was already on", async () => {
+      const id = await setup();
+      const said = await chat("do thing please");
+      const one = await ask(id, said);
+      const first = await chatPlan(id, said, { questionIds: [one], questionItems: [{ questionId: one, itemIndex: 1 }] });
+      await confirm(first.planId);
+      expect((await chatPlan(id, said)).addedQuestionIds).toBeUndefined();
+      expect(state().needsYou.find((n) => n.id === one)!.ask!.itemIndex).toBe(1);
+    });
+
+    test("fits beside three the plan lists itself", async () => {
+      const id = await setup();
+      const said = await chat("do thing please");
+      const first = await chatPlan(id, said);
+      const taskId = ((await confirm(first.planId)) as any).taskIds[0];
+      const own = [await ask(id, said, { taskId }), await ask(id, said, { taskId }), await ask(id, said, { taskId })];
+      const open = [await ask(id, said), await ask(id, said), await ask(id, said)];
+      const out = await chatPlan(id, said, { questionIds: own });
+      expect(plan(out.planId).questionIds).toEqual([...own, ...open]);
+      expect(LeadStoreStateSchema.safeParse(state()).success).toBe(true);
+    });
+
+    test("can be answered with the plan's other cards in one OK, however many questions they hold", async () => {
+      const id = await setup();
+      const said = await chat("do thing please");
+      const questions = ["One?", "Two?", "Three?"].map((text) => ({ text, options: [{ label: "A", recommended: true }, { label: "B" }] }));
+      const cards = [await ask(id, said, { questions }), await ask(id, said, { questions }), await ask(id, said, { questions })];
+      const out = await chatPlan(id, said);
+      expect(out.addedQuestionIds).toEqual(cards);
+      const done = (await confirm(out.planId, cards.flatMap((needsYouId) => ["q1", "q2", "q3"].map((questionId) => ({ questionId, needsYouId, optionId: "a" }))))) as any;
+      expect(done.started).toBeDefined();
+      expect(state().needsYou.filter((n) => cards.includes(n.id) && n.resolvedAt === undefined)).toEqual([]);
+    });
+  });
+
   test("the to-do list limit is checked before the stored-task limit", async () => {
     const id = await setup();
     const said = await chat("do thing please");

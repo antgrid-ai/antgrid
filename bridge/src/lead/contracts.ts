@@ -228,6 +228,12 @@ export const MAX_FILE_IMPORTS_KEPT = 20;
 export const MAX_LINK_IMPORTS_KEPT = MAX_OPEN_TODOS;
 export const MAX_LEAD_SUGGESTIONS = 3;
 export const MAX_PLAN_ITEMS = 30;
+/** Questions on one question card. */
+export const MAX_CARD_QUESTIONS = 3;
+/** Open question cards at once, in the chat and on each task. */
+export const MAX_OPEN_CHAT_CARDS = 3;
+/** The three a plan may list, and every open chat card the bridge may add to them. */
+export const MAX_PLAN_QUESTIONS = 3 + MAX_OPEN_CHAT_CARDS;
 export const MAX_TASK_DEPS = 10;
 
 export const WAKE_MIN_MINUTES = 5;
@@ -563,10 +569,10 @@ export const LeadLeadQuestionSchema = z.object({
       }),
     )
     .min(1)
-    .max(3),
+    .max(MAX_CARD_QUESTIONS),
   // Empty only for a question about a task, such as how a done task ends.
   aboutMessageIds: z.array(Id).min(0).max(5),
-  answerMessageIds: z.array(Id).max(3).optional(),
+  answerMessageIds: z.array(Id).max(MAX_CARD_QUESTIONS).optional(),
   withdrawnBy: Id.optional(),
   /** 0-based index into the items of the latest plan that lists this card; absent when it is about the whole plan. */
   itemIndex: z.number().int().min(0).max(MAX_PLAN_ITEMS - 1).optional(),
@@ -977,7 +983,7 @@ export const TodosPlanSchema = z.object({
     .min(1)
     .max(MAX_PLAN_ITEMS),
   leftOut: z.array(z.object({ text: z.string().max(120), why: z.string().max(80) })).max(20),
-  questionIds: z.array(Id).max(3),
+  questionIds: z.array(Id).max(MAX_PLAN_QUESTIONS),
   confirmedAt: Ms.optional(),
   taskIds: z.array(Id).optional(),
 });
@@ -1458,7 +1464,7 @@ export const LEAD_TOOL_SPECS = [
           }),
         )
         .min(1)
-        .max(3),
+        .max(MAX_CARD_QUESTIONS),
     }),
   },
   {
@@ -1472,7 +1478,7 @@ export const LEAD_TOOL_SPECS = [
     name: "propose_todos",
     area: "tasks",
     description:
-      "Proposes an ordered to-do list, from a file you read or from chat messages, as one plan card. Nothing runs or is authorized until the user's OK, which starts the first item; the others start by themselves only while Keep going is on. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show; needsEvidence only when the user asked for a file as proof. stop makes the agent stop after that goal until you (check) or the user (user) agree. An item's decisionIds carry decisions made in the discussion onto its task. For a tracker import the user asked for, use source kind tracker with the tracker's name, askedBy and askedQuote (their words that ask), each item's https issue link, and the issue's own words in the goals. A plan still waiting is replaced by this one; the result lists it. questionIds are your open question cards about the plan; when one is about a single item, name it in questionItems with that item's 0-based index. After the OK, the first item is held while an open question is about it or the whole plan.",
+      "Proposes an ordered to-do list, from a file you read or from chat messages, as one plan card. Nothing runs or is authorized until the user's OK, which starts the first item; the others start by themselves only while Keep going is on. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show; needsEvidence only when the user asked for a file as proof. stop makes the agent stop after that goal until you (check) or the user (user) agree. An item's decisionIds carry decisions made in the discussion onto its task. For a tracker import the user asked for, use source kind tracker with the tracker's name, askedBy and askedQuote (their words that ask), each item's https issue link, and the issue's own words in the goals. A plan still waiting is replaced by this one; the result lists it. questionIds are your open question cards about the plan; Antgrid adds any you leave out that is about the same messages, or all of them when the plan names no message, so give askedBy when a message asked for it. When one is about a single item, name it in questionItems with that item's 0-based index. After the OK, the first item is held while an open question is about it or the whole plan.",
     input: S({
       source: z.discriminatedUnion("kind", [
         S({ kind: z.literal("file"), path: Str(1, 1000) }),
@@ -1839,7 +1845,7 @@ export const LeadPlanHeaderWire = z.object({
   sourceKind: z.enum(["file", "chat", "tracker"]),
   itemCount: z.number().int().nonnegative(),
   itemTitles: z.array(z.string().max(TITLE_MAX)).max(MAX_PLAN_ITEMS),
-  questionIds: z.array(Id).max(3),
+  questionIds: z.array(Id).max(MAX_PLAN_QUESTIONS),
   askedBy: Id.optional(),
   confirmedAt: Ms.optional(),
   answered: z.number().int().nonnegative(),
@@ -2037,18 +2043,16 @@ export type LeadAdvertSummary = z.infer<typeof LeadAdvertSummarySchema>;
 // App actions
 // ---------------------------------------------------------------------------
 
-const PlanAnswers = z
-  .array(
-    z.object({
-      questionId: Str(1, 8),
-      /** The card the question is on: question ids are numbered per card. */
-      needsYouId: Id.optional(),
-      optionId: Str(1, 8).optional(),
-      text: Str(1, USER_TEXT_MAX).optional(),
-    }),
-  )
-  .min(1)
-  .max(3);
+const QuestionAnswer = z.object({
+  questionId: Str(1, 8),
+  /** The card the question is on: question ids are numbered per card. */
+  needsYouId: Id.optional(),
+  optionId: Str(1, 8).optional(),
+  text: Str(1, USER_TEXT_MAX).optional(),
+});
+const CardAnswers = z.array(QuestionAnswer).min(1).max(MAX_CARD_QUESTIONS);
+/** One OK carries the answers to every card on the plan. */
+const PlanAnswers = z.array(QuestionAnswer).min(1).max(MAX_PLAN_QUESTIONS * MAX_CARD_QUESTIONS);
 
 const NeedsYouChoice = z.enum([
   "stop_task", "hand_to_fresh", "restart", "mark_done_anyway",
@@ -2103,7 +2107,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     text: Str(1, 1000).optional(),
     optionIds: z.array(Str(1, QUESTION_OPTION_ID_MAX)).min(1).max(QUESTION_OPTIONS_MAX).optional(),
     plainOptionIndex: z.number().int().min(0).max(3).optional(),
-    answers: PlanAnswers.optional(),
+    answers: CardAnswers.optional(),
   }),
   z.object({ kind: z.literal("drop_goal"), goalId: Id }),
   z.object({ kind: z.literal("step_in"), sessionId: Id }),
