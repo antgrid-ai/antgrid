@@ -87,6 +87,12 @@ const ERROR_BY_NAME: Record<string, ErrorClass> = {
   // fix it, so it stays out of the transient path as provider.auth did.
   "provider.go-access": { category: "auth", retryable: false },
   "provider.rate-limit": { category: "rate_limited", retryable: true },
+  // OpenCode retries these itself, so one that ends the turn has outlasted that.
+  // The outage may still pass, so a later try can succeed.
+  "provider.transport": { category: "network", retryable: true },
+  "provider.internal": { category: "server_error", retryable: true },
+  // A deadline on a queued job. An HTTP timeout arrives as provider.transport.
+  "provider.timeout": { category: "network", retryable: true },
   "provider.quota": { category: "quota_exceeded", retryable: false },
   "provider.go-limit": { category: "quota_exceeded", retryable: false },
   "provider.free-limit": { category: "quota_exceeded", retryable: false },
@@ -103,6 +109,18 @@ const ERROR_BY_NAME: Record<string, ErrorClass> = {
 };
 
 const INVALID_REQUEST = "provider.invalid-request";
+const TRANSPORT = "provider.transport";
+const INVALID_OUTPUT = "provider.invalid-output";
+
+// OpenCode's own list (model-retry.ts, CERTIFICATE_FAILURE). It sends these as
+// provider.transport, but nothing changes until someone fixes the certificate
+// or the trust store.
+const CERTIFICATE_TEXT =
+  /ERR_CERT_|ERR_TLS_CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_SIGNATURE_FAILURE|CERT_REVOKED|HOSTNAME_MISMATCH|UNKNOWN_CA|certificate verify failed|self[ -]signed certificate/i;
+
+// A reply cut off by a closed connection shares its type with a reply that does
+// not decode, and only the first can come out differently next time.
+const CUT_OFF_TEXT = /\bstream ended without finish_reason\b|\bprovider response ended unexpectedly\b/i;
 
 const OVERFLOW_CODE = /"(?:code|type|error_type)"\s*:\s*"(?:context_length_exceeded|model_context_window_exceeded)"/i;
 const OVERFLOW_TEXT = [
@@ -149,7 +167,15 @@ function isContextOverflow(err: any, message: string): boolean {
  *  request again cannot succeed. A name we do not know is not final. */
 export function isFinalOpencodeFailure(err: any, category: AgentError["category"]): boolean {
   return category === "auth" || category === "context_overflow" || category === "content_filter"
-    || err?.name === INVALID_REQUEST;
+    || err?.name === INVALID_REQUEST
+    || (err?.name === TRANSPORT && category === "unknown");
+}
+
+function classify(err: any, name: string, message: string): ErrorClass {
+  if (name === INVALID_REQUEST && isContextOverflow(err, message)) return ERROR_BY_NAME["provider.context-overflow"]!;
+  if (name === TRANSPORT && CERTIFICATE_TEXT.test(message)) return { category: "unknown", retryable: false };
+  if (name === INVALID_OUTPUT && CUT_OFF_TEXT.test(message)) return ERROR_BY_NAME[TRANSPORT]!;
+  return byName(ERROR_BY_NAME, name);
 }
 
 export function mapOpencodeError(err: any): AgentError {
@@ -157,9 +183,7 @@ export function mapOpencodeError(err: any): AgentError {
   const message: string =
     (err && typeof err === "object" ? (err.data?.message ?? err.message) : undefined) ??
     (typeof err === "string" ? err : "agent error");
-  const mapped = name === INVALID_REQUEST && isContextOverflow(err, message)
-    ? ERROR_BY_NAME["provider.context-overflow"]!
-    : byName(ERROR_BY_NAME, name);
+  const mapped = classify(err, name, message);
   const retryAfterMs: unknown = err?.data?.retryAfterMs;
   return agentError({
     category: mapped.category, message, retryable: mapped.retryable,
