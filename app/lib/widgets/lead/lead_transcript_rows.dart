@@ -124,7 +124,8 @@ void debugResetLeadTranscript() {
 
 Widget _band(Widget child) => Padding(
   padding: const EdgeInsets.symmetric(
-    horizontal: CarbonSpacing.spacing04,
+    // A message's own inset, so these rows share its left edge.
+    horizontal: CarbonSpacing.spacing03,
     vertical: CarbonSpacing.spacing03,
   ),
   child: child,

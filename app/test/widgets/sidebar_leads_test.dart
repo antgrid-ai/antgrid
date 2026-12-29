@@ -25,6 +25,7 @@ import 'package:antgrid/widgets/sidebar/sidebar_section_header.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -352,6 +353,15 @@ void main() {
   testWidgets('a tap on the count opens the chat', (tester) async {
     await pump(tester);
     await tester.tap(find.text('4 open'));
+    await tester.pumpAndSettle();
+    expect(warmed, 1);
+  });
+
+  testWidgets('Enter on the focused row opens the chat', (tester) async {
+    await pump(tester, density: CarbonDensity.compact);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(warmed, 1);
   });

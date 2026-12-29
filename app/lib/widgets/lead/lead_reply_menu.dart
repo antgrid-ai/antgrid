@@ -43,7 +43,7 @@ List<CarbonMenuEntry> leadReplyMenuEntries(
     if (tryAgain) item(kLeadTryAgain, (a) => a.notThis(messageId)),
     if (move != null)
       CarbonMenuSubmenu(
-        label: move.isNewTaskDraft ? kLeadMakePartOfAnother : kLeadWrongTask,
+        label: move.isNewTaskDraft ? kLeadMakePartOfAnother : kLeadChangeTask,
         entries: [
           // The bridge drops a draft this message alone made, in the same
           // write.

@@ -431,6 +431,7 @@ void main() {
       ),
     );
     expect(glyph(CarbonIcons.checkmark), findsOneWidget);
+    expect(tester.takeAnnouncements().single.message, 'Copied');
     await tester.pump(const Duration(seconds: 2));
     expect(glyph(CarbonIcons.copy), findsOneWidget);
     expect(glyph(CarbonIcons.checkmark), findsNothing);
@@ -591,6 +592,7 @@ void main() {
     Future<void> pumpRow(
       WidgetTester tester, {
       bool withMenu = true,
+      bool withEntries = true,
       CarbonDensity density = CarbonDensity.compact,
       TranscriptClipboardSink? sink,
     }) => _pump(
@@ -600,7 +602,8 @@ void main() {
         rowIndex: 0,
         replyMenu: withMenu
             ? (context, ref) => [
-                CarbonMenuItem(label: 'Extra', onPressed: () {}),
+                if (withEntries)
+                  CarbonMenuItem(label: 'Extra', onPressed: () {}),
               ]
             : null,
       ),
@@ -640,8 +643,44 @@ void main() {
         (w) => w is CarbonIcon && w.icon == CarbonIcons.checkmark,
       );
       expect(check, findsOneWidget);
+      expect(tester.takeAnnouncements().single.message, 'Copied');
       await tester.pump(const Duration(milliseconds: 1600));
       expect(check, findsNothing);
+    });
+
+    testWidgets('Copy alone is a plain button', (tester) async {
+      await pumpRow(tester, withEntries: false, density: CarbonDensity.touch);
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(copyButton(), findsOneWidget);
+    });
+
+    testWidgets('losing its entries waits for it to close and keeps focus', (
+      tester,
+    ) async {
+      await pumpRow(tester, density: CarbonDensity.touch);
+      await tester.pumpAndSettle();
+      final trigger = find.descendant(
+        of: menu,
+        matching: find.byType(CarbonButton),
+      );
+      final node = tester.widget<CarbonButton>(trigger).focusNode!;
+      node.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Extra'), findsOneWidget);
+
+      await pumpRow(tester, withEntries: false, density: CarbonDensity.touch);
+      await tester.pumpAndSettle();
+      expect(find.text('Extra'), findsNothing);
+      expect(find.text(kCopyReplyLabel), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(tester.widget<CarbonButton>(copyButton()).focusNode, same(node));
+      expect(node.hasPrimaryFocus, isTrue);
     });
 
     testWidgets('the footer stays shown only while it is open', (tester) async {

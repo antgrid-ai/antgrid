@@ -96,7 +96,7 @@ void _expectNoCorrections() {
   for (final label in [
     kLeadMakeThisATask,
     kLeadTryAgain,
-    kLeadWrongTask,
+    kLeadChangeTask,
     kLeadMakePartOfAnother,
     leadAddThisTo('First'),
   ]) {
@@ -105,12 +105,12 @@ void _expectNoCorrections() {
 }
 
 void main() {
-  testWidgets('the wrong-task submenu lists open tasks then a separate task', (
+  testWidgets('the change-task submenu lists open tasks then a separate task', (
     tester,
   ) async {
     final sent = await _mount(tester, _state(_msg(taskId: 't1')));
     await _open(tester);
-    await _pick(tester, kLeadWrongTask);
+    await _pick(tester, kLeadChangeTask);
 
     final second = find.text(leadPickerRow('Second task', kLeadStatePaused));
     final third = find.text(leadPickerRow('Third task', kLeadStateWorking));
@@ -135,7 +135,7 @@ void main() {
   testWidgets('the submenu moves a message to the picked task', (tester) async {
     final sent = await _mount(tester, _state(_msg()));
     await _open(tester);
-    await _pick(tester, kLeadWrongTask);
+    await _pick(tester, kLeadChangeTask);
     await _pick(tester, leadPickerRow('Third task', kLeadStateWorking));
     expect(sent.single['kind'], LeadActionKind.rebindMessage);
     expect(sent.single['taskId'], 't3');
@@ -156,7 +156,7 @@ void main() {
     );
     await _open(tester);
     expect(find.text(kLeadTryAgain), findsOneWidget);
-    expect(find.text(kLeadWrongTask), findsNothing);
+    expect(find.text(kLeadChangeTask), findsNothing);
     expect(find.text(kLeadMakePartOfAnother), findsNothing);
   });
 
@@ -176,7 +176,7 @@ void main() {
     );
     await _open(tester);
     expect(find.text(kLeadTryAgain), findsOneWidget);
-    expect(find.text(kLeadWrongTask), findsNothing);
+    expect(find.text(kLeadChangeTask), findsNothing);
     expect(find.text(kLeadMakePartOfAnother), findsNothing);
   });
 

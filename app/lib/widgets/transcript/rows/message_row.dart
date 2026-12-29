@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -30,6 +31,7 @@ const _kCopiedFor = Duration(milliseconds: 1500);
 
 const kCopyReplyLabel = 'Copy reply';
 const _kReplyMenuLabel = 'Reply options';
+const _kCopiedAnnouncement = 'Copied';
 
 /// Builds the entries a reply's menu shows after Copy.
 typedef ReplyMenuEntries =
@@ -38,7 +40,8 @@ typedef ReplyMenuEntries =
 class MessageRow extends StatefulWidget {
   final MessageRowData data;
 
-  /// Puts Copy in a menu with these entries; null leaves it a plain button.
+  /// Puts Copy in a menu with these entries; null, or no entries, leaves it a
+  /// plain button.
   final ReplyMenuEntries? replyMenu;
   final int rowIndex;
   final VoidCallback? onRevert;
@@ -112,6 +115,7 @@ class _MessageRowState extends State<MessageRow> {
           ? _ReplyActions(
               onCopy: () => selection.copySource(assistantSource(text)),
               menu: widget.replyMenu,
+              menuOpen: _menuOpen,
               onMenuOpenChanged: _setMenuOpen,
             )
           : null;
@@ -275,17 +279,20 @@ class _RevealedMeta extends StatelessWidget {
   );
 }
 
-/// Copies the whole reply and confirms with a checkmark for a moment, since the
-/// clipboard write is otherwise invisible. With a [menu], Copy leads it.
+/// Copies the whole reply and confirms with a checkmark and an announcement,
+/// since the clipboard write is otherwise invisible. Copy leads the [menu] when
+/// that has entries of its own.
 class _ReplyActions extends StatefulWidget {
   const _ReplyActions({
     required this.onCopy,
     required this.menu,
+    required this.menuOpen,
     required this.onMenuOpenChanged,
   });
 
   final Future<void> Function() onCopy;
   final ReplyMenuEntries? menu;
+  final bool menuOpen;
   final ValueChanged<bool> onMenuOpenChanged;
 
   @override
@@ -293,12 +300,16 @@ class _ReplyActions extends StatefulWidget {
 }
 
 class _ReplyActionsState extends State<_ReplyActions> {
+  // Shared by the button and the menu's trigger, so focus stays put when a
+  // correction empties the menu and one replaces the other.
+  final _focusNode = FocusNode();
   Timer? _revert;
   bool _copied = false;
 
   @override
   void dispose() {
     _revert?.cancel();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -306,6 +317,13 @@ class _ReplyActionsState extends State<_ReplyActions> {
     await widget.onCopy();
     if (!mounted) return;
     setState(() => _copied = true);
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        _kCopiedAnnouncement,
+        Directionality.of(context),
+      ),
+    );
     _revert?.cancel();
     _revert = Timer(_kCopiedFor, () {
       if (mounted) setState(() => _copied = false);
@@ -316,21 +334,25 @@ class _ReplyActionsState extends State<_ReplyActions> {
   Widget build(BuildContext context) {
     final touch = CarbonTheme.of(context).isTouch;
     final size = touch ? CarbonButtonSize.small : CarbonButtonSize.extraSmall;
+    final button = CarbonButton.iconOnly(
+      icon: CarbonIcon(_copied ? CarbonIcons.checkmark : CarbonIcons.copy),
+      semanticLabel: kCopyReplyLabel,
+      size: size,
+      focusNode: _focusNode,
+      onPressed: _copy,
+    );
     final menu = widget.menu;
-    if (menu == null) {
-      return CarbonButton.iconOnly(
-        icon: CarbonIcon(_copied ? CarbonIcons.checkmark : CarbonIcons.copy),
-        semanticLabel: kCopyReplyLabel,
-        size: size,
-        onPressed: _copy,
-      );
-    }
+    if (menu == null) return button;
     return Consumer(
       builder: (context, ref, _) {
         final entries = menu(context, ref);
+        // An open menu stays until it closes, rather than vanishing under the
+        // pointer.
+        if (entries.isEmpty && !widget.menuOpen) return button;
         return CarbonOverflowMenu(
           semanticLabel: _kReplyMenuLabel,
           size: size,
+          focusNode: _focusNode,
           // The touch trigger sits at the start edge of the reply.
           alignment: touch
               ? CarbonPopupAlignment.start

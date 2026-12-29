@@ -1047,6 +1047,45 @@ void main() {
       await unmountLeadChat(tester);
     });
 
+    testWidgets('the line and a task tag share the replies\' left edge', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        phone: true,
+        state: leadStateFixture(
+          lead: {
+            'sessionId': kHarnessLeadSession,
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            'freshFrom': 's-earlier',
+          },
+          tasks: _tasks(),
+          approvals: const [],
+          needsYou: const [],
+          userMessages: [
+            leadUserMessageJson(
+              harnessMessageId(1),
+              taskId: 't1',
+              binding: 'lead',
+              triage: leadTriageJson(outcome: 'new_ask', taskIds: ['t1']),
+            ),
+          ],
+        ),
+      );
+      final edge = tester.getTopLeft(find.text('reply 1')).dx;
+      expect(tester.getTopLeft(find.text(kLeadStartedFresh)).dx, edge);
+      expect(
+        tester
+            .getTopLeft(find.widgetWithText(CarbonTag, kLeadTriageNewTask))
+            .dx,
+        edge,
+      );
+      await unmountLeadChat(tester);
+    });
+
     testWidgets('a forked chat is not a fresh one even without a takeover row', (
       tester,
     ) async {
@@ -1103,28 +1142,29 @@ void main() {
     final copy = find.byWidgetPredicate(
       (w) => w is CarbonButton && w.semanticLabel == kCopyReplyLabel,
     );
-    LeadStateModel state() => leadStateFixture(
+    LeadStateModel state(int message) => leadStateFixture(
       tasks: _tasks(),
       approvals: const [],
       needsYou: const [],
       userMessages: [
-        leadUserMessageJson(harnessMessageId(2), binding: 'lead'),
+        leadUserMessageJson(harnessMessageId(message), binding: 'lead'),
       ],
     );
 
-    testWidgets('stands in for Copy on each reply, and moves its message', (
+    testWidgets('stands in for Copy on a reply it can correct', (
       tester,
     ) async {
       final rig = await pumpLeadChat(
         tester,
         transcript: harnessTranscript(2),
-        state: state(),
+        state: state(2),
         phone: true,
       );
-      expect(menu, findsNWidgets(2));
-      await tester.tap(menu.last);
+      expect(menu, findsOneWidget);
+      expect(copy, findsOneWidget);
+      await tester.tap(menu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text(kLeadWrongTask));
+      await tester.tap(find.text(kLeadChangeTask));
       await tester.pumpAndSettle();
       await tester.tap(
         find.text(leadPickerRow('Dark mode tokens', kLeadStateWorking)),
@@ -1144,7 +1184,7 @@ void main() {
       await pumpLeadChat(
         tester,
         transcript: harnessTranscript(1),
-        state: state(),
+        state: state(1),
       );
       final trigger = find.byWidgetPredicate(
         isReplyMenu,

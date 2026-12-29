@@ -176,7 +176,7 @@ const String kLeadComposerPlaceholder = 'Message the orchestrator';
 /// Only while a task can take a message, so `#` is offered when it works.
 const String kLeadComposerPlaceholderTasks = 'Message the orchestrator · # picks a task';
 const String kLeadRemoveTaskAria = 'Remove task';
-const String kLeadWrongTask = 'Wrong task?';
+const String kLeadChangeTask = 'Change task';
 const String kLeadMakeSeparateTask = 'Make it a separate task';
 const String kLeadMakePartOfAnother = 'Make it part of another task';
 
