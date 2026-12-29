@@ -120,3 +120,11 @@ test("the end of a Copilot turn clears a prompt nobody reported as answered", as
   await post("/handler-event", { event: "turn_end", closesPrompts: true });
   expect({ replies, turnEnds }).toEqual({ replies: [sessionId], turnEnds: [sessionId, sessionId] });
 }, 30_000);
+
+test("a scheduled run that stops on a question reads as waiting for the user", async () => {
+  spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
+  const observed = spyOn(SessionManager.prototype, "observeScheduledSession");
+  const { post, sessionId } = await startSession();
+  await post("/notify", { type: "question", message: "Information requested" });
+  expect(observed.mock.calls.filter(([id, , state]) => id === sessionId && state === "needs-input")).toHaveLength(1);
+}, 30_000);

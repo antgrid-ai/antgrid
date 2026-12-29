@@ -3309,7 +3309,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       statusShadow?.observe(msg.sessionId, { kind: "notify", type: msg.notificationType });
       const state = msg.notificationType === "task_complete" ? "completed"
         : msg.notificationType === "error" ? "failed"
-        : msg.notificationType === "permission_request" || msg.notificationType === "awaiting_input" ? "needs-input" : undefined;
+        : msg.notificationType === "permission_request" || msg.notificationType === "awaiting_input"
+          || msg.notificationType === "question" ? "needs-input" : undefined;
       if (state && sessions?.get(msg.sessionId)?.mode === "terminal") {
         sessions.observeScheduledSession(msg.sessionId, sessions.hookRunId(msg.sessionId), state,
           state === "failed" ? "Agent reported a turn failure" : undefined);
