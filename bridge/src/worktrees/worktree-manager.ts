@@ -217,6 +217,13 @@ export interface WorktreeManagerOptions {
   terminateHolders?: (holders: readonly DirectoryHolder[]) => number | null;
 }
 
+/** Whether [path] really is inside the directory Antgrid makes its copies in.
+ *  Compares real paths, so a link put where a copy used to be does not pass for
+ *  one, while an `abDir` that is itself reached through a link still does. */
+export function isInWorktreeRoot(abDir: string, path: string): boolean {
+  return pathBelow(canonical(resolve(abDir, WORKTREE_ROOT_DIR)), canonical(path));
+}
+
 function canonical(path: string): string {
   try { return realpathSync.native(path); } catch { return resolve(path); }
 }
