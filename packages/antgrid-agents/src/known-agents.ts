@@ -40,9 +40,9 @@ export function listKnownTools(): string[] {
  *
  * Some agents won't emit terminal notifications until a config enables them.
  * We can't edit the user's own config, so we point a per-agent env var at a
- * bridge-owned file that flips the relevant default. Each injected file merges
- * BELOW the user's config (kilo: TUI_CONFIG precedence), so an
- * explicit user opt-out still wins.
+ * bridge-owned file that flips the relevant default. Kilo loads that file OVER
+ * the user's global tui config and UNDER a project's or `.kilo` one, so an
+ * opt-out saved globally does not survive it and one saved in a project does.
  * Driving the actual focus/blur state is the app+engine's job (DEC 1004) — see
  * the per-agent notes in AGENTS for which agents need injection vs. ride
  * the default-blur alone.
