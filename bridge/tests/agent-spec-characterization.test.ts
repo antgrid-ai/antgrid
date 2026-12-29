@@ -587,7 +587,7 @@ describe("materialized files", () => {
     );
   });
 
-  test("github-copilot writes one manifest carrying all four shell hooks", () => {
+  test("github-copilot writes one manifest carrying all five shell hooks", () => {
     const abDir = tmp("ab-spec-");
     augmentAgentLaunch("github-copilot", { abDir, cursorDir: tmp("ab-cursor-"), self: BRIDGE_SELF });
     expect(readFileSync(join(abDir, "plugin", "copilot", "plugin.json"), "utf8")).toBe(
@@ -607,6 +607,9 @@ describe("materialized files", () => {
           ],
           postToolUse: [
             { type: "command", command: shellHook("github-copilot", "post-tool-use"), timeoutSec: 5 },
+          ],
+          notification: [
+            { type: "command", command: shellHook("github-copilot", "notification"), timeoutSec: 5 },
           ],
         },
       }),
@@ -1030,6 +1033,27 @@ describe("hook posts", () => {
       expect(
         await hookPosts({ agent: name, event: "post-tool-use", stdin: JSON.stringify({ sessionId: "c1", toolName: "bash" }) }),
       ).toEqual([{ port: PORT, path: "/turn-activity", body: { terminalId: TERM } }]);
+    });
+
+    // Payloads as Copilot 1.0.121 sent them.
+    test("a prompt on screen is reported as Copilot's, with what it asks", async () => {
+      const prompt = { sessionId: "c1", message: "Run command: New-Item a.txt", title: "Permission needed", hook_event_name: "Notification", notification_type: "permission_prompt" };
+      expect(await hookPosts({ agent: name, event: "notification", stdin: JSON.stringify(prompt) })).toEqual([
+        { port: PORT, path: "/notify", body: { type: "permission_request", agent: "github-copilot", terminalId: TERM, message: "Run command: New-Item a.txt" } },
+      ]);
+      const question = { sessionId: "c1", message: "Information requested", notification_type: "elicitation_dialog" };
+      expect(await hookPosts({ agent: name, event: "notification", stdin: JSON.stringify(question) })).toEqual([
+        { port: PORT, path: "/notify", body: { type: "question", agent: "github-copilot", terminalId: TERM, message: "Information requested" } },
+      ]);
+    });
+
+    test("a notification that asks for nothing, or that cannot be read, is not an alert", async () => {
+      for (const stdin of [
+        ...["shell_completed", "agent_completed", "agent_idle", "constructor"].map((notification_type) => JSON.stringify({ notification_type, message: "x" })),
+        "{}", "not json",
+      ]) {
+        expect(await hookPosts({ agent: name, event: "notification", stdin })).toEqual([]);
+      }
     });
 
     test("agent-stop closes the turn even on a payload it cannot read", async () => {

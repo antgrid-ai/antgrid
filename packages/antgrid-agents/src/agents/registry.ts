@@ -415,7 +415,12 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     approvalPolicies: { bypass: { terminal: true, terminalArgs: ["--yolo"], risk: "bypasses-approvals" } },
     hookName: "github-copilot",
     hookDir: null,
+    // Its hooks report prompts only. A user who turned on Copilot's own terminal
+    // notifications also gets "Agent finished" there, which nothing else sends.
     notificationSource: "osc",
+    // The two texts Copilot 1.0.121 writes for a prompt, "Needs permission: …"
+    // and "Needs information: …". Reworded, the alert would come twice.
+    repeatsHookNotification: ({ body }) => /^Needs (?:permission|information)\b/.test(body ?? ""),
     titleSource: "structured",
     // Copilot's optional-value --resume drops a space-separated value.
     resume: (id) => [`--resume=${id}`],

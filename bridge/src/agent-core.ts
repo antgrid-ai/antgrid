@@ -1461,9 +1461,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     const { runtime, externalId } = terminalOwner(terminalId);
     const session = msg.type === "terminal:notification" ? sessions?.get(terminalId) : undefined;
     const tool = session?.tool ?? (session?.command ? undefined : runtime.config.agent?.tool);
-    const normalized = tool && msg.type === "terminal:notification"
-      ? agentSpec(tool)?.normalizeTerminalNotification?.(msg)
-      : undefined;
+    const notice = msg.type === "terminal:notification" ? msg : undefined;
+    const spec = notice && tool ? agentSpec(tool) : undefined;
+    if (session && notice && spec?.repeatsHookNotification?.(notice)
+      && sessions?.terminalObservation(session.id)?.notifications) return;
+    const normalized = notice && spec?.normalizeTerminalNotification?.(notice);
     if (session && normalized) {
       // Route semantic requests through the shared channel so push and work
       // status observe the same prompt without a duplicate terminal toast.

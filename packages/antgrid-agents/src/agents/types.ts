@@ -713,6 +713,9 @@ export interface AgentSpec {
   prepareTerminal?: (request: TerminalLaunchRequest) => PreparedTerminalLaunch | Promise<PreparedTerminalLaunch>;
   discoveryPaths?: () => string[];
   normalizeTerminalNotification?: (notice: { title?: string; body?: string }) => { type: "permission_request"; message: string };
+  /** True for a terminal notification this agent's hooks also report. The bridge
+   *  drops it while those hooks work, so one prompt raises one alert. */
+  repeatsHookNotification?: (notice: { title?: string; body?: string }) => boolean;
   observeTitles?: (onTitle: (nativeId: string, title: string, kind: ResolvedTitle["kind"]) => void) => { stop(): void };
   /** Display name for agent pickers. Travels to the app on the tools
    *  advertisement so a newly-added agent shows with a proper name without
@@ -760,7 +763,7 @@ export interface AgentSpec {
    *  plugin notifications but no structured title source (there is no
    *  agents/cursor-agent/title.ts), so gating its OSC title would kill auto-naming;
    *  github-copilot has a structured title source (materializeCopilotPlugin's
-   *  sessionStart hook) despite osc-sourced notifications. See
+   *  sessionStart hook) while its own OSC notifications still pass. See
    *  [[two-perspawn-injection-systems-separate]]-style split — these are
    *  independently-toggled signals, not one flag. */
   titleSource: "structured" | "osc";
