@@ -1016,7 +1016,7 @@ describe("hook posts", () => {
       expect(
         await hookPosts({ agent: name, event: "agent-stop", stdin: JSON.stringify({ sessionId: "c1" }) }),
       ).toEqual([
-        { port: PORT, path: "/handler-event", body: { terminalId: TERM, agent: "github-copilot", event: "turn_end" } },
+        { port: PORT, path: "/handler-event", body: { terminalId: TERM, agent: "github-copilot", event: "turn_end", closesPrompts: true } },
         {
           port: PORT,
           path: "/session-title",
@@ -1037,9 +1037,9 @@ describe("hook posts", () => {
 
     // Payloads as Copilot 1.0.121 sent them.
     test("a prompt on screen is reported as Copilot's, with what it asks", async () => {
-      const prompt = { sessionId: "c1", message: "Run command: New-Item a.txt", title: "Permission needed", hook_event_name: "Notification", notification_type: "permission_prompt" };
+      const prompt = { sessionId: "c1", timestamp: 1798562054999, message: "Run command: New-Item a.txt", title: "Permission needed", hook_event_name: "Notification", notification_type: "permission_prompt" };
       expect(await hookPosts({ agent: name, event: "notification", stdin: JSON.stringify(prompt) })).toEqual([
-        { port: PORT, path: "/notify", body: { type: "permission_request", agent: "github-copilot", terminalId: TERM, message: "Run command: New-Item a.txt" } },
+        { port: PORT, path: "/notify", body: { type: "permission_request", agent: "github-copilot", terminalId: TERM, message: "Run command: New-Item a.txt", raisedAt: 1798562054999 } },
       ]);
       const question = { sessionId: "c1", message: "Information requested", notification_type: "elicitation_dialog" };
       expect(await hookPosts({ agent: name, event: "notification", stdin: JSON.stringify(question) })).toEqual([
@@ -1058,7 +1058,7 @@ describe("hook posts", () => {
 
     test("agent-stop closes the turn even on a payload it cannot read", async () => {
       expect(await hookPosts({ agent: name, event: "agent-stop", stdin: "not json" })).toEqual([
-        { port: PORT, path: "/handler-event", body: { terminalId: TERM, agent: "github-copilot", event: "turn_end" } },
+        { port: PORT, path: "/handler-event", body: { terminalId: TERM, agent: "github-copilot", event: "turn_end", closesPrompts: true } },
       ]);
     });
 

@@ -83,6 +83,7 @@ const CopilotPayloadSchema = z.object({
 const NotificationPayloadSchema = z.object({
   notification_type: z.string().nullish(),
   message: z.string().nullish(),
+  timestamp: z.number().nullish(),
 });
 
 // The two that block on the user. Copilot sends others through the same event,
@@ -108,7 +109,8 @@ export const turnBoundaryEvents = {
 export const provisionalTurnStart = true;
 
 // `/handler-event` carries only `turn_end`, which closes the work-status turn
-// without filing a notification.
+// without filing a notification. It takes an open prompt down with it: Copilot
+// reports a prompt but never that it was answered.
 export const posts = ["/session-title", "/turn-start", "/turn-activity", "/notify", "/handler-event"] as const;
 export const observation = { notifications: true, titles: true, handler: false, turnStart: true, turnEnd: true, hookAlive: false } as const;
 
@@ -135,13 +137,18 @@ export async function toPosts(
     const notice = parseOrEmpty(NotificationPayloadSchema, raw);
     const type = BLOCKING_NOTIFICATIONS.get(notice?.notification_type ?? "");
     return type && terminalId
-      ? [{ port, path: "/notify", body: { type, agent: "github-copilot", terminalId, ...(notice?.message ? { message: notice.message } : {}) } }]
+      ? [{ port, path: "/notify", body: {
+          type, agent: "github-copilot", terminalId,
+          ...(notice?.message ? { message: notice.message } : {}),
+          // Copilot does not wait for this hook, so the user can answer first.
+          ...(notice?.timestamp ? { raisedAt: notice.timestamp } : {}),
+        } }]
       : [];
   }
   const posts: Array<HookPost | null> = [];
   // Ahead of the parse: the turn must close even on a payload we cannot read.
   if (invocation.event === "agent-stop" && terminalId) {
-    posts.push({ port, path: "/handler-event", body: { terminalId, agent: "github-copilot", event: "turn_end" } });
+    posts.push({ port, path: "/handler-event", body: { terminalId, agent: "github-copilot", event: "turn_end", closesPrompts: true } });
   }
   const input = parseOrEmpty(CopilotPayloadSchema, raw);
   if (!input) return compact(posts);

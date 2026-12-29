@@ -418,9 +418,10 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // Its hooks report prompts only. A user who turned on Copilot's own terminal
     // notifications also gets "Agent finished" there, which nothing else sends.
     notificationSource: "osc",
-    // The two texts Copilot 1.0.121 writes for a prompt, "Needs permission: …"
-    // and "Needs information: …". Reworded, the alert would come twice.
-    repeatsHookNotification: ({ body }) => /^Needs (?:permission|information)\b/.test(body ?? ""),
+    // The texts Copilot 1.0.121 writes next to its notification hook, such as
+    // "Needs permission: …". Reworded, the alert would come twice. It has a few
+    // more, such as "Plan ready", which were not seen together with the hook.
+    repeatsHookNotification: ({ body }) => /^Needs (?:permission|information|path access|URL access)\b/.test(body ?? ""),
     titleSource: "structured",
     // Copilot's optional-value --resume drops a space-separated value.
     resume: (id) => [`--resume=${id}`],

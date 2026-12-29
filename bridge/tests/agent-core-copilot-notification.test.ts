@@ -2,7 +2,7 @@
 // through our plugin's hook and as an escape sequence. Only a real core shows
 // which of the two reaches the app.
 import { test, expect, beforeEach, afterEach, spyOn, mock } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { buildAgentCore, type AgentCore } from "../src/agent-core";
@@ -26,7 +26,7 @@ beforeEach(() => {
   const bin = scratch();
   const script = join(bin, "alerts.js");
   const alert = (body: string) => `\\x1b]777;notify;GitHub Copilot;${body}\\x07`;
-  writeFileSync(script, `process.stdout.write("${alert("Needs permission: Run a shell command")}${alert("Needs information: Red or blue?")}${alert("Agent finished: done")}");\nsetTimeout(() => {}, 20_000);\n`);
+  writeFileSync(script, `process.stdout.write("${alert("Needs permission: Run a shell command")}${alert("Needs information: Red or blue?")}${alert("Needs path access: read x")}${alert("Needs URL access: y")}${alert("Agent finished: done")}");\nsetTimeout(() => {}, 20_000);\n`);
   const windows = process.platform === "win32";
   const file = join(bin, windows ? "copilot.cmd" : "copilot");
   writeFileSync(file, windows ? `@"${process.execPath}" "${script}"\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`);
@@ -43,11 +43,15 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 25 });
 });
 
-async function terminalAlerts(): Promise<(string | undefined)[]> {
+async function startSession() {
   const folder = scratch();
   writeFileSync(join(folder, "antgrid.yaml"), "name: copilot-notify\nagent:\n  tool: github-copilot\n");
+  const replies: string[] = [];
+  const turnEnds: string[] = [];
   core = await buildAgentCore({
     folder, mode: "local",
+    onUserReply: (id) => replies.push(id),
+    onHookTurnEnd: (id) => turnEnds.push(id),
     identity: { deviceId: "agent-dev", deviceName: "agent-dev", createdAt: new Date().toISOString() },
   });
   const bus = new MessageBus();
@@ -72,16 +76,47 @@ async function terminalAlerts(): Promise<(string | undefined)[]> {
   bus.dispatchInbound(createMessage("session:start", { requestId: "s", sessionId: created.session.id }), "control", "loopback");
   // Written last, so everything before it has been handled.
   await waitFor("the last alert", () => bodies().some((body) => body?.startsWith("Agent finished")));
-  return bodies();
+  const sessionId = created.session.id;
+  const port = Number(readFileSync(join(process.env.ANTGRID_DIR!, "api.port"), "utf8").trim());
+  const post = async (path: string, body: object) => (await fetch(`http://127.0.0.1:${port}${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ terminalId: sessionId, agent: "github-copilot", ...body }),
+  })).json();
+  const pushes = () => sent.flatMap((m) => m.type === "notification:push" && m.sessionId === sessionId ? [m.notificationType] : []);
+  const type = (data: string) => bus.dispatchInbound(createMessage("terminal:input", { terminalId: sessionId, data }), "control", "loopback");
+  return { bodies, post, pushes, type, waitFor, sessionId, replies, turnEnds };
 }
 
 test("Copilot's own prompt alerts are dropped while our plugin reports prompts", async () => {
-  expect(await terminalAlerts()).toEqual(["Agent finished: done"]);
+  expect((await startSession()).bodies()).toEqual(["Agent finished: done"]);
 }, 30_000);
 
 test("Copilot's own prompt alerts pass when our plugin could not be loaded", async () => {
   spyOn(SessionManager.prototype, "terminalObservation").mockReturnValue(undefined);
-  expect(await terminalAlerts()).toEqual([
-    "Needs permission: Run a shell command", "Needs information: Red or blue?", "Agent finished: done",
+  expect((await startSession()).bodies()).toEqual([
+    "Needs permission: Run a shell command", "Needs information: Red or blue?",
+    "Needs path access: read x", "Needs URL access: y", "Agent finished: done",
   ]);
+}, 30_000);
+
+test("a prompt answered before its alert arrives raises none, and a later one does", async () => {
+  spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
+  const { post, pushes, type, waitFor, replies } = await startSession();
+  const raisedAt = Date.now() - 1_000;
+  type("y");
+  await waitFor("the key press", () => replies.length > 0);
+  expect(await post("/notify", { type: "permission_request", message: "Run command: a", raisedAt })).toEqual({ ok: true, stale: true });
+  expect(await post("/notify", { type: "permission_request", message: "Run command: b", raisedAt: Date.now() + 1 })).toEqual({ ok: true });
+  // A clock in another unit is not taken for an old prompt.
+  expect(await post("/notify", { type: "permission_request", message: "Run command: c", raisedAt: 1 })).toEqual({ ok: true });
+  expect(pushes()).toEqual(["permission_request", "permission_request"]);
+}, 30_000);
+
+test("the end of a Copilot turn clears a prompt nobody reported as answered", async () => {
+  spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
+  const { post, sessionId, replies, turnEnds } = await startSession();
+  await post("/handler-event", { event: "turn_end" });
+  expect({ replies, turnEnds }).toEqual({ replies: [], turnEnds: [sessionId] });
+  await post("/handler-event", { event: "turn_end", closesPrompts: true });
+  expect({ replies, turnEnds }).toEqual({ replies: [sessionId], turnEnds: [sessionId, sessionId] });
 }, 30_000);

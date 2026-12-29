@@ -2265,6 +2265,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // or mouse report is the viewer's VT engine answering a mode the guest
         // turned on, so it goes to the PTY and stops there.
         if (isTerminalReport(msg.data)) break;
+        lastTypedAt.set(msg.terminalId, Date.now());
         // Typing into a session counts as activity — float it up the drawer.
         // No-ops for non-session terminals (service PTYs).
         sessions?.touch(msg.terminalId);
@@ -3397,6 +3398,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  of the CLI's second announcement of one block. See {@link OpenAgentPrompts}
    *  for why it is keyed by prompt and tool rather than by slot. */
   const openAgentPrompts = new OpenAgentPrompts();
+  /** When the user last typed into each session's terminal (epoch ms). */
+  const lastTypedAt = new Map<string, number>();
 
   /** Watches a session's transcript for its agent's own interrupt marker after
    *  a lone Esc/Ctrl+C — see {@link shouldArmInterruptConfirm} and
@@ -5513,6 +5516,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       }
       return accepted;
     },
+    // Bounded, so an agent that changed its clock's unit could never have every
+    // alert taken for an old one.
+    answeredSince: (terminalId, raisedAt) =>
+      raisedAt > Date.now() - 60_000 && (lastTypedAt.get(terminalId) ?? 0) > raisedAt,
     manager: () => manager,
     config: () => config,
     project: () => project,
@@ -5606,7 +5613,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // The work reduction's SECOND closer: codex fires this and its Stop hook
       // independently. `turn_end` alone, never `turn_failed` — that is claude
       // a failed turn already reports itself through its own notification.
-      if (body.event === "turn_end") opts.onHookTurnEnd?.(body.terminalId);
+      if (body.event === "turn_end") {
+        // Ahead of the turn end, which leaves notifications alone on purpose.
+        if (body.closesPrompts) opts.onUserReply?.(body.terminalId, { submitted: false, typed: false });
+        opts.onHookTurnEnd?.(body.terminalId);
+      }
       if (body.event === "turn_interrupted") {
         endInterruptedTurn(body.terminalId);
         return;

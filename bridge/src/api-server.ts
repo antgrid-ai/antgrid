@@ -66,6 +66,8 @@ export interface CallerCheckout {
 
 export interface AgentContext {
   acceptsHookRun?: (terminalId: string | undefined, runId: string | undefined) => boolean;
+  /** Whether the user typed into this terminal after [raisedAt]. */
+  answeredSince?: (terminalId: string, raisedAt: number) => boolean;
   manager: () => TerminalManager | null;
   config: () => AbConfig;
   project: () => ProjectInfo;
@@ -214,6 +216,10 @@ export const NotifyBodySchema = z.object({
   // Logged only: in auto mode a prompt the classifier later approves still
   // announces itself, and nothing else tells the two apart after the fact.
   permissionMode: z.string().optional(),
+  // When the prompt went up (epoch ms), from an agent that does not wait for its
+  // hook. It tells an alert the user has already answered from a live one, and
+  // two prompts with the same words from one reported twice.
+  raisedAt: z.number().optional(),
 });
 
 export const SessionTitleSchema = z.object({
@@ -268,6 +274,9 @@ const HandlerEventSchema = z.object({
   // paired /notify from the SAME invocation is decided on it, so the drop below
   // has to read it or the two answers disagree. Absent = the poster did not say.
   idleNudge: z.boolean().optional(),
+  // `turn_end` only: nothing the agent asked in this turn is still open. Sent by
+  // an agent that has no other way to report a prompt as answered.
+  closesPrompts: z.boolean().optional(),
 });
 export type HandlerEventBody = z.infer<typeof HandlerEventSchema>;
 
@@ -644,6 +653,14 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           && parsed.data.terminalId
           && ctx.absorbIdleNudge?.(parsed.data.terminalId)) {
           log.info("Absorbed an idle nudge for %s: nothing on record waits on the user", parsed.data.terminalId);
+          return json({ ok: true, stale: true });
+        }
+        // The keystroke that answered it found nothing to clear, so recording it
+        // now would leave the session waiting on a prompt that is gone.
+        if (parsed.data.raisedAt !== undefined
+          && parsed.data.terminalId
+          && ctx.answeredSince?.(parsed.data.terminalId, parsed.data.raisedAt)) {
+          log.info("Dropped a %s for %s that was answered before it arrived", parsed.data.type, parsed.data.terminalId);
           return json({ ok: true, stale: true });
         }
         const dedupKey = JSON.stringify(parsed.data);
