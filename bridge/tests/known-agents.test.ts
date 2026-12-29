@@ -111,23 +111,11 @@ describe("known-agents registry", () => {
   });
 });
 
-test("opencode env points OPENCODE_TUI_CONFIG at an attention-enabled config file", () => {
+test("kilo env writer is idempotent", () => {
   const base = mkdtempSync(join(tmpdir(), "ab-known-agents-"));
-  const env = resolveAgentEnv("opencode", base);
-
-  const path = env.OPENCODE_TUI_CONFIG;
-  expect(path).toBeTruthy();
-  expect(existsSync(path!)).toBe(true);
-
-  const cfg = JSON.parse(readFileSync(path!, "utf8"));
-  expect(cfg.attention.enabled).toBe(true);
-});
-
-test("opencode env writer is idempotent", () => {
-  const base = mkdtempSync(join(tmpdir(), "ab-known-agents-"));
-  const a = resolveAgentEnv("opencode", base);
-  const b = resolveAgentEnv("opencode", base);
-  expect(a.OPENCODE_TUI_CONFIG).toBe(b.OPENCODE_TUI_CONFIG);
+  const a = resolveAgentEnv("kilo", base);
+  const b = resolveAgentEnv("kilo", base);
+  expect(a.KILO_TUI_CONFIG).toBe(b.KILO_TUI_CONFIG);
 });
 
 // Antgrid manages the session lifecycle; a self-backgrounded claude leaves the
@@ -158,18 +146,20 @@ test("entry-only agents get no extra launch env", () => {
   expect(resolveAgentEnv("mistral-vibe", base)).toEqual({});
   expect(resolveAgentEnv("codex", base)).toEqual({});
   expect(resolveAgentEnv("antigravity", base)).toEqual({});
+  // opencode's depends on whether its plugin loads, so its hook profile owns it.
+  expect(resolveAgentEnv("opencode", base)).toEqual({});
 });
 
 test("honors a user-set config env var instead of clobbering it", () => {
   const base = mkdtempSync(join(tmpdir(), "ab-known-agents-"));
-  const prev = process.env.OPENCODE_TUI_CONFIG;
-  process.env.OPENCODE_TUI_CONFIG = "/home/me/my-tui.json";
+  const prev = process.env.KILO_TUI_CONFIG;
+  process.env.KILO_TUI_CONFIG = "/home/me/my-tui.json";
   try {
     // User already pointed the var at their own file — we must not override it.
-    expect(resolveAgentEnv("opencode", base)).toEqual({});
+    expect(resolveAgentEnv("kilo", base)).toEqual({});
   } finally {
-    if (prev === undefined) delete process.env.OPENCODE_TUI_CONFIG;
-    else process.env.OPENCODE_TUI_CONFIG = prev;
+    if (prev === undefined) delete process.env.KILO_TUI_CONFIG;
+    else process.env.KILO_TUI_CONFIG = prev;
   }
 });
 
@@ -177,12 +167,12 @@ test("degrades to no env when the config file can't be written", () => {
   // Use a regular file as the abDir so mkdir/write of <file>/agents fails.
   const fileAsDir = join(mkdtempSync(join(tmpdir(), "ab-known-agents-")), "not-a-dir");
   writeFileSync(fileAsDir, "x");
-  const prev = process.env.OPENCODE_TUI_CONFIG;
-  delete process.env.OPENCODE_TUI_CONFIG;
+  const prev = process.env.KILO_TUI_CONFIG;
+  delete process.env.KILO_TUI_CONFIG;
   try {
     // Spawn must still proceed (empty env), not throw.
-    expect(resolveAgentEnv("opencode", fileAsDir)).toEqual({});
+    expect(resolveAgentEnv("kilo", fileAsDir)).toEqual({});
   } finally {
-    if (prev !== undefined) process.env.OPENCODE_TUI_CONFIG = prev;
+    if (prev !== undefined) process.env.KILO_TUI_CONFIG = prev;
   }
 });

@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { atomicWriteFile } from "../../atomic-file";
 import { logger } from "../../host";
@@ -6,8 +6,11 @@ import { bundledPluginPath } from "../../plugin-root";
 import { NO_INJECTION, NO_OBSERVATION } from "../launch-inject";
 import type { HookPost } from "../hook-posts";
 import type { HookInjectCtx, LaunchAugmentation } from "../types";
+import { nativeNotificationsEnv } from "./native-notifications";
 
 const log = logger.child({ component: "agent-launch" });
+
+const PLUGIN_CONFIG = "opencode-session-namer.json";
 
 function writeOpencodeConfig(abDir: string): string | null {
   let pluginUrl: string;
@@ -23,7 +26,7 @@ function writeOpencodeConfig(abDir: string): string | null {
     return null;
   }
   try {
-    const path = join(abDir, "agents", "opencode-session-namer.json");
+    const path = join(abDir, "agents", PLUGIN_CONFIG);
     atomicWriteFile(path, JSON.stringify({ plugins: [pluginUrl] }, null, 2));
     return path;
   } catch (err) {
@@ -32,14 +35,23 @@ function writeOpencodeConfig(abDir: string): string | null {
   }
 }
 
+/** Chat draws no terminal, so it has nothing to notify through. */
+function withoutPlugin(mode: HookInjectCtx["mode"]): LaunchAugmentation {
+  return mode === "chat" ? NO_INJECTION : { ...NO_INJECTION, env: nativeNotificationsEnv() };
+}
+
 export function inject({ abDir, mode, memoryRegistered }: HookInjectCtx): LaunchAugmentation {
-  if (process.env.OPENCODE_CONFIG) return NO_INJECTION;
+  const inherited = process.env.OPENCODE_CONFIG;
+  // A bridge started from inside an Antgrid OpenCode terminal inherits that
+  // terminal's config, so the plugin is loaded and already reports every turn.
+  if (inherited && basename(inherited) === PLUGIN_CONFIG) return NO_INJECTION;
+  if (inherited) return withoutPlugin(mode);
   // Chat observes the native stream directly, so the plugin loads only to
   // carry Memory's guidance and pre-approval and runs in a non-reporting mode.
   // With Memory off nothing is injected at all.
   if (mode === "chat" && !memoryRegistered) return NO_INJECTION;
   const cfgPath = writeOpencodeConfig(abDir);
-  if (!cfgPath) return NO_INJECTION;
+  if (!cfgPath) return withoutPlugin(mode);
   // NO_OBSERVATION: the chat plugin posts no titles or turn events, so the
   // profile's terminal observation must not be claimed for it.
   return mode === "chat"

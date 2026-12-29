@@ -39,11 +39,11 @@ export function opencodeFamilyMcp(envVar: string, { serversLayout = false } = {}
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function ownConfig(value: string | undefined): Record<string, unknown> | null {
+export function ownConfig(value: string | undefined): Record<string, unknown> | null {
   if (!value || !value.trim()) return {};
   try {
     const parsed: unknown = JSON.parse(value);
