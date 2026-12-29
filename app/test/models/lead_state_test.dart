@@ -323,6 +323,18 @@ void main() {
     expect(detail.safeguards.length, 2);
   });
 
+  test('freshAt is read, and is null when the bridge sends none', () {
+    LeadRunModel? run(Map<String, dynamic> extra) => LeadRunModel.fromJson({
+      'sessionId': 's-lead',
+      'tool': 'claude',
+      'status': 'running',
+      'concurrency': 3,
+      ...extra,
+    });
+    expect(run({'freshAt': 1234})!.freshAt, 1234);
+    expect(run({})!.freshAt, isNull);
+  });
+
   test('slotsUsed and waitingOnTaskId are read, and default to absent', () {
     LeadRunModel? run(Map<String, dynamic> extra) => LeadStateModel.fromJson(
       _frame(

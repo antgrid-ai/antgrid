@@ -229,7 +229,7 @@ void main() {
   });
 
   test('leadRowCount says open work, else what to review, and drafts', () {
-    String c(int open, int toReview, int drafts) =>
+    String? c(int open, int toReview, int drafts) =>
         leadRowCount(open: open, toReview: toReview, drafts: drafts);
     expect(c(2, 0, 0), '2 open');
     expect(c(2, 3, 0), '2 open');
@@ -237,7 +237,7 @@ void main() {
     expect(c(0, 0, 1), '1 draft');
     expect(c(0, 2, 0), '2 to review');
     expect(c(0, 2, 1), '2 to review · 1 draft');
-    expect(c(0, 0, 0), 'No open tasks');
+    expect(c(0, 0, 0), isNull);
     expect(
       leadRowCount(open: 0, toReview: 0, drafts: 0, answered: 2),
       '2 answered',

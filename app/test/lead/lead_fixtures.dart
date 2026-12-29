@@ -752,6 +752,19 @@ Map<String, Object?> leadPlanHeaderJson(
   'answered': answered,
 };
 
+Map<String, Object?> leadChangeLineJson(
+  String kind,
+  String taskId, {
+  String title = 'One',
+  String? why,
+}) => {
+  'kind': kind,
+  'title': title,
+  'why': ?why,
+  'actor': 'bridge',
+  'taskId': taskId,
+};
+
 Map<String, Object?> leadChangeSetJson(
   String id, {
   String? finishedTaskId,

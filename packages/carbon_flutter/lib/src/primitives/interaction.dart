@@ -512,12 +512,15 @@ class _CarbonInteractionState extends State<CarbonInteraction> {
           _keyboardFocus,
       enabled: enabled,
     );
-    // Excluded below the focus detector so its focusable and focused flags
-    // still merge into this control's node.
-    final visual = widget.builder(context, state, widget.child);
     final cursor =
         widget.mouseCursor ??
         (enabled ? SystemMouseCursors.click : SystemMouseCursors.basic);
+    // Inside a SelectionArea each Text lays its own I-beam region over the
+    // control's, and takes a different cursor only from this style.
+    final visual = DefaultSelectionStyle.merge(
+      mouseCursor: cursor,
+      child: widget.builder(context, state, widget.child),
+    );
 
     // Shortcuts and actions sit outside FocusableActionDetector, which would
     // otherwise add and remove its Shortcuts wrapper whenever enabled flips,
@@ -581,6 +584,8 @@ class _CarbonInteractionState extends State<CarbonInteraction> {
                         }
                       : null,
                   onSecondaryTap: enabled ? widget.onSecondaryTap : null,
+                  // Excluded below the focus detector so its focusable and
+                  // focused flags still merge into this control's node.
                   child: widget.excludeChildSemantics
                       ? ExcludeSemantics(child: visual)
                       : visual,

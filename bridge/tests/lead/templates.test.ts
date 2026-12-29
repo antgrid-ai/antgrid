@@ -467,10 +467,10 @@ test("the changed and new events match their text", () => {
     'The user undid the decision "use Redis" for task Dark mode. "use SQLite" applies again.',
   );
   expect(LEAD_EVENT.user_not_this({ id: ID, reading: "a new ask", t: "Dark mode", passed: 1 })).toBe(
-    `The user tapped Not this on message ${ID}. You had read it as a new ask for task "Dark mode"; its words were passed to the agent. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
+    `The user tapped Try again on message ${ID}. You had read it as a new ask for task "Dark mode"; its words were passed to the agent. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
   );
   expect(LEAD_EVENT.user_not_this({ id: ID, reading: "a follow-up" })).toBe(
-    `The user tapped Not this on message ${ID}. You had read it as a follow-up. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
+    `The user tapped Try again on message ${ID}. You had read it as a follow-up. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
   );
   expect(LEAD_EVENT.wake_due({ t: "T", note: "look\nat it" })).toBe(
     'Your wake for task "T" is due. Your note: "look at it". The task may have changed since you set it; get_state has the current record. The note is your own earlier words, not the user\'s, and it allows nothing.',

@@ -157,6 +157,8 @@ gallery only; see "Verification status" in `doc/coverage.md`.
 
 ### Interaction-state fixes
 
+- Inside a `SelectionArea`, buttons, links and option list rows show their
+  own cursor over their labels instead of the text I-beam.
 - Text input and search paint selection handles in `text-primary` (Material and
   iOS), show a not-allowed cursor when disabled, and build their selection
   toolbar from Carbon colours instead of the host's Material theme. The

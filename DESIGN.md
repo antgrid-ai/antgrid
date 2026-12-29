@@ -432,6 +432,7 @@ These are deliberate. Do not "fix" them, and do not extend them to other places.
 | GitHub, Google and Password are three equal buttons in a row, with centred labels | App sign-in | Three equal choices |
 | "Continue with Apple" follows Apple's design | App sign-in | Apple requires it |
 | Window buttons follow the operating system | App, desktop | They belong to the platform |
+| A reply's ⋮ menu may hold only two actions, Copy and one correction. Copy alone is a plain button | App, Orchestrator chat | A reply's corrections stay in one place, whatever their number |
 | Swipe and long-press actions on Git rows | App, phones | Speed. Never the only way to do something |
 | The logo and agents' logos keep their own colours | App and web | They are brand marks. Antgrid's orange (`#D2542A`) belongs to the logo and is never an interface colour |
 

@@ -10,7 +10,7 @@ import { firstProjectStream } from "../support/stream";
 
 /**
  * How the Lead reads the user's messages, and what the user can do about a
- * reading: several asks in one message, Not this, a question card, a changed
+ * reading: several asks in one message, Try again, a question card, a changed
  * goal and a follow-up passed to the agents word for word. Scripted agents
  * stand in for the models; every check the bridge applies is real.
  */
@@ -122,7 +122,7 @@ describe("lead: triage", () => {
     expect(message.alsoTaskIds).toHaveLength(1);
   }, 90_000);
 
-  test("Not this removes the Lead's binding and its draft, and the Lead is told in an event", async () => {
+  test("Try again removes the Lead's binding and its draft, and the Lead is told in an event", async () => {
     const r = await boot([{
       on: `${MESSAGE_ID}[\\s\\S]*Rename the button`,
       capture: { mid: 1 },
@@ -141,7 +141,7 @@ describe("lead: triage", () => {
     expect(message.taskId).toBeNull();
     expect(message.binding).toBeNull();
 
-    const line = `The user tapped Not this on message ${messageId}`;
+    const line = `The user tapped Try again on message ${messageId}`;
     await waitSink<string>(r.sink, "lead-prompts.log", (t) => t.includes(line), 30_000);
     const prompt = leadPrompts(r).split("\n---\n").find((p) => p.includes(line))!;
     expect(prompt).toContain("Antgrid events for this project");

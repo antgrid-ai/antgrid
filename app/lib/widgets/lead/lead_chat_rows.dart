@@ -4,242 +4,162 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_open_task.dart';
 import '../../lead/lead_primary.dart';
+import '../../lead/lead_reply_actions.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../lead/open_lead.dart' show openLeadChat;
 import '../../models/lead_state.dart';
+import '../../models/lead_tasks_view.dart' show LeadTaskGroup;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
 import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/relative_time.dart' show clockTime;
 import '../carbon_disclosure_button.dart';
+import '../transcript/rows/message_row.dart' show MessageFooter;
+import '../transcript/transcript_carbon_kit.dart'
+    show transcriptFooterLineHeight;
 
-/// What sits under an owner message: how the Lead read it, and the ways to
-/// correct that reading.
-class LeadTriageLine extends ConsumerWidget {
-  const LeadTriageLine({
-    super.key,
-    required this.userMessageId,
-    required this.currentTaskId,
-    required this.isNewTaskDraft,
-    required this.wrongTaskMenu,
-    required this.state,
-  });
-
-  final String userMessageId;
-
-  /// The task the message is bound to now; null while it is unbound.
-  final String? currentTaskId;
-
-  /// The message started a draft that has not been confirmed yet.
-  final bool isNewTaskDraft;
-
-  /// The bridge accepts a move of this message to another task.
-  final bool wrongTaskMenu;
-
-  final LeadStateModel state;
-
-  LeadUserMessageModel? _message() {
-    for (final m in state.userMessages) {
-      if (m.id == userMessageId) return m;
-    }
-    return null;
+/// What sits under the reply to an owner message: what the message started,
+/// changed or was passed on to, and what the Lead took for granted.
+MessageFooter leadTriageFooter(String sessionId, LeadTriageContent content) {
+  final (:retried, :assumed, :task, :newTasks) = content;
+  final said = retried
+      ? kLeadTryAgainDone
+      : assumed == null
+      ? null
+      : leadAssumed(assumed);
+  if (said != null && task == null && newTasks == null) {
+    return (note: null, line: _TriageText(said, last: true));
   }
+  return (
+    note: said == null ? null : _TriageText(said),
+    line: _TriageLink(sessionId: sessionId, content: content),
+  );
+}
 
-  LeadTaskModel? _task(String id) {
-    for (final t in state.tasks) {
-      if (t.id == id) return t;
-    }
-    return null;
-  }
+TextStyle _quiet(CarbonThemeData theme) =>
+    theme.typography.body.copyWith(color: theme.colors.textSecondary);
 
-  List<LeadTaskModel> _targets() =>
-      [
-        for (final t in state.tasks)
-          if (leadTaskActive(t) && t.id != currentTaskId) t,
-      ]..sort((a, b) => a.order.compareTo(b.order));
+class _TriageText extends StatelessWidget {
+  const _TriageText(this.text, {this.last = false});
 
-  /// A confirmed to-do is cited by id like a task but travels only in
-  /// the to-do list, so a name is looked up in both.
-  String? _name(String id) {
-    final t = _task(id);
-    if (t != null) return t.short.isEmpty ? t.title : t.short;
-    for (final i in state.todos.items) {
-      if (i.id == id) return i.short.isEmpty ? i.title : i.short;
-    }
-    return null;
-  }
+  final String text;
 
-  /// A chat message the Lead replied to without reading it into any task.
-  static bool _untriagedDiscussion(LeadUserMessageModel? m) =>
-      m != null &&
-      m.triage == null &&
-      m.viaKind == LeadMessageVia.chat &&
-      m.binding == null &&
-      m.taskId == null;
+  /// Nothing follows, so the row's actions sit beside its last line.
+  final bool last;
 
-  String? _reading(LeadUserMessageModel? m) {
-    final triage = m?.triage;
-    if (triage == null) {
-      return _untriagedDiscussion(m) ? kLeadTriageDiscussion : null;
-    }
-    final names = [for (final id in triage.taskIds) ?_name(id)];
-    final first = names.isEmpty ? null : names.first;
-    switch (triage.outcome) {
-      case LeadTriageOutcome.discussion:
-        return first == null
-            ? kLeadTriageDiscussion
-            : leadTriageDiscussionOn(first);
-      case LeadTriageOutcome.followUp:
-        if (first == null) return null;
-        return triage.forwardedAt != null
-            ? leadTriageMoreForSent(first)
-            : leadTriageMoreFor(first);
-      case LeadTriageOutcome.newGoal:
-        return first == null ? null : leadTriageNewGoalOn(first);
-      case LeadTriageOutcome.newAsk:
-        // Each new task records its own id as the reading, so the tasks a
-        // message started are its citations, not the reading's last list.
-        final cited = <String>{
-          ...triage.taskIds,
-          ...m!.alsoTaskIds,
-          if (m.binding == 'lead') ?m.taskId,
-        };
-        if (cited.length > 1) return leadTriageNewTasks(cited.length);
-        return kLeadTriageNewTask;
-      case LeadTriageOutcome.unclear:
-        return kLeadTriageAsking;
-      case LeadTriageOutcome.unknown:
-        return null;
-    }
-  }
-
-  void _openMenu(
-    BuildContext context,
-    WidgetRef ref,
-    List<LeadTaskModel> targets,
-  ) {
-    final box = context.findRenderObject();
-    if (box is! RenderBox || !box.attached) return;
-    final anchor = box.localToGlobal(Offset(0, box.size.height));
-    final actions = LeadActions.of(context, ref);
-    showCarbonMenuAt(
-      context,
-      anchor,
-      [
-        for (final t in targets)
-          CarbonMenuItem(
-            label: leadPickerRow(t.title, leadTaskStateWord(t)),
-            // The bridge drops a draft this message alone made, in the same write.
-            onPressed: () =>
-                unawaited(actions.rebindMessage(userMessageId, t.id)),
-          ),
-        if (!isNewTaskDraft)
-          CarbonMenuItem(
-            label: kLeadMakeSeparateTask,
-            onPressed: () =>
-                unawaited(actions.rebindMessage(userMessageId, null)),
-          ),
-      ],
-      semanticLabel: kLeadOpenTasksAria,
+  @override
+  Widget build(BuildContext context) {
+    final style = _quiet(CarbonTheme.of(context));
+    final textLine =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
+    final inset = (transcriptFooterLineHeight(context) - textLine) / 2;
+    return Padding(
+      padding: EdgeInsets.only(top: inset, bottom: last ? inset : 0),
+      child: Text(text, style: style),
     );
   }
+}
+
+class _TriageLink extends ConsumerWidget {
+  const _TriageLink({required this.sessionId, required this.content});
+
+  final String sessionId;
+  final LeadTriageContent content;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final m = _message();
-    final triage = m?.triage;
-    final theme = CarbonTheme.of(context);
-    if (triage?.notThisAt != null) {
-      return Text(
-        kLeadNotThisDone,
-        style: theme.typography.body.copyWith(color: theme.colors.textSecondary),
-      );
-    }
-    final actions = LeadActions.of(context, ref);
-    final reading = _reading(m);
-    final isDiscussion =
-        triage?.outcome == LeadTriageOutcome.discussion ||
-        _untriagedDiscussion(m);
-    // The bridge turns only a typed chat message into a task, and corrects
-    // only a message the owner typed.
-    final chat = m?.viaKind == LeadMessageVia.chat;
-    final correctable = chat || m?.viaKind == LeadMessageVia.addToTask;
-    LeadTaskModel? discussed;
-    if (isDiscussion) {
-      for (final id in triage?.taskIds ?? const <String>[]) {
-        final t = _task(id);
-        if (t != null && leadTaskActive(t)) {
-          discussed = t;
-          break;
-        }
-      }
-    }
-    final targets = _targets();
-    final menu = wrongTaskMenu && !(targets.isEmpty && isNewTaskDraft);
-    final assumed = triage?.assumed;
+    final link = switch ((content.task, content.newTasks)) {
+      (final task?, _) => _TaskPhrase(
+        task: task,
+        style: _quiet(CarbonTheme.of(context)),
+        onOpen: () => switch (task.openId) {
+          final taskId? => openLeadTask(
+            context,
+            ref,
+            sessionId: sessionId,
+            taskId: taskId,
+          ),
+          null => openLeadTasks(
+            context,
+            ref,
+            sessionId,
+            group: LeadTaskGroup.upNext,
+          ),
+        },
+      ),
+      (_, final count?) => CarbonLink(
+        label: leadTriageNewTasks(count),
+        onPressed: () => openLeadTasks(context, ref, sessionId),
+      ),
+      _ => const SizedBox.shrink(),
+    };
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: transcriptFooterLineHeight(context),
+      ),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: 1,
+        heightFactor: 1,
+        child: link,
+      ),
+    );
+  }
+}
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Wrap(
-          spacing: CarbonSpacing.spacing04,
-          runSpacing: CarbonSpacing.spacing02,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (reading != null)
-              CarbonTag(label: reading, size: CarbonTagSize.small),
-            if (isDiscussion && chat && discussed == null && m?.taskId == null)
-              CarbonLink(
-                size: CarbonLinkSize.small,
-                label: kLeadMakeThisATask,
-                button: true,
-                onPressed: () => unawaited(actions.makeTaskFrom(userMessageId)),
-              ),
-            if (discussed != null && discussed.id != currentTaskId)
-              CarbonLink(
-                size: CarbonLinkSize.small,
-                label: leadAddThisTo(_name(discussed.id)!),
-                button: true,
-                onPressed: () => unawaited(
-                  actions.rebindMessage(userMessageId, discussed!.id),
-                ),
-              ),
-            if (correctable)
-              CarbonLink(
-                size: CarbonLinkSize.small,
-                label: kLeadNotThis,
-                button: true,
-                onPressed: () => unawaited(actions.notThis(userMessageId)),
-              ),
-            if (menu)
-              Builder(
-                builder: (linkContext) => CarbonLink(
-                  size: CarbonLinkSize.small,
-                  label: isNewTaskDraft
-                      ? kLeadMakePartOfAnother
-                      : kLeadWrongTask,
-                  semanticLabel: kLeadOpenTasksAria,
-                  button: true,
-                  onPressed: () => _openMenu(linkContext, ref, targets),
-                ),
-              ),
-          ],
-        ),
-        if (assumed != null && assumed.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
-            child: Text(
-              leadAssumed(assumed),
-              style: theme.typography.body.copyWith(
-                color: theme.colors.textSecondary,
+/// A few quiet words, then the task's name, which opens it.
+class _TaskPhrase extends StatelessWidget {
+  const _TaskPhrase({
+    required this.task,
+    required this.style,
+    required this.onOpen,
+  });
+
+  final LeadTriageTask task;
+  final TextStyle style;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final prefix = task.prefix;
+    final name = task.name;
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          // Capped so that large text cannot push the name off the line.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+            child: ExcludeSemantics(
+              child: Text(
+                prefix,
+                style: style,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ),
-      ],
+          // Stands for a space, so it grows with the text.
+          SizedBox(
+            width: MediaQuery.textScalerOf(
+              context,
+            ).scale(CarbonSpacing.spacing02),
+          ),
+          Flexible(
+            child: CarbonLink(
+              label: name,
+              semanticLabel: '$prefix $name',
+              onPressed: onOpen,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

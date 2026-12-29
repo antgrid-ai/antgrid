@@ -10,6 +10,7 @@ import { stripAnsi } from "../../ansi";
 import { logger } from "../../logger";
 import { AGENTS } from "antgrid-agents/builtins";
 import {
+  freshStartedAt,
   isFinished,
   LEAD_WORKER_TOOLS,
   LeadRefusal,
@@ -1353,6 +1354,9 @@ async function replaceLeadRow(
       const wasPaused = d.lead.status === "paused";
       d.lead.sessionId = entry.id;
       d.lead.tool = tool;
+      // A switch hands the conversation over, so its fresh start is still the one that counts.
+      const freshAt = event === "lead_started_fresh" ? at : freshStartedAt(d.lead);
+      if (freshAt !== undefined) d.lead.freshAt = freshAt;
       d.lead.openedAt = at;
       if (event === "lead_started_fresh") d.lead.freshFrom = oldId;
       else delete d.lead.freshFrom;

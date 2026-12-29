@@ -59,6 +59,58 @@ LeadTodoItemModel? leadNextUpOffer(LeadStateModel s, LeadChangeSetModel set) {
   return s.todoById(id);
 }
 
+typedef LeadChangeCard = ({
+  List<LeadChangeLine> lines,
+  LeadTodoItemModel? offer,
+  bool nextStarted,
+});
+
+/// What a change set's card draws; null when it would draw nothing.
+LeadChangeCard? leadChangeCard(LeadStateModel s, LeadChangeSetModel set) {
+  final lines = [
+    for (final l in set.changes)
+      if (_changeShown(l.kind)) l,
+  ];
+  final offer = leadNextUpOffer(s, set);
+  final nextStarted =
+      set.nextUp == LeadNextUp.started && set.nextUpTaskId != null;
+  if (lines.isEmpty && offer == null && !nextStarted) return null;
+  return (lines: lines, offer: offer, nextStarted: nextStarted);
+}
+
+bool _changeShown(LeadChangeKind kind) => switch (kind) {
+  LeadChangeKind.ready ||
+  LeadChangeKind.moved ||
+  LeadChangeKind.suggested ||
+  LeadChangeKind.started ||
+  LeadChangeKind.scopeProposed ||
+  LeadChangeKind.splitProposed ||
+  LeadChangeKind.mergeProposed ||
+  LeadChangeKind.dropProposed => true,
+  _ => false,
+};
+
+/// What a line of a change set's card still asks of the user.
+enum LeadChangeAsk { suggestion, needsOk }
+
+LeadChangeAsk? leadChangeAsk(LeadStateModel s, LeadChangeLine l) {
+  final item = s.todoById(l.taskId);
+  if (item == null) return null;
+  return switch (l.kind) {
+    LeadChangeKind.suggested when item.suggested => LeadChangeAsk.suggestion,
+    LeadChangeKind.scopeProposed ||
+    LeadChangeKind.splitProposed ||
+    LeadChangeKind.mergeProposed ||
+    LeadChangeKind.dropProposed when item.needsOkReason != null =>
+      LeadChangeAsk.needsOk,
+    _ => null,
+  };
+}
+
+/// Whether [card] still offers the user something to decide.
+bool leadChangeCardNeedsUser(LeadStateModel s, LeadChangeCard card) =>
+    card.offer != null || card.lines.any((l) => leadChangeAsk(s, l) != null);
+
 /// The task whose cancel [n] asks about in the chat; null for any other row.
 LeadTaskModel? leadCancelConfirmTask(LeadStateModel s, LeadNeedsYouModel n) {
   final id = n.taskId;

@@ -2,6 +2,7 @@ import 'dart:ui' show CheckedState, SemanticsAction, Tristate;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show SelectionArea;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -261,6 +262,108 @@ void main() {
       RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
       SystemMouseCursors.basic,
     );
+  });
+
+  testWidgets('labels inside a SelectionArea show the cursor of their control', (
+    tester,
+  ) async {
+    final field = TextEditingController(text: 'field');
+    final fieldFocus = FocusNode();
+    addTearDown(field.dispose);
+    addTearDown(fieldFocus.dispose);
+    Widget control(String label, {VoidCallback? onPressed, MouseCursor? cursor}) =>
+        CarbonInteraction(
+          onPressed: onPressed,
+          mouseCursor: cursor,
+          builder: (_, _, _) => Text(label),
+        );
+    await pumpCarbon(
+      tester,
+      SelectionArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            control('enabled', onPressed: () {}),
+            control('disabled'),
+            control(
+              'explicit',
+              onPressed: () {},
+              cursor: SystemMouseCursors.help,
+            ),
+            CarbonLink(label: 'link', onPressed: () {}),
+            CarbonButton(label: 'button', onPressed: () {}),
+            const CarbonButton(label: 'off', onPressed: null),
+            CarbonInteraction(
+              onPressed: () {},
+              builder: (context, _, _) => SizedBox(
+                width: 200,
+                child: EditableText(
+                  controller: field,
+                  focusNode: fieldFocus,
+                  style: CarbonTheme.of(context).typography.body,
+                  cursorColor: CarbonTheme.of(context).colors.textPrimary,
+                  backgroundCursorColor:
+                      CarbonTheme.of(context).colors.textPrimary,
+                ),
+              ),
+            ),
+            const Text('plain'),
+          ],
+        ),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    Future<MouseCursor?> over(Finder finder) async {
+      await mouse.moveTo(tester.getCenter(finder));
+      await tester.pump();
+      return RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+    }
+
+    expect(await over(find.text('enabled')), SystemMouseCursors.click);
+    expect(await over(find.text('disabled')), SystemMouseCursors.basic);
+    expect(await over(find.text('explicit')), SystemMouseCursors.help);
+    expect(await over(find.text('link')), SystemMouseCursors.click);
+    expect(await over(find.text('button')), SystemMouseCursors.click);
+    expect(await over(find.text('off')), SystemMouseCursors.basic);
+    expect(await over(find.byType(EditableText)), SystemMouseCursors.text);
+    expect(await over(find.text('plain')), SystemMouseCursors.text);
+  });
+
+  testWidgets('option rows of a list opened from a SelectionArea keep their '
+      'own cursor', (tester) async {
+    await pumpCarbon(
+      tester,
+      SelectionArea(
+        child: Center(
+          child: SizedBox(
+            width: 240,
+            child: CarbonDropdown<String>(
+              label: 'Branch',
+              value: null,
+              options: const <CarbonOption<String>>[
+                CarbonOption(value: 'main', label: 'main'),
+                CarbonOption(value: 'busy', label: 'busy', enabled: false),
+              ],
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(CarbonDropdown<String>));
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: tester.getCenter(find.text('main')));
+    await tester.pump();
+    MouseCursor? cursor() =>
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+    expect(cursor(), SystemMouseCursors.click);
+    await mouse.moveTo(tester.getCenter(find.text('busy')));
+    await tester.pump();
+    expect(cursor(), SystemMouseCursors.forbidden);
   });
 
   testWidgets('long press and secondary tap reach their callbacks', (
