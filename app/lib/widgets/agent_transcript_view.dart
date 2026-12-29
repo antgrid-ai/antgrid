@@ -64,6 +64,29 @@ final _rowBuilders = <String, TranscriptRowBuilder>{};
 void registerTranscriptRowBuilder(String kind, TranscriptRowBuilder builder) =>
     _rowBuilders[kind] = builder;
 
+/// Builds a [MessageRowData.footer] of the kind it was registered under.
+typedef TranscriptFooterBuilder =
+    MessageFooter Function(String sessionId, Object payload);
+
+final _footerBuilders = <String, TranscriptFooterBuilder>{};
+
+void registerTranscriptFooter(String kind, TranscriptFooterBuilder builder) =>
+    _footerBuilders[kind] = builder;
+
+/// Builds what a [MessageRowData.replyMenu] of the kind it was registered under
+/// adds to the reply's Copy action, for the ref's target.
+typedef TranscriptReplyMenuBuilder = ReplyMenuEntries Function(String target);
+
+final _replyMenuBuilders = <String, TranscriptReplyMenuBuilder>{};
+
+void registerTranscriptReplyMenu(
+  String kind,
+  TranscriptReplyMenuBuilder builder,
+) => _replyMenuBuilders[kind] = builder;
+
+ReplyMenuEntries? _replyMenuEntries(TranscriptReplyMenuRef? ref) =>
+    ref == null ? null : _replyMenuBuilders[ref.kind]?.call(ref.target);
+
 /// What one feature adds around a session's transcript; null leaves it
 /// untouched.
 class TranscriptSessionExtras {
@@ -73,6 +96,7 @@ class TranscriptSessionExtras {
     this.beforeComposer,
     this.composer,
     this.allowRevert = true,
+    this.replyActionsAtEnd = false,
     this.wrap,
     this.showPermissionPrompts = true,
   });
@@ -90,6 +114,9 @@ class TranscriptSessionExtras {
   /// Replaces the transcript composer.
   final Widget? composer;
   final bool allowRevert;
+
+  /// See [MessageRow.actionsAtEnd].
+  final bool replyActionsAtEnd;
   final Widget Function(Widget column)? wrap;
 
   /// False where the feature shows the session's permission requests as its
@@ -118,6 +145,8 @@ void registerTranscriptExtras(TranscriptExtrasFor extrasFor) {
 @visibleForTesting
 void debugResetTranscriptExtensions() {
   _rowBuilders.clear();
+  _footerBuilders.clear();
+  _replyMenuBuilders.clear();
   _extrasFor = null;
 }
 
@@ -229,6 +258,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   List<TranscriptRow>? _unmarkedFrom;
   List<TranscriptRow>? _unmarked;
   bool _allowRevert = true;
+  bool _replyActionsAtEnd = false;
   AgentSessionState? _cachedState;
   int _ephemeralVersion = 0;
   int _cachedVersion = -1;
@@ -587,6 +617,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     _allowRevert =
         (extras?.allowRevert ?? true) &&
         (state?.capabilities?.canRevert ?? false);
+    _replyActionsAtEnd = extras?.replyActionsAtEnd ?? false;
 
     Widget body;
     if (state == null) {
@@ -861,9 +892,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           (_expandedItemIds.contains(r.item.itemId) ? 1 : 0) |
               (backgroundItemIds.contains(r.item.itemId) ? 2 : 0),
         TurnFoldRowData r => _expandedTurnIds.contains(r.turnId) ? 1 : 0,
-        // The revert affordance is not part of the row, so a memoised user
-        // row must not survive the switch.
+        // Neither the revert affordance nor the place of the actions is part
+        // of the row, so a memoised row must not survive a switch.
         MessageRowData r when r.isUser => _allowRevert ? 0 : 1,
+        MessageRowData() => _replyActionsAtEnd ? 1 : 0,
         _ => 0,
       };
 
@@ -1000,6 +1032,12 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     MessageRowData r => MessageRow(
       data: r,
       rowIndex: rowIndex,
+      replyMenu: _replyMenuEntries(r.replyMenu),
+      footer: switch (r.footer) {
+        final f? => _footerBuilders[f.kind]?.call(widget.sessionId, f.payload),
+        null => null,
+      },
+      actionsAtEnd: _replyActionsAtEnd,
       onRevert: r.isUser && _allowRevert
           ? () => detached(
               'AgentTranscriptView',

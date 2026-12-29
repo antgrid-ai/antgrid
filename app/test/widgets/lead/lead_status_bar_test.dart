@@ -127,56 +127,46 @@ void main() {
     expect(opened(container)?.side, LeadTasksSide.tasks);
   });
 
-  testWidgets('on a phone the chips take a line under the counts', (tester) async {
-    await pump(
-      tester,
-      leadStateFixture(
-        tasks: [leadTaskJson('a', state: 'queued', order: 1)],
-        approvals: const [],
-        needsYou: const [],
-        todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
-      ),
-      phone: true,
-    );
-    final counts = tester.getRect(find.text('1 waiting'));
-    final chip = tester.getRect(find.text('1 up next'));
-    expect(chip.top, greaterThanOrEqualTo(counts.bottom));
-  });
+  LeadStateModel lists({required bool openWork}) => leadStateFixture(
+    tasks: openWork
+        ? [leadTaskJson('a', state: 'queued', order: 1)]
+        : const [],
+    approvals: const [],
+    needsYou: const [],
+    todos: leadTodosJson(
+      items: [
+        leadTodoItemJson('b1', position: 1),
+        leadTodoItemJson('s1', suggested: true),
+      ],
+    ),
+    decisions: [
+      leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null),
+    ],
+  );
 
-  testWidgets('the up next chip jumps to Up next', (tester) async {
-    final container = await pump(
-      tester,
-      leadStateFixture(
-        todos: leadTodosJson(
-          items: [
-            leadTodoItemJson('b1', position: 1),
-            leadTodoItemJson('s1', suggested: true),
-          ],
-        ),
-      ),
-    );
-    // Up next wins over suggestions: one to-do chip, never two.
-    expect(find.textContaining('suggested'), findsNothing);
-    await tester.tap(find.text('1 up next'));
-    expect(opened(container)?.jumpTo, LeadTaskGroup.upNext);
-  });
+  for (final phone in [false, true]) {
+    final form = phone ? 'phone' : 'desktop';
 
-  testWidgets('with only suggestions the chip jumps to Suggested', (
-    tester,
-  ) async {
-    final container = await pump(
+    testWidgets('to-dos and decisions add nothing to the $form bar', (
       tester,
-      leadStateFixture(
-        todos: leadTodosJson(
-          items: [leadTodoItemJson('s1', suggested: true)],
-        ),
-      ),
-    );
-    await tester.tap(find.text('1 suggested'));
-    expect(opened(container)?.jumpTo, LeadTaskGroup.suggested);
-  });
+    ) async {
+      await pump(tester, lists(openWork: true), phone: phone);
+      expect(find.byType(CarbonInteraction), findsOneWidget);
+      expect(find.byType(Text), findsOneWidget);
+      expect(find.text('1 waiting'), findsOneWidget);
+      if (phone) {
+        expect(tester.getSize(find.byType(LeadStatusBar)).height, 44);
+      }
+    });
 
-  testWidgets('a waiting plan alone gets no chip: its card is in the chat', (
+    testWidgets('to-dos and decisions alone show no $form bar', (tester) async {
+      await pump(tester, lists(openWork: false), phone: phone);
+      expect(find.byType(CarbonInteraction), findsNothing);
+      expect(tester.getSize(find.byType(LeadStatusBar)).height, 0);
+    });
+  }
+
+  testWidgets('a waiting plan alone shows no bar: its card is in the chat', (
     tester,
   ) async {
     await pump(
@@ -189,28 +179,6 @@ void main() {
       ),
     );
     expect(find.byType(CarbonInteraction), findsNothing);
-  });
-
-  testWidgets('with no open task, to-dos and decisions keep the bar up', (
-    tester,
-  ) async {
-    final container = await pump(
-      tester,
-      leadStateFixture(
-        tasks: const [],
-        approvals: const [],
-        needsYou: const [],
-        todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
-        decisions: [
-          leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null),
-        ],
-      ),
-    );
-    expect(find.textContaining('working'), findsNothing);
-    expect(find.textContaining('waiting'), findsNothing);
-    expect(find.byType(CarbonInteraction), findsNWidgets(2));
-    await tester.tap(find.text('Decisions · 1'));
-    expect(opened(container)?.side, LeadTasksSide.decisions);
   });
 
   group('need-you aside', () {
@@ -338,70 +306,6 @@ void main() {
     });
   });
 
-  group('phone chips', () {
-    LeadStateModel withChips({bool openWork = true, bool both = true}) =>
-        leadStateFixture(
-          tasks: openWork ? [leadTaskJson('a', state: 'queued', order: 1)] : const [],
-          approvals: const [],
-          needsYou: const [],
-          todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
-          decisions: both
-              ? [leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null)]
-              : null,
-        );
-
-    Rect chipRect(WidgetTester tester, String text) => tester.getRect(
-      find.ancestor(of: find.text(text), matching: find.byType(CarbonInteraction)),
-    );
-
-    testWidgets('are equal halves edge to edge with centred text', (tester) async {
-      await pump(tester, withChips(), phone: true);
-      final a = chipRect(tester, '1 up next');
-      final b = chipRect(tester, 'Decisions · 1');
-      final bar = tester.getRect(find.byType(LeadStatusBar));
-      expect(a.width, closeTo(b.width, 0.01));
-      expect(a.left, closeTo(bar.left, 0.01));
-      expect(b.right, closeTo(bar.right, 0.01));
-      expect(a.width + b.width + CarbonSpacing.spacing01, closeTo(bar.width, 0.01));
-      expect(tester.getCenter(find.text('1 up next')).dx, closeTo(a.center.dx, 0.5));
-      expect(
-        tester.getCenter(find.text('Decisions · 1')).dx,
-        closeTo(b.center.dx, 0.5),
-      );
-    });
-
-    testWidgets('with no open work they are the whole bar', (tester) async {
-      await pump(tester, withChips(openWork: false), phone: true);
-      final a = chipRect(tester, '1 up next');
-      final b = chipRect(tester, 'Decisions · 1');
-      final bar = tester.getRect(find.byType(LeadStatusBar));
-      expect(a.width, closeTo(b.width, 0.01));
-      expect(a.width + b.width + CarbonSpacing.spacing01, closeTo(bar.width, 0.01));
-    });
-
-    testWidgets('a single chip spans the full width', (tester) async {
-      await pump(tester, withChips(both: false), phone: true);
-      final bar = tester.getRect(find.byType(LeadStatusBar));
-      final chip = chipRect(tester, '1 up next');
-      expect(chip.width, closeTo(bar.width, 0.01));
-      expect(chip.height, 44);
-    });
-  });
-
-  testWidgets('the decisions chip opens the Decisions side', (tester) async {
-    final container = await pump(
-      tester,
-      leadStateFixture(
-        tasks: [leadTaskJson('a', state: 'queued', order: 1)],
-        decisions: [
-          leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null),
-        ],
-      ),
-    );
-    await tester.tap(find.text('Decisions · 1'));
-    expect(opened(container)?.side, LeadTasksSide.decisions);
-  });
-
   group('pinned count', () {
     LeadStateModel only(Map<String, Object?> row) => leadStateFixture(
       tasks: const [],
@@ -500,6 +404,17 @@ void main() {
       expect(container.read(leadTasksRequestProvider), isNull);
       expect(opened(container)?.side, LeadTasksSide.tasks);
       expect(opened(container)?.taskId, isNull);
+    });
+
+    testWidgets('a request opens the tab while the bar is hidden', (
+      tester,
+    ) async {
+      final container = await pump(tester, lists(openWork: false));
+      container.read(leadTasksRequestProvider.notifier).set('s-lead');
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(leadTasksRequestProvider), isNull);
+      expect(opened(container)?.side, LeadTasksSide.tasks);
     });
 
     testWidgets('a request for another chat is left alone', (tester) async {
@@ -621,42 +536,6 @@ void main() {
         ),
       );
       expect(edge(tester), theme(tester).colors.borderStrong01);
-    });
-
-    testWidgets('is absent when only the chips show', (tester) async {
-      await pump(
-        tester,
-        leadStateFixture(
-          tasks: const [],
-          approvals: const [],
-          needsYou: const [],
-          todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
-        ),
-      );
-      expect(find.text('1 up next'), findsOneWidget);
-      expect(accent(), findsNothing);
-    });
-
-    testWidgets('does not shift the phone halves off the counts block', (
-      tester,
-    ) async {
-      await pump(
-        tester,
-        leadStateFixture(
-          tasks: [leadTaskJson('a', state: 'queued', order: 1)],
-          approvals: const [],
-          needsYou: const [],
-          todos: leadTodosJson(items: [leadTodoItemJson('b1', position: 1)]),
-        ),
-        phone: true,
-      );
-      final bar = tester.getRect(find.byType(LeadStatusBar));
-      final counts = tester.getRect(
-        find.ancestor(of: accent(), matching: find.byType(Row)).first,
-      );
-      expect(counts.left, closeTo(bar.left, 0.01));
-      expect(counts.right, closeTo(bar.right, 0.01));
-      expect(counts.height, 44);
     });
   });
 }

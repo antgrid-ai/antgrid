@@ -176,7 +176,7 @@ const String kLeadComposerPlaceholder = 'Message the orchestrator';
 /// Only while a task can take a message, so `#` is offered when it works.
 const String kLeadComposerPlaceholderTasks = 'Message the orchestrator · # picks a task';
 const String kLeadRemoveTaskAria = 'Remove task';
-const String kLeadWrongTask = 'Wrong task?';
+const String kLeadChangeTask = 'Change task';
 const String kLeadMakeSeparateTask = 'Make it a separate task';
 const String kLeadMakePartOfAnother = 'Make it part of another task';
 
@@ -720,7 +720,7 @@ String leadRowDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
 /// The sidebar row's count: open tasks, else what waits for review, and the
 /// drafts waiting on the user. Finished work beside open work is left out, and
 /// answers show only when nothing else does.
-String leadRowCount({
+String? leadRowCount({
   required int open,
   required int toReview,
   required int drafts,
@@ -734,7 +734,7 @@ String leadRowCount({
     if (drafts > 0) leadRowDrafts(drafts),
   ];
   if (parts.isNotEmpty) return parts.join(' · ');
-  return answered > 0 ? leadStatusAnswered(answered) : kLeadRowNoOpenTasks;
+  return answered > 0 ? leadStatusAnswered(answered) : null;
 }
 const String kLeadRowNoOpenTasks = 'No open tasks';
 const String kLeadRowNeedsYouTitle = 'A task needs you';
@@ -891,19 +891,18 @@ const String kLeadDecisionGone = 'That decision is no longer there.';
 
 // ---- Triage and lead questions ---------------------------------------------
 
-const String kLeadTriageDiscussion = 'Discussion';
-String leadTriageDiscussionOn(String s) => 'Discussion · $s';
-String leadTriageMoreFor(String s) => 'More for $s';
-String leadTriageMoreForSent(String s) => 'More for $s · sent to its agent';
-String leadTriageNewGoalOn(String s) => 'New goal on $s';
-const String kLeadTriageNewTask = 'New task';
-String leadTriageNewTasks(int n) => 'New tasks · $n';
-const String kLeadTriageAsking = 'Asking you';
-const String kLeadNotThis = 'Not this';
+// Each is followed by the task's name.
+const String kLeadTriageMoreFor = 'More for';
+const String kLeadTriageSentTo = 'Sent to';
+const String kLeadTriageNewGoalOn = 'New goal on';
+const String kLeadTriageNewTask = 'New task:';
+String leadTriageNewTasks(int n) => '$n new tasks';
+const String kLeadTryAgain = 'Try again';
 const String kLeadMakeThisATask = 'Make this a task';
 String leadAddThisTo(String s) => 'Add this to $s';
 String leadAssumed(String t) => 'Assumed: $t';
-const String kLeadNotThisDone = 'You said not this · the orchestrator will re-read it';
+const String kLeadTryAgainDone =
+    'The orchestrator will read your message again';
 const String kLeadAskTitle = 'The orchestrator asks';
 const String kLeadAskRowTitle = 'Question from the orchestrator';
 String leadQuestionOfN(int i, int n) => 'Question $i of $n';

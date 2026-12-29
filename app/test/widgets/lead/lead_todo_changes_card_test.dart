@@ -15,19 +15,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../lead/lead_fixtures.dart';
 
-Map<String, Object?> _change(
-  String kind,
-  String taskId,
-  String title, {
-  String? why,
-}) => {
-  'kind': kind,
-  'title': title,
-  'why': ?why,
-  'actor': 'bridge',
-  'taskId': taskId,
-};
-
 class _Rig {
   _Rig(this.sent, this.container);
   final List<Map<String, Object?>> sent;
@@ -55,11 +42,11 @@ Future<_Rig> _pump(
     changes:
         changes ??
         [
-          _change('ready', 'b1', 'Settings search', why: 'Dark mode landed'),
-          _change('moved', 'b3', 'Toast overlap', why: 'It no longer waits'),
-          _change('scope_proposed', 'b2', 'Export logs', why: 'adds a command'),
-          _change('suggested', 's1', 'Add a theme test', why: 'Nothing covers it'),
-          _change('started', 'b4', 'Release notes'),
+          leadChangeLineJson('ready', 'b1', title: 'Settings search', why: 'Dark mode landed'),
+          leadChangeLineJson('moved', 'b3', title: 'Toast overlap', why: 'It no longer waits'),
+          leadChangeLineJson('scope_proposed', 'b2', title: 'Export logs', why: 'adds a command'),
+          leadChangeLineJson('suggested', 's1', title: 'Add a theme test', why: 'Nothing covers it'),
+          leadChangeLineJson('started', 'b4', title: 'Release notes'),
         ],
   );
   final state = leadStateFixture(

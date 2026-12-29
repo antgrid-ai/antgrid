@@ -60,6 +60,9 @@ class UsageFooterRow extends StatelessWidget {
         if (shown == full) return text;
         return Align(
           alignment: AlignmentDirectional.centerEnd,
+          // Given a loose width, take only what the figures need: a line
+          // grouped at the end must not open a gap here.
+          widthFactor: 1,
           // The text's semanticsLabel already carries the full line.
           child: CarbonTooltip(
             message: full,

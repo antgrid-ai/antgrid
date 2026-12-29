@@ -48,18 +48,6 @@ class _LeadTodosChangesCardState
     if (mounted) setState(() => _busy = false);
   }
 
-  static bool _shown(LeadChangeKind k) => switch (k) {
-    LeadChangeKind.ready ||
-    LeadChangeKind.moved ||
-    LeadChangeKind.suggested ||
-    LeadChangeKind.started ||
-    LeadChangeKind.scopeProposed ||
-    LeadChangeKind.splitProposed ||
-    LeadChangeKind.mergeProposed ||
-    LeadChangeKind.dropProposed => true,
-    _ => false,
-  };
-
   String? _taskTitle(String? taskId) {
     if (taskId == null) return null;
     return widget.state.taskById(taskId)?.title ?? widget.state.todoById(taskId)?.title;
@@ -70,17 +58,11 @@ class _LeadTodosChangesCardState
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final set = widget.changeSet;
-    final changes = [
-      for (final l in set.changes)
-        if (_shown(l.kind)) l,
-    ];
+    final card = leadChangeCard(widget.state, set);
+    if (card == null) return const SizedBox.shrink();
+    final (lines: changes, :offer, :nextStarted) = card;
     final finished = _taskTitle(set.finishedTaskId);
     final next = set.nextUpTaskId;
-    final offer = leadNextUpOffer(widget.state, set);
-    final nextStarted = set.nextUp == LeadNextUp.started && next != null;
-    if (changes.isEmpty && offer == null && !nextStarted) {
-      return const SizedBox.shrink();
-    }
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -140,9 +122,9 @@ class _LeadTodosChangesCardState
     final text = l.kind == LeadChangeKind.moved && item != null
         ? leadMovedRow(title, item.position)
         : title;
-    final isSuggestion =
-        l.kind == LeadChangeKind.suggested && (item?.suggested ?? false);
-    final needsOk = color == null && item?.needsOkReason != null;
+    final ask = leadChangeAsk(widget.state, l);
+    final isSuggestion = ask == LeadChangeAsk.suggestion;
+    final needsOk = ask == LeadChangeAsk.needsOk;
     final sessionId = widget.state.lead?.sessionId;
 
     return Padding(

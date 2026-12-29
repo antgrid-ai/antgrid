@@ -1,11 +1,15 @@
+import 'dart:math' show max;
+
+import 'package:collection/collection.dart';
+
 import '../models/agent_event.dart';
 import '../models/lead_state.dart';
 import '../widgets/transcript/transcript_rows.dart';
 import 'lead_primary.dart';
+import 'lead_reply_actions.dart';
 import 'lead_user_prefix.dart';
 
 const kLeadRowConfirm = 'lead.confirm';
-const kLeadRowTriage = 'lead.triage';
 const kLeadRowLeadAnswered = 'lead.answered';
 const kLeadRowDecision = 'lead.decision';
 const kLeadRowAnswerTo = 'lead.answer_to';
@@ -18,6 +22,11 @@ const kLeadRowSwitched = 'lead.switched';
 const kLeadRowStartedFresh = 'lead.started_fresh';
 const kLeadRowStopped = 'lead.stopped';
 const kLeadRowCompacting = 'lead.compacting';
+
+const kLeadReplyMenu = 'lead.reply_menu';
+
+/// What the message a reply answers started or changed, under that reply.
+const kLeadReplyFooter = 'lead.reply_footer';
 
 typedef LeadConfirmPayload = ({
   LeadTaskModel task,
@@ -59,14 +68,12 @@ String? leadTakeoverFrom(String text) {
   return text.substring(kLeadTakeoverPrefix.length, end);
 }
 
-// Within one insertion point: a link right after the reply it belongs to, then
-// task rows, then the time-placed rows, so a later row never jumps a card. The
-// caption of an answer sorts last because it sits above the bubble that follows
-// the earlier turn's rows.
-const int _rankTriage = 0;
-const int _rankTask = 1;
-const int _rankTimed = 2;
-const int _rankAnswerTo = 3;
+// Within one insertion point: task rows, then the time-placed rows, so a later
+// row never jumps a card. The caption of an answer sorts last because it sits
+// above the bubble that follows the earlier turn's rows.
+const int _rankTask = 0;
+const int _rankTimed = 1;
+const int _rankAnswerTo = 2;
 
 // Sorts unanchored tasks (by when they were asked) after the anchored ones that
 // share the tail position, which sort by their order.
@@ -95,6 +102,10 @@ class LeadRowMerger {
   bool? _lastPinnedShown;
   List<TranscriptRow>? _lastMerged;
 
+  // Per state, because a streaming reply merges on every flush while the state
+  // stays the same.
+  Map<String, LeadTriageContent> _triage = const {};
+
   List<TranscriptRow>? _filterBase;
   bool? _filterRaw;
   List<TranscriptRow>? _filterOut;
@@ -110,6 +121,28 @@ class LeadRowMerger {
       text.startsWith(kLeadReportPrefix) ||
       text.startsWith(kLeadEventPrefix) ||
       text.startsWith(kLeadQuestionPrefix);
+
+  /// Each reply's item id mapped to the user message it answers. Read from
+  /// [base], where a delivery hidden from the chat still ends the message's
+  /// turn.
+  static Map<String, String> _replyTargets(List<TranscriptRow> base) {
+    final targets = <String, String>{};
+    String? waiting;
+    for (final row in base) {
+      if (row is! MessageRowData) continue;
+      if (row.isUser) {
+        // Several queued lines can arrive as one row; the reply is under the
+        // last of them. A delivery carries no message id.
+        waiting = leadUserMessageIdOf(
+          leadUserMessagesIn(row.item.text ?? '').last,
+        );
+      } else if (row.isReply && waiting != null) {
+        targets[row.item.itemId] = waiting;
+        waiting = null;
+      }
+    }
+    return targets;
+  }
 
   /// Steps 1 and 2: the conversation filter and the prefix strip. [ids] gets
   /// each user message id mapped to its index in the result.
@@ -220,6 +253,10 @@ class LeadRowMerger {
     }
     final ids = <String, int>{};
     final out = _clean(base, raw, ids);
+    final freshAt = state.lead?.freshAt;
+    // From before the user started fresh. Nothing is deleted; a card that
+    // still needs the user is kept by its own caller.
+    bool isOld(int at) => freshAt != null && at < freshAt;
 
     var tail = out.length;
     while (tail > 0 &&
@@ -265,21 +302,22 @@ class LeadRowMerger {
       }
     }
 
-    // Triage rows, after the Lead's first reply to the owner's message.
+    if (!identical(state, _lastState)) {
+      _triage = {
+        for (final m in state.userMessages) m.id: ?leadTriageContent(state, m),
+      };
+    }
+    final targets = _replyTargets(base);
+    final closing = <String, MessageRowData>{};
+    for (final row in out) {
+      if (row is! MessageRowData) continue;
+      final messageId = targets[row.item.itemId];
+      if (messageId != null) closing.putIfAbsent(messageId, () => row);
+    }
+    final footers = <String, LeadTriageContent>{};
     ids.forEach((messageId, userIndex) {
       final m = messageById[messageId];
       if (m == null) return;
-      final bound = m.taskId == null ? null : taskById[m.taskId];
-      final draft = bound != null && bound.state == LeadTaskState.draft;
-      // The bridge refuses to move the message that started a task.
-      final startedIt =
-          bound != null && !draft && bound.firstMessageId == messageId;
-      final wrongTaskMenu = (m.binding == 'lead' || draft) && !startedIt;
-      final discussion =
-          m.triage == null &&
-          m.viaKind == LeadMessageVia.chat &&
-          m.binding == null &&
-          m.taskId == null;
       final answerTo = m.answerTo;
       if (answerTo != null) {
         add(
@@ -291,31 +329,42 @@ class LeadRowMerger {
           ), key: messageId),
         );
       }
-      if (m.triage == null && !wrongTaskMenu && !discussion) return;
       final end = turnEnd(userIndex);
-      for (var i = userIndex + 1; i < end; i++) {
-        final r = out[i];
-        if (r is MessageRowData && !r.isUser) {
-          add(
-            i + 1,
-            _rankTriage,
-            0,
-            TranscriptRow.extension(kLeadRowTriage, (
-              userMessageId: messageId,
-              currentTaskId: m.taskId,
-              isNewTaskDraft: draft,
-              wrongTaskMenu: wrongTaskMenu,
-              state: state,
-            ), key: messageId),
-          );
-          break;
-        }
-      }
+      final replies = out
+          .getRange(userIndex + 1, end)
+          .whereType<MessageRowData>()
+          .where((r) => !targets.containsKey(r.item.itemId));
+      // A hidden delivery can end the message's turn before its closing reply.
+      // Only a later message shows that no closing reply will come, so until
+      // then nothing is placed that would have to move.
+      final reply =
+          closing[messageId] ??
+          replies.firstWhereOrNull((r) => r.isReply) ??
+          (end < tail ? replies.lastOrNull : null);
+      if (reply == null) return;
+      targets[reply.item.itemId] = messageId;
+      final triage = _triage[messageId];
+      if (triage != null) footers[reply.item.itemId] = triage;
     });
+    for (final (i, row) in out.indexed) {
+      if (row is! MessageRowData) continue;
+      if (!row.isReply && !targets.containsKey(row.item.itemId)) continue;
+      final footer = footers[row.item.itemId];
+      out[i] = row.withReplyChrome(
+        menu: (kind: kLeadReplyMenu, target: targets[row.item.itemId] ?? ''),
+        footer: footer == null
+            ? null
+            : (kind: kLeadReplyFooter, payload: footer),
+      );
+    }
 
     // Plan cards hang from the message that asked for the plan.
     final timedPlans = <LeadPlanHeaderModel>[];
     for (final plan in state.todos.plans) {
+      if (isOld(max(plan.at, plan.confirmedAt ?? plan.at)) &&
+          !leadPlanWaits(plan)) {
+        continue;
+      }
       final askedBy = plan.askedBy;
       final anchorIndex = askedBy == null ? null : ids[askedBy];
       if (anchorIndex == null) {
@@ -356,7 +405,7 @@ class LeadRowMerger {
     }
     for (final answer in state.leadAnswers) {
       final task = taskById[answer.taskId];
-      if (task == null) continue;
+      if (task == null || isOld(answer.at)) continue;
       timed.add((
         at: answer.at,
         row: TranscriptRow.extension(kLeadRowLeadAnswered, (
@@ -366,6 +415,7 @@ class LeadRowMerger {
       ));
     }
     for (final decision in state.decisions) {
+      if (isOld(decision.at)) continue;
       timed.add((
         at: decision.at,
         row: TranscriptRow.extension(kLeadRowDecision, (
@@ -375,6 +425,11 @@ class LeadRowMerger {
       ));
     }
     for (final changeSet in state.todos.changeSets) {
+      final card = leadChangeCard(state, changeSet);
+      if (card == null) continue;
+      if (isOld(changeSet.at) && !leadChangeCardNeedsUser(state, card)) {
+        continue;
+      }
       timed.add((
         at: changeSet.at,
         row: TranscriptRow.extension(kLeadRowTodosChanges, (

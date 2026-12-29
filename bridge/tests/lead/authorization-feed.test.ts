@@ -118,7 +118,7 @@ test("a decision whose quote looks like a command lifts nothing", async () => {
   expect(authOf(rig, taskId)).toBe(0);
 });
 
-test("a message the lead also cites lifts for the second task, and not after Not this", () => {
+test("a message the lead also cites lifts for the second task, and not after Try again", () => {
   const m = message({ taskId: "t2", binding: "lead", alsoTaskIds: ["t1"] });
   expect(lifts(task("t1"), [m])).toBeGreaterThan(0);
   expect(lifts(task("t1"), [{ ...m, alsoTaskIds: undefined }])).toBe(0);

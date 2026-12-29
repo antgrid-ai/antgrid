@@ -1,7 +1,21 @@
+import 'dart:math' as math;
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../design/ab_tokens.dart';
+
+/// Height of the line a reply's footer shares with its actions: a small
+/// control's, or a line of body text's where large text makes that taller. Both
+/// sides centre in it, so they stay level at any text size.
+double transcriptFooterLineHeight(BuildContext context) {
+  final theme = CarbonTheme.of(context);
+  final body = theme.typography.body;
+  return math.max(
+    theme.smallControlHeight,
+    MediaQuery.textScalerOf(context).scale(body.fontSize!) * body.height!,
+  );
+}
 
 /// Where an expandable [TranscriptDisclosureRow] draws its chevron.
 enum TranscriptChevronPlacement {

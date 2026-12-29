@@ -24,6 +24,7 @@ import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
+import 'package:antgrid/widgets/transcript/rows/message_row.dart' show MessageRow, kCopyReplyLabel;
 import 'package:antgrid/widgets/lead/lead_start_button.dart';
 import 'package:antgrid/widgets/lead/lead_status_bar.dart';
 import 'package:antgrid/widgets/lead/lead_task_card_row.dart';
@@ -34,13 +35,15 @@ import 'package:antgrid/widgets/transcript/transcript_composer.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show MaterialApp, Scaffold;
 import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/widgets.dart'
-    show Size, SizedBox, Text, TextSelection;
+    show Widget, Size, SizedBox, Text, TextSelection, Visibility;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
 import '../../helpers/fake_agent_transport.dart';
+import '../../helpers/hover.dart';
 import '../../helpers/toast_host.dart';
 import 'button_looks.dart';
 import 'lead_chat_harness.dart';
@@ -1044,6 +1047,40 @@ void main() {
       await unmountLeadChat(tester);
     });
 
+    testWidgets('the line and a task line share the replies\' left edge', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        phone: true,
+        state: leadStateFixture(
+          lead: {
+            'sessionId': kHarnessLeadSession,
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            'freshFrom': 's-earlier',
+          },
+          tasks: _tasks(),
+          approvals: const [],
+          needsYou: const [],
+          userMessages: [
+            leadUserMessageJson(
+              harnessMessageId(1),
+              taskId: 't1',
+              binding: 'lead',
+              triage: leadTriageJson(outcome: 'new_ask', taskIds: ['t1']),
+            ),
+          ],
+        ),
+      );
+      final edge = tester.getTopLeft(find.text('reply 1')).dx;
+      expect(tester.getTopLeft(find.text(kLeadStartedFresh)).dx, edge);
+      expect(tester.getTopLeft(find.text(kLeadTriageNewTask)).dx, edge);
+      await unmountLeadChat(tester);
+    });
+
     testWidgets('a forked chat is not a fresh one even without a takeover row', (
       tester,
     ) async {
@@ -1089,6 +1126,292 @@ void main() {
       );
       expect(find.text(kLeadStartedFresh), findsNothing);
       expect(find.textContaining(leadSwitchedFrom('Codex')), findsOneWidget);
+      await unmountLeadChat(tester);
+    });
+  });
+
+  group('the reply menu', () {
+    bool isReplyMenu(Widget w) =>
+        w is CarbonOverflowMenu && w.semanticLabel == 'Reply options';
+    final menu = find.byWidgetPredicate(isReplyMenu);
+    final copy = find.byWidgetPredicate(
+      (w) => w is CarbonButton && w.semanticLabel == kCopyReplyLabel,
+    );
+    LeadStateModel state(int message) => leadStateFixture(
+      tasks: _tasks(),
+      approvals: const [],
+      needsYou: const [],
+      userMessages: [
+        leadUserMessageJson(harnessMessageId(message), binding: 'lead'),
+      ],
+    );
+
+    testWidgets('stands in for Copy on a reply it can correct', (
+      tester,
+    ) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        state: state(2),
+        phone: true,
+      );
+      expect(menu, findsOneWidget);
+      expect(copy, findsOneWidget);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(kLeadChangeTask));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text(leadPickerRow('Dark mode tokens', kLeadStateWorking)),
+      );
+      await tester.pumpAndSettle();
+      final moved = rig.sent.singleWhere(
+        (a) => a['kind'] == LeadActionKind.rebindMessage,
+      );
+      expect(moved['userMessageId'], harnessMessageId(2));
+      expect(moved['taskId'], 't2');
+      await unmountLeadChat(tester);
+    });
+
+    LeadStateModel withLine({
+      String short = 'Rate limit',
+      String? assumed,
+      List<String> also = const [],
+    }) => leadStateFixture(
+      tasks: [
+        leadTaskJson('t1', short: short, firstMessageId: harnessMessageId(1)),
+        for (final id in also) leadTaskJson(id),
+      ],
+      approvals: const [],
+      needsYou: const [],
+      userMessages: [
+        leadUserMessageJson(
+          harnessMessageId(1),
+          taskId: 't1',
+          binding: 'lead',
+          triage: leadTriageJson(
+            outcome: 'new_ask',
+            taskIds: ['t1', ...also],
+            assumed: assumed,
+          ),
+        ),
+      ],
+    );
+
+    double endEdge(WidgetTester tester) =>
+        tester.getTopRight(find.byType(MessageRow).last).dx -
+        CarbonSpacing.spacing03;
+
+    for (final phone in [true, false]) {
+      final where = phone ? 'phone' : 'desktop';
+      final platform = TargetPlatformVariant.only(
+        phone ? TargetPlatform.iOS : TargetPlatform.windows,
+      );
+
+      for (final textScale in [1.0, 1.3, 2.0]) {
+        testWidgets('is level with the line at $textScale times text, $where', (
+          tester,
+        ) async {
+          tester.platformDispatcher.textScaleFactorTestValue = textScale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          for (final (also, label) in [
+            (const <String>[], 'Rate limit'),
+            (const ['t2'], leadTriageNewTasks(2)),
+          ]) {
+            await pumpLeadChat(
+              tester,
+              transcript: harnessTranscript(1),
+              state: withLine(also: also),
+              phone: phone,
+            );
+            await hoverRow(tester, find.text('reply 1'));
+            final link = tester.getRect(find.widgetWithText(CarbonLink, label));
+            expect(
+              link.center.dy,
+              closeTo(tester.getRect(menu).center.dy, 1.5),
+              reason: label,
+            );
+            await unmountLeadChat(tester);
+          }
+        }, variant: platform);
+      }
+
+      testWidgets('what was assumed takes the full width above the line, '
+          '$where', (tester) async {
+        final assumed = 'the staging server ' * 12;
+        await pumpLeadChat(
+          tester,
+          transcript: harnessTranscript(1),
+          state: withLine(assumed: assumed),
+          phone: phone,
+        );
+        await hoverRow(tester, find.text('reply 1'));
+        final said = tester.getRect(find.text(leadAssumed(assumed)));
+        final link = tester.getRect(find.byType(CarbonLink));
+        final button = tester.getRect(menu);
+        expect(said.right, closeTo(endEdge(tester), 0.5));
+        expect(said.bottom, lessThanOrEqualTo(button.top));
+        expect(link.center.dy, closeTo(button.center.dy, 1));
+        await unmountLeadChat(tester);
+      }, variant: platform);
+    }
+
+    testWidgets('a message steered over keeps its line and its menu', (
+      tester,
+    ) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: AgentSessionState(
+          turns: [
+            AgentTurn(
+              turnId: 't1',
+              items: [
+                for (final i in [1, 2]) ...[
+                  harnessItem(
+                    'u$i',
+                    'user',
+                    '[Antgrid · message ${harnessMessageId(i)}]\nask $i',
+                  ),
+                  harnessItem('m$i', 'assistant', 'reply $i'),
+                ],
+              ],
+              // A finished turn folds the reply the line is on.
+              startedAt: DateTime(2026, 12, 12, 10),
+            ),
+          ],
+        ),
+        state: withLine(),
+        phone: true,
+      );
+      final link = find.widgetWithText(CarbonLink, 'Rate limit');
+      expect(
+        tester.getTopLeft(link).dy,
+        inExclusiveRange(
+          tester.getBottomLeft(find.text('reply 1')).dy - 1,
+          tester.getTopLeft(find.text('ask 2')).dy,
+        ),
+      );
+      expect(
+        find.descendant(
+          of: find.ancestor(of: link, matching: find.byType(MessageRow)),
+          matching: menu,
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(link);
+      expect(
+        rig.container.read(leadTasksTabProvider(kHarnessLeadSession)).taskId,
+        't1',
+      );
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('shares one line with a link that opens the task', (
+      tester,
+    ) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: withLine(),
+        phone: true,
+      );
+      final link = find.widgetWithText(CarbonLink, 'Rate limit');
+      final button = tester.getRect(menu);
+      expect(tester.getRect(link).center.dy, button.center.dy);
+      expect(button.right, endEdge(tester));
+      await tester.tap(link);
+      await tester.pump();
+      expect(
+        rig.container.read(leadTasksTabProvider(kHarnessLeadSession)).taskId,
+        't1',
+      );
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('a long name at twice the text size stays on its line', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final name = 'Invoice export ' * 6;
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: withLine(short: name),
+        phone: true,
+      );
+      expect(tester.takeException(), isNull);
+      final link = tester.getRect(find.widgetWithText(CarbonLink, name));
+      final button = tester.getRect(menu);
+      expect(link.width, greaterThan(44));
+      expect(link.right, lessThanOrEqualTo(button.left));
+      expect(button.right, lessThanOrEqualTo(390));
+      expect(menu.hitTestable(), findsOneWidget);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('the footer stays shown while the menu is open', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: state(1),
+      );
+      final trigger = find.byWidgetPredicate(
+        isReplyMenu,
+        skipOffstage: false,
+      );
+      bool shown() => tester
+          .widget<Visibility>(
+            find
+                .ancestor(of: trigger, matching: find.byType(Visibility))
+                .first,
+          )
+          .visible;
+      expect(shown(), isFalse);
+      await hoverRow(tester, find.text('reply 1'));
+      expect(shown(), isTrue);
+      await hoverRow(tester, menu);
+      await tester.tap(menu, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await hoverRow(tester, find.text(kCopyReplyLabel));
+      await tester.pumpAndSettle();
+      expect(shown(), isTrue);
+      await unmountLeadChat(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('a closed orchestrator chat keeps the copy button', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        state: leadStateFixture(lead: _closedLead),
+        phone: true,
+      );
+      expect(menu, findsNothing);
+      expect(copy, findsNWidgets(2));
+      // Where the current chat has it.
+      expect(tester.getTopRight(copy.last).dx, endEdge(tester));
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('an ordinary chat keeps the copy button', (tester) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(2),
+        role: null,
+        sessionId: 'plain',
+        phone: true,
+      );
+      expect(menu, findsNothing);
+      expect(copy, findsNWidgets(2));
+      expect(
+        tester.getTopLeft(copy.last).dx,
+        tester.getTopLeft(find.byType(MessageRow).last).dx +
+            CarbonSpacing.spacing03,
+      );
       await unmountLeadChat(tester);
     });
   });

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
@@ -9,6 +10,8 @@ import 'package:antgrid/widgets/transcript/rows/reasoning_block.dart';
 import 'package:antgrid/widgets/transcript/selection/transcript_selection_scope.dart';
 import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
+
+import '../../helpers/hover.dart';
 
 AgentItem _item({String itemId = 'r1', String? text}) =>
     AgentItem(itemId: itemId, kind: 'reasoning', text: text);
@@ -84,6 +87,21 @@ void main() {
       expect(find.byType(TranscriptDisclosureRow), findsOneWidget);
       expect(find.text('full reasoning text here'), findsNothing);
     });
+  });
+
+  testWidgets('the header label shows the click cursor inside the selection '
+      'area', (tester) async {
+    await _pump(
+      tester,
+      item: _item(text: 'full reasoning text here'),
+      isStreaming: false,
+    );
+    await hoverRow(tester, find.text('Thought'));
+
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.click,
+    );
   });
 
   group('settled + expanded', () {

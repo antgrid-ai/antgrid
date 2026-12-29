@@ -853,7 +853,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   decisions_not_sent: (a) =>
     `Task "${t(a)}" has more decisions than fit in one message to its agent; ${a.count} older ones for every task were left out.`,
   user_not_this: (a) =>
-    `The user tapped Not this on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
+    `The user tapped Try again on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
       oneLine(a.t, 60) ? ` for task "${t(a)}"` : ""
     }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
   user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet. The tap is the user's own request for a task.`,

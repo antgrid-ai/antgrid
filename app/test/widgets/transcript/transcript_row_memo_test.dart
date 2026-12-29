@@ -51,6 +51,43 @@ void main() {
       expect(builds, 2);
     });
 
+    test('message rows reuse their widget for an equal reply menu only', () {
+      final item = _item('a');
+      MessageRowData row(String target) => MessageRowData(
+        item,
+        isUser: false,
+        isReply: true,
+      ).withReplyChrome(menu: (kind: 'demo', target: target));
+      memo.widgetFor(row('u1'), 0, 0, build);
+      memo.widgetFor(row('u1'), 0, 0, build);
+      expect(builds, 1);
+      memo.widgetFor(row('u2'), 0, 0, build);
+      expect(builds, 2);
+      memo.widgetFor(
+        MessageRowData(item, isUser: false, isReply: true),
+        0,
+        0,
+        build,
+      );
+      expect(builds, 3);
+    });
+
+    test('message rows reuse their widget for an equal footer only', () {
+      final item = _item('a');
+      MessageRowData row(Object? payload) =>
+          MessageRowData(item, isUser: false, isReply: true).withReplyChrome(
+            menu: (kind: 'demo', target: 'u1'),
+            footer: payload == null ? null : (kind: 'demo', payload: payload),
+          );
+      memo.widgetFor(row((name: 'x', at: (id: 't1'))), 0, 0, build);
+      memo.widgetFor(row((name: 'x', at: (id: 't1'))), 0, 0, build);
+      expect(builds, 1);
+      memo.widgetFor(row((name: 'x', at: (id: 't2'))), 0, 0, build);
+      expect(builds, 2);
+      memo.widgetFor(row(null), 0, 0, build);
+      expect(builds, 3);
+    });
+
     test('extension rows reuse their widget while kind, key and payload are '
         'equal', () {
       ExtensionRowData row(Object payload, {String key = 'k'}) =>

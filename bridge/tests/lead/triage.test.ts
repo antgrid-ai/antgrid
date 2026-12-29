@@ -146,7 +146,7 @@ describe("triage_message", () => {
 describe("not this and make a task", () => {
   const notThis = (m: string) => rig.svc.request({ kind: "not_this", userMessageId: m } as never, LOCAL);
 
-  test("Not this on a lead-bound message uncites it and deletes the draft left empty", async () => {
+  test("Try again on a lead-bound message uncites it and deletes the draft left empty", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const d = await draftTask(rig, id);
@@ -160,10 +160,10 @@ describe("not this and make a task", () => {
     expect(msg(d.msgId).triage?.notThisAt).toBeDefined();
     expect(rig.svc.state().tasks.some((t) => t.id === d.taskId)).toBe(false);
     expect(rig.svc.state().needsYou.filter((n) => n.kind === "lead_question" && n.resolvedAt === undefined)).toEqual([]);
-    await until(() => rig.injected.some((l) => l.text.includes("Not this")), "the event");
+    await until(() => rig.injected.some((l) => l.text.includes("Try again")), "the event");
   });
 
-  test("Not this on a message the lead shared uncites every task", async () => {
+  test("Try again on a message the lead shared uncites every task", async () => {
     rig = makeRig();
     const { id, taskId } = await working(rig);
     const d = await draftTask(rig, id, 2);
@@ -177,7 +177,7 @@ describe("not this and make a task", () => {
     expect(rig.svc.state().tasks.find((t) => t.id === taskId)!.history.some((h) => h.kind === "triage_undone")).toBe(true);
   });
 
-  test("Not this is the user's alone", async () => {
+  test("Try again is the user's alone", async () => {
     rig = makeRig();
     await openLeadRow(rig);
     const m = await say("we might want dark mode");
@@ -185,7 +185,7 @@ describe("not this and make a task", () => {
     expect(msg(m).triage).toBeUndefined();
   });
 
-  test("Not this never moves a message the user placed", async () => {
+  test("Try again never moves a message the user placed", async () => {
     rig = makeRig();
     const { taskId } = await working(rig);
     const m = await say("also keep it fast", taskId);
@@ -194,7 +194,7 @@ describe("not this and make a task", () => {
     expect(msg(m).binding).toBe("explicit");
   });
 
-  test("Not this on the message that started a task leaves the task alone", async () => {
+  test("Try again on the message that started a task leaves the task alone", async () => {
     rig = makeRig();
     const { taskId } = await working(rig);
     const first = rig.svc.state().tasks.find((t) => t.id === taskId)!.firstMessageId;
@@ -203,7 +203,7 @@ describe("not this and make a task", () => {
     expect(msg(first).taskId).toBe(taskId);
   });
 
-  test("a fresh reading clears the Not this mark", async () => {
+  test("a fresh reading clears the Try again mark", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const m = await say("we might want dark mode");
@@ -327,13 +327,13 @@ describe("a finished Lead turn files what it left unread as discussion", () => {
     expect(msg(m).triage?.outcome).toBe("unclear");
   });
 
-  test("Not this on an unfiled chat message tells the Lead it was read as a discussion", async () => {
+  test("Try again on an unfiled chat message tells the Lead it was read as a discussion", async () => {
     rig = makeRig();
     await openLeadRow(rig);
     const m = await say("maybe we should rethink the header");
     await rig.svc.request({ kind: "not_this", userMessageId: m } as never, LOCAL);
-    await until(() => rig.injected.some((l) => l.text.includes("Not this")), "the event");
-    const told = rig.injected.find((l) => l.text.includes("Not this"))!;
+    await until(() => rig.injected.some((l) => l.text.includes("Try again")), "the event");
+    const told = rig.injected.find((l) => l.text.includes("Try again"))!;
     expect(told.text).toContain("discussion");
     expect(told.text).not.toContain("new_ask");
   });

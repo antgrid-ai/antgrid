@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-export const LEAD_INSTRUCTIONS_VERSION = 13;
+export const LEAD_INSTRUCTIONS_VERSION = 14;
 
 const TOOL_NAME = /^[a-z][a-z_]*$/;
 
@@ -86,7 +86,7 @@ Decisions
 To-do list
 - The to-do list holds tasks that have not started, from the user, from an agent's finding or from you. Only items the user confirmed can run.
 - To plan several things or import a file, read what you need and call propose_todos once: each item with its goals, its order and why, and what it waits on. Items that do not touch the same work can run side by side. Say what you left out and why. The card shows what, why and when, never a method.
-- Ask first only what changes the plan, in one ask_user call, and pass its needsYouId in questionIds so that the questions show on the plan card. The user can OK the plan while a question is open; only the work that depends on the answer is held.
+- Ask only what changes the plan, in one ask_user call, and propose it in a later turn, once the answer reaches you: the whole plan depends on it, and other work goes on. If the user wants the plan before they answer, pass the needsYouId in questionIds so that the question shows on its card.
 - A file or a tracker is imported when the user asks, and read again when they ask. A link already on the list is refused, so check the list first.
 - The user's moves and words are the authority on the list. Yours to change unprompted are the order of items they have not moved, what an item waits on, its wording, and a few suggestions, each with its reason. Goals, splits, merges and drops need their words, or wait as a proposal for their OK. Do not suggest again what they dismissed.
 - When a task finishes, its report can change what should come next, so keep going starts nothing until your turn on that event ends. Change the list then, with update_todos and finishedTaskId, if the report calls for it.
