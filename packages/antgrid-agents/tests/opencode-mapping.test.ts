@@ -182,7 +182,8 @@ describe("opencode-mapping", () => {
         "tokens in request more than max tokens allowed",
         "Prompt contains 40000 tokens, too large for model with 32768 maximum context length",
         "Range of input length should be [1, 98304]",
-        "The number of tokens is greater than the context length.",
+        "The number of tokens to keep from the initial prompt is greater than the context length.",
+        "Input length 40000 exceeds the model's context length",
         "Requested input length 40000 exceeds maximum input length 32768",
         "Prompt has 9,000 tokens, but the configured context size is 8,192 tokens",
       ]) expect([message, invalid(message)]).toEqual([message, "context_overflow"]);
@@ -195,12 +196,27 @@ describe("opencode-mapping", () => {
       expect(invalid("Unsupported parameter: 'temperature'", { error: { code: "unsupported_parameter" } })).toBe("unknown");
       expect(invalid("messages.0.content: too many images")).toBe("unknown");
       expect(invalid("max_tokens must be less than or equal to 4096")).toBe("unknown");
-      expect(invalid("Too many tokens per day, please wait before trying again")).toBe("unknown");
+      for (const message of [
+        "Too many tokens per day, please wait before trying again",
+        "Request size 12582912 bytes exceeds the limit of 10485760 bytes",
+        "Image exceeds the limit of 5 MB",
+        "The number of images (120) exceeds the limit of 100",
+        "max_tokens 65536 exceeds the limit of 8192",
+        "temperature 3 exceeds the limit of 2",
+        "This request exceeds the limit of 30000 input tokens per minute",
+        "max_tokens is greater than the context length",
+      ]) expect([message, invalid(message), invalid(message, undefined, 413)]).toEqual([message, "unknown", "unknown"]);
       // An oversized body behind the overflow code.
       expect(invalid("Request bodies must be at most 64 MiB", { error: { code: "context_length_exceeded" } }, 413)).toBe("unknown");
       // The user's own words, echoed in a validation error.
       const echoed = 'why did I get {"code":"context_length_exceeded"} and "prompt is too long"?';
       expect(invalid("Invalid value for 'input'", { error: { code: "invalid_value", input: echoed } })).toBe("unknown");
+    });
+
+    it("reads a very long message without holding up the bridge", () => {
+      const started = performance.now();
+      expect(invalid("input length exceeds ".repeat(5_000))).toBe("unknown");
+      expect(performance.now() - started).toBeLessThan(2_000);
     });
 
     it("does not read another failure's wording as a context overflow", () => {
