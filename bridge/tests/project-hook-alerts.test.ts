@@ -45,7 +45,7 @@ afterAll(() => {
 async function run(command: string, env: Record<string, string> = {}, stdin = "{}") {
   received.length = 0;
   const child = Bun.spawn([BASH!, "-c", command], {
-    env: { PATH: process.env.PATH ?? "", ANTGRID_API_PORT: String(server.port), ...env },
+    env: { PATH: process.env.PATH ?? "", HOME: root, ANTGRID_API_PORT: String(server.port), ...env },
     stdin: new Blob([stdin]), stdout: "ignore", stderr: "pipe",
   });
   const stderr = await new Response(child.stderr).text();
