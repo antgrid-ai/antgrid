@@ -114,6 +114,7 @@ import { buildTitleContext, generateTitleFromContext, type TitleGeneration } fro
 import { TitleAttempts, type TitleOutcome } from "antgrid-agents/title-attempts";
 import { AGENTS, agentSpec, BY_HOOK_NAME, isChatCapableTool, reportsTurnStart } from "./agent-runtime";
 import { OpenAgentPrompts } from "./agents/open-prompts";
+import { alertChannelEnv, HookAlertTwins } from "./agents/project-hook-alerts";
 import { createDispatchAdapter, createPtyAdapter } from "./session-inject/session-adapter";
 import { createStructuredAdapter, renderSnapshotText } from "./session-inject/structured-adapter";
 import { dispatchRpc } from "./rpc/methods";
@@ -318,6 +319,7 @@ export function buildChatSpawnAugment(
     args: aug.args,
     env: {
       ...aug.env,
+      ...alertChannelEnv(slotId, aug.observation),
       ANTGRID_TERMINAL_ID: slotId,
       ...(runId ? { ANTGRID_RUN_ID: runId } : {}),
       ...(apiPort != null ? { ANTGRID_API_PORT: String(apiPort) } : {}),
@@ -348,6 +350,9 @@ export function buildLeadSpawnAugment(
     memoryWithheld: false,
     memoryRegistered: memory,
     env: {
+      // The Lead's cards announce it. Its Claude still loads the project's hooks,
+      // whose unattributed alerts would get past the push rules for Lead sessions.
+      ...alertChannelEnv(slotId, { notifications: true }),
       ANTGRID_TERMINAL_ID: slotId,
       ANTGRID_API_PORT: String(apiPort),
       ANTGRID_LEAD_SECRET: lead.mintToolSecret(slotId, runId),
@@ -1458,6 +1463,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       ? msg.terminalId
       : null;
     if (!terminalId) { sendAb(msg); return; }
+    if (msg.type === "terminal:notification" && hookAlertTwins.claim(msg)) return;
     const { runtime, externalId } = terminalOwner(terminalId);
     const session = msg.type === "terminal:notification" ? sessions?.get(terminalId) : undefined;
     const tool = session?.tool ?? (session?.command ? undefined : runtime.config.agent?.tool);
@@ -3318,6 +3324,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   // (ProjectCore.observeWorkStatus), so a producer that bypassed sendAb entirely
   // is the one mistake that would still lose the signal.
   function sendNotifying(msg: AbMessage): void {
+    if (msg.type === "notification:push" && msg.origin === "agent" && !msg.sessionId) hookAlertTwins.reported(msg.notificationType);
     sendAb(msg);
     if (msg.type === "notification:push" && msg.origin === "agent" && msg.sessionId) {
       statusShadow?.observe(msg.sessionId, { kind: "notify", type: msg.notificationType });
@@ -3408,6 +3415,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  the terminal was. Emptied with the rest of the checkout in
    *  `sweepCheckoutRuntime`. */
   const setupTerminalIds = new Set<string>();
+
+  const hookAlertTwins = new HookAlertTwins();
 
   /** What each slot's agent is displaying, feeding the api-server's suppression
    *  of the CLI's second announcement of one block. See {@link OpenAgentPrompts}

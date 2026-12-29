@@ -5,6 +5,18 @@
 # Resolution order: ANTGRID_API_PORT (per-core, stamped into the terminal env by
 # the bridge) wins; else the shared $ANTGRID_DIR/api.port file (best-effort
 # single-core fallback — see api-server.ts).
+#
+# The callers strip a backslash too when they locate this file: settings files
+# written on Windows by an older installer name the scripts by such a path.
+
+# A session Antgrid launched with its own alert channel (alertChannelEnv in the
+# bridge) reports these same events, with the session attached. Compared with the
+# terminal rather than merely tested: a bridge started from inside such a session
+# passes the variable on to every plain terminal it opens.
+if [ -n "${ANTGRID_ALERTS_TERMINAL_ID:-}" ] && [ "$ANTGRID_ALERTS_TERMINAL_ID" = "${ANTGRID_TERMINAL_ID:-}" ]; then
+  exit 0
+fi
+
 ANTGRID_DIR="${ANTGRID_DIR:-$HOME/.antgrid}"
 if [ -n "${ANTGRID_API_PORT:-}" ]; then
   PORT="$ANTGRID_API_PORT"

@@ -6,11 +6,11 @@ import { LeadRefusal } from "../../src/lead/contracts";
 const lead = { mintToolSecret: (slot: string, run: string) => `secret:${slot}:${run}` };
 
 describe("buildLeadSpawnAugment", () => {
-  test("the lead augment has no args and exactly four env keys", () => {
+  test("the lead augment has no args and exactly five env keys", () => {
     const aug = buildLeadSpawnAugment(lead, "slot1", 4321, "run1");
     expect(aug.args).toEqual([]);
     expect(Object.keys(aug.env).sort()).toEqual([
-      "ANTGRID_API_PORT", "ANTGRID_LEAD_SECRET", "ANTGRID_MCP_PROFILE", "ANTGRID_TERMINAL_ID",
+      "ANTGRID_ALERTS_TERMINAL_ID", "ANTGRID_API_PORT", "ANTGRID_LEAD_SECRET", "ANTGRID_MCP_PROFILE", "ANTGRID_TERMINAL_ID",
     ]);
     expect(aug.env.ANTGRID_MCP_PROFILE).toBe("lead");
     expect(aug.env.ANTGRID_API_PORT).toBe("4321");
