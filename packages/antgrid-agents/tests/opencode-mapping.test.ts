@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import type { OpenCodeEvent } from "@opencode/client";
-import { mapPart, mapPlanEntries, mapTokens, mapOpencodeError, toolKind, opencodeToolDisplay } from "../src/agents/opencode/mapping";
+import { isFinalOpencodeFailure, mapPart, mapPlanEntries, mapTokens, mapOpencodeError, toolKind, opencodeToolDisplay } from "../src/agents/opencode/mapping";
 import { OpencodeV2Events } from "../src/agents/opencode/v2-events";
 import { AgentErrorSchema } from "../src/payloads";
 
@@ -108,7 +108,7 @@ describe("opencode-mapping", () => {
       response: { body: "{\"error\":{\"code\":\"invalid_api_key\"}}" } });
     expect(mapOpencodeError(auth)).toMatchObject({ category: "auth", message: "Invalid API key provided" });
     expect(mapOpencodeError(failed({ type: "aborted", message: "Aborted" })).category).toBe("aborted");
-    expect(mapOpencodeError(failed({ type: "provider.transport", message: "socket hang up" })).category).toBe("unknown");
+    expect(mapOpencodeError(failed({ type: "provider.unknown", message: "zork" })).category).toBe("unknown");
   });
 
   // OpenCode 2.4.6+ splits an OpenCode Go 403 whose body names a refusal reason
@@ -132,6 +132,13 @@ describe("opencode-mapping", () => {
       ["provider.auth", "auth", false],
       ["provider.go-access", "auth", false],
       ["provider.rate-limit", "rate_limited", true],
+      ["provider.transport", "network", true],
+      ["provider.internal", "server_error", true],
+      ["provider.timeout", "network", true],
+      ["provider.unknown", "unknown", false],
+      ["provider.invalid-output", "unknown", false],
+      ["provider.no-route", "unknown", false],
+      ["provider.unsupported-operation", "unknown", false],
       ["provider.quota", "quota_exceeded", false],
       ["provider.go-limit", "quota_exceeded", false],
       ["provider.free-limit", "quota_exceeded", false],
@@ -155,6 +162,38 @@ describe("opencode-mapping", () => {
     it("carries the wait the provider asked for", () => {
       expect(mapped({ type: "provider.rate-limit", message: "slow down", status: 429, retryAfterMs: 45_000 }).retryAfterMs).toBe(45_000);
       expect(mapped({ type: "provider.rate-limit", message: "slow down", status: 429 })).not.toHaveProperty("retryAfterMs");
+    });
+
+    it("carries the wait a server outage asked for", () => {
+      expect(mapped({ type: "provider.internal", message: "mock 503", status: 503, retryAfterMs: 30_000 }))
+        .toMatchObject({ category: "server_error", retryable: true, retryAfterMs: 30_000 });
+    });
+
+    // Every other provider.transport failure can pass on its own. OpenCode 2.7.0
+    // does not retry these, and adds its own advice after the message.
+    it("does not offer to wait out a certificate failure", () => {
+      for (const message of [
+        "DEPTH_ZERO_SELF_SIGNED_CERT: self signed certificate\n\nIf this certificate is trusted elsewhere, the OpenCode background service may have started before it changed.",
+        "CERT_HAS_EXPIRED: certificate has expired",
+        "unable to get local issuer: certificate verify failed",
+        "ERR_TLS_CERT_ALTNAME_INVALID: Hostname/IP does not match certificate's altnames",
+      ]) {
+        const error = mapped({ type: "provider.transport", message });
+        expect(error).toMatchObject({ category: "unknown", retryable: false });
+        expect(isFinalOpencodeFailure({ name: "provider.transport" }, error.category)).toBe(true);
+      }
+      expect(isFinalOpencodeFailure({ name: "provider.transport" }, "network")).toBe(false);
+    });
+
+    it("reads a reply that was cut off as a lost connection, and one that does not decode as unknown", () => {
+      const output = (message: string) => mapped({ type: "provider.invalid-output", message });
+      for (const message of [
+        "OpenAI Chat stream ended without finish_reason",
+        "Mistral Chat stream ended without finish_reason",
+        "The provider response ended unexpectedly.",
+      ]) expect(output(message)).toMatchObject({ category: "network", retryable: true });
+      expect(output("Invalid mock/chat-completions stream event")).toMatchObject({ category: "unknown", retryable: false });
+      expect(output("The provider response ended with an unknown finish reason.")).toMatchObject({ category: "unknown", retryable: false });
     });
 
     const invalid = (message: string, body?: unknown, status = 400) => mapped({

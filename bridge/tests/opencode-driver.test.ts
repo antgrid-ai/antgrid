@@ -934,10 +934,10 @@ describe("OpencodeDriver lifecycle detection", () => {
   });
 
   // Shape v2-events gives an OpenCode 2 failure: the type is the name.
-  const v2Lifecycle = async (name: string, statusCode?: number) => {
+  const v2Lifecycle = async (name: string, statusCode?: number, message = "no") => {
     const { driver, lifecycle, log, push } = await lifecycleDriver();
     await driver.prompt("x");
-    push({ type: "session.error", properties: { sessionID: "ses_root", error: { name, data: { type: name, message: "no", statusCode } } } });
+    push({ type: "session.error", properties: { sessionID: "ses_root", error: { name, data: { type: name, message, statusCode } } } });
     await tick();
     expect(log).toContain("send:agent:turn-end");
     return lifecycle;
@@ -953,6 +953,13 @@ describe("OpencodeDriver lifecycle detection", () => {
     expect(await v2Lifecycle("provider.rate-limit")).toEqual([{ event: "limit_hit", errorClass: "rate_limit" }]);
     expect(await v2Lifecycle("provider.quota", 402)).toEqual([{ event: "limit_hit", errorClass: "quota_exceeded" }]);
     expect(await v2Lifecycle("provider.go-active", 429)).toEqual([{ event: "limit_hit", errorClass: "quota_exceeded" }]);
+  });
+
+  it("reports an OpenCode 2 outage as a failure that can pass, and a certificate failure as final", async () => {
+    expect(await v2Lifecycle("provider.transport")).toEqual([{ event: "turn_failed", errorClass: "network" }]);
+    expect(await v2Lifecycle("provider.internal", 503)).toEqual([{ event: "turn_failed", errorClass: "server_error" }]);
+    expect(await v2Lifecycle("provider.timeout")).toEqual([{ event: "turn_failed", errorClass: "network" }]);
+    expect(await v2Lifecycle("provider.transport", undefined, "CERT_HAS_EXPIRED: certificate has expired")).toEqual([]);
   });
 
   it("does not report a cancelled turn as a failure", async () => {
