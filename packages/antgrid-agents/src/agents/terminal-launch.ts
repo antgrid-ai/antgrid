@@ -28,6 +28,10 @@ export interface TerminalLaunchRequest {
   readonly storeDir: string;
   readonly adapterOptions?: Record<string, unknown>;
   readonly cwd: string;
+  /** Root of the copy Antgrid created for this session, holding `cwd`. Absent
+   * in the user's own folder, and that absence is what keeps an agent's own
+   * folder-trust prompt there. */
+  readonly managedCopy?: string;
   readonly signal: AbortSignal;
   readonly scope: AgentRunScope<TerminalAgentEvent>;
 }
@@ -60,8 +64,9 @@ export function prepareTerminalLaunch(request: TerminalLaunchRequest): PreparedT
   return prepareCliTerminalLaunch(request);
 }
 
-/** Declarative helper for adapters whose terminal is a CLI with additive integration flags. */
-export function prepareCliTerminalLaunch(request: TerminalLaunchRequest, runtime?: { get(tool: string): AgentSpec | undefined; host: AgentHostServices }): PreparedTerminalLaunch {
+/** Declarative helper for adapters whose terminal is a CLI with additive integration flags.
+ * `leadingArgs` go ahead of every configured, integration and user argument. */
+export function prepareCliTerminalLaunch(request: TerminalLaunchRequest, runtime?: { get(tool: string): AgentSpec | undefined; host: AgentHostServices }, leadingArgs: readonly string[] = []): PreparedTerminalLaunch {
   const { tool, configured, approvalPolicy, conversation } = request;
   const spec = runtime ? runtime.get(tool ?? configured.name) : agentSpec(tool ?? configured.name);
   const augment = (id: string) => augmentAgentLaunch(id, {
@@ -82,7 +87,7 @@ export function prepareCliTerminalLaunch(request: TerminalLaunchRequest, runtime
   if (tool) {
     const resolved = runtime ? { bin: spec?.cli?.bin ?? "", args: spec?.cli?.args ?? [] } : resolveAgent(tool);
     command = resolved.bin;
-    args = [...resolved.args];
+    args = [...leadingArgs, ...resolved.args];
     env = runtime ? spec?.cli?.env?.({ abDir: request.storeDir }) ?? {} : resolveAgentEnv(tool, request.storeDir);
     augmentation = augment(tool);
     supportsResume = true;
@@ -91,7 +96,7 @@ export function prepareCliTerminalLaunch(request: TerminalLaunchRequest, runtime
     command = request.customCommand!;
   } else {
     command = configured.command;
-    args = [...configured.args ?? []];
+    args = [...leadingArgs, ...configured.args ?? []];
     if (spec?.augmentsDefaultSpec) {
       augmentation = augment(configured.name);
       supportsResume = true;

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { readCodexVersionJson, codexHomeDir } from "./codex/home";
 import { observeAntigravityTitles } from "./antigravity/title-watcher";
 import { isAntigravityBinary, primeAntigravityCertCache } from "./antigravity/startup";
+import { prepareAntigravityTerminal } from "./antigravity/terminal";
 import { antigravityCliHome, resolveAntigravityTitle } from "./antigravity/title";
 import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES as CLAUDE_PERMISSION_MODES } from "./claude-code/permission-modes";
 import { resolveClaudeTranscriptTitle } from "./claude-code/title";
@@ -529,6 +530,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // `agy --conversation <uuid>` is a global flag, so it goes before any raw
     // args. See `agy --help`.
     resume: (id) => ["--conversation", id],
+    prepareTerminal: prepareAntigravityTerminal,
     // Measured against 1.4.3 in an untrusted folder: "Yes, I trust this
     // folder" is highlighted.
     startupPrompts: ["Do you trust the contents of this project?", "Yes, I trust this folder"],

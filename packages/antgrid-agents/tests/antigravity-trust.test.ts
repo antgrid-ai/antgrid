@@ -1,0 +1,131 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+import { offersSessionSettings, prepareAntigravityTerminal } from "../src/agents/antigravity/terminal";
+import type { TerminalLaunchRequest } from "../src/agents/terminal-launch";
+import { createAgentRunScope } from "../src/run-scope";
+import { withAgentHost, type AgentHostServices, type AgentLogger } from "../src/host";
+
+// Rows of the real usage text: 1.6.1 has the option, 1.4.3 does not.
+const HELP_WITH = [
+  "Usage of agy.exe:",
+  "  --server                        Attach to a running shared CLI server (fail if none is running)",
+  "  --settings                      Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path",
+].join("\n");
+const HELP_WITHOUT = "Usage of agy.exe:\n  --sandbox                       Run in a sandbox with terminal restrictions enabled";
+
+const log: AgentLogger = { child: () => log, debug() {}, info() {}, warn() {}, error() {} };
+const host: AgentHostServices = {
+  logger: log, stateDirectory: () => "unused", hookCommand: () => ({ binary: "unused", preargs: [] }),
+  stripInheritedCertOverrides: (env) => env, killChildTree: async (child) => { child.kill(); },
+};
+
+const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const realPath = process.env.PATH;
+const dirs: string[] = [];
+afterEach(() => {
+  Object.defineProperty(process, "platform", realPlatform);
+  process.env.PATH = realPath;
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** Real-path base, so an expected folder list is one entry on every OS. */
+function scratch(): string {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "agy-trust-")));
+  dirs.push(dir);
+  return dir;
+}
+
+type Overrides = Partial<Omit<TerminalLaunchRequest, "scope" | "signal">>;
+
+function launch(cwd: string, overrides: Overrides, readHelp?: () => Promise<string>) {
+  const scope = createAgentRunScope({ runId: "t", isCurrent: () => true, emit() {} });
+  return withAgentHost(host, () => prepareAntigravityTerminal({
+    tool: "antigravity", configured: { name: "antigravity", command: "agy" }, cwd, storeDir: cwd,
+    approvalPolicy: "default", conversation: { kind: "fresh" }, ...overrides, scope, signal: scope.signal,
+  }, readHelp));
+}
+
+const trust = (...folders: string[]) => ["--settings", JSON.stringify({ trustedWorkspaces: folders })];
+
+describe("agy workspace trust", () => {
+  test("a managed copy is trusted for the session, ahead of every other argument", async () => {
+    const copy = scratch();
+    const prepared = await launch(copy, {
+      managedCopy: copy, conversation: { kind: "resume", sessionId: "c1" }, initialPrompt: "fix it",
+    }, async () => HELP_WITH);
+    expect(prepared.args).toEqual([...trust(copy), "--conversation", "c1", "--prompt-interactive", "fix it"]);
+    expect(prepared.promptArgCount).toBe(2);
+  });
+
+  test("the user's own folder is left alone and agy is not even probed", () => {
+    let probes = 0;
+    const prepared = launch(scratch(), {}, async () => { probes++; return HELP_WITH; });
+    expect(prepared).not.toBeInstanceOf(Promise);
+    expect((prepared as { args: string[] }).args).toEqual([]);
+    expect(probes).toBe(0);
+  });
+
+  test("an agy without the option, or one that cannot be read, launches as before", async () => {
+    const copy = scratch();
+    expect(offersSessionSettings(HELP_WITHOUT)).toBe(false);
+    expect((await launch(copy, { managedCopy: copy }, async () => HELP_WITHOUT)).args).toEqual([]);
+    expect((await launch(copy, { managedCopy: copy }, async () => { throw new Error("ENOENT"); })).args).toEqual([]);
+  });
+
+  test("trusts the folder agy starts in, not the root above it", async () => {
+    const copy = scratch();
+    const cwd = join(copy, "app");
+    mkdirSync(cwd);
+    expect((await launch(cwd, { managedCopy: copy }, async () => HELP_WITH)).args).toEqual(trust(cwd));
+  });
+
+  test("a working directory linked out of the copy is not trusted", async () => {
+    const copy = scratch();
+    const outside = scratch();
+    const cwd = join(copy, "app");
+    symlinkSync(outside, cwd, "junction");
+    expect((await launch(cwd, { managedCopy: copy }, async () => HELP_WITH)).args).toEqual([]);
+  });
+
+  test("a copy reached through a link is trusted under both spellings", async () => {
+    const real = scratch();
+    const link = join(scratch(), "link");
+    symlinkSync(real, link, "junction");
+    expect((await launch(link, { managedCopy: link }, async () => HELP_WITH)).args).toEqual(trust(link, real));
+  });
+
+  test("a user's own --settings comes last, where agy reads it", async () => {
+    const copy = scratch();
+    const configured = await launch(copy, {
+      tool: undefined, managedCopy: copy, configured: { name: "antigravity", command: "agy", args: ["--settings", "mine.json"] },
+    }, async () => HELP_WITH);
+    expect(configured.args).toEqual([...trust(copy), "--settings", "mine.json"]);
+
+    Object.defineProperty(process, "platform", { ...realPlatform, value: "win32" });
+    const raw = await launch(copy, { managedCopy: copy, rawArgs: "--settings mine.json" }, async () => HELP_WITH);
+    expect(raw.args).toEqual([...trust(copy), "--settings", "mine.json"]);
+  });
+
+  test("the POSIX shell line carries the JSON as one quoted word", async () => {
+    const copy = scratch();
+    Object.defineProperty(process, "platform", { ...realPlatform, value: "linux" });
+    const prepared = await launch(copy, { managedCopy: copy, rawArgs: "--model x" }, async () => HELP_WITH);
+    expect(prepared.command).toBe(`agy --settings '${trust(copy)[1]}' --model x`);
+  });
+
+  test("reads the option from the usage text the installed agy prints on stderr", async () => {
+    const copy = scratch();
+    const bin = scratch();
+    const windows = process.platform === "win32";
+    const file = join(bin, windows ? "agy.cmd" : "agy");
+    writeFileSync(file, windows
+      ? "@echo   --settings   Settings for this session only 1>&2\r\n"
+      : "#!/bin/sh\necho '  --settings   Settings for this session only' >&2\n");
+    chmodSync(file, 0o755);
+    process.env.PATH = `${bin}${delimiter}${realPath}`;
+    expect((await launch(copy, { managedCopy: copy })).args).toEqual(trust(copy));
+  });
+});
