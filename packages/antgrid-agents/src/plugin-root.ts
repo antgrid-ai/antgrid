@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "./atomic-file";
 import * as memoryGuidance from "../assets/memory-guidance";
@@ -44,6 +44,27 @@ export function materializeAgentAssets(directory: string): string {
     }
   }
   return root;
+}
+
+/** Brings hook scripts written by earlier versions up to date. The project
+ *  installer puts a content-addressed path into the user's own settings files
+ *  and nothing rewrites it, so an installed project would otherwise run the
+ *  scripts it was installed with forever. Best-effort: a copy that cannot be
+ *  replaced keeps working as it did. */
+export function refreshInstalledHooks(directory: string): void {
+  const base = join(directory, "agent-assets");
+  let versions: string[];
+  try { versions = readdirSync(base); } catch { return; }
+  for (const version of versions) {
+    if (!/^[0-9a-f]{64}$/.test(version) || version === digest) continue;
+    for (const [name, content] of Object.entries(assets)) {
+      const path = join(base, version, name);
+      if (!name.startsWith("hooks/") || !existsSync(path)) continue;
+      try {
+        if (readFileSync(path, "utf8") !== content) atomicWriteFile(path, content, { dirMode: 0o700, fileMode: 0o600 });
+      } catch { /* best-effort */ }
+    }
+  }
 }
 
 export function bundledPluginPath(directory: string, ...segments: string[]): string {
