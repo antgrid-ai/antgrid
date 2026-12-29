@@ -1463,9 +1463,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       ? msg.terminalId
       : null;
     if (!terminalId) { sendAb(msg); return; }
-    if (msg.type === "terminal:notification" && hookAlertTwins.claim(msg)) return;
     const { runtime, externalId } = terminalOwner(terminalId);
     const session = msg.type === "terminal:notification" ? sessions?.get(terminalId) : undefined;
+    // Never in a session: its own notice says which session asks, the hook's does not.
+    if (msg.type === "terminal:notification" && !session && hookAlertTwins.claim(msg)) return;
     const tool = session?.tool ?? (session?.command ? undefined : runtime.config.agent?.tool);
     const notice = msg.type === "terminal:notification" ? msg : undefined;
     const spec = notice && tool ? agentSpec(tool) : undefined;

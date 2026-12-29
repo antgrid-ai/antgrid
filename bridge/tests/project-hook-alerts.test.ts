@@ -101,10 +101,10 @@ describe("HookAlertTwins", () => {
   });
 });
 
-test("a Claude in a plain terminal alerts once per prompt, and still alerts without the hooks", async () => {
+async function alertsOf(where: "plain terminal" | "session") {
   const previous = process.env.ANTGRID_DIR;
-  process.env.ANTGRID_DIR = join(root, "core-state");
-  const folder = join(root, "core-project");
+  process.env.ANTGRID_DIR = join(root, `${where} state`);
+  const folder = join(root, `${where} project`);
   mkdirSync(folder);
   writeFileSync(join(folder, "antgrid.yaml"), "name: plain-terminal\n");
   const script = join(root, "claude.js");
@@ -128,11 +128,27 @@ test("a Claude in a plain terminal alerts once per prompt, and still alerts with
       : m.type === "terminal:notification" ? [m.body] : []);
     const deadline = Date.now() + 15_000;
     while (!sent.some((m) => m.type === "agent:status") && Date.now() < deadline) await Bun.sleep(15);
-    bus.dispatchInbound(createMessage("terminal:start", { terminalId: "shell", command: process.execPath, args: [script] }), "control", "loopback");
+    if (where === "plain terminal") {
+      bus.dispatchInbound(createMessage("terminal:start", { terminalId: "shell", command: process.execPath, args: [script] }), "control", "loopback");
+    } else {
+      bus.dispatchInbound(createMessage("session:create", { requestId: "c", name: "s", command: process.execPath, args: `"${script}"` }), "control", "loopback");
+      const created = () => sent.flatMap((m) => m.type === "session:result" && m.requestId === "c" ? [m.session] : [])[0];
+      while (!created() && Date.now() < deadline) await Bun.sleep(15);
+      bus.dispatchInbound(createMessage("session:start", { requestId: "s", sessionId: created()!.id }), "control", "loopback");
+    }
     while (!alerts().includes("Claude is waiting for your input") && Date.now() < deadline) await Bun.sleep(15);
-    expect(alerts()).toEqual(["permission_request", "Claude is waiting for your input"]);
+    return alerts();
   } finally {
     await core.shutdown();
     if (previous === undefined) delete process.env.ANTGRID_DIR; else process.env.ANTGRID_DIR = previous;
   }
+}
+
+test("a Claude in a plain terminal alerts once per prompt, and still alerts without the hooks", async () => {
+  expect(await alertsOf("plain terminal")).toEqual(["permission_request", "Claude is waiting for your input"]);
+}, 30_000);
+
+// A custom command gets no alert channel of its own, so the project's hook reports there too.
+test("a session keeps the notice that names it when the project's hook reports the same prompt", async () => {
+  expect(await alertsOf("session")).toEqual(["permission_request", "Claude needs your permission", "Claude is waiting for your input"]);
 }, 30_000);
