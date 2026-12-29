@@ -376,10 +376,6 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // one it generates arrives inline on the plugin's post and is dropped
     // (see ResolvedTitle), so an opencode session is named only by
     // generation off the transcript above.
-    env: ({ abDir }) =>
-      injectConfig("OPENCODE_TUI_CONFIG", abDir, "opencode-tui.json", {
-        attention: { enabled: true },
-      }),
     update: { npmPackage: "@opencode/cli", command: "opencode", updateArgs: opencodeUpgradeArgs },
   },
   "cursor-agent": {

@@ -41,7 +41,7 @@ export function listKnownTools(): string[] {
  * Some agents won't emit terminal notifications until a config enables them.
  * We can't edit the user's own config, so we point a per-agent env var at a
  * bridge-owned file that flips the relevant default. Each injected file merges
- * BELOW the user's config (opencode/kilo: TUI_CONFIG precedence), so an
+ * BELOW the user's config (kilo: TUI_CONFIG precedence), so an
  * explicit user opt-out still wins.
  * Driving the actual focus/blur state is the app+engine's job (DEC 1004) — see
  * the per-agent notes in AGENTS for which agents need injection vs. ride

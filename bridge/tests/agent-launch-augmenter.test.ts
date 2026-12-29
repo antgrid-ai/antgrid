@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -133,18 +133,91 @@ describe("augmentAgentLaunch", () => {
   });
 
   test("opencode respects a user-set OPENCODE_CONFIG", () => {
-    const launch = withUserEnv({ OPENCODE_CONFIG: "/user/own.json" }, () =>
+    const launch = withUserEnv({ OPENCODE_CONFIG: "/user/own.json", XDG_CONFIG_HOME: abdir() }, () =>
       augmentAgentLaunch("opencode", { abDir: abdir(), self: BRIDGE_SELF }),
     );
     // Only the hook channel yields; the MCP entry travels in its own variable.
     expect(launch.args).toEqual([]);
-    expect(Object.keys(launch.env)).toEqual(["OPENCODE_CONFIG_CONTENT", "ANTGRID_MEMORY_MCP"]);
+    expect(Object.keys(launch.env).sort()).toEqual(["ANTGRID_MEMORY_MCP", "OPENCODE_CLI_CONFIG_CONTENT", "OPENCODE_CONFIG_CONTENT"]);
     expect(JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT).mcp.antgrid).toEqual({
       type: "local", command: [HOOK_COMMAND.binary, "mcp"],
     });
     expect(launch.observation).toEqual(NO_OBSERVATION);
     expect(suppressesOscNotifications("opencode", launch.observation)).toBe(false);
     expect(suppressesOscTitle("opencode", launch.observation)).toBe(false);
+  });
+
+  // A finished turn must alert exactly once: from the plugin when it is loaded,
+  // from OpenCode's own terminal notification when it is not.
+  describe("opencode's own notifications", () => {
+    const KEY = "OPENCODE_CLI_CONFIG_CONTENT";
+    const ON = { attention: { notifications: true } };
+    const OWN_CONFIG = { OPENCODE_CONFIG: "/user/own.json" };
+    const launchWith = (env: Parameters<typeof withUserEnv>[0], mode?: "chat") => withUserEnv(
+      { XDG_CONFIG_HOME: abdir(), ...env },
+      () => augmentAgentLaunch("opencode", { abDir: abdir(), self: BRIDGE_SELF, mode }),
+    );
+    const configHome = (files: Record<string, string>) => {
+      const home = abdir();
+      mkdirSync(join(home, "opencode"));
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(home, "opencode", name), text);
+      return home;
+    };
+
+    test("stay untouched when the plugin reports turns", () => {
+      const launch = launchWith({});
+      expect(launch.env[KEY]).toBeUndefined();
+      expect(suppressesOscNotifications("opencode", launch.observation)).toBe(true);
+    });
+
+    test("turn on when the user's OPENCODE_CONFIG keeps the plugin out", () => {
+      const launch = launchWith(OWN_CONFIG);
+      expect(JSON.parse(launch.env[KEY])).toEqual(ON);
+      expect(suppressesOscNotifications("opencode", launch.observation)).toBe(false);
+    });
+
+    test("stay untouched when an inherited Antgrid config already loads the plugin", () => {
+      const launch = launchWith({ OPENCODE_CONFIG: join(abdir(), "agents", "opencode-session-namer.json") });
+      expect(launch.env[KEY]).toBeUndefined();
+    });
+
+    test("stay untouched in chat, which draws no terminal", () => {
+      expect(launchWith(OWN_CONFIG, "chat").env[KEY]).toBeUndefined();
+    });
+
+    test("keep the user's other inline settings", () => {
+      const launch = launchWith({ ...OWN_CONFIG, [KEY]: '{"mouse":false,"attention":{"sound":true}}' });
+      expect(JSON.parse(launch.env[KEY])).toEqual({ mouse: false, attention: { sound: true, notifications: true } });
+    });
+
+    test.each([
+      ['{"attention":{"notifications":false}}'],
+      ['{"attention":{"notifications":true}}'],
+      ["not json"],
+    ])("leave the user's own inline value %s alone", (value) => {
+      expect(launchWith({ ...OWN_CONFIG, [KEY]: value }).env[KEY]).toBeUndefined();
+    });
+
+    // OpenCode lets the variable win over these files, so they are read here.
+    test.each([
+      ["cli.json", '{\n  // quiet\n  "attention": { "notifications": false, },\n}'],
+      ["cli.json", '{"attention":{"notifications":true}}'],
+      ["cli.json", '{"attention":{"enabled":false}}'],
+      ["cli.json", "{ broken"],
+      ["tui.json", '{"attention":{"enabled":false}}'],
+    ])("leave a choice saved in %s alone: %s", (name, text) => {
+      expect(launchWith({ ...OWN_CONFIG, XDG_CONFIG_HOME: configHome({ [name]: text }) }).env[KEY]).toBeUndefined();
+    });
+
+    test("turn on when the saved config says nothing about them", () => {
+      const home = configHome({ "cli.json": '{"mouse":false}', "tui.json": '{"attention":{"enabled":false}}' });
+      expect(JSON.parse(launchWith({ ...OWN_CONFIG, XDG_CONFIG_HOME: home }).env[KEY])).toEqual(ON);
+    });
+
+    test("read the choice from OPENCODE_CONFIG_DIR when it is set", () => {
+      const dir = join(configHome({ "cli.json": '{"attention":{"notifications":false}}' }), "opencode");
+      expect(launchWith({ ...OWN_CONFIG, OPENCODE_CONFIG_DIR: dir }).env[KEY]).toBeUndefined();
+    });
   });
 
   test("opencode chat with Memory off loads no plugin", () => {
