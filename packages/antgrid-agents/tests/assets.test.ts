@@ -18,6 +18,24 @@ test("materialized assets match their source and have stable content addresses",
   }
 });
 
+test("this version's own hook scripts are repaired after another build replaced them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "antgrid-assets-"));
+  try {
+    const script = join(materializeAgentAssets(dir), "hooks", "on-stop");
+    const shipped = readFileSync(script, "utf8");
+    writeFileSync(script, "another build's");
+    const neverInstalled = join(dir, "agent-assets", "b".repeat(64));
+    mkdirSync(neverInstalled);
+
+    refreshInstalledHooks(dir);
+
+    expect(readFileSync(script, "utf8")).toBe(shipped);
+    expect(existsSync(join(neverInstalled, "hooks"))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("hook scripts installed by an earlier version are brought up to date in place", () => {
   const dir = mkdtempSync(join(tmpdir(), "antgrid-assets-"));
   try {
@@ -32,10 +50,12 @@ test("hook scripts installed by an earlier version are brought up to date in pla
 
     refreshInstalledHooks(dir);
 
-    expect(readFileSync(join(old, "hooks", "on-stop"), "utf8"))
-      .toBe(readFileSync(join(import.meta.dir, "../assets/hooks/on-stop"), "utf8"));
+    // The whole set, so an updated script never sources a helper that is not there.
+    for (const name of ["on-stop", "on-notification", "_resolve-api-port.sh"]) {
+      expect(readFileSync(join(old, "hooks", name), "utf8"))
+        .toBe(readFileSync(join(import.meta.dir, "../assets/hooks", name), "utf8"));
+    }
     expect(readFileSync(join(old, "opencode", "plugin.ts"), "utf8")).toBe("old");
-    expect(existsSync(join(old, "hooks", "on-notification"))).toBe(false);
     expect(readFileSync(join(foreign, "hooks", "on-stop"), "utf8")).toBe("old");
     expect(() => refreshInstalledHooks(join(dir, "missing"))).not.toThrow();
   } finally {

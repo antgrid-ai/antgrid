@@ -46,22 +46,24 @@ export function materializeAgentAssets(directory: string): string {
   return root;
 }
 
-/** Brings hook scripts written by earlier versions up to date. The project
- *  installer puts a content-addressed path into the user's own settings files
- *  and nothing rewrites it, so an installed project would otherwise run the
- *  scripts it was installed with forever. Best-effort: a copy that cannot be
- *  replaced keeps working as it did. */
+/** Brings every installed copy of the hook scripts to this version's. The
+ *  project installer puts a content-addressed path into the user's own settings
+ *  files and nothing rewrites it, so an installed project would otherwise run
+ *  the scripts it was installed with forever. This version's own folder counts
+ *  too, since another build sharing the directory may have replaced its copy.
+ *  Best-effort: a copy that cannot be replaced keeps working as it did. */
 export function refreshInstalledHooks(directory: string): void {
   const base = join(directory, "agent-assets");
   let versions: string[];
   try { versions = readdirSync(base); } catch { return; }
   for (const version of versions) {
-    if (!/^[0-9a-f]{64}$/.test(version) || version === digest) continue;
+    if (!/^[0-9a-f]{64}$/.test(version) || !existsSync(join(base, version, "hooks"))) continue;
     for (const [name, content] of Object.entries(assets)) {
+      if (!name.startsWith("hooks/")) continue;
       const path = join(base, version, name);
-      if (!name.startsWith("hooks/") || !existsSync(path)) continue;
       try {
-        if (readFileSync(path, "utf8") !== content) atomicWriteFile(path, content, { dirMode: 0o700, fileMode: 0o600 });
+        // The scripts source each other, so a copy gets the whole set.
+        if (!existsSync(path) || readFileSync(path, "utf8") !== content) atomicWriteFile(path, content, { dirMode: 0o700, fileMode: 0o600 });
       } catch { /* best-effort */ }
     }
   }
