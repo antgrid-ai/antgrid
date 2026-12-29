@@ -540,7 +540,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   which outlives pruning; `list_done` pages it with or without an open Lead.
 - **At the agent limit an idle finished agent gives way.** Starting one stops the agent of a done or
   cancelled task (copy and row kept), never one mid-turn or in the user's control.
-- **A worker stall is a notice, not a hold.** After several turn ends without progress the Lead is
+- **A worker stall is a notice, not a hold.** A turn that ended to wait (on the user, or on its own
+  background work, `BackgroundWaits`) is not counted. After several turn ends without progress the Lead is
   told (`no_progress`, again after every further run of turns without progress) and decides; nothing blocks it from messaging the worker. The only hold
   left is the user's `lead_stopped`.
 - **Copy cleanup never deletes a named branch.** A task's `newBranch` is the user's own branch

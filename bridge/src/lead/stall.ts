@@ -34,6 +34,32 @@ export async function progressKey(
   return createHash("sha1").update(out.join("\n")).digest("hex");
 }
 
+/** Tells a turn that ended to wait for the agent's own background work from one
+ *  that ended with nothing coming. Each piece of finished work can wake the agent
+ *  for a turn that changes no file, so waiting on a few test runs would otherwise
+ *  read as a stall. Running work alone is not enough: a dev server left running
+ *  would switch the count off for good. */
+export class BackgroundWaits {
+  private readonly sessions = new Map<string, { running: Set<string>; moved: boolean }>();
+
+  onTasks(sessionId: string, taskIds: string[]): void {
+    const was = this.sessions.get(sessionId);
+    const running = new Set(taskIds);
+    const same = running.size === (was?.running.size ?? 0) && taskIds.every((id) => was?.running.has(id));
+    this.sessions.set(sessionId, { running, moved: was?.moved === true || !same });
+  }
+
+  /** Whether the turn ending now waits on such work. Asking starts the next turn's count. */
+  onTurnEnd(sessionId: string): boolean {
+    const s = this.sessions.get(sessionId);
+    if (!s) return false;
+    const waiting = s.moved && s.running.size > 0;
+    if (s.running.size === 0) this.sessions.delete(sessionId);
+    else s.moved = false;
+    return waiting;
+  }
+}
+
 export type StallStep = "none" | "progress" | "no_progress";
 
 /** Counts turn ends that changed nothing. It never gates anything: when the count
@@ -58,7 +84,8 @@ export class StallTracker {
       return { next, step: "progress" };
     }
 
-    // A turn spent waiting on the user's answer says nothing about whether the worker is stuck.
+    // A turn spent waiting, on the user's answer or on its own background work,
+    // says nothing about whether the worker is stuck.
     if (ctx.asked) return { next: stall, step: "none" };
 
     // A key seen within the memory is not progress: a file toggled back and
