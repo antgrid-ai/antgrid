@@ -447,8 +447,11 @@ class _OptionRowState<T> extends State<_OptionRow<T>> {
     final label = description == null
         ? option.label
         : '${option.label}, $description';
+    final cursor = enabled
+        ? SystemMouseCursors.click
+        : SystemMouseCursors.forbidden;
 
-    return Semantics(
+    final row = Semantics(
       container: true,
       button: true,
       enabled: enabled,
@@ -461,9 +464,7 @@ class _OptionRowState<T> extends State<_OptionRow<T>> {
       onTap: enabled ? widget.onSelect : null,
       child: ExcludeSemantics(
         child: MouseRegion(
-          cursor: enabled
-              ? SystemMouseCursors.click
-              : SystemMouseCursors.forbidden,
+          cursor: cursor,
           onEnter: (_) => _setPointerOver(true),
           onExit: (_) {
             _setPointerOver(false);
@@ -558,6 +559,9 @@ class _OptionRowState<T> extends State<_OptionRow<T>> {
         ),
       ),
     );
+    // The popup inherits its anchor's SelectionArea, where each Text would
+    // otherwise show an I-beam over the row.
+    return DefaultSelectionStyle.merge(mouseCursor: cursor, child: row);
   }
 }
 
