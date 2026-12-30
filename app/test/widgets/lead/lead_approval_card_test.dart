@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/prefs_test_mock.dart';
+import '../../helpers/pump_until.dart';
 import '../../lead/lead_fixtures.dart';
 
 
@@ -94,8 +95,10 @@ void main() {
     expect(sent, hasLength(1));
 
     gate.complete();
-    await tester.pump();
-    expect(widget(kLeadApproveOnce).busy, isFalse);
+    await tester.pumpUntil(
+      () => !widget(kLeadApproveOnce).busy,
+      reason: 'the approval to finish',
+    );
   });
 
   testWidgets("the orchestrator's own request names the orchestrator and the project folder", (

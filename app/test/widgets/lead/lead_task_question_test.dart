@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/carbon_fonts.dart';
+import '../../helpers/pump_until.dart';
 import '../../helpers/toast_host.dart';
 import '../../lead/lead_fixtures.dart';
 import 'button_looks.dart';
@@ -435,7 +436,10 @@ void main() {
     await _tap(tester, send);
     expect(bridge.answered, hasLength(1));
     bridge.hold!.complete();
-    await tester.pump();
+    await tester.pumpUntil(
+      () => find.text(kLeadAskAnswered).evaluate().isNotEmpty,
+      reason: 'the answer to be accepted',
+    );
     expect(find.text(kLeadAskAnswered), findsOneWidget);
     expect(_sendOf(tester).onPressed, isNull);
     expect(tester.widget<LeadRadioRow>(_row('No')).onPressed, isNull);

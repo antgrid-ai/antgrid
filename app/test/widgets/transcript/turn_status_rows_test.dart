@@ -305,6 +305,11 @@ void main() {
 
         expect(find.text('Waiting for you'), findsOneWidget);
         expect(find.textContaining('Working for'), findsNothing);
+        expect(find.byType(CarbonSpinner), findsNothing);
+
+        await tester.pump();
+        await tester.binding.delayed(const Duration(seconds: 3));
+        expect(tester.binding.hasScheduledFrame, isFalse);
 
         await tester.pumpWidget(const SizedBox());
       },

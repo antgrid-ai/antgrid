@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/widgets.dart';
 
+import '../foundations/indicator_clock.dart';
 import '../foundations/localizations.dart';
 import '../foundations/theme.dart';
 import '../foundations/tokens.dart';
@@ -13,11 +15,14 @@ import '../foundations/tokens.dart';
 /// field affordances share. It is decorative unless [semanticLabel] is given,
 /// so the host component decides what is announced and when.
 ///
-/// The animation uses the widget's own ticker, so a surrounding `TickerMode`
-/// (an offstage tab, a hidden pane) mutes it. It does not tick when [active] is
-/// false or when the platform asks for reduced motion; it then draws a fixed
-/// arc that still reads as "working". Only the arc is repainted per frame.
-class CarbonSpinner extends StatefulWidget {
+/// A small spinner steps on [CarbonIndicatorClock] rather than every display
+/// frame, because it can stay up for a whole task. A large one moves at the
+/// display rate: it marks a short load, and at the clock's rate its arc would
+/// visibly jump. Either stands still when [active] is false, under a disabled
+/// `TickerMode` (an offstage tab, a hidden pane) or when the platform asks for
+/// reduced motion; it then draws a fixed arc that still reads as "working".
+/// Only the arc is repainted per step.
+class CarbonSpinner extends StatelessWidget {
   const CarbonSpinner({
     super.key,
     this.size = 16,
@@ -44,84 +49,65 @@ class CarbonSpinner extends StatefulWidget {
   /// Names the spinner for assistive technology. Null keeps it decorative.
   final String? semanticLabel;
 
-  @override
-  State<CarbonSpinner> createState() => _CarbonSpinnerState();
-}
-
-class _CarbonSpinnerState extends State<CarbonSpinner>
-    with SingleTickerProviderStateMixin {
   static const Duration _period = Duration(milliseconds: 1400);
 
-  // Carbon draws the background ring only on the small indicator.
-  static const double _smallTrackMax = 32;
-
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: _period,
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncTicking();
-  }
-
-  @override
-  void didUpdateWidget(CarbonSpinner oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncTicking();
-  }
-
-  void _syncTicking() {
-    final run = widget.active && !CarbonMotion.reduced(context);
-    if (run) {
-      if (!_controller.isAnimating) _controller.repeat();
-    } else if (_controller.isAnimating || _controller.value != 0) {
-      _controller
-        ..stop()
-        ..value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  // The largest size treated as Carbon's small indicator, which alone has a
+  // background ring.
+  static const double _smallMax = 32;
 
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
-    final spinner = RepaintBoundary(
-      child: CustomPaint(
-        size: Size.square(widget.size),
-        painter: _SpinnerPainter(
-          progress: _controller,
-          color: widget.color ?? theme.colors.interactive,
-          trackColor:
-              widget.trackColor ??
-              (widget.size <= _smallTrackMax
-                  ? theme.layerAccent(CarbonLayer.of(context))
-                  : const Color(0x00000000)),
-          strokeWidth: math.max(2, widget.size * 0.1),
-        ),
+    final arc = color ?? theme.colors.interactive;
+    final small = size <= _smallMax;
+    final track =
+        trackColor ??
+        (small
+            ? theme.layerAccent(CarbonLayer.of(context))
+            : const Color(0x00000000));
+    final run =
+        active &&
+        !CarbonMotion.reduced(context) &&
+        TickerMode.valuesOf(context).enabled;
+    Widget draw(ValueListenable<Duration> elapsed) => CustomPaint(
+      size: Size.square(size),
+      painter: _SpinnerPainter(
+        elapsed: elapsed,
+        color: arc,
+        trackColor: track,
+        strokeWidth: math.max(2, size * 0.1),
       ),
     );
-    final label = widget.semanticLabel;
+    final Widget indicator;
+    if (!run) {
+      indicator = draw(const AlwaysStoppedAnimation(Duration.zero));
+    } else if (small) {
+      indicator = draw(CarbonIndicatorClock.instance);
+    } else {
+      indicator = RepeatingAnimationBuilder<double>(
+        animatable: Tween<double>(begin: 0, end: 1),
+        duration: _period,
+        builder: (context, progress, _) =>
+            draw(AlwaysStoppedAnimation(_period * progress)),
+      );
+    }
+    final spinner = RepaintBoundary(child: indicator);
+    final label = semanticLabel;
     if (label == null) return ExcludeSemantics(child: spinner);
     return Semantics(label: label, child: spinner);
   }
 }
 
 class _SpinnerPainter extends CustomPainter {
-  _SpinnerPainter({
-    required this.progress,
+  /// Repaints on [elapsed] itself, so a step needs no widget rebuild.
+  const _SpinnerPainter({
+    required this.elapsed,
     required this.color,
     required this.trackColor,
     required this.strokeWidth,
-  }) : super(repaint: progress);
+  }) : super(repaint: elapsed);
 
-  final Animation<double> progress;
+  final ValueListenable<Duration> elapsed;
   final Color color;
   final Color trackColor;
   final double strokeWidth;
@@ -136,18 +122,23 @@ class _SpinnerPainter extends CustomPainter {
       ..strokeCap = StrokeCap.butt;
     canvas.drawArc(rect, 0, math.pi * 2, false, paint..color = trackColor);
 
-    final t = progress.value;
+    final progress =
+        (elapsed.value.inMicroseconds %
+            CarbonSpinner._period.inMicroseconds) /
+        CarbonSpinner._period.inMicroseconds;
     // The arc breathes between a short and a long sweep while it rotates, so
-    // direction of travel stays legible; at rest (t == 0) it is a fixed
-    // three-quarter arc.
-    final breathe = t == 0 ? 0.75 : 0.5 + 0.25 * math.cos(t * math.pi * 2 * 2);
-    final start = -math.pi / 2 + t * math.pi * 2;
+    // direction of travel stays legible; at rest (progress == 0) it
+    // is a fixed three-quarter arc.
+    final breathe = progress == 0
+        ? 0.75
+        : 0.5 + 0.25 * math.cos(progress * math.pi * 2 * 2);
+    final start = -math.pi / 2 + progress * math.pi * 2;
     canvas.drawArc(rect, start, math.pi * 2 * breathe, false, paint..color = color);
   }
 
   @override
   bool shouldRepaint(_SpinnerPainter old) =>
-      old.progress != progress ||
+      old.elapsed != elapsed ||
       old.color != color ||
       old.trackColor != trackColor ||
       old.strokeWidth != strokeWidth;

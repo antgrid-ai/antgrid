@@ -18,6 +18,9 @@ gallery only; see "Verification status" in `doc/coverage.md`.
 - `CarbonTheme`, `CarbonLayer`, `CarbonLayerSurface` and `CarbonScopeRelay`
   for scoping theme, density and layer context, including into Navigator
   routes.
+- `CarbonIndicatorClock`, a shared ten-steps-a-second clock for looping
+  indicators; a `CarbonSpinner` up to 32px follows it, and a larger one moves
+  at the display rate.
 - `CarbonContrast` for WCAG contrast checks of built-in and custom palettes.
 - `CarbonLicenses.register()` for the bundled font and icon notices.
 - Icons `branch`, `calendar`, `launch`, `menu`, `play` and `renew` join the

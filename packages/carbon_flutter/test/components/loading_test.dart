@@ -12,7 +12,15 @@ void main() {
   group('CarbonSpinner ticking', () {
     testWidgets('animates and repaints only the arc layer', (tester) async {
       await pumpCarbon(tester, _host(const CarbonSpinner(key: _spinner)));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      final arc = find.descendant(
+        of: find.byKey(_spinner),
+        matching: find.byType(CustomPaint),
+      );
+      final drawn = tester.widget(arc);
+      expect(await indicatorAnimates(tester), isTrue);
+      expect(tester.renderObject(arc).debugNeedsPaint, isTrue);
+      await tester.pump();
+      expect(tester.widget(arc), same(drawn));
       await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull);
       expect(
@@ -24,6 +32,48 @@ void main() {
       );
     });
 
+    testWidgets('several small spinners share at most ten frames a second', (
+      tester,
+    ) async {
+      var frames = 0;
+      tester.binding.addPersistentFrameCallback((_) => frames++);
+      await pumpCarbon(
+        tester,
+        _host(const Row(children: [CarbonSpinner(), CarbonSpinner(size: 32)])),
+      );
+      // Drain what mounting scheduled, so only the clock's frames count.
+      await tester.pump();
+      frames = 0;
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(frames, inInclusiveRange(9, 10));
+    });
+
+    testWidgets('a large spinner moves every display frame, and stops', (
+      tester,
+    ) async {
+      Widget tree({bool enabled = true, bool active = true}) => _host(
+        TickerMode(
+          enabled: enabled,
+          child: CarbonSpinner(size: 88, active: active),
+        ),
+      );
+      await pumpCarbon(tester, tree());
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.binding.hasScheduledFrame, isTrue);
+      }
+      await pumpCarbon(tester, tree(enabled: false));
+      expect(await indicatorAnimates(tester), isFalse);
+      await pumpCarbon(tester, tree(active: false));
+      expect(await indicatorAnimates(tester), isFalse);
+      await pumpCarbon(tester, tree(), reduceMotion: true);
+      expect(await indicatorAnimates(tester), isFalse);
+      await pumpCarbon(tester, tree());
+      expect(await indicatorAnimates(tester), isTrue);
+    });
+
     testWidgets('TickerMode disabled mutes it and re-enabling resumes', (
       tester,
     ) async {
@@ -31,40 +81,35 @@ void main() {
         TickerMode(enabled: enabled, child: const CarbonSpinner()),
       );
       await pumpCarbon(tester, tree(false));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(await indicatorAnimates(tester), isFalse);
       await pumpCarbon(tester, tree(true));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(await indicatorAnimates(tester), isTrue);
       await pumpCarbon(tester, tree(false));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(await indicatorAnimates(tester), isFalse);
     });
 
-    testWidgets('reduced motion has no ticker and live toggle restores it', (
+    testWidgets('reduced motion stands still and live toggle restores it', (
       tester,
     ) async {
       await pumpCarbon(tester, _host(const CarbonSpinner()), reduceMotion: true);
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(await indicatorAnimates(tester), isFalse);
       await pumpCarbon(tester, _host(const CarbonSpinner()));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(await indicatorAnimates(tester), isTrue);
       await pumpCarbon(tester, _host(const CarbonSpinner()), reduceMotion: true);
-      await tester.pump();
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(await indicatorAnimates(tester), isFalse);
     });
 
     testWidgets('inactive spinner does not tick', (tester) async {
       await pumpCarbon(tester, _host(const CarbonSpinner(active: false)));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(await indicatorAnimates(tester), isFalse);
       await pumpCarbon(tester, _host(const CarbonSpinner()));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(await indicatorAnimates(tester), isTrue);
     });
 
     testWidgets('unmounting stops all frames', (tester) async {
       await pumpCarbon(tester, _host(const CarbonSpinner()));
       await pumpCarbon(tester, _host(const SizedBox()));
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(await indicatorAnimates(tester), isFalse);
       for (var i = 0; i < 3; i++) {
         await pumpCarbon(tester, _host(const CarbonSpinner()));
         await pumpCarbon(tester, _host(const SizedBox()));
@@ -72,17 +117,15 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('size, color and theme changes keep it mounted', (
+    testWidgets('a size and theme change applies live', (
       tester,
     ) async {
       await pumpCarbon(tester, _host(const CarbonSpinner(key: _spinner)));
-      final state = tester.state(find.byKey(_spinner));
       await pumpCarbon(
         tester,
         _host(const CarbonSpinner(key: _spinner, size: 88)),
         theme: CarbonThemeData(scheme: CarbonThemeScheme.gray100),
       );
-      expect(tester.state(find.byKey(_spinner)), same(state));
       expect(tester.getSize(find.byKey(_spinner)), const Size(88, 88));
     });
   });
