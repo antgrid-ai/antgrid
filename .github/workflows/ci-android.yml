@@ -2,11 +2,11 @@ name: CI — android
 
 # PR/main verification for the Flutter app: analyze (app + the first-party Dart
 # packages) + test, plus a release AAB build gated on 16 KB ELF alignment. This
-# is the ONLY Android job on a PR — the Play Store publish (deploy-android.yml)
-# runs nightly and never on PRs, so the toolchain is set up once per PR, not
-# twice. Shared setup lives in .github/actions/setup-android.
+# is the ONLY Android build on a PR — the Play Store publish (deploy-android.yml)
+# runs nightly and never on PRs. The app's own tests run beside it in parts, on
+# setup-flutter alone; the build job adds the toolchain from setup-android.
 #
-# The AAB build is half the wall-clock of this workflow, and only the runs that
+# The AAB build is the longest step of this workflow, and only the runs that
 # can change its outcome pay for it (see the `release_build` step): a PR into
 # main, which IS the release candidate, and any diff that reaches the native
 # surface. A Dart-only PR into development runs analyze and test alone. The
@@ -21,6 +21,7 @@ on:
       - 'packages/**'
       - '.github/workflows/ci-android.yml'
       - '.github/actions/setup-android/action.yml'
+      - '.github/actions/setup-flutter/action.yml'
   push:
     branches: [main]
     paths:
@@ -28,6 +29,7 @@ on:
       - 'packages/**'
       - '.github/workflows/ci-android.yml'
       - '.github/actions/setup-android/action.yml'
+      - '.github/actions/setup-flutter/action.yml'
 
 # Newer pushes to the same PR/branch supersede in-flight runs.
 concurrency:
@@ -35,6 +37,58 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Split across machines because one machine gains nothing from it: the suite is
+  # limited by CPU. Whole files are dealt out in turn, not `--total-shards`,
+  # which splits the tests inside a file and breaks those that build on an
+  # earlier one.
+  app-tests:
+    name: App tests (${{ matrix.part }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The native terminal qualification test runs the bridge's authoritative
+      # frame serializer and reapplies its output through Ghostty, so the tests
+      # need the Bun workspace this installs as well as Flutter.
+      - uses: ./.github/actions/setup-flutter
+
+      # Native-asset build hooks (ghostty_vte's prebuilt libs, PDFium) download
+      # from GitHub release assets on every run, and a 504 there fails the run:
+      # ghostty's fallback is a source build that needs zig, which the runner
+      # lacks. Both hooks reuse a file already in their shared output dir —
+      # ghostty re-verifies it against its manifest hash, PDFium's path names
+      # its release — so a stale entry cannot be served. Caches are scoped per
+      # ref and this workflow never runs on development, so a feature PR's
+      # first run still downloads; main and PRs into main share main's entry.
+      # The source-build checkout is excluded: it only exists after a failed
+      # download, and a failed job saves nothing anyway.
+      # The key is this job's own: the hooks store one folder per target, an entry
+      # is never rewritten, and the build job needs the Android ones. Sharing a
+      # key would keep only the files of whichever job saved first.
+      - name: Cache native-asset downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            app/.dart_tool/hooks_runner/shared
+            !app/.dart_tool/hooks_runner/shared/**/native_prebuilt/sources
+          key: native-assets-tests-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
+
+      - name: Flutter test
+        working-directory: app
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          mapfile -t files < <(find test -name '*_test.dart' | LC_ALL=C sort | awk -v part="$PART" 'NR % 3 == part % 3')
+          echo "${#files[@]} test files"
+          # With no arguments `flutter test` would run the whole suite.
+          [ "${#files[@]}" -gt 0 ]
+          flutter test "${files[@]}"
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -49,11 +103,11 @@ jobs:
           fetch-depth: 0
 
       # Decides whether this run pays for the release build. The 4-ABI AAB
-      # costs ~11 of this workflow's ~23 minutes, and what it proves — Dart AOT
+      # costs ~11 minutes, and what it proves — Dart AOT
       # via gen_snapshot, tree-shaking, R8 and manifest merge, none of which
       # `flutter test` reaches because it runs on the JIT VM — is re-proved on
       # the way into main before any of it can ship. So a Dart-only PR into
-      # development skips it and answers in roughly half the time.
+      # development skips it and answers much sooner.
       #
       # It runs for: a PR into main, any diff touching the native surface,
       # anything that is not a pull_request (push to main above), and any case
@@ -71,7 +125,8 @@ jobs:
           NATIVE_PATHS='app/android app/pubspec.yaml app/pubspec.lock
             packages/antgrid_peer_transport/pubspec.yaml packages/antgrid_peer_transport/pubspec.lock
             scripts/check-iroh-packaging.ts scripts/iroh-packaging/flutter-source-pins.json
-            .github/actions/setup-android .github/workflows/ci-android.yml'
+            .github/actions/setup-android .github/actions/setup-flutter
+            .github/workflows/ci-android.yml'
 
           full() { echo "$1 — building the full AAB."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; }
 
@@ -100,7 +155,7 @@ jobs:
 
           touched=$(git diff --name-only "$base" HEAD -- $NATIVE_PATHS)
           if [ -z "$touched" ]; then
-            echo "Native surface untouched on a development PR — analyze and test only."
+            echo "Native surface untouched on a development PR — no release build."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "$touched" | awk 'NR<=20'
@@ -140,9 +195,6 @@ jobs:
             !app/.dart_tool/hooks_runner/shared/**/native_prebuilt/sources
           key: native-assets-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
 
-      # The native terminal qualification test runs the bridge's authoritative
-      # frame serializer and reapplies its output through Ghostty. Flutter's pub
-      # resolution does not install the serializer's Bun workspace dependencies.
       # FCM client config, when the run can see secrets. Writing it here is what
       # puts the google-services plugin — resource generation and its manifest
       # merge, which ONLY a Firebase-enabled build exercises — under PR-time
@@ -198,10 +250,6 @@ jobs:
           flutter analyze
           flutter test test
           (cd example && flutter test)
-
-      - name: Flutter test
-        working-directory: app
-        run: flutter test
 
       - name: Build release AAB
         if: steps.release_build.outputs.run == 'true'

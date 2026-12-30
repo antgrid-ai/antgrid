@@ -90,6 +90,8 @@ and phone management, `dev-grant`, and the web migrate/keygen commands.
 The full gate set, per workspace (never bare `bun test` from root — see Gotchas):
 ```bash
 bun run --filter antgrid-bridge test     # also: antgrid-relay, antgrid-web
+bun run --filter antgrid-bridge test:parallel  # the same tests in parts at once, much faster;
+                                         # re-run a failed file alone before blaming a change
 bun run --filter antgrid-evals test:evals   # E2E; explicit only, never in a sweep
 cd app && flutter test                   # -j 2 when other sessions are live — see below
 cd packages/antgrid_relay_client && dart test

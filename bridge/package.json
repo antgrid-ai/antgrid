@@ -7,6 +7,7 @@
     "dev": "bun run src/index.ts",
     "build": "cd .. && bun build bridge/src/index.ts packages/antgrid-agents/src/agents/handoff/db-serialize-worker.ts --compile --outfile bridge/dist/antgrid --define 'process.env.LICENSE_API_URL=\"https://app.antgrid.ai\"' --define 'process.env.ANTGRID_BRIDGE_COMPILED=\"1\"'",
     "test": "bun test",
+    "test:parallel": "bun run scripts/test-parallel.ts",
     "typecheck": "tsc --noEmit",
     "qualify:iroh-host": "bun run scripts/iroh-host-smoke.ts",
     "prototype:terminal": "bun run scripts/terminal-frame-prototype.ts",

@@ -1,0 +1,35 @@
+name: Setup Flutter app
+description: >-
+  Flutter + Bun, with the app's packages and the Bun workspace installed. What
+  the app's tests need; setup-android adds the Android build toolchain on top.
+
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        flutter-version: '3.47.1'
+        cache: true                      # cache the Flutter SDK between runs
+
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: '1.3'
+
+    - name: Cache Bun install cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: bun-${{ runner.os }}-
+
+    # Warms the pub cache — including the git dependency_overrides, whose clones
+    # are the slowest part of a cold resolve — before analyze/test/build.
+    - name: Flutter pub get
+      working-directory: app
+      shell: bash
+      run: flutter pub get --enforce-lockfile
+
+    - name: Install Bun workspace
+      shell: bash
+      run: bun install --frozen-lockfile --ignore-scripts
