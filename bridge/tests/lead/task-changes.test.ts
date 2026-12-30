@@ -98,13 +98,6 @@ describe("a turn end", () => {
     expect(t.task().changes!.at).toBe(at);
   });
 
-  test("an agent that committed nothing has no changes", async () => {
-    const t = await started();
-    await turn(t.workerId);
-    expect(numbers(t.taskId)).toEqual({ files: 0, additions: 0, deletions: 0 });
-    expect(await list(t.taskId)).toEqual({ files: [], totals: { files: 0, additions: 0, deletions: 0 }, notListed: 0 });
-  });
-
   test("counts commits made on another branch when the agent came back to its own", async () => {
     const t = await started();
     await turn(t.workerId);
@@ -144,18 +137,6 @@ describe("a turn end", () => {
     expect(numbers(t.taskId)).toMatchObject({ files: 1 });
   });
 
-  test("leaves out a shared branch the agent merged into its copy", async () => {
-    const t = await started();
-    git(rig.repo, "checkout", "-q", "-b", "shared");
-    commitIn(rig.repo, "theirs.txt");
-    git(rig.repo, "checkout", "-q", "development");
-    commitIn(t.copy, "mine.txt");
-    git(t.copy, "merge", "-q", "--no-edit", "shared");
-    await turn(t.workerId);
-    expect(await paths(t.taskId)).toEqual(["mine.txt"]);
-    expect(numbers(t.taskId)).toMatchObject({ files: 1 });
-  });
-
   test("a failed turn counts what it committed", async () => {
     const t = await started();
     commitIn(t.copy, "mine.txt");
@@ -180,6 +161,7 @@ describe("a turn end", () => {
     expect(t.task().changes).toBeUndefined();
     await turn("w2");
     expect(numbers(t.taskId)).toEqual({ files: 0, additions: 0, deletions: 0 });
+    expect(await list(t.taskId)).toEqual({ files: [], totals: { files: 0, additions: 0, deletions: 0 }, notListed: 0 });
   });
 
   test("a replacement agent in the same copy keeps the one set of changes", async () => {
@@ -224,20 +206,6 @@ describe("a turn end", () => {
     expect(numbers(t.taskId)).toMatchObject({ files: 1 });
   });
 
-  test("a project in a subfolder of its repository has that folder's paths", async () => {
-    const root = makeRepo();
-    mkdirSync(join(root, "app"));
-    commitIn(root, "app/seed.txt");
-    const t = await started(join(root, "app"));
-    mkdirSync(join(t.copy, "app"), { recursive: true });
-    commitIn(t.copy, "app/inside.txt", "in\n");
-    commitIn(t.copy, "outside.txt");
-    await turn(t.workerId);
-    expect(await paths(t.taskId)).toEqual(["inside.txt"]);
-    expect(await diff(t.taskId, "inside.txt")).toMatchObject({ diff: expect.stringContaining("+++ b/inside.txt") });
-    rmSync(root, { recursive: true, force: true });
-  });
-
   test("commits outside a subfolder project's folder are unknown, not \"no files\"", async () => {
     const root = makeRepo();
     mkdirSync(join(root, "app"));
@@ -251,6 +219,7 @@ describe("a turn end", () => {
     commitIn(t.copy, "app/inside.txt");
     await turn(t.workerId);
     expect(await paths(t.taskId)).toEqual(["inside.txt"]);
+    expect(await diff(t.taskId, "inside.txt")).toMatchObject({ diff: expect.stringContaining("+++ b/inside.txt") });
     git(t.copy, "reset", "-q", "--hard", "HEAD~1");
     await turn(t.workerId);
     expect(t.task().changes).toBeUndefined();

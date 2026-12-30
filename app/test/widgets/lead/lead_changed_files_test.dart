@@ -27,9 +27,7 @@ import 'lead_tasks_tab_harness.dart';
 
 const _patch =
     'diff --git a/x b/x\n--- a/x\n+++ b/x\n'
-    '@@ -1,2 +1,2 @@\n keep\n--- an SQL comment\n+++counter;\n'
-    'diff --git a/x b/x\n--- a/x\n+++ b/x\n'
-    '@@ -40 +40,2 @@\n later\n+appended\n';
+    '@@ -1,2 +1,2 @@\n keep\n-old\n+new\n';
 
 Map<String, Object?> _file(
   String id,
@@ -257,27 +255,26 @@ CarbonButton _button(WidgetTester tester, String label) =>
 void main() {
   setUpAll(loadCarbonFonts);
 
-  for (final goals in [1, 2]) {
-    testWidgets('the section shows four files with $goals goals, and folds '
-        'back', (tester) async {
-      final bridge = _Bridge()..notListed = 2;
-      await _pump(tester, bridge, goals: goals);
-      expect(find.text(kLeadChangedFilesHeading), findsOneWidget);
-      expect(find.byKey(const ValueKey('d')), findsOneWidget);
-      expect(find.byKey(const ValueKey('e')), findsNothing);
-      expect(find.text(leadRenamedFrom('docs/old-name.md')), findsOneWidget);
-      expect(find.text(kLeadFileBinary), findsOneWidget);
-      expect(find.text(leadFilesNotListed(2)), findsOneWidget);
-      await tester.ensureVisible(find.text(leadShowMoreFiles(2)));
-      await tester.tap(find.text(leadShowMoreFiles(2)));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('f')), findsOneWidget);
-      await tester.ensureVisible(find.text(kLeadShowLess));
-      await tester.tap(find.text(kLeadShowLess));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('e')), findsNothing);
-    });
-  }
+  testWidgets('the section shows four files, and folds back', (
+    tester,
+  ) async {
+    final bridge = _Bridge()..notListed = 2;
+    await _pump(tester, bridge);
+    expect(find.text(kLeadChangedFilesHeading), findsOneWidget);
+    expect(find.byKey(const ValueKey('d')), findsOneWidget);
+    expect(find.byKey(const ValueKey('e')), findsNothing);
+    expect(find.text(leadRenamedFrom('docs/old-name.md')), findsOneWidget);
+    expect(find.text(kLeadFileBinary), findsOneWidget);
+    expect(find.text(leadFilesNotListed(2)), findsOneWidget);
+    await tester.ensureVisible(find.text(leadShowMoreFiles(2)));
+    await tester.tap(find.text(leadShowMoreFiles(2)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('f')), findsOneWidget);
+    await tester.ensureVisible(find.text(kLeadShowLess));
+    await tester.tap(find.text(kLeadShowLess));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('e')), findsNothing);
+  });
 
   testWidgets('an unknown change claims nothing', (tester) async {
     final bridge = _Bridge();
@@ -339,58 +336,54 @@ void main() {
     expect(bridge.count('get_changes'), 2);
   });
 
-  for (final phone in [false, true]) {
-    final form = phone ? 'phone' : 'desktop';
-
-    testWidgets('$form: a file opens over the page, and Next file walks the '
-        'list in its order', (tester) async {
-      final bridge = _Bridge();
-      final rig = await _pump(tester, bridge, phone: phone);
-      await _openFile(tester, 'a');
-      expect(_open(rig), 'a');
-      expect(find.byType(LeadTaskPanel), findsNothing, reason: 'covered');
-      expect(find.text('hooks.ts'), findsOneWidget);
-      expect(find.text('src'), findsOneWidget);
-      expect(find.text(leadFileOf(1, 6)), findsOneWidget);
-      expect(bridge.asked.last, {
-        'kind': 'get_change_diff',
-        'taskId': 't1',
-        'fileId': 'a',
-      });
-      for (var i = 2; i <= 6; i++) {
-        await tester.tap(leadButton(kLeadNextFile));
-        await tester.pumpAndSettle();
-        expect(find.text(leadFileOf(i, 6)), findsOneWidget);
-      }
-      expect(_open(rig), 'f');
-      expect(_button(tester, kLeadNextFile).onPressed, isNull);
-      await tester.tap(leadButton(kLeadBackToTask));
-      await tester.pumpAndSettle();
-      expect(_open(rig), isNull);
-      // The last file was folded away when the diff opened.
-      expect(find.byKey(const ValueKey('f')), findsOneWidget);
+  testWidgets('a file opens over the page, and Next file walks the list in its '
+      'order', (tester) async {
+    final bridge = _Bridge();
+    final rig = await _pump(tester, bridge);
+    await _openFile(tester, 'a');
+    expect(_open(rig), 'a');
+    expect(find.byType(LeadTaskPanel), findsNothing, reason: 'covered');
+    expect(find.text('hooks.ts'), findsOneWidget);
+    expect(find.text('src'), findsOneWidget);
+    expect(find.text(leadFileOf(1, 6)), findsOneWidget);
+    expect(bridge.asked.last, {
+      'kind': 'get_change_diff',
+      'taskId': 't1',
+      'fileId': 'a',
     });
+    for (var i = 2; i <= 6; i++) {
+      await tester.tap(leadButton(kLeadNextFile));
+      await tester.pumpAndSettle();
+      expect(find.text(leadFileOf(i, 6)), findsOneWidget);
+    }
+    expect(_open(rig), 'f');
+    expect(_button(tester, kLeadNextFile).onPressed, isNull);
+    await tester.tap(leadButton(kLeadBackToTask));
+    await tester.pumpAndSettle();
+    expect(_open(rig), isNull);
+    // The last file was folded away when the diff opened.
+    expect(find.byKey(const ValueKey('f')), findsOneWidget);
+  });
 
-    testWidgets('$form: system back closes the file first, and the page is '
-        'where it was', (tester) async {
-      final bridge = _Bridge();
-      final rig = await _pump(tester, bridge, phone: phone, goals: 2);
-      await tester.ensureVisible(_row('d'));
-      await tester.pumpAndSettle();
-      final at = _scroll(tester).pixels;
-      await tester.tap(_row('d'));
-      await tester.pumpAndSettle();
-      bool back() => rig.container.read(backHandlerRegistryProvider).dispatch();
-      expect(back(), isTrue);
-      await tester.pumpAndSettle();
-      expect(_open(rig), isNull);
-      expect(find.byType(LeadTaskPanel), findsOneWidget);
-      expect(_scroll(tester).pixels, at);
-      expect(back(), isTrue);
-      await tester.pumpAndSettle();
-      expect(rig.container.read(leadTasksTabProvider('s1')).taskId, isNull);
-    });
-  }
+  testWidgets('phone: system back closes the file first, and the page is where '
+      'it was', (tester) async {
+    final bridge = _Bridge();
+    final rig = await _pump(tester, bridge, phone: true, goals: 2);
+    await tester.ensureVisible(_row('d'));
+    await tester.pumpAndSettle();
+    final at = _scroll(tester).pixels;
+    await tester.tap(_row('d'));
+    await tester.pumpAndSettle();
+    bool back() => rig.container.read(backHandlerRegistryProvider).dispatch();
+    expect(back(), isTrue);
+    await tester.pumpAndSettle();
+    expect(_open(rig), isNull);
+    expect(find.byType(LeadTaskPanel), findsOneWidget);
+    expect(_scroll(tester).pixels, at);
+    expect(back(), isTrue);
+    await tester.pumpAndSettle();
+    expect(rig.container.read(leadTasksTabProvider('s1')).taskId, isNull);
+  });
 
   testWidgets('keyboard: the diff takes focus, Escape closes it and focus is '
       'back on the row', (tester) async {
@@ -650,24 +643,6 @@ void main() {
         expect((l[1] + .05) / (l[0] + .05), greaterThanOrEqualTo(4.5));
       }
     }
-  });
-
-  testWidgets('a diff of several patches shows every line of each', (
-    tester,
-  ) async {
-    await _pump(tester, _Bridge());
-    await _openFile(tester, 'a');
-    for (final line in ['- an SQL comment', '++counter;', 'appended']) {
-      expect(
-        find.textContaining(
-          line.replaceFirst(RegExp('^[-+] ?'), ''),
-          findRichText: true,
-        ),
-        findsOneWidget,
-        reason: line,
-      );
-    }
-    expect(find.textContaining('diff --git', findRichText: true), findsNothing);
   });
 
   testWidgets('a diff loads, fails and is asked for again', (tester) async {

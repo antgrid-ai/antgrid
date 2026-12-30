@@ -1,12 +1,15 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/widgets/lead/lead_question_choices.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'lead_row_states.dart';
 
 const _one = [
   LeadChoiceQuestion(
@@ -74,7 +77,15 @@ Future<void> _mount(
 Finder _send(String label) =>
     find.byWidgetPredicate((w) => w is CarbonButton && w.label == label);
 
+Finder _row(String label) =>
+    find.byWidgetPredicate((w) => w is LeadRadioRow && w.label == label);
+
+bool _picked(WidgetTester tester, String label) =>
+    tester.widget<LeadRadioRow>(_row(label)).selected;
+
 void main() {
+  setUp(debugResetCarbonInputModality);
+
   testWidgets('a remount under the same bucket restores the pick, the typed '
       'text and the step', (tester) async {
     final semantics = tester.ensureSemantics();
@@ -463,16 +474,117 @@ void main() {
       ),
       size: const Size(390, 844),
     );
-    for (final t in tester.widgetList<CarbonClickableTile>(
-      find.byType(CarbonClickableTile),
-    )) {
-      expect(
-        tester.getSize(find.byWidget(t)).height,
-        greaterThanOrEqualTo(44),
-      );
+    final rows = find.byType(LeadRadioRow);
+    expect(rows, findsNWidgets(3));
+    for (final row in rows.evaluate()) {
+      expect(row.size!.height, greaterThanOrEqualTo(44));
     }
     final button = tester.getSize(_send('Send'));
     expect(button.height, greaterThanOrEqualTo(44));
     expect(button.width, greaterThan(300));
+  });
+
+  for (final (at, phone, onPage) in [
+    ('on a card', false, false),
+    ('on a page', false, true),
+    ('on a phone card', true, false),
+    ('on a phone page', true, true),
+  ]) {
+    testWidgets('an option $at shows each of its states', (tester) async {
+      var acted = 0;
+      var expected = 0;
+      await _mount(
+        tester,
+        Padding(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+          child: LeadRadioRow(
+            label: 'main',
+            selected: false,
+            bleeds: onPage,
+            onPressed: () => acted++,
+          ),
+        ),
+        size: phone ? const Size(390, 844) : const Size(1000, 800),
+      );
+      await expectLeadRowStates(
+        tester,
+        find.byType(LeadRadioRow),
+        phone: phone,
+        acted: (how) => expect(acted, ++expected, reason: how),
+      );
+    });
+  }
+
+  testWidgets('a picked option in a card shows its hover too', (tester) async {
+    await _mount(
+      tester,
+      LeadRadioRow(label: 'main', selected: true, onPressed: () {}),
+    );
+    final row = find.byType(LeadRadioRow);
+    expectLeadRowFill(tester, row, (c) => c.layerSelected01);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(-1, -1));
+    await mouse.moveTo(tester.getCenter(row));
+    await tester.pump();
+    expectLeadRowFill(tester, row, (c) => c.layerSelectedHover01);
+  });
+
+  testWidgets('a disabled option has no hover, no click cursor and grey text', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const LeadRadioRow(
+        label: 'main',
+        detail: 'The usual one',
+        selected: false,
+        onPressed: null,
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(-1, -1));
+    await mouse.moveTo(tester.getCenter(find.byType(LeadRadioRow)));
+    await tester.pump();
+    expectNoLeadRowFill(tester, find.byType(LeadRadioRow));
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.basic,
+    );
+    final c = CarbonTheme.of(tester.element(find.text('main'))).colors;
+    for (final text in ['main', 'The usual one']) {
+      expect(tester.widget<Text>(find.text(text)).style!.color, c.textDisabled);
+    }
+  });
+
+  testWidgets('the arrow keys pick, go round, start from a clicked option and '
+      'keep the typed answer', (tester) async {
+    await _mount(
+      tester,
+      LeadQuestionChoices(questions: _one, sendLabel: 'Send', onSend: (_) {}),
+    );
+    Future<void> press(LogicalKeyboardKey key, String picked) async {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+      expect(_picked(tester, picked), isTrue, reason: picked);
+    }
+
+    const postgres = 'Postgres';
+    const sqlite = 'SQLite (recommended)';
+    const typed = 'Something else';
+    await leadTabTo(tester, _row(sqlite));
+    await press(LogicalKeyboardKey.arrowDown, typed);
+    await press(LogicalKeyboardKey.arrowDown, postgres);
+    await press(LogicalKeyboardKey.arrowUp, typed);
+    await tester.tap(_row(postgres), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await press(LogicalKeyboardKey.arrowDown, sqlite);
+
+    await tester.tap(_row(typed));
+    await tester.pump();
+    await tester.enterText(find.byType(EditableText), 'a long answer');
+    await leadTabTo(tester, _row(typed));
+    await press(LogicalKeyboardKey.arrowUp, sqlite);
+    await press(LogicalKeyboardKey.arrowDown, typed);
+    expect(find.text('a long answer'), findsOneWidget);
   });
 }

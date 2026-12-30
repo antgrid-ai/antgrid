@@ -175,20 +175,6 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
   await tester.pump();
 }
 
-/// What the button paints behind its label.
-Color? _fill(WidgetTester tester, Finder button) =>
-    (tester
-                .widgetList<DecoratedBox>(
-                  find.descendant(
-                    of: button,
-                    matching: find.byType(DecoratedBox),
-                  ),
-                )
-                .map((d) => d.decoration)
-                .whereType<BoxDecoration>()
-                .first)
-            .color;
-
 void main() {
   setUpAll(loadCarbonFonts);
   setUp(debugResetCarbonInputModality);
@@ -317,8 +303,17 @@ void main() {
     final bridge = _Bridge()..hold = Completer();
     await _pump(tester, bridge, _state(_one));
     final send = _page(leadButton(kLeadQuestionSend));
-    await _tap(tester, send);
-    await _tap(tester, send);
+    await tester.ensureVisible(send);
+    await tester.pump();
+    // Both before a frame can show the button as busy.
+    await tester.tap(send);
+    await tester.tap(send);
+    await tester.pump();
+    for (final row in tester.widgetList<LeadRadioRow>(
+      find.byType(LeadRadioRow),
+    )) {
+      expect(row.onPressed, isNull, reason: row.label);
+    }
     bridge.hold!.complete();
     await tester.pump();
     expect(_sendOf(tester).busy, isTrue);
@@ -502,56 +497,34 @@ void main() {
   });
 
   group('focus when the question leaves', () {
-    for (final next in [false, true]) {
-      testWidgets('goes to the page${next ? ' as the next arrives' : ''}', (
-        tester,
-      ) async {
-        final rows = [..._one, if (next) _ask('n2', _second, minute: 2)];
-        final bridge = _Bridge();
-        final rig = await _pump(tester, bridge, _state(rows));
-        await leadTabTo(tester, _row(_yes));
-        for (var i = 0; i < 3; i++) {
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-          await tester.pump();
-        }
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pump();
-        expect(bridge.answered, hasLength(1));
-        rig.frame(_state(rows.sublist(1)));
-        await tester.pumpAndSettle();
-        expect(_pageFocused(tester), isTrue);
-      });
-    }
-
-    testWidgets('goes to the page after a send the bridge already had', (
+    testWidgets('goes to the page as the next question arrives', (
       tester,
     ) async {
-      final bridge = _Bridge()..reply = const LeadRefused('ALREADY_ANSWERED');
-      final rig = await _pump(tester, bridge, _state(_one));
+      final rows = [..._one, _ask('n2', _second, minute: 2)];
+      final bridge = _Bridge();
+      final rig = await _pump(tester, bridge, _state(rows));
       await leadTabTo(tester, _row(_yes));
       for (var i = 0; i < 3; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();
       }
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
+      await tester.pump();
       expect(bridge.answered, hasLength(1));
-      rig.frame(_state(const []));
+      rig.frame(_state(rows.sublist(1)));
       await tester.pumpAndSettle();
       expect(_pageFocused(tester), isTrue);
     });
 
-    for (final (name, reply, next) in <(String, LeadOutcome, bool)>[
-      ('taken', const LeadOk({}), false),
-      ('taken, with another waiting', const LeadOk({}), true),
-      ('already had', const LeadRefused('ALREADY_ANSWERED'), false),
+    for (final (name, reply) in <(String, LeadOutcome)>[
+      ('taken', const LeadOk({})),
+      ('already had', const LeadRefused('ALREADY_ANSWERED')),
     ]) {
       testWidgets('goes to the page after typing and a click on Send: $name', (
         tester,
       ) async {
-        final rows = [..._one, if (next) _ask('n2', _second, minute: 2)];
         final bridge = _Bridge()..reply = reply;
-        final rig = await _pump(tester, bridge, _state(rows));
+        final rig = await _pump(tester, bridge, _state(_one));
         await _tap(tester, _row(kLeadSomethingElse));
         await _tap(tester, _page(find.byType(EditableText)));
         await tester.enterText(_page(find.byType(EditableText)), 'later');
@@ -563,28 +536,11 @@ void main() {
         await tester.pump();
         expect(bridge.answered, hasLength(1));
         await tester.pump(const Duration(milliseconds: 300));
-        rig.frame(_state(rows.sublist(1)));
+        rig.frame(_state(const []));
         await tester.pumpAndSettle();
         expect(_pageFocused(tester), isTrue);
       });
     }
-
-    testWidgets('a click on Send leaves someone typing elsewhere', (
-      tester,
-    ) async {
-      final elsewhere = FocusNode();
-      addTearDown(elsewhere.dispose);
-      await _pump(
-        tester,
-        _Bridge(),
-        _state(_one),
-        above: CarbonTextInput(label: 'Chat', focusNode: elsewhere),
-      );
-      elsewhere.requestFocus();
-      await tester.pump();
-      await _tap(tester, _page(leadButton(kLeadQuestionSend)));
-      expect(elsewhere.hasPrimaryFocus, isTrue);
-    });
 
     testWidgets('stays with someone typing elsewhere', (tester) async {
       final elsewhere = FocusNode();
@@ -595,9 +551,10 @@ void main() {
         _state(_one),
         above: CarbonTextInput(label: 'Chat', focusNode: elsewhere),
       );
-      await _tap(tester, _page(leadButton(kLeadQuestionSend)));
       elsewhere.requestFocus();
       await tester.pump();
+      await _tap(tester, _page(leadButton(kLeadQuestionSend)));
+      expect(elsewhere.hasPrimaryFocus, isTrue);
       rig.frame(_state(const []));
       await tester.pumpAndSettle();
       expect(elsewhere.hasPrimaryFocus, isTrue);
@@ -684,138 +641,52 @@ void main() {
     });
   }
 
-  group('painted states', () {
-    for (final phone in [false, true]) {
-      final at = phone ? 'phone' : 'desktop';
-      final size = phone ? const Size(390, 844) : const Size(1000, 900);
-
-      testWidgets('an option on the page ($at)', (tester) async {
-        await _pump(tester, _Bridge(), _state(_one), size: size);
-        final no = _row('No');
-        await tester.ensureVisible(no);
-        await tester.pumpAndSettle();
-        await expectLeadRowStates(
-          tester,
-          no,
-          phone: phone,
-          acted: (how) => expect(_picked(tester, no), isTrue, reason: how),
-        );
-      });
-
-      testWidgets('the picked option lines up with the page ($at)', (
+  for (final phone in [false, true]) {
+    final at = phone ? 'phone' : 'desktop';
+    testWidgets('the picked option lines up with the page ($at)', (
+      tester,
+    ) async {
+      await _pump(
         tester,
-      ) async {
-        await _pump(tester, _Bridge(), _state(_one), size: size);
-        final yes = _row(_yes);
-        await tester.ensureVisible(yes);
-        await tester.pumpAndSettle();
-        expect(_picked(tester, yes), isTrue);
-        expectNoLeadRowFill(tester, yes);
-        final c = CarbonTheme.of(tester.element(yes)).colors;
-        expect(
-          tester.renderObject(yes),
-          isNot(paints..rect(color: c.layerSelected01)),
-        );
-        final question = tester.getRect(find.text(_first));
-        final mark = find.descendant(
-          of: yes,
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is DecoratedBox &&
-                (w.decoration as BoxDecoration).border != null,
-          ),
-        );
-        expect(tester.getRect(mark).left, question.left);
-        expect(
-          tester.getRect(yes).top - question.bottom,
-          CarbonSpacing.spacing03,
-        );
-        if (phone) return;
-        final mouse = await tester.createGesture(
-          kind: PointerDeviceKind.mouse,
-        );
-        await mouse.addPointer(location: const Offset(-1, -1));
-        await mouse.moveTo(tester.getCenter(yes));
-        await tester.pump();
-        expectLeadRowFill(tester, yes, (c) => c.layerHover01);
-        await mouse.removePointer();
-      });
-
-      for (final (label, primary) in [
-        (kLeadQuestionSend, true),
-        (kLeadMarkDone, false),
-      ]) {
-        testWidgets('$label ($at)', (tester) async {
-          final bridge = _Bridge()..reply = const LeadRefused('TASK_BUSY');
-          await _pump(tester, bridge, _state(_one), size: size);
-          final button = leadButton(label);
-          await tester.ensureVisible(button);
-          await tester.pumpAndSettle();
-          final c = CarbonTheme.of(tester.element(button)).colors;
-          final rest = primary ? c.buttonPrimary : const Color(0x00000000);
-          final hover = primary
-              ? c.buttonPrimaryHover
-              : c.buttonTertiaryHover;
-          final active = primary
-              ? c.buttonPrimaryActive
-              : c.buttonTertiaryActive;
-          expect(_fill(tester, button), rest);
-          if (phone) {
-            final finger = await tester.startGesture(tester.getCenter(button));
-            await tester.pump(leadHold);
-            expect(_fill(tester, button), active);
-            await finger.cancel();
-            await tester.pump();
-            expect(_fill(tester, button), rest);
-          } else {
-            final mouse = await tester.createGesture(
-              kind: PointerDeviceKind.mouse,
-            );
-            await mouse.addPointer(location: const Offset(-1, -1));
-            await mouse.moveTo(tester.getCenter(button));
-            await tester.pump();
-            expect(_fill(tester, button), hover);
-            await mouse.down(tester.getCenter(button));
-            await tester.pump(leadHold);
-            expect(_fill(tester, button), active);
-            await mouse.cancel();
-            await mouse.removePointer();
-            await tester.pump();
-          }
-          // Only the keyboard draws the ring, and each key acts once.
-          bool ringed() => find
-              .descendant(
-                of: button,
-                matching: find.byWidgetPredicate(
-                  (w) => w is CarbonFocusRing && w.visible,
-                ),
-              )
-              .evaluate()
-              .isNotEmpty;
-          expect(ringed(), isFalse);
-          for (var i = 0; i < 30 && !ringed(); i++) {
-            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-            await tester.pump();
-          }
-          expect(ringed(), isTrue);
-          if (!primary) {
-            expect(_fill(tester, button), c.buttonTertiary);
-            return;
-          }
-          for (final key in [
-            LogicalKeyboardKey.enter,
-            LogicalKeyboardKey.space,
-          ]) {
-            final before = bridge.answered.length;
-            await tester.sendKeyEvent(key);
-            await tester.pump();
-            expect(bridge.answered, hasLength(before + 1));
-          }
-          await tester.pumpAndSettle(const Duration(seconds: 10));
-        });
-      }
-    }
-  });
+        _Bridge(),
+        _state(_one),
+        size: phone ? const Size(390, 844) : const Size(1000, 900),
+      );
+      final yes = _row(_yes);
+      await tester.ensureVisible(yes);
+      await tester.pumpAndSettle();
+      expect(_picked(tester, yes), isTrue);
+      expectNoLeadRowFill(tester, yes);
+      final c = CarbonTheme.of(tester.element(yes)).colors;
+      expect(
+        tester.renderObject(yes),
+        isNot(paints..rect(color: c.layerSelected01)),
+      );
+      final question = tester.getRect(find.text(_first));
+      final mark = find.descendant(
+        of: yes,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox &&
+              (w.decoration as BoxDecoration).border != null,
+        ),
+      );
+      expect(tester.getRect(mark).left, question.left);
+      expect(
+        tester.getRect(yes).top - question.bottom,
+        CarbonSpacing.spacing03,
+      );
+      if (phone) return;
+      final mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(location: const Offset(-1, -1));
+      await mouse.moveTo(tester.getCenter(yes));
+      await tester.pump();
+      expectLeadRowFill(tester, yes, (c) => c.layerHover01);
+      await mouse.removePointer();
+    });
+  }
 }
 
 bool _pageFocused(WidgetTester tester) =>

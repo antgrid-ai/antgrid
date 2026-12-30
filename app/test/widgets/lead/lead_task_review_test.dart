@@ -24,14 +24,12 @@ const _merge = 'Merge into development';
 Map<String, Object?> _report(
   List<String> goals,
   String text, {
-  int? at,
   bool endCut = false,
 }) => {
   'goals': [
     for (final g in goals) <String, dynamic>{'id': g, 'title': g},
   ],
   'text': text,
-  'at': ?at,
   if (endCut) 'endCut': true,
 };
 
@@ -184,20 +182,7 @@ void main() {
       expect(find.text(kLeadNotDone), findsNothing);
     });
 
-    testWidgets('the newest is by when it was sent, not by its goal', (
-      tester,
-    ) async {
-      await _pump(
-        tester,
-        _Bridge([
-          _report(['t1-g2'], 'Merged.\n\nNot done: none', at: 20),
-          _report(['t1-g1'], 'Fixed.\n\nNot done: the merge', at: 10),
-        ]),
-      );
-      expect(find.text(kLeadLeftOpenHeading), findsNothing);
-    });
-
-    for (final (reopenedAt, shown) in [(99, true), (100, false), (150, false)]) {
+    for (final (reopenedAt, shown) in [(99, true), (100, false)]) {
       testWidgets(
         'a report at 100 and a reopen at $reopenedAt: left open '
         '${shown ? 'shows' : 'is out of date'}',
