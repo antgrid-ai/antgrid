@@ -78,6 +78,7 @@ import {
   renderStopRemoved,
   renderStopSet,
 } from "../templates";
+import { changesView, fileDiff, readChanges, type LeadChanges } from "../changes";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
 import { renderOkText, keepGoingPicks, onTaskFinishedForTodos } from "./todos";
@@ -2203,6 +2204,28 @@ export function getAnswerAction(ctx: LeadCtx, input: { taskId: string }): Result
   const kept = readAnswers(ctx.deps.abDir, ctx.projectId, input.taskId);
   if (!kept) throw new LeadRefusal("ANSWER_NOT_FOUND", "No answer is kept for that task.");
   return { ...kept };
+}
+
+/** By id alone, like the kept answer: both outlive the task's row. */
+function keptChanges(ctx: LeadCtx, taskId: string): LeadChanges {
+  const kept = readChanges(ctx.deps.abDir, ctx.projectId, taskId);
+  if (!kept) throw new LeadRefusal("CHANGES_NOT_FOUND", "No changed files are kept for that task.");
+  return kept;
+}
+
+export function getChangesAction(ctx: LeadCtx, input: { taskId: string }): Result {
+  return { ...changesView(keptChanges(ctx, input.taskId)) };
+}
+
+export async function getChangeDiffAction(ctx: LeadCtx, input: { taskId: string; fileId: string }): Promise<Result> {
+  const kept = keptChanges(ctx, input.taskId);
+  // In the project folder, since the copy that made the commits may be gone.
+  const found = await fileDiff(ctx.git, ctx.projectPath, kept, input.fileId).catch(() => ({ kind: "failed" as const }));
+  if (!found) throw new LeadRefusal("CHANGES_NOT_FOUND", "That file is not among the task's changes.");
+  if (found.kind === "gone") throw new LeadRefusal("CHANGES_GONE", "Git no longer has the commits of this change.");
+  if (found.kind === "failed") throw new LeadRefusal("CHANGES_FAILED", "The change could not be read from git.");
+  const { kind: _, truncated, ...diff } = found;
+  return { ...diff, ...(truncated ? { truncated: true as const } : {}) };
 }
 
 export function getTaskAction(ctx: LeadCtx, input: { taskId: string }): Result {

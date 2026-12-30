@@ -93,6 +93,9 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
   'ANSWER_NOT_FOUND' => kLeadAnswerNotFound,
+  'CHANGES_NOT_FOUND' => kLeadChangesNotFound,
+  'CHANGES_GONE' => kLeadChangesGone,
+  'CHANGES_FAILED' => kLeadChangesFailed,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
   'COPY_NOT_FOUND' => kLeadGone,
   'COPY_NOT_OWNED' => "That copy isn't this task's to remove.",
@@ -438,10 +441,13 @@ String leadReadyRowWhere({
   required bool merged,
   required bool answered,
   required bool noBranch,
+  bool noChanges = false,
 }) => prOpened
     ? kLeadPrOpened
     : merged
     ? kLeadMerged
+    : noChanges
+    ? kLeadNoChanges
     : answered
     ? kLeadStateAnswered
     : noBranch
@@ -505,6 +511,38 @@ String leadReviewStatus(String word, List<String> mergedInto) =>
     mergedInto.isEmpty ? word : '$word · ${leadMergedInto(mergedInto)}';
 String leadOnBranch(String branch) => 'on $branch';
 
+// ---- Changed files ---------------------------------------------------------
+
+const String kLeadChangedFilesHeading = 'Changed files';
+// Not "No changes": the agent may have edited files and left them uncommitted.
+const String kLeadNoChanges = 'No committed changes';
+const String kLeadChangesNotFound =
+    'The list of changed files is no longer on your computer.';
+const String kLeadFileLeftChanges =
+    "This file is no longer among the task's changes.";
+const String kLeadChangesGone =
+    'Git no longer has these commits, so their changes can’t be shown.';
+const String kLeadChangesFailed = "Git couldn't read these changes.";
+const String kLeadChangesLoading = 'Loading changed files…';
+const String kLeadDiffLoading = 'Loading changes…';
+
+String leadShowMoreFiles(int n) =>
+    n == 1 ? 'Show 1 more file' : 'Show $n more files';
+String leadFilesNotListed(int n) => n == 1
+    ? '1 more changed file is not listed.'
+    : '$n more changed files are not listed.';
+String leadRenamedFrom(String path) => 'Renamed from $path';
+
+const String kLeadBackToTask = 'Back to task';
+const String kLeadNextFile = 'Next file';
+String leadFileOf(int i, int n) => 'File $i of $n';
+String leadDiffAria(String name) => 'Changes to $name';
+const String kLeadFileBinary = 'Binary';
+const String kLeadDiffCut =
+    'This diff is too long to show in full. The rest is left out.';
+const String kLeadDiffRenamedOnly = 'Renamed, with nothing changed in it';
+const String kLeadDiffNoLines = 'No lines changed in this file';
+
 // ---- Done record -----------------------------------------------------------
 
 /// "Done · 3 of 3 goals done" / "Cancelled · 1 of 3 goals done".
@@ -536,7 +574,7 @@ String leadMergedInto(List<String> branches) =>
 
 String leadDoneAsk(LeadDoneRecord r) {
   const ask = 'To carry on, ask the orchestrator for a new task';
-  if (r.noBranch) return '$ask.';
+  if (r.noBranch || r.changedNothing) return '$ask.';
   return switch (r.branches.length) {
     0 => '$ask.',
     1 => '$ask from this branch.',
@@ -657,7 +695,6 @@ String leadCut(String s, int max) =>
 const String kLeadTaskMenuAriaPhone =
     "Task menu: rename, move up, cancel task, show how it's done";
 const String kLeadAddToTaskAria = 'Add to this task';
-const String kLeadOpenTheDiff = 'Open the diff';
 const String kLeadMoreExpanded = 'More';
 const String kLeadUndo = 'Undo';
 const String kLeadUntilNextCommit = '· until its next commit';

@@ -108,6 +108,8 @@ import {
   dropGoal,
   editDraft,
   getAnswerAction,
+  getChangeDiffAction,
+  getChangesAction,
   getEvidenceAction,
   getTaskAction,
   hist,
@@ -796,6 +798,8 @@ export class LeadService implements LeadServiceHost {
       case "list_done": return { ...this.doneLog.page(a.offset, a.limit) };
       case "get_evidence": return getEvidenceAction(c, a);
       case "get_answer": return getAnswerAction(c, a);
+      case "get_changes": return getChangesAction(c, a);
+      case "get_change_diff": return getChangeDiffAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
       case "undo_decision": return undoDecision(c, u, a);

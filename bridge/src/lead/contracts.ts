@@ -102,6 +102,10 @@ export const LEAD_ERRORS = {
   EVIDENCE_TOO_LARGE: 413,
   NO_BRANCH_TASK: 422,
   ANSWER_NOT_FOUND: 404,
+  // changed files
+  CHANGES_NOT_FOUND: 404,
+  CHANGES_GONE: 410,
+  CHANGES_FAILED: 500,
   // new branches
   BRANCH_EXISTS: 409,
   BRANCH_NAME_INVALID: 400,
@@ -768,6 +772,16 @@ export type LeadTaskBase = z.infer<typeof LeadTaskBaseSchema>;
 export const DONE_BRANCHES_MAX = 10;
 export const DONE_BRANCH_TEXT_MAX = 200;
 
+/** What the task's agents committed, counted from their copies. Absent is unknown, 0 files is none. For the app only. */
+export const LeadTaskChangesSchema = z.object({
+  files: z.number().int().nonnegative(),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** When it was worked out. */
+  at: Ms,
+});
+export type LeadTaskChanges = z.infer<typeof LeadTaskChangesSchema>;
+
 export const LeadTaskSchema = z.object({
   id: Id,
   title: z.string().min(1).max(TITLE_MAX),
@@ -799,6 +813,7 @@ export const LeadTaskSchema = z.object({
   noBranch: z.literal(true).optional(),
   /** When what the task found was last kept (answers.ts); it stays set while a follow-up is worked on. */
   answeredAt: Ms.optional(),
+  changes: LeadTaskChangesSchema.optional(),
   /** The branch the task's work starts from. */
   base: LeadTaskBaseSchema.optional(),
   /** The branch the user asked the task's agent to work on; one task per name. */
@@ -1724,6 +1739,7 @@ export const LeadTaskWire = z.object({
   reportAt: Ms.optional(),
   /** The same time, only on a task without a branch: an older app shows any done task that has it as answered. */
   answeredAt: Ms.optional(),
+  changes: LeadTaskChangesSchema.optional(),
   /** The issue this task's to-do item came from. */
   link: LeadTodoLinkSchema.optional(),
   /** Set when the Lead proved the pull request goal with the agent's link. */
@@ -1751,6 +1767,7 @@ export const LeadDraftWire = LeadTaskSchema.omit({
   stall: true,
   todos: true,
   branchesLeft: true,
+  changes: true,
 }).extend({
   todos: LeadTodosMetaSchema.omit({ changes: true, pending: true }).optional(),
   state: z.literal("draft"),
@@ -1985,6 +2002,7 @@ export const LeadDoneRecordSchema = z.object({
   noBranch: z.literal(true).optional(),
   /** `get_answer` still has what the task found. */
   answer: z.literal(true).optional(),
+  changes: LeadTaskChangesSchema.optional(),
   /** Copies still on disk after the close. Only when above zero. */
   copiesKept: z.number().int().positive().optional(),
 });
@@ -2015,6 +2033,37 @@ export const LeadAnswersSchema = z.object({
   olderDropped: z.literal(true).optional(),
 });
 export type LeadAnswers = z.infer<typeof LeadAnswersSchema>;
+
+/** `get_changes`: the files the task's agents committed. */
+export const LeadChangesReplySchema = z.object({
+  files: z.array(z.object({
+    /** What `get_change_diff` takes. */
+    id: z.string().min(1).max(64),
+    path: z.string(),
+    oldPath: z.string().optional(),
+    status: z.enum(["M", "A", "D", "R"]),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+    binary: z.literal(true).optional(),
+  })),
+  /** Counts every file, listed or not. */
+  totals: z.object({
+    files: z.number().int().nonnegative(),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+  }),
+  notListed: z.number().int().nonnegative(),
+});
+export type LeadChangesReply = z.infer<typeof LeadChangesReplySchema>;
+
+/** `get_change_diff`: one file's patches. */
+export const LeadChangeDiffReplySchema = z.object({
+  path: z.string(),
+  oldPath: z.string().optional(),
+  diff: z.string(),
+  truncated: z.literal(true).optional(),
+});
+export type LeadChangeDiffReply = z.infer<typeof LeadChangeDiffReplySchema>;
 
 export const LeadAdvertSummarySchema = z.object({
   open: z.boolean(),
@@ -2134,6 +2183,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     offset: z.number().int().nonnegative().optional(),
   }),
   S({ kind: z.literal("get_answer"), taskId: Id }),
+  S({ kind: z.literal("get_changes"), taskId: Id }),
+  S({ kind: z.literal("get_change_diff"), taskId: Id, fileId: Str(1, 64) }),
   S({ kind: z.literal("todo_move"), taskId: Id, toPosition: z.number().int().min(1) }),
   S({ kind: z.literal("todo_drop"), taskId: Id }),
   S({ kind: z.literal("todo_ok"), taskId: Id, digest: z.string().min(1).max(64).optional() }),

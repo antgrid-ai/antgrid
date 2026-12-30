@@ -866,7 +866,6 @@ void main() {
       expect(find.byType(CarbonTextInput), findsNothing);
       expect(button('Reopen a goal'), findsNothing);
       expect(button('Mark done'), findsNothing);
-      expect(find.text('Open the diff'), findsNothing);
       await tester.tap(button('Remove copy'));
       await tester.pumpAndSettle();
       expect(sent, anyElement(equals({'kind': 'close_task', 'taskId': 't1'})));
@@ -913,7 +912,6 @@ void main() {
             find.text('Goals'),
             // A done goal, on the phone too.
             find.text('Rate-limit relay hello per IP'),
-            find.text('Open the diff'),
             button('Mark done'),
             find.text(
               "Mark done deletes this task's copy, including files git "

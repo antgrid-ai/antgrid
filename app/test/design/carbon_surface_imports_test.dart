@@ -80,6 +80,8 @@ const _migrated = <String>[
   'lib/widgets/lead/lead_needs_you_card.dart',
   'lib/widgets/lead/lead_task_panel.dart',
   'lib/widgets/lead/lead_task_review.dart',
+  'lib/widgets/lead/lead_changed_files.dart',
+  'lib/widgets/lead/lead_diff_page.dart',
   'lib/widgets/lead/lead_task_ledger.dart',
   'lib/widgets/lead/lead_composer_target.dart',
   'lib/widgets/lead/lead_transcript_rows.dart',

@@ -12,6 +12,7 @@ import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
+import '../carbon_diff_stat.dart';
 import 'lead_done_rows.dart' show LeadClosedRow;
 import 'lead_glyph.dart';
 import 'lead_row_press.dart';
@@ -321,10 +322,22 @@ class _ReadyRow extends ConsumerWidget {
       merged: task.goals.any(
         (g) => g.isMerge && g.state == LeadGoalState.done,
       ),
+      noChanges: task.changes?.files == 0,
       answered: task.isAnswered,
       noBranch: task.noBranch,
     );
     final said = leadReadyRowSays(line, where);
+    final changes = task.changes;
+    final stat = changes == null || changes.files == 0
+        ? null
+        : FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: CarbonDiffStat(
+              additions: changes.additions,
+              deletions: changes.deletions,
+            ),
+          );
     final closing = closes != null && leadClosesToday(leadTime(closes), now)
         ? leadMarkedDoneAfter('today')
         : null;
@@ -348,13 +361,16 @@ class _ReadyRow extends ConsumerWidget {
         if (!task.isAnswered) kLeadStateReady,
         if (line.isNotEmpty) line,
         if (!said) where,
+        if (stat != null &&
+            (changes!.additions > 0 || changes.deletions > 0))
+          CarbonDiffStat.describe(changes.additions, changes.deletions),
         ?closing,
         ?day,
       ].join(', '),
       excludeChildSemantics: true,
-      builder: (context, fill, child) => DecoratedBox(
+      bleeds: true,
+      builder: (context, _, child) => DecoratedBox(
         decoration: BoxDecoration(
-          color: fill,
           border: Border(
             bottom: BorderSide(color: t.borderSubtle(CarbonLayer.of(context))),
           ),
@@ -374,9 +390,14 @@ class _ReadyRow extends ConsumerWidget {
               // Columns only where the title keeps room beside them.
               final columns =
                   !t.isTouch && constraints.maxWidth >= scaler.scale(560);
+              // The size of the change needs more room for a column of its
+              // own, and goes under the result until there is some.
+              final sized =
+                  columns && constraints.maxWidth >= scaler.scale(672);
+              final beside = sized ? null : stat;
               // Apart from the result, whose length must not cut the close.
               final under = [
-                if (!columns && !said) where,
+                if (!columns && !said && stat == null) where,
                 ?closing,
               ].join(' · ');
               return Row(
@@ -405,6 +426,15 @@ class _ReadyRow extends ConsumerWidget {
                             overflow: TextOverflow.ellipsis,
                             style: quiet,
                           ),
+                        if (beside != null)
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: CarbonSpacing.spacing03,
+                            children: [
+                              if (!columns && !said) Text(where, style: quiet),
+                              beside,
+                            ],
+                          ),
                         if (under.isNotEmpty) Text(under, style: quiet),
                       ],
                     ),
@@ -414,6 +444,13 @@ class _ReadyRow extends ConsumerWidget {
                     SizedBox(
                       width: scaler.scale(128),
                       child: Text(where, style: quiet),
+                    ),
+                  ],
+                  if (sized) ...[
+                    const SizedBox(width: CarbonSpacing.spacing04),
+                    SizedBox(
+                      width: scaler.scale(96),
+                      child: stat,
                     ),
                   ],
                   if (!t.isTouch) ...[

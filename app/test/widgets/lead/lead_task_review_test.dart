@@ -3,7 +3,6 @@
 import 'dart:async';
 
 import 'package:antgrid/lead/lead_strings.dart';
-import 'package:antgrid/lead/lead_tasks_strings.dart';
 import 'package:antgrid/lead/lead_tasks_tab.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
@@ -380,17 +379,6 @@ void main() {
     expect(find.textContaining('fix/login'), findsNothing);
     expect(find.textContaining(RegExp(r'at 09:12 ·$')), findsOneWidget);
     expect(find.text('PR #7'), findsOneWidget);
-  });
-
-  testWidgets('the links under the result are one size', (tester) async {
-    await _pump(
-      tester,
-      _Bridge(_two),
-      state: _state(workers: [leadWorkerJson()]),
-    );
-    CarbonLinkSize size(String label) =>
-        tester.widget<CarbonLink>(find.widgetWithText(CarbonLink, label)).size;
-    expect(size(kLeadOpenSession), size(kLeadOpenTheDiff));
   });
 
   testWidgets('a folder task without an answer says where it ran', (

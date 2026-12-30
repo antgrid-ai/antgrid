@@ -22,6 +22,7 @@ import '../carbon_confirm.dart';
 import '../carbon_disclosure_button.dart';
 import 'lead_answer_section.dart';
 import 'lead_approval_card.dart';
+import 'lead_changed_files.dart';
 import 'lead_decision_list.dart';
 import 'lead_done_page.dart';
 import 'lead_evidence_rows.dart';
@@ -52,6 +53,8 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
     required this.onAnswer,
     this.onStepIn,
     this.focusNode,
+    this.openFileId,
+    this.fileRowFocus,
   });
 
   /// The Lead chat whose Tasks tab this is in.
@@ -69,6 +72,12 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
 
   /// Lets the tab move keyboard focus onto the page.
   final FocusNode? focusNode;
+
+  /// The changed file whose diff covers the page.
+  final String? openFileId;
+
+  /// See [LeadChangedFiles.rowFocus].
+  final FocusNode? fileRowFocus;
 
   @override
   ConsumerState<LeadTaskPanel> createState() => _LeadTaskPanelState();
@@ -676,13 +685,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                   onPressed: () =>
                       openLeadWorkerSession(ref, sessionWorker.sessionId),
                 ),
-              // A project-folder task leaves no branch of its own, so there is
-              // no diff to open.
-              if (!task.noBranch)
-                CarbonLink(
-                  label: kLeadOpenTheDiff,
-                  onPressed: () => openLeadTaskDiff(ref, state, task.id),
-                ),
             ],
           );
 
@@ -840,6 +842,17 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
           ...review,
+          if (done)
+            if (task.changes case final changes? when changes.files > 0) ...[
+              const SizedBox(height: CarbonSpacing.spacing06),
+              LeadChangedFiles(
+                sessionId: widget.sessionId,
+                taskId: task.id,
+                changes: changes,
+                openFileId: widget.openFileId,
+                rowFocus: widget.fileRowFocus,
+              ),
+            ],
           if (!done) const SizedBox(height: CarbonSpacing.spacing04),
           if (!done) Semantics(
             container: true,
@@ -1071,7 +1084,12 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         title: _PanelTitle(title),
       ),
       body: found != null
-          ? LeadDoneTaskBody(record: found)
+          ? LeadDoneTaskBody(
+              sessionId: widget.sessionId,
+              record: found,
+              openFileId: widget.openFileId,
+              fileRowFocus: widget.fileRowFocus,
+            )
           : Padding(
               padding: const EdgeInsets.all(CarbonSpacing.spacing05),
               child: record.hasError
@@ -1172,9 +1190,12 @@ class _FinishedLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final branch = phone || merged ? null : _branch();
+    final noChanges =
+        !merged && task.pr == null && task.changes?.files == 0;
+    final branch = phone || merged || noChanges ? null : _branch();
     final line = [
       ?when,
+      if (noChanges) kLeadNoChanges,
       if (branch != null) leadOnBranch(branch),
     ].join(' · ');
     final url = task.pr?.url;

@@ -124,6 +124,7 @@ function startedTaskWire(
     ...(task.noBranch ? { noBranch: true as const } : {}),
     ...(task.answeredAt !== undefined ? { reportAt: task.answeredAt } : {}),
     ...(task.noBranch && task.answeredAt !== undefined ? { answeredAt: task.answeredAt } : {}),
+    ...(task.changes ? { changes: task.changes } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.now ? { now: task.now } : {}),
     ...(task.hold ? { hold: task.hold } : {}),

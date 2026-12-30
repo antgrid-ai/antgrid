@@ -223,31 +223,29 @@ class _LeadTasksBodyState extends ConsumerState<LeadTasksBody> {
       onPressed: () => ref
           .read(leadTasksFoldedProvider(widget.sessionId).notifier)
           .toggle(g),
-      builder: (context, s, _) => CarbonFocusRing(
-        visible: s.focusVisible,
+      builder: (context, s, _) => LeadRowSurface(
+        fill: leadRowFill(context, s),
+        focusVisible: s.focusVisible,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: t.controlHeight),
-          child: DecoratedBox(
-            decoration: BoxDecoration(color: leadRowFill(context, s)),
-            child: Row(
-              children: [
-                CarbonIcon(
-                  open ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
-                  color: t.colors.iconPrimary,
-                ),
-                const SizedBox(width: CarbonSpacing.spacing03),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.heading.copyWith(
-                      color: t.colors.textPrimary,
-                    ),
+          child: Row(
+            children: [
+              CarbonIcon(
+                open ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
+                color: t.colors.iconPrimary,
+              ),
+              const SizedBox(width: CarbonSpacing.spacing03),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.heading.copyWith(
+                    color: t.colors.textPrimary,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

@@ -12,6 +12,48 @@ Color? leadRowFill(BuildContext context, CarbonInteractionState s) {
       : null;
 }
 
+/// How far a row's fill and focus ring reach past its content on each side, so
+/// neither ends flush against the icon or the date.
+const double kLeadRowBleed = CarbonSpacing.spacing03;
+
+/// The fill and focus ring of a row, reaching [kLeadRowBleed] past [child] on
+/// both sides. Only painted outside its bounds, so the content and its rule
+/// lines stay where they are; whatever holds the row leaves that room.
+class LeadRowSurface extends StatelessWidget {
+  const LeadRowSurface({
+    super.key,
+    required this.fill,
+    required this.focusVisible,
+    required this.child,
+  });
+
+  final Color? fill;
+  final bool focusVisible;
+  final Widget child;
+
+  Widget _bled(Widget child) => Positioned(
+    left: -kLeadRowBleed,
+    right: -kLeadRowBleed,
+    top: 0,
+    bottom: 0,
+    child: child,
+  );
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    fit: StackFit.passthrough,
+    children: [
+      _bled(ColoredBox(color: fill ?? const Color(0x00000000))),
+      child,
+      // Over the content, whose rule line would cut into the ring.
+      _bled(
+        CarbonFocusRing(visible: focusVisible, child: const SizedBox.expand()),
+      ),
+    ],
+  );
+}
+
 /// A pressable row that holds links of its own, each in a [LeadRowLink].
 ///
 /// A press held on a link reaches the row's own tap recognizer too, before
@@ -25,6 +67,7 @@ class LeadLinkRow extends StatefulWidget {
     required this.builder,
     required this.child,
     this.excludeChildSemantics = false,
+    this.bleeds = false,
   });
 
   final String label;
@@ -33,6 +76,10 @@ class LeadLinkRow extends StatefulWidget {
   builder;
   final Widget child;
   final bool excludeChildSemantics;
+
+  /// The row has no box of its own, so its fill is a [LeadRowSurface] and
+  /// [builder] is given no fill to draw.
+  final bool bleeds;
 
   @override
   State<LeadLinkRow> createState() => _LeadLinkRowState();
@@ -47,19 +94,24 @@ class _LeadLinkRowState extends State<LeadLinkRow> {
     label: widget.label,
     onPressed: widget.onPressed,
     excludeChildSemantics: widget.excludeChildSemantics,
-    builder: (context, s, child) => CarbonFocusRing(
-      visible: s.focusVisible,
-      child: widget.builder(
+    builder: (context, s, child) {
+      final fill = leadRowFill(
         context,
-        leadRowFill(
-          context,
-          _onLink
-              ? CarbonInteractionState(hovered: s.hovered, enabled: s.enabled)
-              : s,
-        ),
-        child!,
-      ),
-    ),
+        _onLink
+            ? CarbonInteractionState(hovered: s.hovered, enabled: s.enabled)
+            : s,
+      );
+      return widget.bleeds
+          ? LeadRowSurface(
+              fill: fill,
+              focusVisible: s.focusVisible,
+              child: widget.builder(context, null, child!),
+            )
+          : CarbonFocusRing(
+              visible: s.focusVisible,
+              child: widget.builder(context, fill, child!),
+            );
+    },
     child: widget.child,
   );
 }

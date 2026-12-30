@@ -248,14 +248,10 @@ class _LeadReviewGoalsState extends ConsumerState<LeadReviewGoals> {
                 () => open ? _open.remove(g.id) : _open.add(g.id),
               ),
               expanded: open,
-              builder: (context, interaction, child) => CarbonFocusRing(
-                visible: interaction.focusVisible,
-                child: ColoredBox(
-                  color:
-                      leadRowFill(context, interaction) ??
-                      const Color(0x00000000),
-                  child: child,
-                ),
+              builder: (context, interaction, child) => LeadRowSurface(
+                fill: leadRowFill(context, interaction),
+                focusVisible: interaction.focusVisible,
+                child: child!,
               ),
               child: padded,
             ),

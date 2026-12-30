@@ -8,7 +8,6 @@ import '../models/agent_descriptor.dart';
 import '../models/lead_open_cards.dart'
     show leadApprovalPinned, leadNeedsYouPinned;
 import '../models/lead_state.dart';
-import '../models/lead_tasks_view.dart' show leadWorkerForTask;
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/session_target.dart';
 import '../models/workspace_view.dart';
@@ -1096,17 +1095,6 @@ bool openLeadWorkerSession(
     ));
   }
   return true;
-}
-
-/// "Open the diff": the task's most recent worker (running first, else the
-/// latest in state order), then the Git tab. With no worker to open, the Git
-/// tab only.
-void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
-  final pick = leadWorkerForTask(s, taskId);
-  if (pick == null ||
-      !openLeadWorkerSession(ref, pick.sessionId, view: WorkspaceView.git)) {
-    revealWorkspaceView(ref, WorkspaceView.git);
-  }
 }
 
 // ---- View lease ------------------------------------------------------------

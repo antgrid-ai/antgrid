@@ -613,7 +613,6 @@ void main() {
       ];
       final ys = [for (final f in order) tester.getTopLeft(f).dy];
       expect([...ys]..sort(), ys);
-      expect(find.text('Open the diff'), findsNothing);
       expect(find.byType(CarbonTextInput), findsNothing);
       expect(
         tester.widget<CarbonIcon>(

@@ -118,7 +118,7 @@ const COMMIT_SHA_RE = /^[0-9a-f]{4,64}$/i;
  *  one place it can be bounded. Callers report the empty answer they would get
  *  from an unknown commit — indistinguishable to the app, and correct: a sha
  *  git could not name is a commit that is not there. */
-function isCommitSha(sha: string): boolean {
+export function isCommitSha(sha: string): boolean {
   return COMMIT_SHA_RE.test(sha);
 }
 
@@ -126,7 +126,7 @@ function isCommitSha(sha: string): boolean {
  *  `R<score>\0<oldpath>\0<newpath>\0` for a detected rename — same shape
  *  [parsePorcelain] documents in git.ts, minus the X/Y split (a commit has no
  *  index vs worktree). */
-function parseNameStatusZ(stdout: string): Map<string, { status: GitCommitFileStatus; oldPath?: string }> {
+export function parseNameStatusZ(stdout: string): Map<string, { status: GitCommitFileStatus; oldPath?: string }> {
   const out = new Map<string, { status: GitCommitFileStatus; oldPath?: string }>();
   const tokens = stdout.split("\0").filter((t) => t.length > 0);
   for (let i = 0; i < tokens.length; i++) {
@@ -146,7 +146,7 @@ function parseNameStatusZ(stdout: string): Map<string, { status: GitCommitFileSt
 
 /** numstat -z, same record shape [getDiffStats] parses in git.ts (see its own
  *  doc for the empty-path/rename-pair case). */
-function parseNumstatZ(stdout: string): Map<string, { additions: number; deletions: number }> {
+export function parseNumstatZ(stdout: string): Map<string, { additions: number; deletions: number }> {
   const out = new Map<string, { additions: number; deletions: number }>();
   const tokens = stdout.split("\0").filter((t) => t.length > 0);
   for (let i = 0; i < tokens.length; i++) {

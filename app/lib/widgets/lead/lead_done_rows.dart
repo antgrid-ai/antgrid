@@ -43,12 +43,10 @@ class LeadClosedRow extends StatelessWidget {
       onPressed: onPressed,
       label: [title, if (label.isNotEmpty) label].join(', '),
       excludeChildSemantics: true,
-      builder: (context, interaction, child) => CarbonFocusRing(
-        visible: interaction.focusVisible,
-        child: ColoredBox(
-          color: leadRowFill(context, interaction) ?? const Color(0x00000000),
-          child: child,
-        ),
+      builder: (context, interaction, child) => LeadRowSurface(
+        fill: leadRowFill(context, interaction),
+        focusVisible: interaction.focusVisible,
+        child: child!,
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: t.controlHeight),

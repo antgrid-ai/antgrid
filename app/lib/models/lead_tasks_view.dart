@@ -221,7 +221,7 @@ List<LeadDoneRecord> leadDoneRowsToShow(
     if (s.taskById(r.id) == null) r,
 ];
 
-/// The worker a task's "Open session" and "Open the diff" go to: a running one
+/// The worker a task's "Open session" goes to: a running one
 /// first, else the one the state lists last. Null when the task has none.
 LeadWorkerModel? leadWorkerForTask(LeadStateModel s, String taskId) {
   LeadWorkerModel? pick;
