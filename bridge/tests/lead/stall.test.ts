@@ -141,6 +141,10 @@ test("work that just keeps running excuses only the turn that started it", () =>
   w.onTasks("s", ["server"]);
   expect(w.onTurnEnd("s")).toBe(false);
   expect(w.onTurnEnd("other")).toBe(false);
+  // A test run started and finished within the turn, beside the server.
+  w.onTasks("s", ["server", "tests"]);
+  w.onTasks("s", ["server"]);
+  expect(w.onTurnEnd("s")).toBe(false);
 });
 
 test("a project worker's progress key ignores the shared folder and follows its own report", async () => {

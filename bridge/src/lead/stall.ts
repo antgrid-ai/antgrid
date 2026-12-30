@@ -38,25 +38,27 @@ export async function progressKey(
  *  that ended with nothing coming. Each piece of finished work can wake the agent
  *  for a turn that changes no file, so waiting on a few test runs would otherwise
  *  read as a stall. Running work alone is not enough: a dev server left running
- *  would switch the count off for good. */
+ *  would switch the count off for good. Nor is work that came and went within the
+ *  turn, so what runs now is compared with what ran at the previous turn end. */
 export class BackgroundWaits {
-  private readonly sessions = new Map<string, { running: Set<string>; moved: boolean }>();
+  private readonly sessions = new Map<string, { running: Set<string>; atLastEnd: Set<string> }>();
 
   onTasks(sessionId: string, taskIds: string[]): void {
-    const was = this.sessions.get(sessionId);
-    const running = new Set(taskIds);
-    const same = running.size === (was?.running.size ?? 0) && taskIds.every((id) => was?.running.has(id));
-    this.sessions.set(sessionId, { running, moved: was?.moved === true || !same });
+    if (taskIds.length === 0) {
+      this.sessions.delete(sessionId);
+      return;
+    }
+    const atLastEnd = this.sessions.get(sessionId)?.atLastEnd ?? new Set<string>();
+    this.sessions.set(sessionId, { running: new Set(taskIds), atLastEnd });
   }
 
-  /** Whether the turn ending now waits on such work. Asking starts the next turn's count. */
+  /** Whether the turn ending now waits on such work. Asking starts the next turn's comparison. */
   onTurnEnd(sessionId: string): boolean {
     const s = this.sessions.get(sessionId);
     if (!s) return false;
-    const waiting = s.moved && s.running.size > 0;
-    if (s.running.size === 0) this.sessions.delete(sessionId);
-    else s.moved = false;
-    return waiting;
+    const { running, atLastEnd } = s;
+    s.atLastEnd = running;
+    return running.size !== atLastEnd.size || [...running].some((id) => !atLastEnd.has(id));
   }
 }
 
