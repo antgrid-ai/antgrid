@@ -2480,22 +2480,27 @@ export const PREVIEW_CHANNEL_MESSAGE_TYPES = new Set<string>([
   "terminal:history:page",
 ]);
 
+/** A lookup, not `Extract<AbMessage, { type: T }>`: an Extract over a generic T
+ *  is compared against every member of the union at each `createMessage` call,
+ *  which made type-checking this package take minutes instead of seconds. */
+type AbMessageByType = { [M in AbMessage as M["type"]]: M };
+
 type MessagePayload<T extends AbMessage["type"]> = Omit<
-  Extract<AbMessage, { type: T }>,
+  AbMessageByType[T],
   "id" | "timestamp" | "type" | "checkoutId"
-> & Partial<Pick<Extract<AbMessage, { type: T }>, Extract<keyof Extract<AbMessage, { type: T }>, "checkoutId">>>;
+> & Partial<Pick<AbMessageByType[T], Extract<keyof AbMessageByType[T], "checkoutId">>>;
 
 export function createMessage<T extends AbMessage["type"]>(
   type: T,
   payload: MessagePayload<T>,
-): Extract<AbMessage, { type: T }> {
+): AbMessageByType[T] {
   return {
     id: crypto.randomUUID(),
     timestamp: Date.now(),
     type,
     ...(CHECKOUT_VARIABLE_MESSAGE_TYPES.has(type) && !("checkoutId" in payload) ? { checkoutId: "main" } : {}),
     ...payload,
-  } as Extract<AbMessage, { type: T }>;
+  } as AbMessageByType[T];
 }
 
 /** A `notification:push` the AGENT reported about itself (see `origin` on
