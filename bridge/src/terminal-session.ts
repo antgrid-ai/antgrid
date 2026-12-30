@@ -357,6 +357,9 @@ export const AGENT_GRACE_MS = 4000;
 export const WINDOWS_SHUTDOWN_GRACE_MS = 2000;
 
 const DEFAULT_SIGNAL: NodeJS.Signals = "SIGTERM";
+/** What a closing terminal window sends. An interactive shell ignores SIGTERM,
+ *  so asking with it spends the whole budget and ends in a force-kill. */
+const SHELL_SIGNAL: NodeJS.Signals = "SIGHUP";
 const DEFAULT_KEYSTROKES: readonly string[] = [ETX];
 const DEFAULT_KEYSTROKE_GAP_MS = 300;
 
@@ -1209,7 +1212,7 @@ export class TerminalSession {
       // `-0` is `0`, which names OUR OWN process group — the same floor
       // `killProcessTree` keeps, and for the same reason.
       if (!Number.isInteger(pty.pid) || pty.pid <= 0) return;
-      const signal = this.ask.signal ?? DEFAULT_SIGNAL;
+      const signal = this.ask.signal ?? (this.command ? DEFAULT_SIGNAL : SHELL_SIGNAL);
       try {
         process.kill(-pty.pid, signal);
       } catch {
