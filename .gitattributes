@@ -11,3 +11,7 @@ Dockerfile  text eol=lf
 # CRLF checkout (core.autocrlf=true on Windows) leaves them permanently dirty.
 # Only the *.h are tracked; the .cc/.cmake siblings are gitignored.
 generated_plugin_* text eol=lf
+
+# Bun rewrites its lockfile with LF on every install, so a CRLF checkout shows
+# it as modified each time with an empty diff.
+bun.lock    text eol=lf

@@ -28,8 +28,54 @@ permissions:
   contents: read
 
 jobs:
+  # The required check. It only collects the two jobs below, so the bridge suite
+  # can be split into any number of parts without touching the branch rules.
+  # `always()` plus the explicit comparison matter: GitHub counts a required job
+  # that was skipped because a dependency failed as passing.
   typescript:
     name: TypeScript
+    needs: [typescript-checks, bridge-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every TypeScript job passed
+        env:
+          CHECKS: ${{ needs.typescript-checks.result }}
+          BRIDGE_TESTS: ${{ needs.bridge-tests.result }}
+        run: |
+          echo "checks: $CHECKS, bridge tests: $BRIDGE_TESTS"
+          [ "$CHECKS" = success ] && [ "$BRIDGE_TESTS" = success ]
+
+  # Split because the suite mostly waits on PTYs, git and timers, one file at a
+  # time. `--shard` deals whole files out in turn, so every file runs in exactly
+  # one part.
+  bridge-tests:
+    name: Bridge tests (${{ matrix.part }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+      - name: Cache Bun install cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
+      - name: Test antgrid-bridge
+        working-directory: bridge
+        run: bun run test --shard=${{ matrix.part }}/4
+
+  typescript-checks:
+    name: TypeScript checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -62,7 +108,8 @@ jobs:
 
       # Workspaces are enumerated rather than swept with `--filter='*'`: the
       # sweep would pull in web, which needs a Postgres service and is already
-      # covered by ci-web. Failures accumulate so one broken workspace does not
+      # covered by ci-web. antgrid-bridge is typechecked here and tested in
+      # `bridge-tests`. Failures accumulate so one broken workspace does not
       # hide the state of the others.
       - name: Typecheck
         run: |
@@ -77,7 +124,7 @@ jobs:
       - name: Test
         run: |
           fail=0
-          for ws in antgrid-wire antgrid-agents antgrid-memory antgrid-bridge antgrid-relay; do
+          for ws in antgrid-wire antgrid-agents antgrid-memory antgrid-relay; do
             echo "::group::test $ws"
             bun run --filter "$ws" test || fail=1
             echo "::endgroup::"

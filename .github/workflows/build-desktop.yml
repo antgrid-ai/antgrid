@@ -66,7 +66,7 @@ concurrency:
 env:
   # Upstream cargokit's Windows resolver cannot traverse hidden AppData folders.
   PUB_CACHE: ${{ github.workspace }}/.pub-cache
-  # Keep in lockstep with .github/actions/setup-android.
+  # Keep in lockstep with .github/actions/setup-flutter.
   #
   # The SDK install is deliberately NOT cached here (no `cache: true` on
   # flutter-action) — only the pub cache is. A repo gets 10 GB of Actions cache
@@ -287,7 +287,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          # Deliberately NO restore-keys prefix (unlike setup-android's copy):
+          # Deliberately NO restore-keys prefix (unlike setup-flutter's copy):
           # actions/cache re-saves the directory as it stands, so a partial
           # restore compounds into a superset and bun never prunes the versions
           # a lockfile bump dropped.
@@ -743,7 +743,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          # Deliberately NO restore-keys prefix (unlike setup-android's copy):
+          # Deliberately NO restore-keys prefix (unlike setup-flutter's copy):
           # actions/cache re-saves the directory as it stands, so a partial
           # restore compounds into a superset and bun never prunes the versions
           # a lockfile bump dropped.
@@ -979,7 +979,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          # Deliberately NO restore-keys prefix (unlike setup-android's copy):
+          # Deliberately NO restore-keys prefix (unlike setup-flutter's copy):
           # actions/cache re-saves the directory as it stands, so a partial
           # restore compounds into a superset and bun never prunes the versions
           # a lockfile bump dropped.

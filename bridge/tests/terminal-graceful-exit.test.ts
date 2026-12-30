@@ -396,6 +396,29 @@ describe("TerminalManager.killAllGracefully", () => {
     }
   }, 40_000);
 
+  // An interactive shell ignores SIGTERM, so asking with it spent the whole
+  // budget on every shutdown with a shell open.
+  posixOnly("a plain shell leaves when asked", async () => {
+    const messages: AbMessage[] = [];
+    const manager = new TerminalManager((m) => messages.push(m), undefined, createConnState());
+    const sessions: TerminalSession[] = [];
+    manager.onSessionCreated((s) => sessions.push(s));
+    try {
+      manager.spawn({ terminalId: "t1" });
+      // Wait for the prompt: until then bash has not started ignoring SIGTERM.
+      expect(await waitFor(() => messages.find((m) => m.type === "terminal:output"), 5000)).toBeDefined();
+      await new Promise((r) => setTimeout(r, 300));
+
+      const started = Date.now();
+      expect(await manager.killAllGracefully(5000)).toBe(1);
+
+      expect(sessions[0]!.askAnswered).toBe(true);
+      expect(Date.now() - started).toBeLessThan(2500);
+    } finally {
+      manager.killAll();
+    }
+  }, 30_000);
+
   // Windows is clamped because the app force-kills the whole tree ~3s after
   // asking; POSIX polled the caller's full budget before this change and taking
   // that away would be the regression.

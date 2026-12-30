@@ -59,7 +59,7 @@ jobs:
         with:
           workflow: deploy-android.yml
           ref: ${{ github.event_name == 'schedule' && 'main' || github.ref_name }}
-          paths: app packages .github/workflows/deploy-android.yml .github/actions/setup-android
+          paths: app packages .github/workflows/deploy-android.yml .github/actions/setup-android .github/actions/setup-flutter
           token: ${{ github.token }}
 
   deploy:
