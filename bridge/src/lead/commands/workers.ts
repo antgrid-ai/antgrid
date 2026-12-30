@@ -26,6 +26,7 @@ import {
 } from "../contracts";
 import { ANSWER_FILE_MAX_BYTES } from "../answers";
 import { nextLeadBranch } from "../branch-names";
+import { assertAnswersKept, placeEarlierAnswers } from "../earlier-answers";
 import { changesView, copyChanges, readChanges, reflogMark, saveCopyChanges, type LeadCopyChanges } from "../changes";
 import { ensureEvidenceInbox, evidenceInboxDir } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome, type LineIdPrefix } from "../outbound-gate";
@@ -297,6 +298,19 @@ function firstMessage(
   };
 }
 
+/** The file of earlier answers in the agent's folder. An agent without it still has its
+ *  instruction, so a file that cannot be written holds nothing up: `missing` says so. */
+async function earlierAnswersFile(ctx: LeadCtx, taskId: string, folder: string, ids: readonly string[] | undefined): Promise<{ file?: string; missing?: true }> {
+  if (!ids || ids.length === 0) return {};
+  try {
+    const file = await placeEarlierAnswers({ abDir: ctx.deps.abDir, projectId: ctx.projectId, taskId, folder }, ids);
+    return file !== undefined ? { file } : { missing: true };
+  } catch (err) {
+    ctx.deps.reportError(err, "lead:earlierAnswers");
+    return { missing: true };
+  }
+}
+
 /** Remembers which decisions an agent was told, once the line is queued or held for approval. */
 async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
@@ -317,7 +331,7 @@ function assertWorkerTool(ctx: LeadCtx, tool: string): void {
 export async function startWorker(
   ctx: LeadCtx,
   actor: Actor,
-  input: { taskId: string; tool: string; name: string; instruction: string },
+  input: { taskId: string; tool: string; name: string; instruction: string; earlierTaskIds?: string[] | undefined },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator starts agents.");
   assertWorkerTool(ctx, input.tool);
@@ -330,6 +344,8 @@ export async function startWorker(
       "This task already has an agent; send it the work. To start over with an empty conversation, stop it with stop_worker and call restart_worker with fresh: true.",
     );
   }
+  const earlierTaskIds = input.earlierTaskIds && [...new Set(input.earlierTaskIds)];
+  if (earlierTaskIds) assertAnswersKept(ctx.deps.abDir, ctx.projectId, earlierTaskIds);
   // A task with no branch runs in the user's own folder: nothing to cut, nothing to check.
   const inFolder = task.noBranch === true;
   const base = inFolder ? "" : task.base?.branch ?? "";
@@ -411,6 +427,7 @@ export async function startWorker(
         wantRunning: true,
         profile,
       });
+      if (earlierTaskIds) t.earlierTaskIds = earlierTaskIds;
       for (const g of t.goals) if (g.state === "open") g.state = "active";
       hist(t, at, "worker_started", `Agent started: ${input.name}`);
       return true;
@@ -422,6 +439,7 @@ export async function startWorker(
     }
     settled = true;
 
+    const earlier = await earlierAnswersFile(ctx, task.id, checkoutPath, earlierTaskIds);
     try {
       await ctx.deps.sessions.start(entry.id);
     } catch (err) {
@@ -443,6 +461,7 @@ export async function startWorker(
       checkoutPath,
       ...(branch !== null ? { branch, baseBranch: base } : { inProjectFolder: true }),
       evidenceDir,
+      earlierAnswers: earlier.file,
     });
     const work = freshWork(ctx, task, input.instruction);
     const first = firstMessage(ctx, task.id, preamble, work.text);
@@ -455,6 +474,7 @@ export async function startWorker(
     if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
     const notes = [
       ...(baseFact !== undefined ? [baseFact] : []),
+      ...(earlier.missing ? ["The earlier reports could not be put in the agent's folder, so it has only your instruction."] : []),
       ...(work.allDropped ? ["Every goal was dropped while the agent was starting, so it was told to wait and did not get your instruction."] : []),
     ];
     return {
@@ -736,11 +756,13 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
       if (t) hist(t, at, "worker_replaced", `Handed to a fresh agent: ${old.name}`.slice(0, 200));
     });
     unrecorded = undefined;
+    const earlier = await earlierAnswersFile(ctx, task.id, old.profile.checkoutPath, task.earlierTaskIds);
     await ctx.deps.sessions.start(entry.id);
     const preamble = renderWorkerPreamble({
       checkoutPath: old.profile.checkoutPath,
       ...(inFolder ? { inProjectFolder: true } : { branch: old.branch ?? "", baseBranch: task.base?.branch ?? "" }),
       evidenceDir,
+      earlierAnswers: earlier.file,
     });
     const first = firstMessage(ctx, task.id, preamble, freshWork(ctx, task).text);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);

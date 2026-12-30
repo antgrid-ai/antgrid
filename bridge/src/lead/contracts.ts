@@ -187,6 +187,8 @@ export const MAX_AREAS = 4;
 export const USER_TEXT_MAX = MAX_DELIVERY_CHARS;
 /** An alias of the shared reply cap, not a second value. */
 export const LEAD_LINE_MAX = MAX_LINE_CHARS;
+/** Tasks whose kept answers one agent can be given. */
+export const MAX_EARLIER_TASKS = 5;
 export const STOP_PASSED_MAX = 200;
 export const MAX_TASKS_STORED = 300;
 export const MAX_WORKERS_STORED = 200;
@@ -824,6 +826,8 @@ export const LeadTaskSchema = z.object({
   /** When what the task found was last kept (answers.ts); it stays set while a follow-up is worked on. */
   answeredAt: Ms.optional(),
   changes: LeadTaskChangesSchema.optional(),
+  /** The tasks whose kept answers its agent was given (earlier-answers.ts), for a fresh agent to be given too. */
+  earlierTaskIds: z.array(Id).max(MAX_EARLIER_TASKS).optional(),
   /** The branch the task's work starts from. */
   base: LeadTaskBaseSchema.optional(),
   /** The branch the user asked the task's agent to work on; one task per name. */
@@ -1594,6 +1598,12 @@ export const LEAD_TOOL_SPECS = [
       tool: WorkerToolInput,
       name: Str(1, 40),
       instruction: Str(1, LEAD_LINE_MAX),
+      earlierTaskIds: z
+        .array(Id)
+        .min(1)
+        .max(MAX_EARLIER_TASKS)
+        .optional()
+        .describe("Tasks this work builds on. The agent gets their kept reports whole, as a file to look things up in; put what matters most in instruction."),
     }),
   },
   {

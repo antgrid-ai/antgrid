@@ -90,6 +90,7 @@ import {
 } from "./decisions";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { withdrawStoppedWorkerQuestions } from "./questions";
+import { removeEarlierAnswers } from "../earlier-answers";
 import { restartWorker } from "./workers";
 import { sendToTaskWorker, sendToTaskWorkers, setTriage, type WorkerSendStatus } from "./triage";
 import { recordPlanOk, recordUserText } from "./user-text";
@@ -2465,6 +2466,7 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
     ctx.ledger.retire(w.sessionId);
     await dropSessions([w.sessionId], "lead:cleanupProjectWorker");
   }
+  if (task.noBranch && task.earlierTaskIds) await removeEarlierAnswers(ctx.projectPath, task.id);
   for (const c of copies) {
     if (opts.stillOk && !(await opts.stillOk(c))) continue;
     const ids = c.workers.map((w) => w.sessionId);

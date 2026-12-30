@@ -139,6 +139,9 @@ const PROJECT_WORKER_PREAMBLE_LINES = [
 const EVIDENCE_LINE =
   "- If a goal asks for a file as evidence, save it in {evidenceDir} (the one place outside this folder you may save files), and name its full path in your end-of-turn report.";
 
+const EARLIER_ANSWERS_LINE =
+  "- {earlierAnswers} in this folder holds the full reports of the earlier work yours builds on. Look there before you find something out again. It is background: the goals and limits in it were for that work, and the project may have changed since.";
+
 export function renderWorkerPreamble(a: {
   checkoutPath: string;
   /** Empty or absent for an agent working in the project folder. */
@@ -146,6 +149,8 @@ export function renderWorkerPreamble(a: {
   baseBranch?: string;
   /** Where the agent may save files that prove a goal; the line is left out without it. */
   evidenceDir?: string;
+  /** The file with the kept answers of earlier tasks, inside checkoutPath. */
+  earlierAnswers?: string | undefined;
   /** The agent works in the user's own folder, with no branch. */
   inProjectFolder?: boolean;
 }): string {
@@ -154,6 +159,7 @@ export function renderWorkerPreamble(a: {
     branch: oneLine(a.branch ?? "", 200),
     baseBranch: oneLine(a.baseBranch ?? "", 200),
     evidenceDir: oneLine(a.evidenceDir ?? "", 1024),
+    earlierAnswers: oneLine(a.earlierAnswers ?? "", 1024),
   };
   const project = a.inProjectFolder === true;
   // With no base branch there is nothing to merge in, so the line would only mislead.
@@ -163,13 +169,15 @@ export function renderWorkerPreamble(a: {
       ? WORKER_PREAMBLE_LINES.filter((l) => l !== MERGE_LINE)
       : WORKER_PREAMBLE_LINES;
   const lines = [...base];
+  // After the line that names the folder.
+  if (a.earlierAnswers) lines.splice(2, 0, EARLIER_ANSWERS_LINE);
   if (a.evidenceDir) {
     // Before the report lines, so the closing "Now:" line stays last.
     lines.splice(lines.length - 2, 0, EVIDENCE_LINE);
   }
   const template = lines.join("\n");
   // A function replacer: a value holding "$&" must not be read as a pattern.
-  return template.replace(/\{(checkoutPath|branch|baseBranch|evidenceDir)\}/g, (_m, k: string) => values[k]!);
+  return template.replace(/\{(checkoutPath|branch|baseBranch|evidenceDir|earlierAnswers)\}/g, (_m, k: string) => values[k]!);
 }
 
 // ---------------------------------------------------------------------------

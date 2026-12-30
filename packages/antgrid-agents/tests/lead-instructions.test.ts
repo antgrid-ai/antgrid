@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(14);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(15);
 });
 
 test("rejects an empty or malformed tool list", () => {
