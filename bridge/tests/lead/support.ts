@@ -13,9 +13,6 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** Removed as a whole when the run ends, so a folder Windows would not release is not left behind. */
-const scratch = () => process.env.ANTGRID_TEST_SUITE_DIR ?? tmpdir();
-
 const templates = new Map<string, string>();
 
 /** A fresh repository copied from one built once per `key`: each git process costs
@@ -23,11 +20,11 @@ const templates = new Map<string, string>();
 export function copyOfRepo(key: string, prefix: string, build: (dir: string) => void): string {
   let template = templates.get(key);
   if (template === undefined) {
-    template = mkdtempSync(join(scratch(), "repo-template-"));
+    template = mkdtempSync(join(tmpdir(), "repo-template-"));
     build(template);
     templates.set(key, template);
   }
-  const dir = mkdtempSync(join(scratch(), prefix));
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   cpSync(template, dir, { recursive: true, preserveTimestamps: true });
   return dir;
 }
@@ -65,7 +62,7 @@ export interface Rig {
 
 export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {}): Rig {
   const repo = over.repo ?? makeRepo();
-  const abDir = mkdtempSync(join(scratch(), "antgrid-lead-ab-"));
+  const abDir = mkdtempSync(join(tmpdir(), "antgrid-lead-ab-"));
   const rows: Rig["rows"] = new Map();
   const injected: QueuedLine[] = [];
   const started: string[] = [];
