@@ -22,6 +22,7 @@ import '../carbon_confirm.dart';
 import '../carbon_disclosure_button.dart';
 import 'lead_answer_section.dart';
 import 'lead_approval_card.dart';
+import 'lead_ask_choices.dart';
 import 'lead_changed_files.dart';
 import 'lead_decision_list.dart';
 import 'lead_done_page.dart';
@@ -93,6 +94,10 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   final FocusNode _followFocus = FocusNode();
   final FocusNode _followButtonFocus = FocusNode();
 
+  /// Tells whether focus is on the question when it leaves the page.
+  final FocusNode _questionFocus = FocusNode();
+  String? _questionId;
+
   /// The follow-up field is up on a finished task's page.
   bool _following = false;
   bool _renaming = false;
@@ -150,6 +155,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     _renameFocus.dispose();
     _followFocus.dispose();
     _followButtonFocus.dispose();
+    _questionFocus.dispose();
     _ownPageFocus.dispose();
     _add.dispose();
     _rename.dispose();
@@ -225,7 +231,10 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   /// The typed text stays for the next time the field opens.
   void _closeFollowUp({bool focus = true}) {
     setState(() => _following = false);
-    if (focus) _focusNext(_followButtonFocus);
+    // An open question takes the follow-up button off the page.
+    if (focus) {
+      _focusNext(_questionId == null ? _followButtonFocus : _pageFocus);
+    }
   }
 
   /// Focuses [node] once the frame that builds its control is up. A node whose
@@ -335,6 +344,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     }
     _lastState = state;
     final task = state.taskById(widget.taskId);
+    final question = task?.state == LeadTaskState.done
+        ? leadTaskQuestion(state, widget.taskId)
+        : null;
+    if (_questionId != question?.id) {
+      // Asked before the old controls go: they take the focus with them.
+      if (_questionFocus.hasFocus) _focusNext(_pageFocus);
+      _questionId = question?.id;
+    }
     if (task == null) {
       _following = false;
       return _closedTask();
@@ -842,6 +859,20 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
           ...review,
+          if (question != null) ...[
+            const SizedBox(height: CarbonSpacing.spacing06),
+            Focus(
+              focusNode: _questionFocus,
+              canRequestFocus: false,
+              skipTraversal: true,
+              includeSemantics: false,
+              child: LeadAskChoices(
+                key: ValueKey(question.id),
+                item: question,
+                onPage: true,
+              ),
+            ),
+          ],
           if (done)
             if (task.changes case final changes? when changes.files > 0) ...[
               const SizedBox(height: CarbonSpacing.spacing06),
@@ -975,8 +1006,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               if (preview != null) ?leadClosePreviewText(task, preview),
               ?leadClosesLine(task, preview, now),
             ],
+            quiet: question != null,
             followButtonFocus: _followButtonFocus,
-            onOpenFollowUp: canFollow ? _openFollowUp : null,
+            onOpenFollowUp: canFollow && question == null
+                ? _openFollowUp
+                : null,
             following: _following,
             controller: _add,
             fieldFocus: _followFocus,

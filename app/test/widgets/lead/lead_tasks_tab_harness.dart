@@ -33,6 +33,7 @@ Future<LeadTasksTabRig> pumpLeadTasksTab(
   List<Override> overrides = const [],
   LeadTaskDetailModel? detail,
   Widget? above,
+  TransitionBuilder? builder,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -66,6 +67,7 @@ Future<LeadTasksTabRig> pumpLeadTasksTab(
       container: container,
       child: MaterialApp(
         theme: buildAbTheme(),
+        builder: builder,
         home: AbCarbonScope(
           density: size.width < 600
               ? CarbonDensity.touch

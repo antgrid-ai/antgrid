@@ -279,6 +279,7 @@ class LeadTaskFooter extends StatelessWidget {
     required this.onClose,
     required this.helper,
     required this.phone,
+    this.quiet = false,
     this.followButtonFocus,
     this.onOpenFollowUp,
     this.following = false,
@@ -297,6 +298,9 @@ class LeadTaskFooter extends StatelessWidget {
   /// as far as each is known.
   final List<String> helper;
   final bool phone;
+
+  /// Something above holds the page's primary button, so none here is one.
+  final bool quiet;
 
   final FocusNode? followButtonFocus;
 
@@ -349,6 +353,7 @@ class LeadTaskFooter extends StatelessWidget {
     final size = phone ? CarbonButtonSize.large : CarbonButtonSize.medium;
     Widget button({required bool enabled}) => CarbonButton(
       label: kLeadQuestionSend,
+      kind: quiet ? CarbonButtonKind.tertiary : CarbonButtonKind.primary,
       size: size,
       expand: phone,
       busy: sending,
@@ -401,6 +406,7 @@ class LeadTaskFooter extends StatelessWidget {
     final size = phone ? CarbonButtonSize.large : CarbonButtonSize.medium;
     final close = CarbonButton(
       label: closeLabel,
+      kind: quiet ? CarbonButtonKind.tertiary : CarbonButtonKind.primary,
       size: size,
       expand: phone,
       onPressed: onClose,
@@ -425,7 +431,12 @@ class LeadTaskFooter extends StatelessWidget {
     if (follow == null) return close;
     return LayoutBuilder(
       builder: (context, constraints) =>
-          _fitsBeside(context, t, constraints.maxWidth)
+          leadButtonsFitBeside(
+            context,
+            [closeLabel, kLeadFollowUp],
+            width: constraints.maxWidth,
+            gap: CarbonBorders.hairline,
+          )
           ? CarbonButtonSet(
               alignment: CarbonButtonSetAlignment.fill,
               children: [close, follow],
@@ -439,17 +450,23 @@ class LeadTaskFooter extends StatelessWidget {
             ),
     );
   }
+}
 
-  /// Whether both labels fit on one line in half of [width] each.
-  bool _fitsBeside(BuildContext context, CarbonThemeData t, double width) {
-    final room =
-        (width - CarbonBorders.hairline) / 2 - 2 * CarbonSpacing.spacing05;
-    final style = DefaultTextStyle.of(context).style.merge(t.typography.control);
-    return [
-      closeLabel,
-      kLeadFollowUp,
-    ].every((text) => measureTextWidth(context, text, style) <= room);
-  }
+/// Whether buttons with [labels] can share [width] equally with every label on
+/// one line.
+bool leadButtonsFitBeside(
+  BuildContext context,
+  List<String> labels, {
+  required double width,
+  required double gap,
+}) {
+  final room =
+      (width - gap * (labels.length - 1)) / labels.length -
+      2 * CarbonSpacing.spacing05;
+  final style = DefaultTextStyle.of(
+    context,
+  ).style.merge(CarbonTheme.of(context).typography.control);
+  return labels.every((text) => measureTextWidth(context, text, style) <= room);
 }
 
 /// How much of the page a footer may cover before it scrolls with it instead.

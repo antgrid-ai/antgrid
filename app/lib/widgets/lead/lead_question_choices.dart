@@ -1,11 +1,14 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/services.dart' show KeyUpEvent, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 
 import '../../lead/lead_stepper_strings.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import 'lead_approval_card.dart' show LeadCardScroll;
+import 'lead_row_press.dart';
 import 'lead_selectable.dart';
+import 'lead_task_review.dart' show leadButtonsFitBeside;
 
 @immutable
 class LeadChoiceOption {
@@ -45,6 +48,53 @@ class LeadChoiceAnswer {
   final String? text;
 }
 
+/// What the user has picked and typed for one question set. It is kept in
+/// [PageStorage] under the set's draft key, so every copy of the set, on screen
+/// or closed, reads and changes the same answer.
+class LeadChoiceDraft extends ChangeNotifier {
+  final Map<String, String?> picks = {};
+  final Map<String, TextEditingController> texts = {};
+  final Set<String> elseOn = {};
+
+  /// 0-based question; equal to the question count on the review step.
+  int step = 0;
+
+  /// Whether the running request came from the set's Send: the hosting card can
+  /// be busy with another button's answer.
+  bool sent = false;
+
+  /// An answer is on its way.
+  bool sending = false;
+
+  /// The bridge already has an answer, so nothing more can be sent.
+  bool answered = false;
+
+  /// The question as last shown when the bridge had its answer, which holds
+  /// [sending] or [answered] until it leaves.
+  Object? lockedFor;
+
+  /// Gives no notice, so a build can call it.
+  void unlock() {
+    sending = false;
+    answered = false;
+    lockedFor = null;
+  }
+
+  static LeadChoiceDraft of(
+    BuildContext context,
+    PageStorageBucket bucket,
+    Object key,
+  ) {
+    final saved = bucket.readState(context, identifier: key);
+    if (saved is LeadChoiceDraft) return saved;
+    final draft = LeadChoiceDraft();
+    bucket.writeState(context, draft, identifier: key);
+    return draft;
+  }
+
+  void changed() => notifyListeners();
+}
+
 /// Single-select questions, each with a "Something else" typed answer. With
 /// [onSend] and several questions they are a wizard: one question a step, then
 /// a review step that sends. Otherwise they stack, so a parent that confirms
@@ -63,16 +113,20 @@ class LeadQuestionChoices extends StatefulWidget {
     this.trailing = const [],
     this.extraButtons = const [],
     this.draftKey,
+    this.onPage = false,
   });
 
-  /// Names this question set in the ambient [PageStorage]: its picks, typed
-  /// text and step are kept there and restored on remount, so a host that
-  /// closes (the phone's sheet) does not lose a half-made answer. Null keeps
-  /// nothing.
+  /// Names this question set's [LeadChoiceDraft] in the ambient [PageStorage],
+  /// so a host that closes (the phone's sheet) does not lose a half-made answer
+  /// and a second copy of the set shows the same one. Null keeps nothing.
   final Object? draftKey;
 
   final List<LeadChoiceQuestion> questions;
   final String sendLabel;
+
+  /// The questions are sections of a page, not the content of a card: each is
+  /// its own heading, and the options line up with the page's text.
+  final bool onPage;
 
   /// Scroll with the questions, above and below them, so a card that hosts
   /// these keeps only the buttons fixed.
@@ -96,23 +150,31 @@ class LeadQuestionChoices extends StatefulWidget {
 }
 
 class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
-  /// Whether the running request came from this form's Send: the card can be
-  /// busy with another button's answer.
-  bool _sent = false;
+  late final LeadChoiceDraft _draft;
 
-  final Map<String, String?> _picks = {};
-  final Map<String, TextEditingController> _texts = {};
-  final Set<String> _elseOn = {};
+  /// Whether [_draft] outlives this state.
+  bool _kept = false;
 
-  /// 0-based question; equal to the question count on the review step.
-  int _step = 0;
+  final FocusNode _sendFocus = FocusNode();
+
+  Map<String, String?> get _picks => _draft.picks;
+  Map<String, TextEditingController> get _texts => _draft.texts;
+  Set<String> get _elseOn => _draft.elseOn;
+  int get _step => _draft.step;
 
   bool get _wizard => widget.onSend != null && widget.questions.length > 1;
 
   @override
   void initState() {
     super.initState();
-    _restoreDraft();
+    final key = widget.draftKey;
+    final bucket = PageStorage.maybeOf(context);
+    _kept = key != null && bucket != null;
+    _draft = _kept
+        ? LeadChoiceDraft.of(context, bucket!, key!)
+        : LeadChoiceDraft();
+    _draft.addListener(_draftChanged);
+    if (!widget.busy) _draft.sent = false;
     _sync();
     _notifyAfterFrame();
   }
@@ -120,12 +182,12 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
   @override
   void didUpdateWidget(LeadQuestionChoices old) {
     super.didUpdateWidget(old);
-    if (old.busy && !widget.busy) _sent = false;
+    if (old.busy && !widget.busy) _draft.sent = false;
     // Only a changed pick is reported: a parent that rebuilds on onChanged
     // hands over a new question list each time, so reporting every update
     // would loop.
     if (_sync()) _notifyAfterFrame();
-    if (_step > widget.questions.length) _step = 0;
+    if (_step > widget.questions.length) _draft.step = 0;
   }
 
   void _notifyAfterFrame() {
@@ -134,43 +196,9 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
     });
   }
 
-  void _restoreDraft() {
-    final key = widget.draftKey;
-    if (key == null) return;
-    final saved = PageStorage.maybeOf(context)?.readState(
-      context,
-      identifier: key,
-    );
-    if (saved is! Map) return;
-    final picks = saved['picks'];
-    if (picks is Map) {
-      for (final e in picks.entries) {
-        _picks[e.key as String] = e.value as String?;
-      }
-    }
-    final elseOn = saved['elseOn'];
-    if (elseOn is List) _elseOn.addAll(elseOn.cast<String>());
-    final texts = saved['texts'];
-    if (texts is Map) {
-      for (final e in texts.entries) {
-        _texts[e.key as String] = TextEditingController(
-          text: e.value as String,
-        );
-      }
-    }
-    final step = saved['step'];
-    if (step is int) _step = step;
-  }
-
-  void _saveDraft() {
-    final key = widget.draftKey;
-    if (key == null) return;
-    PageStorage.maybeOf(context)?.writeState(context, <String, Object?>{
-      'picks': Map<String, String?>.of(_picks),
-      'elseOn': _elseOn.toList(),
-      'texts': {for (final e in _texts.entries) e.key: e.value.text},
-      'step': _step,
-    }, identifier: key);
+  void _draftChanged() {
+    setState(() {});
+    _notify();
   }
 
   /// True when any pick changed.
@@ -196,8 +224,13 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
 
   @override
   void dispose() {
-    for (final t in _texts.values) {
-      t.dispose();
+    _sendFocus.dispose();
+    _draft.removeListener(_draftChanged);
+    if (!_kept) {
+      for (final t in _texts.values) {
+        t.dispose();
+      }
+      _draft.dispose();
     }
     super.dispose();
   }
@@ -225,27 +258,39 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
 
   void _notify() => widget.onChanged?.call(_answers);
 
+  /// Leaves the typed text for a way back: arrow keys pick as they pass.
   void _pick(String questionId, String optionId) {
-    _texts[questionId]?.clear();
-    setState(() {
-      _elseOn.remove(questionId);
-      _picks[questionId] = optionId;
-    });
-    _notify();
+    _elseOn.remove(questionId);
+    _picks[questionId] = optionId;
+    _draft.changed();
   }
 
   void _pickElse(String questionId) {
-    setState(() {
-      _elseOn.add(questionId);
-      _picks[questionId] = null;
-    });
-    _notify();
+    _elseOn.add(questionId);
+    _picks[questionId] = null;
+    _draft.changed();
   }
 
-  void _typed() {
-    setState(() {});
-    _notify();
+  void _goTo(int step) {
+    _draft.step = step;
+    _draft.changed();
   }
+
+  void _send(List<LeadChoiceAnswer> answers) {
+    // A click outside a field makes it drop the focus, and sending turns off
+    // every control but this one. Someone typing elsewhere keeps it.
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus is FocusScopeNode ||
+        focus?.context
+                ?.findAncestorStateOfType<_LeadQuestionChoicesState>() ==
+            this) {
+      _sendFocus.requestFocus();
+    }
+    _draft.sent = true;
+    widget.onSend!(answers);
+  }
+
+  bool get _locked => widget.busy || _draft.answered;
 
   List<Widget> _questionBlock(CarbonThemeData theme, int i) {
     final c = theme.colors;
@@ -263,28 +308,45 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
       );
       out.add(const SizedBox(height: CarbonSpacing.spacing02));
     }
+    final onPage = widget.onPage;
     out.add(
-      LeadSelectable(
-        child: Text(q.text, style: ty.body.copyWith(color: c.textPrimary)),
+      Semantics(
+        header: onPage,
+        child: LeadSelectable(
+          child: Text(
+            q.text,
+            style: (onPage ? ty.heading : ty.body).copyWith(
+              color: c.textPrimary,
+            ),
+          ),
+        ),
       ),
     );
-    for (final o in q.options) {
-      out.add(const SizedBox(height: CarbonSpacing.spacing01));
-      out.add(
-        LeadRadioRow(
-          label: o.recommended ? leadRecommendedLabel(o.label) : o.label,
-          detail: o.detail,
-          selected: !elseSelected && _picks[q.id] == o.id,
-          onPressed: widget.busy ? null : () => _pick(q.id, o.id),
-        ),
-      );
-    }
-    out.add(const SizedBox(height: CarbonSpacing.spacing01));
     out.add(
-      LeadRadioRow(
-        label: kLeadSomethingElse,
-        selected: elseSelected,
-        onPressed: widget.busy ? null : () => _pickElse(q.id),
+      LeadRadioGroup(
+        children: [
+          for (final (i, o) in q.options.indexed) ...[
+            SizedBox(
+              height: onPage && i == 0
+                  ? CarbonSpacing.spacing03
+                  : CarbonSpacing.spacing01,
+            ),
+            LeadRadioRow(
+              bleeds: onPage,
+              label: o.recommended ? leadRecommendedLabel(o.label) : o.label,
+              detail: o.detail,
+              selected: !elseSelected && _picks[q.id] == o.id,
+              onPressed: _locked ? null : () => _pick(q.id, o.id),
+            ),
+          ],
+          const SizedBox(height: CarbonSpacing.spacing01),
+          LeadRadioRow(
+            bleeds: onPage,
+            label: kLeadSomethingElse,
+            selected: elseSelected,
+            onPressed: _locked ? null : () => _pickElse(q.id),
+          ),
+        ],
       ),
     );
     if (elseSelected) {
@@ -295,8 +357,8 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
           label: kLeadSomethingElseHint,
           maxLength: 1000,
           maxLines: 4,
-          enabled: !widget.busy,
-          onChanged: (_) => _typed(),
+          enabled: !_locked,
+          onChanged: (_) => _draft.changed(),
         ),
       );
     }
@@ -379,7 +441,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
               button: true,
               label: kLeadWizardChange,
               semanticLabel: '$kLeadWizardChange: ${q.text}',
-              onPressed: () => setState(() => _step = i),
+              onPressed: _locked ? null : () => _goTo(i),
             ),
           ],
         ),
@@ -392,11 +454,39 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
     );
   }
 
+  /// Side by side even on a phone, like a Carbon modal footer: a stacked pair
+  /// takes a row of the options' room on every step, so only labels that would
+  /// break stack.
+  Widget _phoneButtons(List<Widget> buttons) => LayoutBuilder(
+    builder: (context, box) {
+      const gap = CarbonSpacing.spacing03;
+      final labels = [
+        for (final b in buttons.whereType<CarbonButton>()) b.label ?? '',
+      ];
+      if (buttons.length > 1 &&
+          !leadButtonsFitBeside(
+            context,
+            labels,
+            width: box.maxWidth,
+            gap: gap,
+          )) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          spacing: gap,
+          // The primary on top: a wizard's is last.
+          children: _wizard ? buttons.reversed.toList() : buttons,
+        );
+      }
+      return Row(
+        spacing: gap,
+        children: [for (final b in buttons) Expanded(child: b)],
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
-    // Every pick, keystroke and step ends in a rebuild, so saving here covers
-    // them all, including a sheet closing mid-edit.
-    _saveDraft();
     final theme = CarbonTheme.of(context);
     final c = theme.colors;
     final ty = theme.typography;
@@ -435,7 +525,7 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
           label: kLeadWizardBack,
           kind: CarbonButtonKind.secondary,
           expand: phone,
-          onPressed: widget.busy ? null : () => setState(() => _step--),
+          onPressed: _locked ? null : () => _goTo(_step - 1),
         ),
       );
     }
@@ -446,9 +536,9 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
           label: _step == n - 1 ? kLeadWizardReviewButton : kLeadWizardNext,
           kind: CarbonButtonKind.primary,
           expand: phone,
-          onPressed: widget.busy || here == null
+          onPressed: _locked || here == null
               ? null
-              : () => setState(() => _step++),
+              : () => _goTo(_step + 1),
         ),
       );
     } else if (onSend != null) {
@@ -457,15 +547,15 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
           label: widget.sendLabel,
           kind: CarbonButtonKind.primary,
           expand: phone,
-          busy: widget.busy && _sent,
-          onPressed: (widget.busy && _sent)
+          focusNode: _sendFocus,
+          // Keeps the focus here until the answered question leaves.
+          focusableWhenDisabled: _draft.answered,
+          busy: widget.busy && _draft.sent,
+          onPressed: (widget.busy && _draft.sent)
               ? () {}
-              : widget.busy || answers == null
+              : _locked || answers == null
               ? null
-              : () {
-                  _sent = true;
-                  onSend(answers);
-                },
+              : () => _send(answers),
         ),
       );
     }
@@ -474,17 +564,8 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
     if (buttons.isNotEmpty) {
       footer.add(const SizedBox(height: CarbonSpacing.spacing04));
       footer.add(
-        // Side by side even on a phone, like a Carbon modal footer: a stacked
-        // pair would take a row of the options' room on every step.
         phone
-            ? Row(
-                children: [
-                  for (var i = 0; i < buttons.length; i++) ...[
-                    if (i > 0) const SizedBox(width: CarbonSpacing.spacing03),
-                    Expanded(child: buttons[i]),
-                  ],
-                ],
-              )
+            ? _phoneButtons(buttons)
             : Align(
                 // Stepping through questions is a wizard, where Carbon puts the
                 // primary last, on the right.
@@ -499,9 +580,17 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
               ),
       );
     }
-    if (note != null && note.isNotEmpty && (!wizard || reviewing)) {
+    // An answered set says so on any step: its controls are all off.
+    if (note != null &&
+        note.isNotEmpty &&
+        (!wizard || reviewing || _draft.answered)) {
       footer.add(const SizedBox(height: CarbonSpacing.spacing03));
-      footer.add(Text(note, style: ty.body.copyWith(color: c.textSecondary)));
+      footer.add(
+        Semantics(
+          liveRegion: _draft.answered,
+          child: Text(note, style: ty.body.copyWith(color: c.textSecondary)),
+        ),
+      );
     }
 
     return LeadCardScroll(
@@ -509,6 +598,50 @@ class _LeadQuestionChoicesState extends State<LeadQuestionChoices> {
       footer: footer,
     );
   }
+}
+
+/// Arrow keys move within one question's options and pick as they go, as in a
+/// radio group.
+class LeadRadioGroup extends StatelessWidget {
+  const LeadRadioGroup({super.key, required this.children});
+
+  final List<Widget> children;
+
+  KeyEventResult _onKey(FocusNode group, KeyEvent event) {
+    final by = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowDown || LogicalKeyboardKey.arrowRight => 1,
+      LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowLeft => -1,
+      _ => 0,
+    };
+    if (by == 0 || event is KeyUpEvent) return KeyEventResult.ignored;
+    final rows = group.traversalDescendants.toList()
+      ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+    final at = rows.indexWhere((r) => r.hasPrimaryFocus);
+    if (at < 0) return KeyEventResult.ignored;
+    final next = rows[(at + by) % rows.length];
+    next.requestFocus();
+    Scrollable.ensureVisible(
+      next.context!,
+      alignmentPolicy: by > 0
+          ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+          : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    );
+    Actions.maybeInvoke(next.context!, const ActivateIntent());
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    includeSemantics: false,
+    onKeyEvent: _onKey,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    ),
+  );
 }
 
 /// A radio row rather than a clickable tile: a tile's arrow says a tap moves
@@ -520,12 +653,16 @@ class LeadRadioRow extends StatelessWidget {
     this.detail,
     required this.selected,
     required this.onPressed,
+    this.bleeds = false,
   });
 
   final String label;
   final String? detail;
   final bool selected;
   final VoidCallback? onPressed;
+
+  /// As on [LeadLinkRow]. Only the mark then shows a pick at rest.
+  final bool bleeds;
 
   @override
   Widget build(BuildContext context) {
@@ -535,64 +672,78 @@ class LeadRadioRow extends StatelessWidget {
     final enabled = onPressed != null;
     final detail = this.detail;
     final hasDetail = detail != null && detail.isNotEmpty;
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: theme.controlHeight),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: bleeds ? 0 : CarbonSpacing.spacing03,
+          vertical: CarbonSpacing.spacing02,
+        ),
+        child: Row(
+          children: [
+            _RadioMark(
+              selected: selected,
+              color: enabled ? c.iconPrimary : c.iconDisabled,
+            ),
+            const SizedBox(width: CarbonSpacing.spacing03),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: ty.body.copyWith(
+                      color: enabled ? c.textPrimary : c.textDisabled,
+                    ),
+                  ),
+                  if (hasDetail)
+                    Text(
+                      detail,
+                      style: ty.helper.copyWith(
+                        color: enabled ? c.textSecondary : c.textDisabled,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return CarbonInteraction(
+      // The arrow keys go on from the option last picked, clicked or not.
+      requestFocusOnTap: true,
       label: hasDetail ? '$label. $detail' : label,
       selected: selected,
       checked: selected,
       inMutuallyExclusiveGroup: true,
       excludeChildSemantics: true,
       onPressed: onPressed,
-      builder: (context, s, _) => CarbonFocusRing(
-        visible: s.focusVisible,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: theme.controlHeight),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: s.pressed
-                  ? c.layerActive01
-                  : s.hovered
-                  ? c.layerHover01
-                  : selected
-                  ? c.layerSelected01
-                  : null,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: CarbonSpacing.spacing03,
-                vertical: CarbonSpacing.spacing02,
-              ),
-              child: Row(
-                children: [
-                  _RadioMark(
-                    selected: selected,
-                    color: enabled ? c.iconPrimary : c.iconDisabled,
-                  ),
-                  const SizedBox(width: CarbonSpacing.spacing03),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          label,
-                          style: ty.body.copyWith(
-                            color: enabled ? c.textPrimary : c.textDisabled,
-                          ),
-                        ),
-                        if (hasDetail)
-                          Text(
-                            detail,
-                            style: ty.helper.copyWith(color: c.textSecondary),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
+      child: content,
+      builder: (context, s, child) => bleeds
+          ? LeadRowSurface(
+              fill: leadRowFill(context, s),
+              focusVisible: s.focusVisible,
+              child: child!,
+            )
+          : CarbonFocusRing(
+              visible: s.focusVisible,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: s.pressed
+                      ? c.layerActive01
+                      : s.hovered
+                      ? selected
+                            ? c.layerSelectedHover01
+                            : c.layerHover01
+                      : selected
+                      ? c.layerSelected01
+                      : null,
+                ),
+                child: child,
               ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

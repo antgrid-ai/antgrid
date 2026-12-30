@@ -163,7 +163,7 @@ void main() {
     expect(sent!.single.text, isNull);
   });
 
-  testWidgets('typing clears the pick and picking clears the text', (
+  testWidgets('a typed answer and a pick replace each other', (
     tester,
   ) async {
     List<LeadChoiceAnswer>? sent;

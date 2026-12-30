@@ -77,6 +77,7 @@ const _migrated = <String>[
   'lib/widgets/lead/lead_confirm_card.dart',
   'lib/widgets/lead/lead_chat_rows.dart',
   'lib/widgets/lead/lead_approval_card.dart',
+  'lib/widgets/lead/lead_ask_choices.dart',
   'lib/widgets/lead/lead_needs_you_card.dart',
   'lib/widgets/lead/lead_task_panel.dart',
   'lib/widgets/lead/lead_task_review.dart',
