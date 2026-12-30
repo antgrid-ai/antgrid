@@ -2098,6 +2098,72 @@ describe("ClaudeDriver turns Claude starts itself", () => {
       ...earlier, ["turn-start", "resumed:1"], ["item-added", "resumed:1", "msg:u3"], ["turn-end", "resumed:1"],
     ]);
   });
+
+  it("ending does not refuse what a background subagent is still asking", async () => {
+    const { driver, sent, fake } = await waiting("Agent");
+    fake.emit(call("s1", "sub1", "Bash", { command: "rm x" }, "tu1"));
+    await flush();
+    const cut = (driver as any).makeCanUseTool();
+    let decided: any;
+    const ask = (toolUseID: string) => cut("Bash", { command: "rm x" }, { toolUseID, requestId: toolUseID });
+    void ask("sub1").then((d: any) => { decided = d; });
+    const open = () => driver.liveFrames().filter((m) => m.type === "agent:permission-request") as any[];
+    fake.emit(text("u3", "the other task is done"));
+    fake.emit(result("task-notification"));
+    await flush();
+    expect(decided).toBeUndefined();
+    // Asked again after the turn end, which drops open requests everywhere else.
+    expect(open()).toHaveLength(1);
+    expect(open()[0]).toMatchObject({ itemId: "tool:sub1", command: "rm x" });
+    expect(sent.lastIndexOf(open()[0])).toBeGreaterThan(sent.findLastIndex((m) => m.type === "agent:turn-end"));
+    driver.resolvePermission(open()[0].permissionId, "once");
+    await flush();
+    expect(decided).toEqual({ behavior: "allow", updatedInput: { command: "rm x" } });
+
+    // Stopping the turn stops the subagent as well, so nothing waits on its request.
+    const stopped = ask("sub1");
+    fake.emit(text("u4", "looking"));
+    await flush();
+    await driver.cancel("turn-2");
+    fake.emit(result("task-notification"));
+    expect((await stopped).behavior).toBe("deny");
+    expect(open()).toHaveLength(0);
+  });
+
+  it("a snapshot keeps the live id of a finished turn whose background work still runs", async () => {
+    const disk = [
+      { type: "user", uuid: "p1", message: { role: "user", content: "run the tests" } },
+      { type: "assistant", uuid: "u1", message: { content: [{ type: "tool_use", id: "tu1", name: "Agent", input: {} }] } },
+    ];
+    const { driver, fake } = await waiting("Agent", { cwd: "/repo", readTranscript: () => disk });
+    const turnIds = async () => [...new Set((await driver.getTranscriptSnapshot()).map((m: any) => m.turnId))];
+    expect(await turnIds()).toEqual(["turn-0"]);
+    fake.emit(settled);
+    await flush();
+    expect(await turnIds()).toEqual(["resumed:0"]);
+  });
+
+  it("a snapshot does not take the previous self-started turn for the live one", async () => {
+    const disk = [
+      { type: "user", uuid: "p1", message: { role: "user", content: "run the tests" } },
+      { type: "assistant", uuid: "u2", message: { content: [{ type: "text", text: "waiting" }] } },
+      { type: "user", uuid: "n1", message: { role: "user", content: "" } },
+      { type: "assistant", uuid: "u3", message: { content: [{ type: "tool_use", id: "tu2", name: "Bash", input: {} }] } },
+    ];
+    const { driver, fake } = await waiting("Bash", { cwd: "/repo", readTranscript: () => disk });
+    fake.emit(settled);
+    fake.emit(call("u3", "tu2", "Bash", { run_in_background: true }));
+    fake.emit({ type: "system", subtype: "task_started", task_id: "task-2", tool_use_id: "tu2", description: "tests again" });
+    fake.emit(result("task-notification"));
+    // Settling sends tu2's item again, after the turn that launched it ended.
+    fake.emit({ ...settled, task_id: "task-2", tool_use_id: "tu2" });
+    fake.emit(text("u4", "done"));
+    await flush();
+    expect(driver.liveTurnId()).toBe("turn-2");
+    const frames = await driver.getTranscriptSnapshot();
+    expect(frames.some((m: any) => m.turnId === "turn-2")).toBe(false);
+    expect(frames.at(-1)).toMatchObject({ type: "agent:turn-end", turnId: "resumed:1" });
+  });
 });
 
 describe("createDriver memory preapproval", () => {

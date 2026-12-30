@@ -204,6 +204,24 @@ export function adoptSelfStartedTurn(frames: AbMessage[], turnId: string, sent: 
   ];
 }
 
+/** Give each finished turn that launched work still running its live id back.
+ *  That work keeps sending frames under the live id, and a client that knows the
+ *  turn only as `resumed:N` would open a second turn for them that nothing ends.
+ *  [launches] maps a launching tool item to the turn it ran in. */
+export function keepLaunchTurnIds(frames: AbMessage[], launches: ReadonlyMap<string, string>): AbMessage[] {
+  const liveIds = new Map<string, string>();
+  for (const f of frames) {
+    if (f.type !== "agent:item-added") continue;
+    const live = launches.get(f.itemId);
+    if (live !== undefined) liveIds.set(f.turnId, live);
+  }
+  if (liveIds.size === 0) return frames;
+  return frames.map((f) => {
+    const live = liveIds.get((f as { turnId?: string }).turnId ?? "");
+    return live === undefined ? f : ({ ...f, turnId: live } as AbMessage);
+  });
+}
+
 type PromptFrame = { itemId: string; timestamp: number; item: { text?: string } };
 
 function lastReplayTurn(frames: AbMessage[]): { lastStart: number; tail: AbMessage[]; prompt?: PromptFrame } {

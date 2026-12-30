@@ -17,7 +17,7 @@ import { CLAUDE_IN_CHROME_SERVER, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, leadVio
 import { BUS_MCP_SERVER } from "../mcp-commands";
 import { agentError } from "../../structured/agent-error";
 import { denyMessage, shellCommandText } from "../../structured/permission-command";
-import { adoptLiveTurn, adoptSelfStartedTurn, claudeResumeReplay } from "./resume-replay";
+import { adoptLiveTurn, adoptSelfStartedTurn, claudeResumeReplay, keepLaunchTurnIds } from "./resume-replay";
 import { readClaudeTranscript } from "./transcript-read";
 import { logger } from "../../host";
 import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES, WORKER_FULL_ACCESS_ROW } from "./permission-modes";
@@ -638,6 +638,12 @@ export class ClaudeDriver extends ChatSession {
     this.pushHistory({ type: "user", message: { role: "user", content: "" } });
   }
 
+  /** Several pieces of background work can run at once, so a turn that reports
+   *  one of them can end while the subagent of another waits for the user. */
+  protected override promptOutlivesTurn(itemId: string): boolean {
+    return this.subagentCalls.has(itemId);
+  }
+
   private onTaskStarted(c: any): void {
     if (!c?.task_id || c.skip_transcript) return;
     const itemId = c.tool_use_id ? `tool:${c.tool_use_id}` : undefined;
@@ -1154,10 +1160,16 @@ export class ClaudeDriver extends ChatSession {
   async revert(_t: { turnId?: string; itemId?: string; messageId?: string }): Promise<void> {}
 
   protected async transcriptSnapshot(): Promise<AbMessage[]> {
-    const frames = await this.replayTranscript();
+    const replay = await this.replayTranscript();
     const turnId = this.activeTurnId;
+    const launches = new Map<string, string>();
+    for (const t of this.backgroundTasks.values()) {
+      // The live turn is the adopt functions' to relabel: they also drop its turn-end.
+      if (t.itemId && t.turnId && t.turnId !== turnId) launches.set(t.itemId, t.turnId);
+    }
+    const frames = keepLaunchTurnIds(replay, launches);
     if (!turnId) return frames;
-    if (turnId === this.selfStartedTurnId) return adoptSelfStartedTurn(frames, turnId, (id) => this.itemSeen(id));
+    if (turnId === this.selfStartedTurnId) return adoptSelfStartedTurn(frames, turnId, (id) => this.itemSentIn(id, turnId));
     const live = this.livePrompt;
     return live?.turnId === turnId ? adoptLiveTurn(frames, live) : frames;
   }
