@@ -40,7 +40,7 @@ void main() {
     await pumpCarbon(tester, _il0(CarbonInlineLoadingStatus.active));
     expect(find.byType(CarbonSpinner), findsOneWidget);
     expect(find.text('Saving'), findsOneWidget);
-    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    expect(await indicatorAnimates(tester), isTrue);
   });
 
   testWidgets('finished and error show their icons, no spinner, no ticks', (
@@ -54,7 +54,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(find.byType(CarbonSpinner), findsNothing);
       expect(find.byType(CarbonIcon), findsOneWidget);
-      expect(tester.binding.transientCallbackCount, 0);
+      expect(await indicatorAnimates(tester), isFalse);
     }
   });
 
@@ -62,7 +62,7 @@ void main() {
     await pumpCarbon(tester, _il0(CarbonInlineLoadingStatus.inactive));
     expect(find.byType(CarbonSpinner), findsNothing);
     expect(find.byType(CarbonIcon), findsNothing);
-    expect(tester.binding.transientCallbackCount, 0);
+    expect(await indicatorAnimates(tester), isFalse);
   });
 
   testWidgets('description stays at the same x in every status with an '
@@ -84,14 +84,12 @@ void main() {
       _il0(CarbonInlineLoadingStatus.active),
       reduceMotion: true,
     );
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.binding.transientCallbackCount, 0);
+    expect(await indicatorAnimates(tester), isFalse);
     await pumpCarbon(
       tester,
       TickerMode(enabled: false, child: _il0(CarbonInlineLoadingStatus.active)),
     );
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.binding.transientCallbackCount, 0);
+    expect(await indicatorAnimates(tester), isFalse);
   });
 
   testWidgets('status changes announce through a live region keyed to status', (
@@ -211,13 +209,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('density switch keeps the widget mounted', (tester) async {
+  testWidgets('density switch keeps the spinner running', (tester) async {
     final harness = await pumpCarbon(
       tester,
       _il0(CarbonInlineLoadingStatus.active),
     );
-    final state = tester.state(find.byType(CarbonSpinner));
     await harness.setDensity(tester, CarbonDensity.touch);
-    expect(tester.state(find.byType(CarbonSpinner)), same(state));
+    expect(await indicatorAnimates(tester), isTrue);
   });
 }

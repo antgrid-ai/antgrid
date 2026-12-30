@@ -758,18 +758,18 @@ void main() {
           ),
         ),
       );
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(await indicatorAnimates(tester), isTrue);
       value.value = 'b';
       await tester.pump();
       value.value = 'a';
       await tester.pump();
       value.value = 'b';
       await tester.pump();
-      // Spinner A is hidden now: no ticker runs.
-      expect(tester.binding.transientCallbackCount, 0);
+      // Spinner A is hidden now: it stands still.
+      expect(await indicatorAnimates(tester), isFalse);
       value.value = 'a';
       await tester.pump();
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+      expect(await indicatorAnimates(tester), isTrue);
       // The hidden B button is unreachable by focus traversal.
       final bButton = find.text('In B', skipOffstage: false);
       final node = Focus.of(tester.element(bButton));

@@ -37,6 +37,7 @@ export 'src/foundations/colors.dart';
 export 'src/foundations/contrast.dart';
 export 'src/foundations/icons.dart'
     show CarbonIcon, CarbonIcons, carbonIconsVersion;
+export 'src/foundations/indicator_clock.dart';
 export 'src/foundations/licenses.dart';
 export 'src/foundations/localizations.dart';
 export 'src/foundations/theme.dart';
