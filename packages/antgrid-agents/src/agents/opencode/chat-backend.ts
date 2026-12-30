@@ -1,6 +1,6 @@
-import { type AbMessage } from "../../protocol";
+import type { AbMessage, AgentError } from "../../protocol";
 import type { DriverLifecycleEvent } from "../types";
-import { mapPart, mapPlanEntries, mapTokens, mapOpencodeError } from "./mapping";
+import { isFinalOpencodeFailure, mapPart, mapPlanEntries, mapTokens, mapOpencodeError } from "./mapping";
 import { opencodeResumeReplay } from "./resume-replay";
 import { agentError } from "../../structured/agent-error";
 import { subtask } from "../../structured/tool-card";
@@ -594,16 +594,19 @@ export class OpencodeDriver extends ChatSession {
   }
 
   // A terminal error means opencode's own unbounded retry loop gave up, so this
-  // park is NOT self-resuming — the engine's timer has to nudge. mapOpencodeError
-  // recognizes only a few names, so everything outside them is the transient
-  // bucket: auth and context_overflow are the failures a wait cannot fix, and
-  // they keep the ordinary judge-and-escalate path.
-  private reportTerminalFailure(raw: any, category: string): void {
-    if (raw?.data?.statusCode === 429) {
+  // park is NOT self-resuming — the engine's timer has to nudge. A failure a
+  // wait cannot fix reports nothing here and keeps the ordinary
+  // judge-and-escalate path; an unrecognized one counts as transient.
+  private reportTerminalFailure(raw: any, category: AgentError["category"]): void {
+    if (isFinalOpencodeFailure(raw, category)) return;
+    if (category === "quota_exceeded") {
+      this.onLifecycle?.({ event: "limit_hit", errorClass: category });
+      return;
+    }
+    if (category === "rate_limited" || raw?.data?.statusCode === 429) {
       this.onLifecycle?.({ event: "limit_hit", errorClass: "rate_limit" });
       return;
     }
-    if (category === "auth" || category === "context_overflow") return;
     this.onLifecycle?.({ event: "turn_failed", errorClass: category });
   }
 

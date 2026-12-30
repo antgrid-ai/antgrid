@@ -48,7 +48,7 @@ describe("osc suppression is intent AND outcome", () => {
 
   test("outcome alone does not suppress without the matching intent", () => {
     // A successful injection on an osc-sourced agent still leaves the scanner
-    // running: github-copilot's plugin supplies a title, never notifications.
+    // running: github-copilot's plugin reports prompts, but not a finished turn.
     expect(suppressesOscNotifications("github-copilot", true)).toBe(false);
     expect(suppressesOscTitle("github-copilot", true)).toBe(true);
   });

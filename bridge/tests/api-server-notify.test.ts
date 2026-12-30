@@ -431,6 +431,32 @@ describe("POST /notify — the gates a claude hook invocation needs", () => {
   });
 });
 
+describe("POST /notify — a prompt that carries when it went up", () => {
+  const question = (raisedAt: number) => ({ type: "question", agent: "github-copilot", terminalId: "t1", message: "Information requested", raisedAt });
+
+  test("two questions with the same words are two alerts, one reported twice is one", async () => {
+    const sent: AbMessage[] = [];
+    const srv = startApiServer(ctx({ sendAb: (m) => sent.push(m) }));
+    try {
+      await post(srv.port, question(1));
+      expect(await (await post(srv.port, question(1))).json()).toHaveProperty("deduped", true);
+      expect(await (await post(srv.port, question(2))).json()).toEqual({ ok: true });
+      expect(sent).toHaveLength(2);
+    } finally { srv.stop(); }
+  });
+
+  test("one the user already answered is dropped", async () => {
+    const sent: AbMessage[] = [];
+    const srv = startApiServer(ctx({ sendAb: (m) => sent.push(m), answeredSince: (id, at) => id === "t1" && at < 10 }));
+    try {
+      expect(await (await post(srv.port, question(9))).json()).toEqual({ ok: true, stale: true });
+      expect(sent).toHaveLength(0);
+      await post(srv.port, question(11));
+      expect(sent).toHaveLength(1);
+    } finally { srv.stop(); }
+  });
+});
+
 describe("POST /notify — the dedup window across Cursor's two Stop hooks", () => {
   // Cursor also runs the Claude Stop hook from ~/.claude/settings.json inside
   // its own sessions, so one turn end can post both bodies. The window is an

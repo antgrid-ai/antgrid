@@ -28,6 +28,7 @@ void main() {
         'auth': 'Sign-in required',
         'network': 'Connection interrupted',
         'context_overflow': 'Conversation too long',
+        'content_filter': 'Blocked by content filter',
         'server_error': 'Agent service error',
         'aborted': 'Request stopped',
         'future_category': 'Agent error',

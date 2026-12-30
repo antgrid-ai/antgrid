@@ -114,6 +114,7 @@ import { buildTitleContext, generateTitleFromContext, type TitleGeneration } fro
 import { TitleAttempts, type TitleOutcome } from "antgrid-agents/title-attempts";
 import { AGENTS, agentSpec, BY_HOOK_NAME, isChatCapableTool, reportsTurnStart } from "./agent-runtime";
 import { OpenAgentPrompts } from "./agents/open-prompts";
+import { alertChannelEnv, HookAlertTwins } from "./agents/project-hook-alerts";
 import { createDispatchAdapter, createPtyAdapter } from "./session-inject/session-adapter";
 import { createStructuredAdapter, renderSnapshotText } from "./session-inject/structured-adapter";
 import { dispatchRpc } from "./rpc/methods";
@@ -318,6 +319,7 @@ export function buildChatSpawnAugment(
     args: aug.args,
     env: {
       ...aug.env,
+      ...alertChannelEnv(slotId, aug.observation),
       ANTGRID_TERMINAL_ID: slotId,
       ...(runId ? { ANTGRID_RUN_ID: runId } : {}),
       ...(apiPort != null ? { ANTGRID_API_PORT: String(apiPort) } : {}),
@@ -348,6 +350,9 @@ export function buildLeadSpawnAugment(
     memoryWithheld: false,
     memoryRegistered: memory,
     env: {
+      // The Lead's cards announce it. Its Claude still loads the project's hooks,
+      // whose unattributed alerts would get past the push rules for Lead sessions.
+      ...alertChannelEnv(slotId, { notifications: true }),
       ANTGRID_TERMINAL_ID: slotId,
       ANTGRID_API_PORT: String(apiPort),
       ANTGRID_LEAD_SECRET: lead.mintToolSecret(slotId, runId),
@@ -1460,10 +1465,14 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     if (!terminalId) { sendAb(msg); return; }
     const { runtime, externalId } = terminalOwner(terminalId);
     const session = msg.type === "terminal:notification" ? sessions?.get(terminalId) : undefined;
+    // Never in a session: its own notice says which session asks, the hook's does not.
+    if (msg.type === "terminal:notification" && !session && hookAlertTwins.claim(msg)) return;
     const tool = session?.tool ?? (session?.command ? undefined : runtime.config.agent?.tool);
-    const normalized = tool && msg.type === "terminal:notification"
-      ? agentSpec(tool)?.normalizeTerminalNotification?.(msg)
-      : undefined;
+    const notice = msg.type === "terminal:notification" ? msg : undefined;
+    const spec = notice && tool ? agentSpec(tool) : undefined;
+    if (session && notice && spec?.repeatsHookNotification?.(notice)
+      && sessions?.terminalObservation(session.id)?.notifications) return;
+    const normalized = notice && spec?.normalizeTerminalNotification?.(notice);
     if (session && normalized) {
       // Route semantic requests through the shared channel so push and work
       // status observe the same prompt without a duplicate terminal toast.
@@ -2274,11 +2283,15 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // answer — so without this its "needs you" dot outlives the block. A
         // SUBMIT additionally means "prompt started", the only turn-start an
         // agent without a pre-turn hook can give us (see work-status.ts).
-        opts.onUserReply?.(msg.terminalId, {
-          submitted: isSubmitKeystroke(msg.data),
-          typed: hasTypedContent(msg.data),
-          command: opensCommandLine(msg.data),
-        });
+        // Not while the agent itself says it is still blocked: that key moved
+        // around in the prompt, or answered the first of several.
+        if (!agentPromptStates.get(msg.terminalId)?.blocked) {
+          opts.onUserReply?.(msg.terminalId, {
+            submitted: isSubmitKeystroke(msg.data),
+            typed: hasTypedContent(msg.data),
+            command: opensCommandLine(msg.data),
+          });
+        }
         // ...and lifts a session-bus no-progress halt. The halt waits on a human
         // looking; a human submitting into that session is the only such
         // signal a bridge can observe, and an agent cannot forge it because
@@ -3271,13 +3284,24 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     : null;
 
   /** An OSC 7501 report from an agent whose CLI declares it ({@link AgentSpec.programStatus}),
-   *  folded into the same turn and attention signals a hook would send. Other
-   *  agents are ignored: codex and copilot also emit 7501, but their hooks
-   *  already report these facts and a second source would fire each twice. */
+   *  folded into the same turn and attention signals a hook would send. An agent
+   *  whose hooks already report these facts must not send them twice: copilot's
+   *  report only says when its prompts are over, and codex's is ignored. */
   function handleProgramStatus(terminalId: string, status: ProgramStatus): void {
     const session = sessions?.get(terminalId);
     const tool = session?.tool ?? (session?.command ? undefined : terminalOwner(terminalId).runtime.config.agent?.tool);
-    if (!session || session.mode !== "terminal" || !tool || agentSpec(tool)?.programStatus !== true) return;
+    const use = tool ? agentSpec(tool)?.programStatus : undefined;
+    if (!session || session.mode !== "terminal" || !use) return;
+    if (use === "prompts-end") {
+      const was = agentPromptStates.get(terminalId);
+      if (status.state === "blocked") {
+        agentPromptStates.set(terminalId, { blocked: true, endedAt: was?.endedAt ?? 0 });
+      } else if (was?.blocked) {
+        agentPromptStates.set(terminalId, { blocked: false, endedAt: Date.now() });
+        opts.onUserReply?.(terminalId, { submitted: false, typed: false });
+      }
+      return;
+    }
     const signal = programStatusSignal(status);
     switch (signal.kind) {
       case "turn-start":
@@ -3301,12 +3325,14 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   // (ProjectCore.observeWorkStatus), so a producer that bypassed sendAb entirely
   // is the one mistake that would still lose the signal.
   function sendNotifying(msg: AbMessage): void {
+    if (msg.type === "notification:push" && msg.origin === "agent" && !msg.sessionId) hookAlertTwins.reported(msg.notificationType);
     sendAb(msg);
     if (msg.type === "notification:push" && msg.origin === "agent" && msg.sessionId) {
       statusShadow?.observe(msg.sessionId, { kind: "notify", type: msg.notificationType });
       const state = msg.notificationType === "task_complete" ? "completed"
         : msg.notificationType === "error" ? "failed"
-        : msg.notificationType === "permission_request" || msg.notificationType === "awaiting_input" ? "needs-input" : undefined;
+        : msg.notificationType === "permission_request" || msg.notificationType === "awaiting_input"
+          || msg.notificationType === "question" ? "needs-input" : undefined;
       if (state && sessions?.get(msg.sessionId)?.mode === "terminal") {
         sessions.observeScheduledSession(msg.sessionId, sessions.hookRunId(msg.sessionId), state,
           state === "failed" ? "Agent reported a turn failure" : undefined);
@@ -3391,10 +3417,16 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  `sweepCheckoutRuntime`. */
   const setupTerminalIds = new Set<string>();
 
+  const hookAlertTwins = new HookAlertTwins();
+
   /** What each slot's agent is displaying, feeding the api-server's suppression
    *  of the CLI's second announcement of one block. See {@link OpenAgentPrompts}
    *  for why it is keyed by prompt and tool rather than by slot. */
   const openAgentPrompts = new OpenAgentPrompts();
+  /** Whether each session's agent says a prompt is open, and when it last said
+   *  they were all over (epoch ms). Only for an agent that reports it, see
+   *  {@link AgentSpec.programStatus}; a session with no entry never has. */
+  const agentPromptStates = new Map<string, { blocked: boolean; endedAt: number }>();
 
   /** Watches a session's transcript for its agent's own interrupt marker after
    *  a lone Esc/Ctrl+C — see {@link shouldArmInterruptConfirm} and
@@ -4627,6 +4659,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // is reused by a same-id restart — a stale entry would silence the new
         // run's every block.
         openAgentPrompts.clear(id);
+        agentPromptStates.delete(id);
         sessions?.noteExited(id, runId);
         sessions?.noteResumeOutcome(id, runId, readOutputTail);
         // A pending confirmation's timer is unref'd, so a leaked one costs
@@ -5511,6 +5544,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       }
       return accepted;
     },
+    // Bounded, so an agent that changed its clock's unit could never have every
+    // alert taken for an old one.
+    answeredSince: (terminalId, raisedAt) => {
+      const state = agentPromptStates.get(terminalId);
+      return state !== undefined && !state.blocked
+        && raisedAt > Date.now() - 60_000 && state.endedAt > raisedAt;
+    },
     manager: () => manager,
     config: () => config,
     project: () => project,
@@ -5604,7 +5644,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // The work reduction's SECOND closer: codex fires this and its Stop hook
       // independently. `turn_end` alone, never `turn_failed` — that is claude
       // a failed turn already reports itself through its own notification.
-      if (body.event === "turn_end") opts.onHookTurnEnd?.(body.terminalId);
+      if (body.event === "turn_end") {
+        // Ahead of the turn end, which leaves notifications alone on purpose. A
+        // background agent's prompt can outlive the main agent's turn.
+        if (body.closesPrompts && !agentPromptStates.get(body.terminalId)?.blocked) opts.onUserReply?.(body.terminalId, { submitted: false, typed: false });
+        opts.onHookTurnEnd?.(body.terminalId);
+      }
       if (body.event === "turn_interrupted") {
         endInterruptedTurn(body.terminalId);
         return;
