@@ -140,7 +140,7 @@ const EVIDENCE_LINE =
   "- If a goal asks for a file as evidence, save it in {evidenceDir} (the one place outside this folder you may save files), and name its full path in your end-of-turn report.";
 
 const EARLIER_ANSWERS_LINE =
-  "- {earlierAnswers} in this folder holds the full reports of the earlier work yours builds on. Look there before you find something out again. It is background: the goals and limits in it were for that work, and the project may have changed since.";
+  "- {earlierAnswers} in this folder holds the full reports of the work yours builds on. Look there before finding something out again. It is background: its goals and limits are not yours, and the project may have changed.";
 
 export function renderWorkerPreamble(a: {
   checkoutPath: string;
