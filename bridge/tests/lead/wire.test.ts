@@ -242,10 +242,11 @@ describe("firstWords", () => {
 });
 
 describe("buildLeadTaskDetail", () => {
-  test("returns the full task, never history or stall", () => {
+  test("returns the full task, never history, stall or the reports its agent was given", () => {
     const t = task({
       id: "t1", goals: [goal({ id: "g1", quote: "QUOTE-BODY", citation: "CITE" })],
       history: [{ id: "h1", at: 1, kind: "stall", text: "HISTORY-TEXT" }],
+      earlierTaskIds: ["t0"],
     });
     const d = buildLeadTaskDetail(store({ tasks: [t] }), "t1");
     expect(LeadTaskDetailSchema.safeParse(d).success).toBe(true);
@@ -253,6 +254,7 @@ describe("buildLeadTaskDetail", () => {
     const text = JSON.stringify(d);
     expect(text).not.toContain("HISTORY-TEXT");
     expect("stall" in d).toBe(false);
+    expect("earlierTaskIds" in d).toBe(false);
   });
 
   test("an unknown task is UNKNOWN_TASK", () => {

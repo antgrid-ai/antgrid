@@ -1790,6 +1790,7 @@ export const LeadDraftWire = LeadTaskSchema.omit({
   stall: true,
   todos: true,
   branchesLeft: true,
+  earlierTaskIds: true,
   changes: true,
 }).extend({
   todos: LeadTodosMetaSchema.omit({ changes: true, pending: true }).optional(),
@@ -2000,7 +2001,7 @@ export const LeadEvidenceChunkSchema = z.object({
 export type LeadEvidenceChunk = z.infer<typeof LeadEvidenceChunkSchema>;
 
 /** `get_task`: the full task without its bridge-only ring. */
-export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true, branchesLeft: true });
+export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true, branchesLeft: true, earlierTaskIds: true });
 export type LeadTaskDetail = z.infer<typeof LeadTaskDetailSchema>;
 
 export const DONE_PAGE_MAX = 50;
