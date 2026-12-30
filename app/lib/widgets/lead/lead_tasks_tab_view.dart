@@ -11,6 +11,7 @@ import '../../navigation/back_intent.dart';
 import '../../providers/sessions.dart' show activeSessionIdProvider;
 import '../../providers/visible_surface.dart';
 import 'lead_decisions_panel.dart' show LeadDecisionsBody;
+import 'lead_diff_page.dart';
 import 'lead_task_panel.dart';
 import 'lead_tasks_body.dart';
 
@@ -61,6 +62,14 @@ class _SessionTasksState extends ConsumerState<_SessionTasks> {
     skipTraversal: true,
   );
 
+  final FocusNode _fileFocus = FocusNode(
+    debugLabel: 'lead diff page',
+    skipTraversal: true,
+  );
+
+  /// On the row of the file opened last, so closing its diff returns there.
+  final FocusNode _fileRowFocus = FocusNode(debugLabel: 'lead changed file');
+
   /// Where scroll views inside a side look for an offset. Without a bucket of
   /// their own they would restore, and overwrite, the side's.
   final PageStorageBucket _nested = PageStorageBucket();
@@ -76,6 +85,8 @@ class _SessionTasksState extends ConsumerState<_SessionTasks> {
     _tabFocus.dispose();
     _listFocus.dispose();
     _taskFocus.dispose();
+    _fileFocus.dispose();
+    _fileRowFocus.dispose();
     super.dispose();
   }
 
@@ -85,7 +96,20 @@ class _SessionTasksState extends ConsumerState<_SessionTasks> {
   /// Runs before the rebuild, while focus is still where the user left it.
   void _onTabChanged(LeadTasksTabState? previous, LeadTasksTabState next) {
     final before = previous?.taskId;
-    if (next.taskId == before) return;
+    if (next.taskId == before) {
+      if (next.fileId == previous?.fileId) return;
+      if (next.fileId == null) {
+        _returnFocus(next, _fileRowFocus, orElse: _taskFocus);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          // Held already by the Next file that was pressed.
+          if (mounted && _onScreen && !_fileFocus.hasFocus) {
+            _fileFocus.requestFocus();
+          }
+        });
+      }
+      return;
+    }
     if (next.taskId != null) {
       final focused = FocusManager.instance.primaryFocus;
       _origin =
@@ -96,20 +120,39 @@ class _SessionTasksState extends ConsumerState<_SessionTasks> {
           : null;
       return;
     }
+    _returnFocus(next, _origin, orElse: _tabFocus);
+  }
+
+  /// Moves focus from a page that closes to the [row] it was opened from, or to
+  /// [orElse] when that row is gone.
+  void _returnFocus(
+    LeadTasksTabState next,
+    FocusNode? row, {
+    required FocusNode orElse,
+  }) {
     // A request brings its own focus move, and a page that closes while the
     // user is typing elsewhere must not take them away from it.
-    if (next.takeFocus || !_taskFocus.hasFocus || leadIsPhone(context)) return;
-    final origin = _origin;
+    final held = _taskFocus.hasFocus || _fileFocus.hasFocus;
+    if (next.takeFocus || !held || leadIsPhone(context)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_onScreen) return;
-      final row =
-          origin != null &&
-              origin.context?.mounted == true &&
-              origin.parent != null &&
-              origin.canRequestFocus
-          ? origin
-          : _tabFocus;
+      final rowContext = row?.context;
+      if (row == null ||
+          rowContext == null ||
+          !rowContext.mounted ||
+          row.parent == null ||
+          !row.canRequestFocus) {
+        orElse.requestFocus();
+        return;
+      }
       row.requestFocus();
+      // Scrolls only when the row is out of view.
+      for (final policy in [
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ]) {
+        Scrollable.ensureVisible(rowContext, alignmentPolicy: policy);
+      }
     });
   }
 
@@ -133,8 +176,10 @@ class _SessionTasksState extends ConsumerState<_SessionTasks> {
 
   bool _back() {
     final provider = leadTasksTabProvider(widget.sessionId);
-    if (!_onScreen || ref.read(provider).taskId == null) return false;
-    ref.read(provider.notifier).closeTask();
+    final tab = ref.read(provider);
+    if (!_onScreen || tab.taskId == null) return false;
+    final notifier = ref.read(provider.notifier);
+    tab.fileId == null ? notifier.closeTask() : notifier.closeFile();
     return true;
   }
 
@@ -147,6 +192,7 @@ class _SessionTasksState extends ConsumerState<_SessionTasks> {
     final onScreen =
         ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.tasks;
     final taskId = tab.taskId;
+    final fileId = taskId == null ? null : tab.fileId;
 
     // Without a state the list is not built, so the requests wait for it.
     if (state != null &&
@@ -205,21 +251,38 @@ class _SessionTasksState extends ConsumerState<_SessionTasks> {
           fit: StackFit.expand,
           children: [
             _layer(hidden: taskId != null, child: list),
+            // Kept under the diff, so it comes back scrolled, unfolded and
+            // with its drafts.
             if (taskId != null)
+              _layer(
+                hidden: fileId != null,
+                child: TickerMode(
+                  // One task's unsent message or open rename must never act on
+                  // the next task shown here.
+                  key: ValueKey(taskId),
+                  enabled: onScreen,
+                  child: LeadTaskPanel(
+                    sessionId: widget.sessionId,
+                    taskId: taskId,
+                    openFileId: fileId,
+                    fileRowFocus: _fileRowFocus,
+                    focusNode: _taskFocus,
+                    onBack: () => ref.read(provider.notifier).closeTask(),
+                    onAnswer: (id) {
+                      ref.read(leadRevealApprovalProvider.notifier).set(id);
+                      showLeadChat(ref);
+                    },
+                  ),
+                ),
+              ),
+            if (taskId != null && fileId != null)
               TickerMode(
-                // One task's unsent message or open rename must never act on
-                // the next task shown here.
-                key: ValueKey(taskId),
                 enabled: onScreen,
-                child: LeadTaskPanel(
+                child: LeadDiffPage(
                   sessionId: widget.sessionId,
                   taskId: taskId,
-                  focusNode: _taskFocus,
-                  onBack: () => ref.read(provider.notifier).closeTask(),
-                  onAnswer: (id) {
-                    ref.read(leadRevealApprovalProvider.notifier).set(id);
-                    showLeadChat(ref);
-                  },
+                  fileId: fileId,
+                  focusNode: _fileFocus,
                 ),
               ),
           ],

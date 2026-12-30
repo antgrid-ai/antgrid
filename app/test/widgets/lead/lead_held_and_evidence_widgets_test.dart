@@ -133,7 +133,7 @@ void main() {
       expect(tester.widget<CarbonButton>(start).onPressed, isNotNull);
     });
 
-    testWidgets('a project task has no diff to open when done', (tester) async {
+    testWidgets('a finished project task says where it ran', (tester) async {
       await _pumpPanel(
         tester,
         task: {
@@ -142,7 +142,6 @@ void main() {
         },
       );
       expect(find.text(kLeadNoBranchTag), findsOneWidget);
-      expect(_link(kLeadOpenTheDiff), findsNothing);
     });
   });
 

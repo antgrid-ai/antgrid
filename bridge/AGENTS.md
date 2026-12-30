@@ -496,10 +496,20 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   symlinks, inside a worker's folder or the task's evidence inbox (`src/lead/evidence.ts`). The app
   reads the copy by evidence id through `get_evidence`; a path never crosses the wire and the reply
   is never cached by the request replay.
-- **What a folder task finds is kept as a file.** The report that proves a goal goes to
+- **The report that proves a goal is kept as a file.** It goes to
   `lead-answers/<taskId>.json` beside the store (`src/lead/answers.ts`) as the agent's own Markdown,
-  with the ids of the goals it proved; which goal it settles is read from those, never from the text. `isAnswered`
-  (`src/lead/contracts.ts`) is mirrored by hand in the app's `LeadTaskModel`.
+  with the ids of the goals it proved; which goal it settles is read from those, never from the text.
+  The app does look in the text for the "Not verified" and "Not done" lines, by the labels
+  `src/lead/templates.ts` asks agents for.
+  The app reads it for every task, but `get_state` gives it to the Lead only for a `noBranch` task,
+  where the report is the result. A kept report alone does not make a task answered: `isAnswered`
+  (`src/lead/contracts.ts`) also needs `noBranch`, and is mirrored by hand in the app's `LeadTaskModel`.
+- **Changed files come from each copy's own reflog, not from `base...HEAD`** (`src/lead/changes.ts`):
+  agents merge branches shared with other tasks into their copies, which a comparison with the base
+  counts as theirs. The reflog goes with the copy, so a turn end saves the result to
+  `lead-changes/<taskId>.json` while the copy exists, and a diff runs in the project folder. The app
+  sends a file id from the list, never a path or commit. The counts are for the app alone: nothing the
+  Lead reads carries them.
 - **A tracker is written only on the user's words.** `propose_todos` with a tracker source needs
   `askedBy` and `askedQuote` from an authorizing user message (`NOT_ASKED` otherwise); an update to
   the tracker is a worker goal, or the Lead's own call through the user's connectors when the user

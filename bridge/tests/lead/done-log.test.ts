@@ -82,6 +82,12 @@ describe("the record file", () => {
     expect(doneRecordFor(stateOf(), closed("a", 10, { noBranch: true }))!.answer).toBeUndefined();
   });
 
+  test("a row of a task with a branch says it too", () => {
+    const row = doneRecordFor(stateOf(), closed("a", 10, { answeredAt: 8 }))!;
+    expect(row.answer).toBe(true);
+    expect(row.noBranch).toBeUndefined();
+  });
+
   test("a row says what the task came to", () => {
     const row = doneRecordFor(stateOf(), closed("a", 10, {
       doneSummary: "Login works", closedBy: "user", branchesLeft: ["fix/login"],

@@ -9,11 +9,13 @@ import 'package:antgrid/widgets/lead/lead_glyph.dart';
 import 'package:antgrid/widgets/lead/lead_task_card_row.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/toast_host.dart';
 import '../../lead/lead_fixtures.dart';
+import 'lead_row_states.dart';
 
 final _now = DateTime(2026, 12, 12, 11, 2);
 
@@ -63,14 +65,16 @@ Widget _row(
   LeadTaskModel t,
   LeadTaskRowKind kind, {
   void Function(String)? onOpen,
+  void Function(String)? onReply,
+  double width = 600,
 }) => SizedBox(
-  width: 600,
+  width: width,
   child: LeadTaskCardRow(
     task: t,
     kind: kind,
     state: s,
     onOpenTask: onOpen ?? (_) {},
-    onReply: (_) {},
+    onReply: onReply ?? (_) {},
   ),
 );
 
@@ -92,7 +96,7 @@ void main() {
     expect(tester.getTopLeft(now).dy, greaterThan(title.dy));
   });
 
-  testWidgets('an answered row says Answered and offers Read', (tester) async {
+  testWidgets('an answered row says Answered and offers Review', (tester) async {
     final handle = tester.ensureSemantics();
     final s = leadStateFixture(
       tasks: [
@@ -106,9 +110,8 @@ void main() {
       state: s,
     );
     expect(find.text('Answered'), findsOneWidget);
-    expect(find.text('Review'), findsNothing);
     expect(find.bySemanticsLabel(RegExp('Ready for review')), findsNothing);
-    await tester.tap(find.text('Read'));
+    await tester.tap(find.text('Review'));
     expect(opened, ['a']);
     handle.dispose();
   });
@@ -219,12 +222,12 @@ void main() {
           .having((i) => i.icon, 'icon', CarbonIcons.checkmarkFilled)
           .having((i) => i.color, 'color', colors.supportSuccess),
     );
+    expect(find.text('3 of 3 goals done'), findsOneWidget);
     expect(
-      find.text(
-        '3 of 3 goals done · PR opened · Marked done automatically after today',
-      ),
+      find.text('Marked done automatically after today'),
       findsOneWidget,
     );
+    expect(find.text('PR opened'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget);
     await tester.tap(find.widgetWithText(CarbonLink, 'Review'));
     expect(opened, ['tr']);
@@ -264,10 +267,269 @@ void main() {
     expect(opened, ['tr']);
     expect(
       find.bySemanticsLabel(
-        'Fix login timeout, Ready for review, 3 of 3 goals done, Today',
+        'Fix login timeout, Ready for review, 3 of 3 goals done, '
+        'On its branch, Today',
       ),
       findsOneWidget,
     );
+  });
+
+  Finder rowOf(WidgetTester tester) => find
+      .descendant(
+        of: find.byType(LeadTaskCardRow),
+        matching: find.byType(CarbonInteraction),
+      )
+      .first;
+
+  for (final phone in [false, true]) {
+    final where = phone ? 'phone' : 'desktop';
+
+    testWidgets('$where: a close due today shows under a long result', (
+      tester,
+    ) async {
+      final summary = 'Raised the login timeout ' * 5;
+      expect(summary.length, greaterThan(119));
+      final s = finished({
+        'doneSummary': summary.trim(),
+        'closesAt': leadAt(20, 0),
+      });
+      await _pump(
+        tester,
+        _row(
+          s,
+          s.tasks.single,
+          LeadTaskRowKind.ready,
+          width: phone ? 390 : 600,
+        ),
+        state: s,
+        phone: phone,
+      );
+      expect(find.text(summary.trim()), findsOneWidget);
+      const note = 'Marked done automatically after today';
+      final painted = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.textContaining(note),
+          matching: find.byType(RichText),
+        ),
+      );
+      final at = painted.text.toPlainText().indexOf(note);
+      expect(painted.didExceedMaxLines, isFalse);
+      expect(
+        painted.getBoxesForSelection(
+          TextSelection(baseOffset: at, extentOffset: at + note.length),
+        ),
+        isNotEmpty,
+      );
+    });
+
+    testWidgets('$where: a card shows hover, press and focus, and opens once', (
+      tester,
+    ) async {
+      final s = leadStateFixture();
+      final opened = <String>[];
+      await _pump(
+        tester,
+        _row(
+          s,
+          _task(s, 't2'),
+          LeadTaskRowKind.card,
+          onOpen: opened.add,
+          width: phone ? 390 : 600,
+        ),
+        state: s,
+        phone: phone,
+      );
+      await expectLeadRowStates(
+        tester,
+        rowOf(tester),
+        phone: phone,
+        acted: (how) {
+          expect(opened, ['t2'], reason: how);
+          opened.clear();
+        },
+      );
+    });
+
+    testWidgets('$where: a ready row shows hover, press and focus, and opens '
+        'once', (tester) async {
+      final s = finished(const {});
+      final opened = <String>[];
+      await _pump(
+        tester,
+        _row(
+          s,
+          s.tasks.single,
+          LeadTaskRowKind.ready,
+          onOpen: opened.add,
+          width: phone ? 390 : 600,
+        ),
+        state: s,
+        phone: phone,
+      );
+      await expectLeadRowStates(
+        tester,
+        rowOf(tester),
+        phone: phone,
+        acted: (how) {
+          expect(opened, ['tr'], reason: how);
+          opened.clear();
+        },
+      );
+    });
+
+    testWidgets('$where: a closed row shows hover, press and focus, and opens '
+        'once', (tester) async {
+      final s = finished({'state': 'cancelled'});
+      final opened = <String>[];
+      await _pump(
+        tester,
+        _row(
+          s,
+          s.tasks.single,
+          LeadTaskRowKind.cancelled,
+          onOpen: opened.add,
+          width: phone ? 390 : 600,
+        ),
+        state: s,
+        phone: phone,
+      );
+      await expectLeadRowStates(
+        tester,
+        rowOf(tester),
+        phone: phone,
+        acted: (how) {
+          expect(opened, ['tr'], reason: how);
+          opened.clear();
+        },
+      );
+    });
+  }
+
+  testWidgets('a press on Reply is not a press on the card', (tester) async {
+    final s = leadStateFixture();
+    final opened = <String>[];
+    final replied = <String>[];
+    await _pump(
+      tester,
+      _row(
+        s,
+        _task(s, 't2'),
+        LeadTaskRowKind.card,
+        onOpen: opened.add,
+        onReply: replied.add,
+      ),
+      state: s,
+    );
+    await expectLeadLinkPressIsItsOwn(
+      tester,
+      row: rowOf(tester),
+      link: find.text('Reply'),
+      acted: () => expect(replied, ['t2']),
+    );
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('a press on Cancel wake is not a press on the card', (
+    tester,
+  ) async {
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson('w', wake: leadWakeJson(dueAt: leadAt(14, 0))),
+      ],
+    );
+    final opened = <String>[];
+    final sent = <Map<String, Object?>>[];
+    await _pump(
+      tester,
+      _row(s, _task(s, 'w'), LeadTaskRowKind.card, onOpen: opened.add),
+      state: s,
+      sent: sent,
+    );
+    await expectLeadLinkPressIsItsOwn(
+      tester,
+      row: rowOf(tester),
+      link: find.text(kLeadCancelWake),
+      acted: () => expect(sent, hasLength(1)),
+    );
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('a press on Review is not a press on the row', (tester) async {
+    final s = finished(const {});
+    final opened = <String>[];
+    await _pump(
+      tester,
+      _row(s, s.tasks.single, LeadTaskRowKind.ready, onOpen: opened.add),
+      state: s,
+    );
+    await expectLeadLinkPressIsItsOwn(
+      tester,
+      row: rowOf(tester),
+      link: find.text('Review'),
+      acted: () => expect(opened, ['tr']),
+    );
+  });
+
+  testWidgets('a folder task with no kept answer is not called Answered', (
+    tester,
+  ) async {
+    final s = finished({'noBranch': true});
+    await _pump(
+      tester,
+      _row(s, s.tasks.single, LeadTaskRowKind.ready),
+      state: s,
+    );
+    expect(find.text('Answered'), findsNothing);
+    expect(find.text('Project folder'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Fix login timeout, Ready for review, 3 of 3 goals done, '
+        'Project folder, Today',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a ready row says its result, and Merged when it was', (
+    tester,
+  ) async {
+    final s = finished({
+      'doneSummary': 'Timeout raised to 30s',
+      'goals': [
+        leadGoalJson('tr-g1', state: 'done'),
+        leadGoalJson('tr-g2', state: 'done', proofKind: 'merge'),
+      ],
+    });
+    await _pump(
+      tester,
+      _row(s, s.tasks.single, LeadTaskRowKind.ready),
+      state: s,
+    );
+    expect(find.text('Timeout raised to 30s'), findsOneWidget);
+    expect(find.textContaining('goals done'), findsNothing);
+    expect(find.text('Merged'), findsOneWidget);
+  });
+
+  testWidgets('a narrow row does not say twice where the work is', (
+    tester,
+  ) async {
+    final s = finished({
+      'doneSummary': 'PR #397 open into development',
+      'pr': {'url': 'https://github.com/o/r/pull/397', 'at': 1},
+      'closesAt': leadAt(20, 0),
+    });
+    await _pump(
+      tester,
+      _row(s, s.tasks.single, LeadTaskRowKind.ready, width: 390),
+      state: s,
+      phone: true,
+    );
+    expect(find.textContaining('PR opened'), findsNothing);
+    expect(
+      find.text('Marked done automatically after today'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp('PR opened')), findsNothing);
   });
 
   for (final phone in [false, true]) {

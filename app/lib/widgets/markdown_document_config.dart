@@ -432,6 +432,13 @@ final MarkdownGenerator markdownTranscriptGenerator = MarkdownGenerator(
   generators: [_proseInlineCodeGenerator, ..._tableNodeGenerators],
 );
 
+/// [markdownTranscriptGenerator] with no margin around a block, for a short
+/// value whose place on the page is set by what holds it.
+final MarkdownGenerator markdownValueGenerator = MarkdownGenerator(
+  generators: [_proseInlineCodeGenerator, ..._tableNodeGenerators],
+  linesMargin: EdgeInsets.zero,
+);
+
 /// The file viewer's generator: inline code plus the two things
 /// that make a repo document read the way GitHub and VS Code render it.
 ///

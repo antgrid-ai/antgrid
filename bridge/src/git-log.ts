@@ -118,7 +118,7 @@ const COMMIT_SHA_RE = /^[0-9a-f]{4,64}$/i;
  *  one place it can be bounded. Callers report the empty answer they would get
  *  from an unknown commit — indistinguishable to the app, and correct: a sha
  *  git could not name is a commit that is not there. */
-function isCommitSha(sha: string): boolean {
+export function isCommitSha(sha: string): boolean {
   return COMMIT_SHA_RE.test(sha);
 }
 
@@ -126,7 +126,7 @@ function isCommitSha(sha: string): boolean {
  *  `R<score>\0<oldpath>\0<newpath>\0` for a detected rename — same shape
  *  [parsePorcelain] documents in git.ts, minus the X/Y split (a commit has no
  *  index vs worktree). */
-function parseNameStatusZ(stdout: string): Map<string, { status: GitCommitFileStatus; oldPath?: string }> {
+export function parseNameStatusZ(stdout: string): Map<string, { status: GitCommitFileStatus; oldPath?: string }> {
   const out = new Map<string, { status: GitCommitFileStatus; oldPath?: string }>();
   const tokens = stdout.split("\0").filter((t) => t.length > 0);
   for (let i = 0; i < tokens.length; i++) {
@@ -145,9 +145,10 @@ function parseNameStatusZ(stdout: string): Map<string, { status: GitCommitFileSt
 }
 
 /** numstat -z, same record shape [getDiffStats] parses in git.ts (see its own
- *  doc for the empty-path/rename-pair case). */
-function parseNumstatZ(stdout: string): Map<string, { additions: number; deletions: number }> {
-  const out = new Map<string, { additions: number; deletions: number }>();
+ *  doc for the empty-path/rename-pair case). Git writes `-` for both counts of
+ *  a binary file. */
+export function parseNumstatZ(stdout: string): Map<string, { additions: number; deletions: number; binary?: true }> {
+  const out = new Map<string, { additions: number; deletions: number; binary?: true }>();
   const tokens = stdout.split("\0").filter((t) => t.length > 0);
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
@@ -156,16 +157,19 @@ function parseNumstatZ(stdout: string): Map<string, { additions: number; deletio
     if (firstTab === -1 || secondTab === -1) continue;
     const addedStr = token.slice(0, firstTab);
     const deletedStr = token.slice(firstTab + 1, secondTab);
-    const additions = addedStr === "-" ? 0 : parseInt(addedStr, 10);
-    const deletions = deletedStr === "-" ? 0 : parseInt(deletedStr, 10);
+    const counts = {
+      additions: addedStr === "-" ? 0 : parseInt(addedStr, 10),
+      deletions: deletedStr === "-" ? 0 : parseInt(deletedStr, 10),
+      ...(addedStr === "-" ? { binary: true as const } : {}),
+    };
     const path = token.slice(secondTab + 1);
     if (path === "") {
       const newPath = tokens[i + 2];
       i += 2;
-      if (newPath !== undefined) out.set(newPath, { additions, deletions });
+      if (newPath !== undefined) out.set(newPath, counts);
       continue;
     }
-    out.set(path, { additions, deletions });
+    out.set(path, counts);
   }
   return out;
 }

@@ -225,6 +225,12 @@ void main() {
     _expectRead(_tsKeys('TodosPlanSchema'), 'LeadPlanModel');
   });
 
+  test('the changed files shapes are read in full', () {
+    _expectRead(_tsKeys('LeadTaskChangesSchema'), 'LeadTaskChanges');
+    _expectRead(_tsKeys('LeadChangesReplySchema'), 'LeadChangeList');
+    _expectRead(_tsKeys('LeadChangeDiffReplySchema'), 'LeadChangeDiff');
+  });
+
   test('LeadSafeguardSchema keys are all read by LeadSafeguardModel', () {
     _expectRead(_tsKeys('LeadSafeguardSchema'), 'LeadSafeguardModel');
   });
@@ -421,7 +427,7 @@ void main() {
   });
 
   test('the kept answer shapes are mirrored', () {
-    expect(_tsKeys('LeadAnswerSchema'), {'goals', 'text', 'endCut'});
+    expect(_tsKeys('LeadAnswerSchema'), {'goals', 'text', 'at', 'endCut'});
     _expectRead(_tsKeys('LeadAnswerSchema'), 'LeadAnswer');
     _expectRead(_tsKeys('LeadAnswersSchema'), 'LeadAnswers');
   });

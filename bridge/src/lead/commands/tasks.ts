@@ -78,6 +78,7 @@ import {
   renderStopRemoved,
   renderStopSet,
 } from "../templates";
+import { changesView, fileDiff, readChanges, type LeadChanges } from "../changes";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
 import { renderOkText, keepGoingPicks, onTaskFinishedForTodos } from "./todos";
@@ -1663,7 +1664,6 @@ function goalUnsettled(goal: LeadGoal): void {
 
 /** Keeps the report the citation came from. A failure is logged and holds nothing up: the goal is proved either way. */
 function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly LeadWorker[], citation: string): UndoAnswer | undefined {
-  if (!task.noBranch) return undefined;
   const cited = rows
     .flatMap((w) => ctx.fullReports.get(w.sessionId) ?? [])
     .filter((r) => checkCitation(citation, [reportForCitation(clipReport(r.text))]))
@@ -1671,7 +1671,7 @@ function keepAnswer(ctx: LeadCtx, task: LeadTask, goal: LeadGoal, rows: readonly
     .at(-1);
   if (!cited) return undefined;
   try {
-    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { goal, report: cited.text });
+    return addAnswer(ctx.deps.abDir, ctx.projectId, task.id, { goal, report: cited.text, at: cited.at });
   } catch (err) {
     log.warn({ taskId: task.id, code: (err as NodeJS.ErrnoException | undefined)?.code }, "lead_answer_write_failed");
     return undefined;
@@ -2206,6 +2206,28 @@ export function getAnswerAction(ctx: LeadCtx, input: { taskId: string }): Result
   return { ...kept };
 }
 
+/** By id alone, like the kept answer: both outlive the task's row. */
+function keptChanges(ctx: LeadCtx, taskId: string): LeadChanges {
+  const kept = readChanges(ctx.deps.abDir, ctx.projectId, taskId);
+  if (!kept) throw new LeadRefusal("CHANGES_NOT_FOUND", "No changed files are kept for that task.");
+  return kept;
+}
+
+export function getChangesAction(ctx: LeadCtx, input: { taskId: string }): Result {
+  return { ...changesView(keptChanges(ctx, input.taskId)) };
+}
+
+export async function getChangeDiffAction(ctx: LeadCtx, input: { taskId: string; fileId: string }): Promise<Result> {
+  const kept = keptChanges(ctx, input.taskId);
+  // In the project folder, since the copy that made the commits may be gone.
+  const found = await fileDiff(ctx.git, ctx.projectPath, kept, input.fileId).catch(() => ({ kind: "failed" as const }));
+  if (!found) throw new LeadRefusal("CHANGES_NOT_FOUND", "That file is not among the task's changes.");
+  if (found.kind === "gone") throw new LeadRefusal("CHANGES_GONE", "Git no longer has the commits of this change.");
+  if (found.kind === "failed") throw new LeadRefusal("CHANGES_FAILED", "The change could not be read from git.");
+  const { kind: _, truncated, ...diff } = found;
+  return { ...diff, ...(truncated ? { truncated: true as const } : {}) };
+}
+
 export function getTaskAction(ctx: LeadCtx, input: { taskId: string }): Result {
   const detail = buildLeadTaskDetail(ctx.read(), input.taskId);
   return detail as unknown as Result;
@@ -2525,6 +2547,8 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
         if (fate === "gone") w.gone = true;
       }
     });
+    // No goal is proved after this. A folder task's stay: get_state reads them to leave out a report its answers already hold.
+    if (!task.noBranch) for (const id of rowFate.keys()) ctx.fullReports.delete(id);
   }
   return { removed, kept, held, branches: [...branches] };
 }

@@ -74,14 +74,22 @@ List<_DiffHunk> _parseDiff(String raw) {
   int oldLine = 0;
   int newLine = 0;
 
+  // The newline ending the last line is not a line of its own.
+  if (raw.endsWith('\n')) lines.removeLast();
+
   for (final line in lines) {
-    // Skip file headers
-    if (line.startsWith('diff --git') ||
-        line.startsWith('index ') ||
-        line.startsWith('---') ||
-        line.startsWith('+++')) {
+    // Ends the hunk: one diff can hold several patches, and the headers of the
+    // next are not lines of the last.
+    if (line.startsWith('diff --git')) {
+      if (currentHeader != null) {
+        hunks.add(_DiffHunk(header: currentHeader, lines: hunkLines));
+        hunkLines = [];
+        currentHeader = null;
+      }
       continue;
     }
+    // Only outside a hunk: inside one, `---` is a removed line starting `--`.
+    if (currentHeader == null && !line.startsWith('@@')) continue;
 
     if (line.startsWith('@@')) {
       // Save previous hunk
@@ -98,8 +106,6 @@ List<_DiffHunk> _parseDiff(String raw) {
       }
       continue;
     }
-
-    if (currentHeader == null) continue;
 
     if (line.startsWith('+')) {
       hunkLines.add(
@@ -153,10 +159,25 @@ class DiffViewer extends StatefulWidget {
   final String path;
   final String? gitStatus;
   final String diff;
+
+  /// Shown in the header only.
   final int additions;
   final int deletions;
-  final VoidCallback onViewFile;
-  final VoidCallback onClose;
+
+  /// For a host that scrolls the diff from the keyboard; the diff itself takes
+  /// no keyboard focus.
+  final ScrollController? vertical;
+  final ScrollController? horizontal;
+
+  /// Null leaves the way to the file out, for a file that may no longer be in
+  /// the project folder.
+  final VoidCallback? onViewFile;
+
+  /// Null leaves the whole header to the host.
+  final VoidCallback? onClose;
+
+  /// What to say when the diff has no lines to show.
+  final String emptyHeading;
 
   /// Puts [onClose] at the header's start as a back arrow instead of a close
   /// button at its end, for a host where the diff replaces the list it was
@@ -170,7 +191,7 @@ class DiffViewer extends StatefulWidget {
   /// here directly — this widget stays a dumb, provider-free presentation
   /// component (matching [onViewFile]/[onClose]) and the one call site
   /// (`git_panel.dart`) supplies the routing.
-  final Future<void> Function(BuildContext context, String message)
+  final Future<void> Function(BuildContext context, String message)?
   onSendToAgent;
 
   const DiffViewer({
@@ -178,12 +199,15 @@ class DiffViewer extends StatefulWidget {
     required this.path,
     this.gitStatus,
     required this.diff,
-    required this.additions,
-    required this.deletions,
-    required this.onViewFile,
-    required this.onClose,
+    this.additions = 0,
+    this.deletions = 0,
+    this.onViewFile,
+    this.onClose,
     this.closeAsBack = false,
-    required this.onSendToAgent,
+    this.onSendToAgent,
+    this.emptyHeading = 'No changes',
+    this.vertical,
+    this.horizontal,
   });
 
   @override
@@ -214,8 +238,15 @@ class _DiffViewerState extends State<DiffViewer> {
   /// Below this the header trades its written "View file" link for an icon.
   static const double _compactHeaderWidth = 360;
 
-  final ScrollController _horizontal = ScrollController();
-  final ScrollController _vertical = ScrollController();
+  late final ScrollController _horizontal =
+      widget.horizontal ?? ScrollController();
+  late final ScrollController _vertical = widget.vertical ?? ScrollController();
+
+  // Out of the Tab order, because a [SelectionArea] shows no focus of its own.
+  final FocusNode _selectionFocus = FocusNode(
+    debugLabel: 'diff selection',
+    skipTraversal: true,
+  );
 
   /// The last non-empty selection, tracked from [SelectionArea.onSelectionChanged]
   /// — `SelectableRegionState` exposes no public getter for the live content,
@@ -280,8 +311,9 @@ class _DiffViewerState extends State<DiffViewer> {
 
   @override
   void dispose() {
-    _horizontal.dispose();
-    _vertical.dispose();
+    if (widget.horizontal == null) _horizontal.dispose();
+    if (widget.vertical == null) _vertical.dispose();
+    _selectionFocus.dispose();
     super.dispose();
   }
 
@@ -289,8 +321,11 @@ class _DiffViewerState extends State<DiffViewer> {
     // Git prints one line and no content for a binary change, so there is
     // nothing to lay out — and parsing it anyway would run a TextPainter over
     // every line to size a body that is never built.
-    _isBinary =
-        widget.diff.contains('Binary files') && widget.diff.contains('differ');
+    // Anchored, so a diff of code that mentions these words is still a diff.
+    _isBinary = RegExp(
+      r'^Binary files .* differ\r?$',
+      multiLine: true,
+    ).hasMatch(widget.diff);
     if (_isBinary) {
       _hunks = const [];
       _rows = const [];
@@ -390,21 +425,23 @@ class _DiffViewerState extends State<DiffViewer> {
         ? CarbonEmptyState(
             icon: CarbonIcons.documentUnknown,
             heading: 'Binary file changed: ${widget.path.split('/').last}',
-            action: CarbonButton(
-              label: 'View file',
-              kind: CarbonButtonKind.tertiary,
-              size: CarbonButtonSize.small,
-              onPressed: widget.onViewFile,
-            ),
+            action: widget.onViewFile == null
+                ? null
+                : CarbonButton(
+                    label: 'View file',
+                    kind: CarbonButtonKind.tertiary,
+                    size: CarbonButtonSize.small,
+                    onPressed: widget.onViewFile,
+                  ),
           )
         : _rows.isEmpty
-        ? const CarbonEmptyState(heading: 'No changes')
+        ? CarbonEmptyState(heading: widget.emptyHeading)
         : _buildBody(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildHeader(context),
+        if (widget.onClose != null) _buildHeader(context),
         Expanded(
           child: ColoredBox(
             color: CarbonTheme.of(context).colors.background,
@@ -445,6 +482,7 @@ class _DiffViewerState extends State<DiffViewer> {
         // popup mechanism), so the action appears wherever the user actually
         // selected rather than at a fixed button elsewhere in the panel.
         return SelectionArea(
+          focusNode: _selectionFocus,
           contextMenuBuilder: _buildContextMenu,
           onSelectionChanged: (content) => _lastSelection = content,
           child: _DiffScrollbar(
@@ -546,18 +584,19 @@ class _DiffViewerState extends State<DiffViewer> {
                   additions: widget.additions,
                   deletions: widget.deletions,
                 ),
-              if (compact)
-                CarbonButton.iconOnly(
-                  icon: const CarbonIcon(CarbonIcons.document),
-                  semanticLabel: 'View file',
-                  onPressed: widget.onViewFile,
-                )
-              else
-                CarbonLink(
-                  label: 'View file',
-                  size: CarbonLinkSize.small,
-                  onPressed: widget.onViewFile,
-                ),
+              if (widget.onViewFile != null)
+                if (compact)
+                  CarbonButton.iconOnly(
+                    icon: const CarbonIcon(CarbonIcons.document),
+                    semanticLabel: 'View file',
+                    onPressed: widget.onViewFile,
+                  )
+                else
+                  CarbonLink(
+                    label: 'View file',
+                    size: CarbonLinkSize.small,
+                    onPressed: widget.onViewFile,
+                  ),
               if (!widget.closeAsBack)
                 CarbonButton.iconOnly(
                   icon: const CarbonIcon(CarbonIcons.close),
@@ -708,7 +747,8 @@ class _DiffViewerState extends State<DiffViewer> {
       host: this.context,
       state: selectableRegionState,
       extraItems: [
-        ContextMenuButtonItem(
+        if (widget.onSendToAgent != null)
+          ContextMenuButtonItem(
           label: 'Send to agent',
           onPressed: () {
             final text = _lastSelection?.plainText;
@@ -732,7 +772,7 @@ class _DiffViewerState extends State<DiffViewer> {
       sourceLabel: '[from diff: ${widget.path}]',
     );
     if (message == null || !mounted) return;
-    await widget.onSendToAgent(context, message);
+    await widget.onSendToAgent?.call(context, message);
   }
 }
 

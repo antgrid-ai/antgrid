@@ -8,7 +8,6 @@ import '../models/agent_descriptor.dart';
 import '../models/lead_open_cards.dart'
     show leadApprovalPinned, leadNeedsYouPinned;
 import '../models/lead_state.dart';
-import '../models/lead_tasks_view.dart' show leadWorkerForTask;
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/session_target.dart';
 import '../models/workspace_view.dart';
@@ -852,7 +851,7 @@ String? leadCloseAskBranchLine(
       p!.kept.isEmpty &&
       task.newBranch == null &&
       task.pr == null &&
-      !task.goals.any((g) => g.isMerge && g.state == LeadGoalState.done) &&
+      !task.merged &&
       s.todos.items.isEmpty &&
       s.tasks.every((t) => t.id == task.id);
   return leadBranchStays(branches, unmerged: unmerged);
@@ -877,7 +876,7 @@ String? leadClosePreviewText(LeadTaskModel task, LeadClosePreviewView p) =>
       notOnBranch: p.keptFor(LeadCopyKeptReason.noBranch),
     );
 
-/// The line on when the bridge closes [task] by itself; null when it will not,
+/// The sentence on when the bridge closes [task] by itself; null when it will not,
 /// or when that would change nothing the user can see.
 String? leadClosesLine(
   LeadTaskModel task,
@@ -887,8 +886,10 @@ String? leadClosesLine(
   final at = task.closesAt;
   if (at == null) return null;
   final day = leadCloseDay(leadTime(at), now);
-  if (task.state != LeadTaskState.cancelled) return leadMarkedDoneAfter(day);
-  return (preview?.removable ?? 0) > 0 ? leadCopyRemovedAfter(day) : null;
+  if (task.state != LeadTaskState.cancelled) {
+    return '${leadMarkedDoneAfter(day)}.';
+  }
+  return (preview?.removable ?? 0) > 0 ? '${leadCopyRemovedAfter(day)}.' : null;
 }
 
 /// `close_preview`, keyed by [leadClosePreviewKey].
@@ -1060,15 +1061,10 @@ final leadComposerTargetProvider =
       (sessionId) => ValueController<String?>(null),
     );
 
-/// Client-only navigation to a worker session: its transcript, or [view] when
-/// one is named. False when the session cannot be focused.
-bool openLeadWorkerSession(
-  WidgetRef ref,
-  String sessionId, {
-  WorkspaceView? view,
-}) {
+/// Client-only navigation to a worker session's transcript.
+void openLeadWorkerSession(WidgetRef ref, String sessionId) {
   final container = ref.container;
-  if (!focusSessionInFocusedProject(container, sessionId)) return false;
+  if (!focusSessionInFocusedProject(container, sessionId)) return;
   container
       .read(workbenchSurfaceProvider.notifier)
       .set(WorkbenchSurface.workspace);
@@ -1081,30 +1077,8 @@ bool openLeadWorkerSession(
           sessionId: sessionId,
         ),
       );
-  if (view == null) {
-    // A phone on the Tasks tab has the transcript a page away.
-    requestAgentPage(container);
-  } else {
-    container.read(pendingAgentPageProvider.notifier).set(null);
-    // Handed over rather than revealed: until the shell rebuilds, a reveal
-    // would still select the tab on the session being left.
-    container.read(pendingWorkspaceViewProvider.notifier).set((
-      target: container.read(selectedTargetProvider),
-      value: view,
-    ));
-  }
-  return true;
-}
-
-/// "Open the diff": the task's most recent worker (running first, else the
-/// latest in state order), then the Git tab. With no worker to open, the Git
-/// tab only.
-void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
-  final pick = leadWorkerForTask(s, taskId);
-  if (pick == null ||
-      !openLeadWorkerSession(ref, pick.sessionId, view: WorkspaceView.git)) {
-    revealWorkspaceView(ref, WorkspaceView.git);
-  }
+  // A phone on the Tasks tab has the transcript a page away.
+  requestAgentPage(container);
 }
 
 // ---- View lease ------------------------------------------------------------

@@ -16,13 +16,17 @@ import {
   LeadRefusal,
   DEFAULT_CLEANUP_AFTER_DAYS,
   MAX_WORKERS_PER_LEAD,
+  REPORT_TAIL_CHARS,
   type LeadClientInfo,
   type LeadStoreState,
   type LeadTask,
+  type LeadTaskChanges,
   type LeadWorker,
   type WorkerTurnEndInfo,
 } from "../contracts";
+import { ANSWER_FILE_MAX_BYTES } from "../answers";
 import { nextLeadBranch } from "../branch-names";
+import { changesView, copyChanges, readChanges, reflogMark, saveCopyChanges, type LeadCopyChanges } from "../changes";
 import { ensureEvidenceInbox, evidenceInboxDir } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome, type LineIdPrefix } from "../outbound-gate";
 import { liveDecisionsFor } from "../decisions";
@@ -101,6 +105,12 @@ export { closeTask } from "./tasks";
 
 const log = logger.child({ component: "lead" });
 const REPORT_RING = 20;
+
+// A message has no size limit of its own. The head is past what the answer file takes, so it still reads as cut there, and the tail keeps its last lines citable.
+const boundedReport = (report: string): string =>
+  report.length <= ANSWER_FILE_MAX_BYTES + REPORT_TAIL_CHARS
+    ? report
+    : `${report.slice(0, ANSWER_FILE_MAX_BYTES)}\n${report.slice(-REPORT_TAIL_CHARS)}`;
 
 // ---------------------------------------------------------------------------
 // The gate
@@ -874,6 +884,56 @@ export function onWorkerPlan(
 // Worker events
 // ---------------------------------------------------------------------------
 
+/**
+ * Saves what the agent's copy has committed, while the copy is there to be asked. After "failed" the
+ * files saved before stay and the next turn end tries again.
+ */
+async function saveTurnChanges(ctx: LeadCtx, worker: LeadWorker): Promise<"saved" | "unchanged" | "failed"> {
+  const copy = worker.profile.checkoutPath;
+  const kept = () => readChanges(ctx.deps.abDir, ctx.projectId, worker.taskId)?.copies[copy];
+  const save = (changes: LeadCopyChanges | undefined) => saveCopyChanges(ctx.deps.abDir, ctx.projectId, worker.taskId, copy, changes);
+  let code = "CHANGES_UNKNOWN";
+  try {
+    const mark = await reflogMark(ctx.git, copy);
+    if (mark !== undefined && mark === kept()?.mark) return "unchanged";
+    // The copy's folder that matches the project's, so paths read the same in both.
+    const prefix = await gitOut(ctx, ctx.projectPath, ["rev-parse", "--show-prefix"]);
+    const changes = prefix === null ? undefined : await copyChanges(ctx.git, join(copy, prefix));
+    if (changes) {
+      save({ ...changes, mark });
+      return "saved";
+    }
+  } catch (err) {
+    code = (err as NodeJS.ErrnoException).code ?? "CHANGES_ERROR";
+  }
+  try {
+    // "No files" may no longer be true, and another agent's turn end would sum it again.
+    const before = kept();
+    if (before && changesView({ copies: { [copy]: before } }).totals.files === 0) save(undefined);
+  } catch {
+    // The number on the task itself is cleared all the same.
+  }
+  log.warn({ code }, "lead_changes_not_saved");
+  return "failed";
+}
+
+/** The task's numbers over all its copies. Undefined when nothing is kept, or when "no files" would not be the whole truth. */
+function taskChanges(ctx: LeadCtx, state: LeadStoreState, taskId: string, at: number): LeadTaskChanges | undefined {
+  let kept;
+  try {
+    kept = readChanges(ctx.deps.abDir, ctx.projectId, taskId);
+  } catch {
+    return undefined;
+  }
+  if (!kept) return undefined;
+  const { totals } = changesView(kept);
+  const unread = state.workers.some(
+    (w) => w.taskId === taskId && w.checkoutKind === "managed-worktree" && !kept.copies[w.profile.checkoutPath],
+  );
+  const outside = Object.values(kept.copies).some((c) => c.outside);
+  return totals.files === 0 && (unread || outside) ? undefined : { ...totals, at };
+}
+
 /** Runs before the turn end is forwarded: forwarding it as work status can
  *  drain the outbox before {@link workerTurnEnd} has decided on the card. */
 export function noteWorkerTurnEnding(ctx: LeadCtx, sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
@@ -932,23 +992,23 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     ringBuf.push(tail);
     if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
     ctx.reports.set(sessionId, ringBuf);
-    if (worker.checkoutKind === "project") {
-      const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: report }];
-      ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
-    }
+    const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: boundedReport(report) }];
+    ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
   }
 
   const cwd = worker.profile.checkoutPath;
   // In the user's own folder the tip, the branch counts and the dirty files are the user's, not the agent's.
   const inFolder = worker.checkoutKind === "project";
   const base = inFolder ? "" : task.base?.branch ?? "";
-  const [tip, counts, status] = inFolder
-    ? [null, null, null]
-    : await Promise.all([
-      gitOut(ctx, cwd, ["rev-parse", "HEAD"]),
-      base ? gitOut(ctx, cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
-      gitOut(ctx, cwd, ["status", "--porcelain=v1", "-uall"]),
-    ]);
+  // A copy that is gone makes git fail to start, which must not cost the report.
+  const read = (args: string[]) => (inFolder ? Promise.resolve(null) : gitOut(ctx, cwd, args).catch(() => null));
+  // A failed turn may have committed all the same. Saved before the report is queued, so the numbers are there when it is acted on.
+  const [tip, counts, status, changes] = await Promise.all([
+    read(["rev-parse", "HEAD"]),
+    base ? read(["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
+    read(["status", "--porcelain=v1", "-uall"]),
+    inFolder ? Promise.resolve("unchanged" as const) : saveTurnChanges(ctx, worker),
+  ]);
   const [behindRaw, aheadRaw] = (counts ?? "0 0").split(/\s+/);
   const dirtyCount = status ? status.split("\n").filter((l) => l.length > 0).length : 0;
 
@@ -961,7 +1021,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       checkoutPath: w.profile.checkoutPath,
       base,
       ...(w.checkoutKind === "project" ? { projectReport: w.sessionId === sessionId ? tail : "" } : {}),
-    })), goalsDone)
+    })), goalsDone).catch(() => "")
     : "";
 
   const excerpt = outcome.excerpt;
@@ -980,6 +1040,14 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     if (!outcome.failed) w.lastReportAt = info.at;
     if (tip) w.lastHeadSha = tip;
     const at = ctx.now();
+    if (changes === "failed") {
+      if (t.changes?.files === 0) delete t.changes;
+    } else if (changes === "saved" || !t.changes) {
+      // Summed under the lock, so two agents ending turns at once cannot leave the older sum.
+      const sum = taskChanges(ctx, d, t.id, at);
+      if (sum) t.changes = sum;
+      else delete t.changes;
+    }
     let raised = false;
     if (outcome.kind === "finished") {
       clearWorkerFailed(d, at, sessionId);

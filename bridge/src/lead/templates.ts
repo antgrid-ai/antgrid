@@ -106,6 +106,8 @@ const MERGE_LINE =
 const DOUBT_LINE =
   "- What was asked can be wrong for this project in a way the code you are changing does not show. Before you build, look at what the change has to fit, such as how the project runs in production and what else uses that part, as far as the change could reach. If it would not give the user what they want, change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.";
 
+// The app finds the two labels in the report and shows them apart (`_label` in
+// app/lib/lead/lead_report_view.dart), so a new wording here goes there too.
 const REPORT_LAST_LINES =
   "Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.";
 

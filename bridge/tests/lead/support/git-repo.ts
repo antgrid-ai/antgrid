@@ -37,13 +37,12 @@ export async function makeRepo(opts: { base?: string } = {}): Promise<{ repo: st
   };
 }
 
-export async function commitFile(cwd: string, path: string, content: string, message: string): Promise<string> {
+export async function commitFile(cwd: string, path: string, content: string, message: string): Promise<void> {
   const file = join(cwd, path);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
   await git(cwd, ["add", "--", path]);
   await git(cwd, ["commit", "-q", "-m", message]);
-  return git(cwd, ["rev-parse", "HEAD"]);
 }
 
 let copySerial = 0;

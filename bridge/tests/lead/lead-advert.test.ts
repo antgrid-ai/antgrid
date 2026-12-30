@@ -39,6 +39,12 @@ test("an answered task is not counted, and one reopened for a follow-up is unfin
   expect(leadAdvertSummary(store({ tasks: [task({ state: "done" })] }))).not.toHaveProperty("answered");
 });
 
+test("a finished task with a branch still waits for review when its report is kept", () => {
+  const a = leadAdvertSummary(store({ tasks: [task({ state: "done", answeredAt: 5 })] }))!;
+  expect(a).toMatchObject({ tasks: 1, unfinished: 0 });
+  expect(a).not.toHaveProperty("answered");
+});
+
 test("an approval and its mirror needs-you count once", () => {
   const t = task();
   const ap = approval({ taskId: t.id });

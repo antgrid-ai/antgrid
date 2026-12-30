@@ -352,6 +352,56 @@ void main() {
       );
     });
 
+    /// Every code row as marker, old number, new number and text.
+    List<String> rows(WidgetTester tester) => [
+      for (final row in tester.widgetList<Row>(
+        find.descendant(of: find.byType(ListView), matching: find.byType(Row)),
+      ))
+        () {
+          final cells = tester
+              .widgetList<RichText>(
+                find.descendant(
+                  of: find.byWidget(row),
+                  matching: find.byType(RichText),
+                ),
+              )
+              .map((t) => t.text.toPlainText())
+              .toList();
+          return '${cells[2]}|${cells[0]}|${cells[1]}|${cells[3]}';
+        }(),
+    ];
+
+    testWidgets('reads joined patches line by line, headers and the last '
+        'newline left out', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          diff:
+              'diff --git a/x b/x\n--- a/x\n+++ b/x\n'
+              '@@ -1,2 +1,2 @@\n keep\n--- old\n+++new\n'
+              'diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n'
+              '@@ -40 +40,2 @@\n later\n+added\n',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(rows(tester), [
+        '|1|1|keep',
+        '-|2||-- old',
+        '+||2|++new',
+        '|40|40|later',
+        '+||41|added',
+      ]);
+    });
+
+    testWidgets('a change to code about binary files is still a diff', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(diff: '@@ -0,0 +1 @@\n+Binary files a and b differ\n'),
+      );
+      await tester.pumpAndSettle();
+      expect(rows(tester), ['+||1|Binary files a and b differ']);
+    });
+
     testWidgets('marks added and removed rows with more than colour', (
       tester,
     ) async {

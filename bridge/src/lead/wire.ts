@@ -8,6 +8,7 @@ import {
   LEAD_STATE_MAX_BYTES,
   LeadRefusal,
   freshStartedAt,
+  hasAnswer,
   isReportOnly,
   SHORT_TITLE_MAX,
   TASK_WIRE_TARGET_BYTES,
@@ -122,7 +123,9 @@ function startedTaskWire(
       ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
     ...(task.noBranch ? { noBranch: true as const } : {}),
-    ...(task.answeredAt !== undefined ? { answeredAt: task.answeredAt } : {}),
+    ...(task.answeredAt !== undefined ? { reportAt: task.answeredAt } : {}),
+    ...(hasAnswer(task) ? { answeredAt: task.answeredAt } : {}),
+    ...(task.changes ? { changes: task.changes } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.now ? { now: task.now } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
@@ -175,8 +178,10 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
     if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   }
   const base = task;
-  // A done goal whose stop is not passed may be what the task waits at.
-  let goals = base.goals.filter((g) => g.state === "open" || g.state === "active" || (g.state === "done" && g.stop !== undefined && !g.stop.passed));
+  // A done goal whose stop is not passed may be what the task waits at, and a finished task's merge says where its work is.
+  let goals = base.goals.filter((g) =>
+    g.state === "open" || g.state === "active" ||
+    (g.state === "done" && ((g.stop !== undefined && !g.stop.passed) || (task.state === "done" && g.proofKind === "merge"))));
   const withGoals = (): LeadTaskWire => ({ ...base, goals });
   if (byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
     goals = goals.map((g) => (g.title.length > SHORT_TITLE_MAX ? { ...g, title: `${g.title.slice(0, SHORT_TITLE_MAX - 1)}…` } : g));

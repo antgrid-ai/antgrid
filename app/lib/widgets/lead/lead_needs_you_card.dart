@@ -19,6 +19,7 @@ import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import 'lead_approval_card.dart';
+import 'lead_ask_choices.dart';
 import 'lead_question_choices.dart';
 import 'lead_selectable.dart';
 
@@ -159,20 +160,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         text: text,
         plainOptionIndex: plainOptionIndex,
       );
-    } finally {
-      if (mounted) setState(() => _answering = false);
-    }
-  }
-
-  Future<void> _answerLead(List<LeadChoiceAnswer> answers) async {
-    if (_busy) return;
-    final actions = LeadActions.of(context, ref);
-    setState(() => _answering = true);
-    try {
-      await actions.answerLeadQuestion(_item.id, [
-        for (final a in answers)
-          (questionId: a.questionId, optionId: a.optionId, text: a.text),
-      ]);
     } finally {
       if (mounted) setState(() => _answering = false);
     }
@@ -375,33 +362,12 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           body.add(line(kLeadAskWithdrawn));
           break;
         }
-        choices = (top, extra) => LeadQuestionChoices(
-            key: ValueKey(_item.id),
-            draftKey: _item.id,
-            header: [...top, const SizedBox(height: CarbonSpacing.spacing02)],
-            extraButtons: extra,
-            questions: [
-              for (final q in ask.questions)
-                LeadChoiceQuestion(
-                  id: q.id,
-                  text: q.text,
-                  options: [
-                    for (final o in q.options)
-                      LeadChoiceOption(
-                        id: o.id,
-                        label: o.label,
-                        recommended: o.recommended,
-                      ),
-                  ],
-                ),
-            ],
-            sendLabel: ask.questions.length == 1
-                ? kLeadQuestionSend
-                : kLeadAskSend,
-            note: kLeadAskNote,
-            busy: _busy,
-            onSend: (answers) => unawaited(_answerLead(answers)),
-          );
+        choices = (top, extra) => LeadAskChoices(
+          key: ValueKey(_item.id),
+          item: _item,
+          header: [...top, const SizedBox(height: CarbonSpacing.spacing02)],
+          extraButtons: extra,
+        );
       case LeadNeedsYouKind.leadUnavailable:
         final reason = _detailString('reason');
         final resetsAt = _item.detail['resetsAt'];
