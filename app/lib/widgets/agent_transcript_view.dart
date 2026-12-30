@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart'
     show SelectionArea, SelectableRegionState;
 import 'package:flutter/rendering.dart';
@@ -745,15 +747,24 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                 // the drag-time screen coordinates against the new scroll
                 // offset — visibly re-anchoring an active selection onto the
                 // wrong text (StaticSelectionContainerDelegate.didChangeSelectables).
-                child: Stack(
-                  children: [
-                    _transcriptList(state, rows),
-                    if (!_following)
-                      _JumpToLatest(
-                        newMessages: _newSinceScroll,
-                        onPressed: _jumpToLatest,
-                      ),
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final gutter = math.max(
+                      0.0,
+                      (box.maxWidth - _kTranscriptMaxWidth) / 2,
+                    );
+                    return Stack(
+                      children: [
+                        _transcriptList(state, rows, gutter: gutter),
+                        if (!_following)
+                          _JumpToLatest(
+                            newMessages: _newSinceScroll,
+                            gutter: gutter,
+                            onPressed: _jumpToLatest,
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
             );
@@ -794,23 +805,25 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
 
 
     return AbCarbonScope(
-      child: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: _kTranscriptMaxWidth,
-        ),
-        child: NotificationListener<SizeChangedLayoutNotification>(
-          onNotification: _onComposerResized,
-          child: _wrapColumn(
-            extras,
-            Column(
-            key: _columnKey,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Both slots always exist, so the list keeps its position among
-              // the children when an extra appears or goes.
-              extras?.top ?? const SizedBox.shrink(),
-              Expanded(child: body),
+      child: NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: _onComposerResized,
+        child: _wrapColumn(
+          extras,
+          Column(
+          key: _columnKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Both slots always exist, so the list keeps its position among
+            // the children when an extra appears or goes.
+            _ReadingWidth(child: extras?.top ?? const SizedBox.shrink()),
+            // Full width, unlike its siblings: the scrollbar is painted at the
+            // list's own edge, so the list insets its rows instead.
+            Expanded(child: body),
+            _ReadingWidth(
+              child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               extras?.beforeComposer ?? const SizedBox.shrink(),
               BackgroundTasksStrip(
                 tasks: effectiveState.backgroundTasks?.tasks ?? const [],
@@ -863,10 +876,11 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
               extras?.composer ??
                   TranscriptComposer(sessionId: widget.sessionId),
             ],
-          ),
+            ),
+            ),
+          ],
           ),
         ),
-      ),
       ),
     );
   }
@@ -902,7 +916,11 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   /// The selectable, scrolling transcript list. Row widgets come from
   /// [_rowWidgets], so a rebuild of the list re-runs the item builder but only
   /// builds the rows whose inputs changed.
-  Widget _transcriptList(AgentSessionState state, List<TranscriptRow> rows) {
+  Widget _transcriptList(
+    AgentSessionState state,
+    List<TranscriptRow> rows, {
+    required double gutter,
+  }) {
     final backgroundItemIds = <String>{
       for (final t
           in state.backgroundTasks?.tasks ?? const <AgentBackgroundTask>[])
@@ -920,9 +938,11 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
             state,
             rows,
             backgroundItemIds,
-            horizontalInset: CarbonTheme.of(scoped).isTouch
-                ? _kTouchListInset
-                : _kDesktopListInset,
+            horizontalInset:
+                gutter +
+                (CarbonTheme.of(scoped).isTouch
+                    ? _kTouchListInset
+                    : _kDesktopListInset),
           ),
         );
       },
@@ -1122,6 +1142,21 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   };
 }
 
+class _ReadingWidth extends StatelessWidget {
+  const _ReadingWidth({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    heightFactor: 1,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: _kTranscriptMaxWidth),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
+}
+
 class _EarlierAnchor {
   _EarlierAnchor({
     required this.distFromBottom,
@@ -1258,9 +1293,16 @@ class _HydrationRetryRow extends StatelessWidget {
 /// pill; touch shrinks it to a 44pt square so it covers as little text as
 /// possible, with a square dot standing in for "new messages".
 class _JumpToLatest extends StatelessWidget {
-  const _JumpToLatest({required this.newMessages, required this.onPressed});
+  const _JumpToLatest({
+    required this.newMessages,
+    required this.gutter,
+    required this.onPressed,
+  });
 
   final bool newMessages;
+
+  /// Space between the list's edge and the reading column.
+  final double gutter;
   final VoidCallback onPressed;
 
   @override
@@ -1290,7 +1332,7 @@ class _JumpToLatest extends StatelessWidget {
       );
     }
     return PositionedDirectional(
-      end: _kTouchListInset + CarbonSpacing.spacing03,
+      end: gutter + _kTouchListInset + CarbonSpacing.spacing03,
       bottom: CarbonSpacing.spacing03,
       child: Stack(
         clipBehavior: Clip.none,

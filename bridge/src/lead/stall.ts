@@ -34,6 +34,34 @@ export async function progressKey(
   return createHash("sha1").update(out.join("\n")).digest("hex");
 }
 
+/** Tells a turn that ended to wait for the agent's own background work from one
+ *  that ended with nothing coming. Each piece of finished work can wake the agent
+ *  for a turn that changes no file, so waiting on a few test runs would otherwise
+ *  read as a stall. Running work alone is not enough: a dev server left running
+ *  would switch the count off for good. Nor is work that came and went within the
+ *  turn, so what runs now is compared with what ran at the previous turn end. */
+export class BackgroundWaits {
+  private readonly sessions = new Map<string, { running: Set<string>; atLastEnd: Set<string> }>();
+
+  onTasks(sessionId: string, taskIds: string[]): void {
+    if (taskIds.length === 0) {
+      this.sessions.delete(sessionId);
+      return;
+    }
+    const atLastEnd = this.sessions.get(sessionId)?.atLastEnd ?? new Set<string>();
+    this.sessions.set(sessionId, { running: new Set(taskIds), atLastEnd });
+  }
+
+  /** Whether the turn ending now waits on such work. Asking starts the next turn's comparison. */
+  onTurnEnd(sessionId: string): boolean {
+    const s = this.sessions.get(sessionId);
+    if (!s) return false;
+    const { running, atLastEnd } = s;
+    s.atLastEnd = running;
+    return running.size !== atLastEnd.size || [...running].some((id) => !atLastEnd.has(id));
+  }
+}
+
 export type StallStep = "none" | "progress" | "no_progress";
 
 /** Counts turn ends that changed nothing. It never gates anything: when the count
@@ -58,7 +86,8 @@ export class StallTracker {
       return { next, step: "progress" };
     }
 
-    // A turn spent waiting on the user's answer says nothing about whether the worker is stuck.
+    // A turn spent waiting, on the user's answer or on its own background work,
+    // says nothing about whether the worker is stuck.
     if (ctx.asked) return { next: stall, step: "none" };
 
     // A key seen within the memory is not progress: a file toggled back and

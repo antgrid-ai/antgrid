@@ -171,6 +171,8 @@ describe("stageHandoff excerpt", () => {
     const store = tmp();
     const manifest = await stage(store, writingSnapshot, "late scrollback", ID, 40, {
       events: (_dir, _manifest, _sink, signal) => new Promise((_, reject) => {
+        // A slow disk can spend the deadline before the parser starts, and a signal that has already fired sends no event.
+        if (signal.aborted) reject(new Error("aborted"));
         signal.addEventListener("abort", () => reject(new Error("aborted")));
       }),
     });

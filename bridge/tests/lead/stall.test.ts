@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type LeadGit, type StallCounter } from "../../src/lead/contracts";
-import { progressKey, StallTracker } from "../../src/lead/stall";
+import { BackgroundWaits, progressKey, StallTracker } from "../../src/lead/stall";
 
 const fresh = (): StallCounter => ({ noProgressTurnEnds: 0, recentProgressKeys: [] });
 const ctx = (over: Partial<{ failed: boolean; asked: boolean }> = {}) => ({ failed: false, now: 1000, ...over });
@@ -116,6 +116,35 @@ test("a turn that asked the user does not count, and a new key still resets", ()
   const fresher = t.onTurnEnd(s, "Z", ctx({ asked: true }));
   expect(fresher.step).toBe("progress");
   expect(fresher.next.noProgressTurnEnds).toBe(0);
+});
+
+test("a turn waits while background work it launched is still finishing, piece by piece", () => {
+  const w = new BackgroundWaits();
+  expect(w.onTurnEnd("s")).toBe(false);
+  w.onTasks("s", ["a"]);
+  w.onTasks("s", ["a", "b"]);
+  expect(w.onTurnEnd("s")).toBe(true);
+  w.onTasks("s", ["b"]);
+  expect(w.onTurnEnd("s")).toBe(true);
+  w.onTasks("s", []);
+  expect(w.onTurnEnd("s")).toBe(false);
+  // Started and finished within one turn: nothing is left to wait for.
+  w.onTasks("s", ["c"]);
+  w.onTasks("s", []);
+  expect(w.onTurnEnd("s")).toBe(false);
+});
+
+test("work that just keeps running excuses only the turn that started it", () => {
+  const w = new BackgroundWaits();
+  w.onTasks("s", ["server"]);
+  expect(w.onTurnEnd("s")).toBe(true);
+  w.onTasks("s", ["server"]);
+  expect(w.onTurnEnd("s")).toBe(false);
+  expect(w.onTurnEnd("other")).toBe(false);
+  // A test run started and finished within the turn, beside the server.
+  w.onTasks("s", ["server", "tests"]);
+  w.onTasks("s", ["server"]);
+  expect(w.onTurnEnd("s")).toBe(false);
 });
 
 test("a project worker's progress key ignores the shared folder and follows its own report", async () => {

@@ -147,6 +147,10 @@ export abstract class ChatSession implements StructuredDriver {
 
   // --- turn lifecycle ---
   protected activeTurnId: string | null = null;
+  /** The newest turn that ended, for a frame that arrives between turns: the
+   *  app never closes or moves a turn named "", so an item sent there stays
+   *  above every later message. */
+  protected lastTurnId: string | null = null;
   /** How many turns this session has minted. Protected because claude keys its
    *  compaction marker off it when the SDK's chunk carries no uuid. */
   protected turnCounter = 0;
@@ -165,8 +169,9 @@ export abstract class ChatSession implements StructuredDriver {
   private hasBackgroundTasks = false;
 
   // --- items ---
-  /** itemId first-sighting tracker: first → item-added, later → item-updated. */
-  private seenItems = new Set<string>();
+  /** itemId first-sighting tracker: first → item-added, later → item-updated.
+   *  Holds the turn each item was sent under. */
+  private seenItems = new Map<string, string>();
   /** Last full item per id, for backends whose frames are partial (mergeItems). */
   private itemCache = new Map<string, Record<string, unknown>>();
 
@@ -447,7 +452,9 @@ export abstract class ChatSession implements StructuredDriver {
   /** Turn-boundary teardown without a turn-end frame — for a reset that ends the
    *  turn by discarding it (opencode's revert) rather than by finishing it. */
   protected endTurn(): void {
+    this.lastTurnId = this.activeTurnId ?? this.lastTurnId;
     this.activeTurnId = null;
+    const cancelled = this.cancelRequested;
     this.cancelRequested = false;
     // Per-turn item state is only meaningful within a turn; clearing it keeps
     // these maps bounded across a long session and lets an item id reused next
@@ -455,7 +462,13 @@ export abstract class ChatSession implements StructuredDriver {
     this.seenItems.clear();
     this.itemCache.clear();
     this.clearTurnState();
-    this.retractAllPending();
+    this.retractAllPending(cancelled ? undefined : (itemId) => this.promptOutlivesTurn(itemId));
+  }
+
+  /** Whether the permission asked for [itemId] is still waited on once the turn
+   *  ends, as for a call made by work that runs on in the background. */
+  protected promptOutlivesTurn(_itemId: string): boolean {
+    return false;
   }
 
   /** Whether a session-scoped interrupt can be issued at all (opencode has no
@@ -480,7 +493,7 @@ export abstract class ChatSession implements StructuredDriver {
     let added = o.added;
     if (added === undefined) {
       added = !this.seenItems.has(itemId);
-      this.seenItems.add(itemId);
+      if (added) this.seenItems.set(itemId, o.turnId);
     }
     let item: Record<string, unknown> = fields;
     if (this.profile.mergeItems) {
@@ -506,6 +519,13 @@ export abstract class ChatSession implements StructuredDriver {
    *  claude's background tasks, the one case the per-turn clear cannot serve. */
   protected cachedItem(itemId: string): Record<string, unknown> | undefined {
     return this.itemCache.get(itemId);
+  }
+
+  /** Whether [itemId] was sent as part of [turnId]. Not the same as having been
+   *  sent since that turn opened: a background task settles its item under the
+   *  turn that launched it, whatever is running. */
+  protected itemSentIn(itemId: string, turnId: string): boolean {
+    return this.seenItems.get(itemId) === turnId;
   }
 
   protected emitDelta(itemId: string, textChunk: string, turnId: string): void {
@@ -660,8 +680,11 @@ export abstract class ChatSession implements StructuredDriver {
   }
 
   /** Withdraw every prompt still open: emit agent:request-retracted and answer
-   *  each with null so the backend can close out whatever it owes its provider. */
-  protected retractAllPending(): void {
+   *  each with null so the backend can close out whatever it owes its provider.
+   *  A permission [keep] accepts is asked again instead: every reader of the
+   *  stream drops a session's open requests at a turn end. It gets a new id, as
+   *  a client reading a snapshot treats a withdrawn id as gone for good. */
+  protected retractAllPending(keep?: (itemId: string) => boolean): void {
     // Snapshot then clear before invoking callbacks: an answer callback may
     // synchronously touch the maps, so iterating them live is needlessly
     // fragile. Permissions before questions, which is the order the app has
@@ -675,6 +698,12 @@ export abstract class ChatSession implements StructuredDriver {
     };
     for (const [permissionId, p] of approvals) {
       attempt(() => this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, permissionId })));
+      const req = p.frame as unknown as PermissionRequest;
+      if (req.itemId !== undefined && keep?.(req.itemId)) {
+        p.group?.ids.delete(permissionId);
+        attempt(() => this.askPermission({ ...req, permissionId: undefined }, p.answer, p.group));
+        continue;
+      }
       this.settleGroup(permissionId, p.group);
       attempt(() => p.answer(null));
     }

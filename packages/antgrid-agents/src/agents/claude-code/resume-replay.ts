@@ -37,7 +37,8 @@ interface ReplayTurn {
 // is missed and the answer folds into the previous turn. A tool_result rides on
 // a type:"user" entry too, but it's the agent's own tool output echoed back, not
 // a prompt; the replay reads it only for its error flag. `text` may be empty (an
-// image-only prompt): the turn still opens, there's just nothing to render.
+// image-only prompt, or a turn Claude started itself): the turn still opens,
+// there's just nothing to render.
 function userPrompt(h: any): { text: string } | undefined {
   if (h?.type !== "user") return undefined;
   const c = h?.message?.content;
@@ -172,16 +173,8 @@ export function claudeResumeReplay(sessionId: string, history: any[], cwd?: stri
  *  tell a repeated prompt ("continue") from the live one, so `at`, when given,
  *  also requires the prompt to have been written no earlier than it was sent. */
 export function adoptLiveTurn(frames: AbMessage[], live: { turnId: string; prompt: string; at?: number }): AbMessage[] {
-  let lastStart = -1;
-  for (let i = frames.length - 1; i >= 0; i--) {
-    if (frames[i]!.type === "agent:turn-start") { lastStart = i; break; }
-  }
+  const { lastStart, tail, prompt } = lastReplayTurn(frames);
   if (lastStart < 0) return frames;
-  const tail = frames.slice(lastStart);
-  const prompt = tail.find((f) => {
-    const item = (f as { item?: { role?: string; text?: string } }).item;
-    return f.type === "agent:item-added" && item?.role === "user";
-  }) as { itemId: string; timestamp: number; item: { text?: string } } | undefined;
   if (prompt?.item.text !== live.prompt) return frames;
   if (live.at !== undefined && prompt.timestamp < live.at) return frames;
   const userItemId = `user:${live.turnId}`;
@@ -196,4 +189,47 @@ export function adoptLiveTurn(frames: AbMessage[], live: { turnId: string; promp
     adopted.push(m);
   }
   return [...frames.slice(0, lastStart), ...adopted];
+}
+
+/** [adoptLiveTurn] for a turn Claude started itself, which has no prompt to
+ *  match. An item the live stream already sent identifies it instead: both
+ *  sides name messages and tool calls by Claude's own ids. */
+export function adoptSelfStartedTurn(frames: AbMessage[], turnId: string, sent: (itemId: string) => boolean): AbMessage[] {
+  const { lastStart, tail, prompt } = lastReplayTurn(frames);
+  if (lastStart < 0 || prompt) return frames;
+  if (!tail.some((f) => f.type === "agent:item-added" && sent(f.itemId))) return frames;
+  return [
+    ...frames.slice(0, lastStart),
+    ...tail.filter((f) => f.type !== "agent:turn-end").map((f) => ({ ...f, turnId }) as AbMessage),
+  ];
+}
+
+/** Give each finished turn that launched work still running its live id back.
+ *  That work keeps sending frames under the live id, and a client that knows the
+ *  turn only as `resumed:N` would open a second turn for them that nothing ends.
+ *  [launches] maps a launching tool item to the turn it ran in. */
+export function keepLaunchTurnIds(frames: AbMessage[], launches: ReadonlyMap<string, string>): AbMessage[] {
+  const liveIds = new Map<string, string>();
+  for (const f of frames) {
+    if (f.type !== "agent:item-added") continue;
+    const live = launches.get(f.itemId);
+    if (live !== undefined) liveIds.set(f.turnId, live);
+  }
+  if (liveIds.size === 0) return frames;
+  return frames.map((f) => {
+    const live = liveIds.get((f as { turnId?: string }).turnId ?? "");
+    return live === undefined ? f : ({ ...f, turnId: live } as AbMessage);
+  });
+}
+
+type PromptFrame = { itemId: string; timestamp: number; item: { text?: string } };
+
+function lastReplayTurn(frames: AbMessage[]): { lastStart: number; tail: AbMessage[]; prompt?: PromptFrame } {
+  const lastStart = frames.findLastIndex((f) => f.type === "agent:turn-start");
+  const tail = lastStart < 0 ? [] : frames.slice(lastStart);
+  const prompt = tail.find((f) => {
+    const item = (f as { item?: { role?: string } }).item;
+    return f.type === "agent:item-added" && item?.role === "user";
+  }) as PromptFrame | undefined;
+  return { lastStart, tail, ...(prompt ? { prompt } : {}) };
 }

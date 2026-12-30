@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -31,6 +32,7 @@ import 'package:antgrid/widgets/transcript/rows/turn_fold_row.dart';
 import 'package:antgrid/widgets/transcript/rows/usage_footer_row.dart';
 import 'package:antgrid/widgets/transcript/rows/working_row.dart';
 import 'package:antgrid/widgets/transcript/slash_suggestions.dart';
+import 'package:antgrid/widgets/transcript/transcript_composer.dart';
 import 'package:antgrid/services/file_service.dart';
 import 'package:antgrid/widgets/transcript/file_mention_suggestions.dart';
 import 'package:flutter/services.dart';
@@ -1311,9 +1313,17 @@ void main() {
   group('transcript side margin', () {
     Finder reply() => find.byType(MarkdownBlock).last;
 
+    // Below the reading width, so the list has no side gutters of its own.
+    void narrowPanel(WidgetTester tester) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(600, 800);
+      addTearDown(tester.view.reset);
+    }
+
     testWidgets('on touch a reply starts 20pt in from the list edge', (
       tester,
     ) async {
+      narrowPanel(tester);
       await _pump(tester, _settledReplyState());
       await tester.pump();
 
@@ -1329,6 +1339,7 @@ void main() {
     testWidgets('on desktop a reply starts 16pt in from the list edge', (
       tester,
     ) async {
+      narrowPanel(tester);
       await _pump(tester, _settledReplyState());
       await tester.pump();
 
@@ -1537,20 +1548,39 @@ void main() {
       variant: const TargetPlatformVariant({TargetPlatform.windows}),
     );
 
-    testWidgets('the transcript column renders 680 wide on a wide desktop', (
-      tester,
-    ) async {
+    testWidgets('on a wide desktop the text keeps to a 680 column and the '
+        'scrollbar sits at the panel edge', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 800);
       addTearDown(tester.view.reset);
 
-      await _pumpWithService(tester, stateWithCaps);
-      final column = find
-          .byWidgetPredicate(
-            (w) => w is ConstrainedBox && w.constraints.maxWidth == 680,
+      await _pumpWithService(tester, _tallState());
+      await tester.pump();
+
+      final row = tester.getRect(find.byType(MessageRow).last);
+      final composer = tester.getRect(find.byType(TranscriptComposer));
+      expect((composer.left, composer.right), (260, 940));
+      expect((row.left, row.right), (268, 932));
+
+      final list = find.byType(ListView);
+      final scrollbar = find.ancestor(
+        of: find.descendant(of: list, matching: find.byType(Viewport)),
+        matching: find.byType(Scrollbar),
+      );
+      final bar = tester.getRect(scrollbar.first);
+      expect((bar.left, bar.right), (0, 1200));
+
+      final position = tester
+          .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)).first,
           )
-          .first;
-      expect(tester.getSize(column).width, 680);
+          .position;
+      final before = position.pixels;
+      final mouse = TestPointer(1, PointerDeviceKind.mouse)
+        ..hover(const Offset(60, 200));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -200)));
+      await tester.pump();
+      expect(position.pixels, lessThan(before));
 
       await _disposeTree(tester);
     }, variant: const TargetPlatformVariant({TargetPlatform.windows}));

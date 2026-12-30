@@ -8,6 +8,7 @@ import { LeadPushPlanner } from "./lead/push";
 import type { ComposedPush } from "./push/compose";
 import { createLeadService, staticLeadToolStatus, type LeadService } from "./lead/service";
 import { leadVerbRefusal } from "./lead/session-guards";
+import { BackgroundWaits } from "./lead/stall";
 import { leadInstructions } from "./lead/instructions";
 import { readSavedHistory } from "./lead/saved-history";
 import {
@@ -1134,6 +1135,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   const leadReplay = new LeadRequestReplay();
   /** Options of each open lead-made worker prompt, so a direct resolve can be judged by its option's kind. */
   const workerPromptOptions = new Map<string, Map<string, WorkerPermissionInfo["options"]>>();
+  const backgroundWaits = new BackgroundWaits();
   const leadGuardContext = (): LeadGuardContext => {
     const base = lead?.guardContext() ?? FAIL_CLOSED_GUARD_CONTEXT;
     return {
@@ -4810,7 +4812,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             return;
           }
           const sessionId = msg.sessionId;
-          const info = { stopReason: msg.stopReason, ...(msg.error ? { error: msg.error } : {}), at: Date.now() };
+          const info = {
+            stopReason: msg.stopReason,
+            ...(msg.error ? { error: msg.error } : {}),
+            at: Date.now(),
+            ...(backgroundWaits.onTurnEnd(sessionId) ? { awaitingBackground: true } : {}),
+          };
           // Now, before the frame is forwarded: forwarding it can release the outbox.
           lead.onWorkerTurnEnding(sessionId, info);
           // The report is read after the turn closes, so the service is told once it has the text.
@@ -4826,6 +4833,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           })();
           return;
         }
+        case "agent:background-tasks":
+          if (lead.isLeadOwned(msg.sessionId)) backgroundWaits.onTasks(msg.sessionId, msg.tasks.map((t) => t.taskId));
+          return;
         case "agent:item-added":
         case "agent:item-updated":
         case "agent:item-delta":

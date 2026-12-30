@@ -2257,6 +2257,8 @@ export interface WorkerTurnEndInfo {
   error?: unknown;
   reportTail: string;
   at: number;
+  /** The turn ended to wait for the agent's own background work (BackgroundWaits). */
+  awaitingBackground?: boolean;
 }
 /** The agent:question payload without its type and session id. */
 export interface WorkerQuestionInfo {

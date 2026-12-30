@@ -1078,7 +1078,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     }
     if (nowText !== undefined && !isFinished(t)) t.now = { text: nowText, at, by: "worker" };
     if (!countStalls || t.state !== "working") return { step: "none" as const, raised };
-    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn || stopAt(t) !== undefined, now: ctx.now() });
+    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn || info.awaitingBackground === true || stopAt(t) !== undefined, now: ctx.now() });
     t.stall = r.next;
     if (r.step === "no_progress") hist(t, at, "stall", "No progress over several turns; the orchestrator was told.");
     return { step: r.step, raised };
