@@ -26,6 +26,7 @@ import {
 } from "../contracts";
 import { ANSWER_FILE_MAX_BYTES } from "../answers";
 import { nextLeadBranch } from "../branch-names";
+import { assertAnswersKept, placeEarlierAnswers, removeEarlierAnswers } from "../earlier-answers";
 import { changesView, copyChanges, readChanges, reflogMark, saveCopyChanges, type LeadCopyChanges } from "../changes";
 import { ensureEvidenceInbox, evidenceInboxDir } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome, type LineIdPrefix } from "../outbound-gate";
@@ -297,6 +298,21 @@ function firstMessage(
   };
 }
 
+/** Puts the earlier reports in the agent's folder. An agent without them still has its goals,
+ *  so a failure holds nothing up: `notes` tells the Lead. Called before the agent is recorded,
+ *  because a Stop between that and the agent's start would find nothing running to stop. */
+async function giveEarlierAnswers(ctx: LeadCtx, taskId: string, folder: string, ids: readonly string[] | undefined): Promise<{ file?: string; notes: string[] }> {
+  if (!ids || ids.length === 0) return { notes: [] };
+  const placed = await placeEarlierAnswers({ abDir: ctx.deps.abDir, projectId: ctx.projectId, taskId, folder }, ids).catch((err) => {
+    ctx.deps.reportError(err, "lead:earlierAnswers");
+    return { missing: [...ids] };
+  });
+  return {
+    ...placed,
+    notes: placed.missing.length > 0 ? [`The reports of task ${placed.missing.join(", ")} could not be put in the agent's folder. Tell the agent what it needs from them.`] : [],
+  };
+}
+
 /** Remembers which decisions an agent was told, once the line is queued or held for approval. */
 async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
@@ -317,7 +333,7 @@ function assertWorkerTool(ctx: LeadCtx, tool: string): void {
 export async function startWorker(
   ctx: LeadCtx,
   actor: Actor,
-  input: { taskId: string; tool: string; name: string; instruction: string },
+  input: { taskId: string; tool: string; name: string; instruction: string; earlierTaskIds?: string[] | undefined },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator starts agents.");
   assertWorkerTool(ctx, input.tool);
@@ -330,6 +346,8 @@ export async function startWorker(
       "This task already has an agent; send it the work. To start over with an empty conversation, stop it with stop_worker and call restart_worker with fresh: true.",
     );
   }
+  const earlierTaskIds = input.earlierTaskIds && [...new Set(input.earlierTaskIds)];
+  if (earlierTaskIds) assertAnswersKept(ctx.deps.abDir, ctx.projectId, earlierTaskIds);
   // A task with no branch runs in the user's own folder: nothing to cut, nothing to check.
   const inFolder = task.noBranch === true;
   const base = inFolder ? "" : task.base?.branch ?? "";
@@ -363,6 +381,8 @@ export async function startWorker(
   // True once the session is either recorded as a worker or already torn down;
   // until then a failure has to put the created row away itself.
   let settled = false;
+  // The user's own folder holds a file of earlier reports that no worker row accounts for yet.
+  let looseAnswers = false;
   try {
     // Before the session exists, so a folder that cannot be made leaves nothing to put away.
     const evidenceDir = await ensureEvidenceInbox(ctx.projectId, task.id);
@@ -391,6 +411,10 @@ export async function startWorker(
       checkoutPath = record.path;
       profile = await profileFor(ctx, checkoutPath, branch, checkoutId!);
     }
+    // An earlier start of this task may have left its own there.
+    if (inFolder && task.earlierTaskIds) await removeEarlierAnswers(checkoutPath, task.id);
+    looseAnswers = inFolder && earlierTaskIds !== undefined;
+    const earlier = await giveEarlierAnswers(ctx, task.id, checkoutPath, earlierTaskIds);
 
     const committed = await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
@@ -411,6 +435,8 @@ export async function startWorker(
         wantRunning: true,
         profile,
       });
+      if (earlierTaskIds) t.earlierTaskIds = earlierTaskIds;
+      else delete t.earlierTaskIds;
       for (const g of t.goals) if (g.state === "open") g.state = "active";
       hist(t, at, "worker_started", `Agent started: ${input.name}`);
       return true;
@@ -421,6 +447,7 @@ export async function startWorker(
       throw new LeadRefusal("TASK_NOT_ACTIVE", "The task changed while the agent was starting, so it was stopped.");
     }
     settled = true;
+    looseAnswers = false;
 
     try {
       await ctx.deps.sessions.start(entry.id);
@@ -443,6 +470,7 @@ export async function startWorker(
       checkoutPath,
       ...(branch !== null ? { branch, baseBranch: base } : { inProjectFolder: true }),
       evidenceDir,
+      earlierAnswers: earlier.file,
     });
     const work = freshWork(ctx, task, input.instruction);
     const first = firstMessage(ctx, task.id, preamble, work.text);
@@ -455,6 +483,7 @@ export async function startWorker(
     if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
     const notes = [
       ...(baseFact !== undefined ? [baseFact] : []),
+      ...earlier.notes,
       ...(work.allDropped ? ["Every goal was dropped while the agent was starting, so it was told to wait and did not get your instruction."] : []),
     ];
     return {
@@ -470,6 +499,7 @@ export async function startWorker(
       if (t?.busy?.attemptId === attemptId) delete t.busy;
     }).catch(() => undefined);
     if (sessionId !== undefined && !settled) await putAway(ctx, sessionId);
+    if (looseAnswers) await removeEarlierAnswers(ctx.projectPath, task.id);
     // A branch made between the check above and the copy being cut is the same refusal.
     if (!inFolder && task.newBranch && err instanceof WorktreeError && err.code === "WORKTREE_CONFLICT" && sessionId === undefined) {
       throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
@@ -712,6 +742,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
   let unrecorded: string | undefined;
   try {
     const evidenceDir = await ensureEvidenceInbox(ctx.projectId, task.id);
+    const earlier = await giveEarlierAnswers(ctx, task.id, old.profile.checkoutPath, task.earlierTaskIds);
     const entry = await ctx.deps.sessions.create(
       old.name,
       inFolder
@@ -741,6 +772,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
       checkoutPath: old.profile.checkoutPath,
       ...(inFolder ? { inProjectFolder: true } : { branch: old.branch ?? "", baseBranch: task.base?.branch ?? "" }),
       evidenceDir,
+      earlierAnswers: earlier.file,
     });
     const first = firstMessage(ctx, task.id, preamble, freshWork(ctx, task).text);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
@@ -748,7 +780,11 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
     if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
     // The Lead made its own call, so it is not told what it did.
     if (by === "user") ctx.event("user_restarted_worker", { t: task.title, restarted: 0 }, [task.id]);
-    return { workerId: entry.id, ...(outcome.status === "refused" ? { status: outcome.code } : {}) };
+    return {
+      workerId: entry.id,
+      ...(outcome.status === "refused" ? { status: outcome.code } : {}),
+      ...(earlier.notes.length > 0 ? { note: earlier.notes.join(" ") } : {}),
+    };
   } catch (err) {
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);

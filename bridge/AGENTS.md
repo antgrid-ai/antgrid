@@ -504,6 +504,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   The app reads it for every task, but `get_state` gives it to the Lead only for a `noBranch` task,
   where the report is the result. A kept report alone does not make a task answered: `isAnswered`
   (`src/lead/contracts.ts`) also needs `noBranch`, and is mirrored by hand in the app's `LeadTaskModel`.
+  `start_worker` with `earlierTaskIds` puts the whole of it in the new agent's folder as a file
+  (`src/lead/earlier-answers.ts`), in the user's own folder too when the new task has no branch.
 - **Changed files come from each copy's own reflog, not from `base...HEAD`** (`src/lead/changes.ts`):
   agents merge branches shared with other tasks into their copies, which a comparison with the base
   counts as theirs. The reflog goes with the copy, so a turn end saves the result to

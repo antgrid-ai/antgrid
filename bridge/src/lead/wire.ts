@@ -315,7 +315,7 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
 }
 
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
-  const { history: _h, historyDropped: _d, stall: _s, todos, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, todos, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
   const meta = todos ? (({ changes: _c, pending: _p, ...kept }) => kept)(todos) : undefined;
   return { ...rest, ...(meta ? { todos: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
@@ -661,6 +661,6 @@ export function buildLeadStateWire(input: {
 export function buildLeadTaskDetail(state: LeadStoreState, taskId: string): LeadTaskDetail {
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}. Call get_state to see the current ids.`);
-  const { history: _h, historyDropped: _d, stall: _s, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, ...rest } = task;
   return rest;
 }
