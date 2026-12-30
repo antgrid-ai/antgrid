@@ -2263,7 +2263,7 @@ class LeadTaskDetailModel {
   /// The task this paused task waits for, when one was named.
   final String? waitingOnTaskId;
 
-  /// When the task's answer was last written; see [LeadTaskModel.hasAnswer].
+  /// When the task's answer was last written; see [LeadTaskModel.hasReport].
   final int? answeredAt;
   final LeadTaskChanges? changes;
 
@@ -2340,6 +2340,15 @@ class LeadTaskDetailModel {
       changes: LeadTaskChanges.parse(json['changes']),
     );
   }
+}
+
+/// Whether [task]'s newest report is about the work as it stands; mirrors the
+/// bridge's `isAnswerNew`. One from before the task was last reopened says
+/// nothing of the work since.
+bool leadReportIsNew(LeadTaskModel task, LeadTaskDetailModel? detail) {
+  final at = task.answeredAt;
+  final reopened = detail?.reopenedAt;
+  return at != null && (reopened == null || at > reopened);
 }
 
 /// What a task's agents committed, counted. A task without one predates the
@@ -2481,6 +2490,16 @@ class LeadChangeDiff {
   }
 }
 
+/// Where a finished task's work is.
+enum LeadWorkPlace {
+  pullRequest,
+  merged,
+  nothingChanged,
+  answer,
+  projectFolder,
+  branch,
+}
+
 /// The light task summary every surface reads. A draft carries its full body in
 /// [draft], and the summary fields are derived from it.
 @immutable
@@ -2607,14 +2626,35 @@ class LeadTaskModel {
 
   final LeadTaskChanges? changes;
 
-  /// An answer is kept for this task. A follow-up reopens the task and leaves
-  /// the earlier answer readable meanwhile.
-  bool get hasAnswer => answeredAt != null;
+  /// A report is kept for this task. A follow-up reopens the task and leaves the
+  /// earlier one readable meanwhile.
+  bool get hasReport => answeredAt != null;
 
-  /// Finished with an answer to read rather than work to review. A task with a
-  /// branch keeps a report too, and is still reviewed.
-  bool get isAnswered =>
-      state == LeadTaskState.done && hasAnswer && noBranch;
+  /// The report is an answer: the task ran without a branch, so there is nothing
+  /// to review but what it says.
+  bool get hasAnswer => hasReport && noBranch;
+
+  /// Finished with an answer to read rather than work to review.
+  bool get isAnswered => state == LeadTaskState.done && hasAnswer;
+
+  /// A finished goal merged the work.
+  bool get merged =>
+      goals.any((g) => g.isMerge && g.state == LeadGoalState.done);
+
+  bool get changedNothing => changes?.files == 0;
+
+  /// Where the task's work is once it finished, as far as the task itself says.
+  LeadWorkPlace get workPlace => pr != null
+      ? LeadWorkPlace.pullRequest
+      : merged
+      ? LeadWorkPlace.merged
+      : changedNothing
+      ? LeadWorkPlace.nothingChanged
+      : isAnswered
+      ? LeadWorkPlace.answer
+      : noBranch
+      ? LeadWorkPlace.projectFolder
+      : LeadWorkPlace.branch;
 
   /// The branch a draft's agent will work from; a started task's frame does
   /// not carry it.

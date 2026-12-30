@@ -722,11 +722,7 @@ class LeadRadioRow extends StatelessWidget {
       onPressed: onPressed,
       child: content,
       builder: (context, s, child) => bleeds
-          ? LeadRowSurface(
-              fill: leadRowFill(context, s),
-              focusVisible: s.focusVisible,
-              child: child!,
-            )
+          ? LeadRowSurface(state: s, child: child!)
           : CarbonFocusRing(
               visible: s.focusVisible,
               child: DecoratedBox(

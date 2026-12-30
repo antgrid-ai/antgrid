@@ -7,23 +7,16 @@ import '../../lead/lead_tasks_tab.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../providers/lead_changes.dart';
+import '../../providers/lead_kept_read.dart';
 import '../carbon_diff_stat.dart';
 import '../carbon_disclosure_button.dart';
-import '../git_change_list.dart' show GitPathTitle, GitStatusLetter;
+import '../git_change_list.dart' show GitPathTitle, GitStatusLetter, gitPathParts;
 import '../git_status_color.dart';
 import 'lead_answer_section.dart' show LeadSectionHeading;
 import 'lead_row_press.dart';
 
 /// How many files show before the rest are asked for.
 const int _kShown = 4;
-
-/// A file's name and the folder it is in, null at the root.
-({String name, String? folder}) leadPathParts(String path) {
-  final slash = path.lastIndexOf('/');
-  return slash < 0
-      ? (name: path, folder: null)
-      : (name: path.substring(slash + 1), folder: path.substring(0, slash));
-}
 
 /// The files a task's agents changed; pressing one opens its diff over the
 /// page. Shown only for a task known to have changed something.
@@ -77,7 +70,6 @@ class _LeadChangedFilesState extends ConsumerState<LeadChangedFiles> {
     final files = found?.files ?? const <LeadChangedFile>[];
     final more = files.length - _kShown;
     final shown = _all || more <= 0 ? files : files.sublist(0, _kShown);
-    final error = list.error;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -119,16 +111,14 @@ class _LeadChangedFilesState extends ConsumerState<LeadChangedFiles> {
           ),
         if (found != null && found.notListed > 0)
           Text(leadFilesNotListed(found.notListed), style: quiet),
-        // A reload behind a list already shown stays quiet unless the last one
-        // failed.
-        if (list.isLoading && (found == null || list.hasError))
+        if (leadReadShowsLoading(list))
           const CarbonInlineLoading(
             status: CarbonInlineLoadingStatus.active,
             description: kLeadChangesLoading,
           )
         else if (list.hasError)
           LeadChangesFailureView(
-            error: error,
+            error: list.error,
             onRetry: () => ref.invalidate(leadChangesProvider(widget.taskId)),
           ),
       ],
@@ -155,11 +145,13 @@ class LeadChangesFailureView extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final error = this.error;
-    final outcome = error is LeadChangesFailure ? error.outcome : null;
-    final text = fileLeft && error is LeadChangesFailure && error.notFound
+    final failure = error is LeadReadFailure ? error : null;
+    final notFound = failure?.code == 'CHANGES_NOT_FOUND';
+    final text = fileLeft && notFound
         ? kLeadFileLeftChanges
-        : leadOutcomeErrorText(outcome);
-    if (error is LeadChangesFailure && error.gone) {
+        : leadOutcomeErrorText(failure?.outcome);
+    // The bridge keeps nothing to read, or git no longer has the commits.
+    if (notFound || failure?.code == 'CHANGES_GONE') {
       return Text(
         text,
         style: t.typography.body.copyWith(color: t.colors.textSecondary),
@@ -189,7 +181,7 @@ class _FileRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
-    final (:name, :folder) = leadPathParts(file.path);
+    final (:name, :folder) = gitPathParts(file.path);
     final old = file.oldPath;
     final renamed = old == null ? null : leadRenamedFrom(old);
     final counts = CarbonDiffStat.describe(file.additions, file.deletions);
@@ -206,11 +198,8 @@ class _FileRow extends StatelessWidget {
         if (file.binary) kLeadFileBinary else if (counts.isNotEmpty) counts,
       ].join(', '),
       excludeChildSemantics: true,
-      builder: (context, s, child) => LeadRowSurface(
-        fill: leadRowFill(context, s),
-        focusVisible: s.focusVisible,
-        child: child!,
-      ),
+      builder: (context, s, child) =>
+          LeadRowSurface(state: s, child: child!),
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: t.controlHeight),
         child: Padding(

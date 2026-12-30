@@ -224,8 +224,7 @@ class _LeadTasksBodyState extends ConsumerState<LeadTasksBody> {
           .read(leadTasksFoldedProvider(widget.sessionId).notifier)
           .toggle(g),
       builder: (context, s, _) => LeadRowSurface(
-        fill: leadRowFill(context, s),
-        focusVisible: s.focusVisible,
+        state: s,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: t.controlHeight),
           child: Row(

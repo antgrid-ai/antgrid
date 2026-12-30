@@ -7,8 +7,10 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_tasks_tab.dart';
 import '../../models/lead_state.dart';
 import '../../providers/lead_changes.dart';
+import '../../providers/lead_kept_read.dart';
 import '../carbon_diff_stat.dart';
 import '../diff_viewer.dart';
+import '../git_change_list.dart' show gitPathParts;
 import 'lead_changed_files.dart';
 
 /// How far one press of an arrow key scrolls the diff.
@@ -67,7 +69,7 @@ class _LeadDiffPageState extends ConsumerState<LeadDiffPage> {
     final file = index < 0 ? null : files[index];
     final read = diff.value;
     final path = file?.path ?? read?.path ?? '';
-    final (:name, :folder) = leadPathParts(path);
+    final (:name, :folder) = gitPathParts(path);
     final old = file?.oldPath ?? read?.oldPath;
     final tab = ref.read(leadTasksTabProvider(sessionId).notifier);
     final quiet = t.typography.helper.copyWith(color: t.colors.textSecondary);
@@ -82,7 +84,7 @@ class _LeadDiffPageState extends ConsumerState<LeadDiffPage> {
               onRetry: () => ref.invalidate(leadChangeDiffProvider(key)),
             )
           : null;
-      final busy = diff.isLoading && (read == null || diff.hasError);
+      final busy = leadReadShowsLoading(diff);
       const loading = CarbonInlineLoading(
         status: CarbonInlineLoadingStatus.active,
         description: kLeadDiffLoading,
@@ -116,8 +118,6 @@ class _LeadDiffPageState extends ConsumerState<LeadDiffPage> {
               horizontal: _horizontal,
               path: path,
               diff: read.diff,
-              additions: file?.additions ?? 0,
-              deletions: file?.deletions ?? 0,
               emptyHeading: old == null
                   ? kLeadDiffNoLines
                   : kLeadDiffRenamedOnly,

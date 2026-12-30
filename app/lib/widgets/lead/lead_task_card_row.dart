@@ -317,16 +317,8 @@ class _ReadyRow extends ConsumerWidget {
       n: task.n,
       m: task.m,
     );
-    final where = leadReadyRowWhere(
-      prOpened: task.pr != null,
-      merged: task.goals.any(
-        (g) => g.isMerge && g.state == LeadGoalState.done,
-      ),
-      noChanges: task.changes?.files == 0,
-      answered: task.isAnswered,
-      noBranch: task.noBranch,
-    );
-    final said = leadReadyRowSays(line, where);
+    final where = leadReadyRowWhere(task.workPlace);
+    final said = leadReadyRowSays(line, task.workPlace);
     final changes = task.changes;
     final stat = changes == null || changes.files == 0
         ? null

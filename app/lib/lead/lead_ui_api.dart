@@ -851,7 +851,7 @@ String? leadCloseAskBranchLine(
       p!.kept.isEmpty &&
       task.newBranch == null &&
       task.pr == null &&
-      !task.goals.any((g) => g.isMerge && g.state == LeadGoalState.done) &&
+      !task.merged &&
       s.todos.items.isEmpty &&
       s.tasks.every((t) => t.id == task.id);
   return leadBranchStays(branches, unmerged: unmerged);
@@ -1061,15 +1061,10 @@ final leadComposerTargetProvider =
       (sessionId) => ValueController<String?>(null),
     );
 
-/// Client-only navigation to a worker session: its transcript, or [view] when
-/// one is named. False when the session cannot be focused.
-bool openLeadWorkerSession(
-  WidgetRef ref,
-  String sessionId, {
-  WorkspaceView? view,
-}) {
+/// Client-only navigation to a worker session's transcript.
+void openLeadWorkerSession(WidgetRef ref, String sessionId) {
   final container = ref.container;
-  if (!focusSessionInFocusedProject(container, sessionId)) return false;
+  if (!focusSessionInFocusedProject(container, sessionId)) return;
   container
       .read(workbenchSurfaceProvider.notifier)
       .set(WorkbenchSurface.workspace);
@@ -1082,19 +1077,8 @@ bool openLeadWorkerSession(
           sessionId: sessionId,
         ),
       );
-  if (view == null) {
-    // A phone on the Tasks tab has the transcript a page away.
-    requestAgentPage(container);
-  } else {
-    container.read(pendingAgentPageProvider.notifier).set(null);
-    // Handed over rather than revealed: until the shell rebuilds, a reveal
-    // would still select the tab on the session being left.
-    container.read(pendingWorkspaceViewProvider.notifier).set((
-      target: container.read(selectedTargetProvider),
-      value: view,
-    ));
-  }
-  return true;
+  // A phone on the Tasks tab has the transcript a page away.
+  requestAgentPage(container);
 }
 
 // ---- View lease ------------------------------------------------------------

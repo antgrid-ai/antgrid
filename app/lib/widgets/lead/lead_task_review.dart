@@ -9,7 +9,6 @@ import '../../lead/lead_strings.dart';
 import '../../models/lead_state.dart';
 import '../../providers/lead_answer.dart';
 import '../composer/composer_summary.dart' show measureTextWidth;
-import '../transcript/markdown_body.dart';
 import 'lead_answer_section.dart';
 import 'lead_evidence_rows.dart';
 import 'lead_glyph.dart';
@@ -67,7 +66,6 @@ class LeadReviewGoals extends ConsumerStatefulWidget {
 
 class _LeadReviewGoalsState extends ConsumerState<LeadReviewGoals> {
   final _open = <String>{};
-  final _markdown = <(String, int), TranscriptMarkdownCache>{};
 
   @override
   Widget build(BuildContext context) {
@@ -107,12 +105,7 @@ class _LeadReviewGoalsState extends ConsumerState<LeadReviewGoals> {
                     : null,
               ),
             ),
-          if (answer != null &&
-              answer.isLoading &&
-              (kept == null || answer.hasError))
-            const CarbonInlineLoading(status: CarbonInlineLoadingStatus.active)
-          else if (answer != null && answer.hasError)
-            LeadReportFailure(taskId: widget.taskId, error: answer.error),
+          ?leadReportStatus(widget.taskId, answer),
         ],
       ),
     );
@@ -212,18 +205,8 @@ class _LeadReviewGoalsState extends ConsumerState<LeadReviewGoals> {
               mainAxisSize: MainAxisSize.min,
               spacing: CarbonSpacing.spacing05,
               children: [
-                for (final (i, a) in reports.indexed)
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: CarbonSpacing.spacing03,
-                    children: [
-                      _markdown
-                          .putIfAbsent((g.id, i), TranscriptMarkdownCache.new)
-                          .of(leadReportView(a.text).full, prose: body),
-                      if (a.endCut) Text(kLeadAnswerEndCut, style: quiet),
-                    ],
-                  ),
+                for (final a in reports)
+                  LeadReportText(answer: a, text: leadAnswerView(a).full),
               ],
             ),
           ),
@@ -248,11 +231,8 @@ class _LeadReviewGoalsState extends ConsumerState<LeadReviewGoals> {
                 () => open ? _open.remove(g.id) : _open.add(g.id),
               ),
               expanded: open,
-              builder: (context, interaction, child) => LeadRowSurface(
-                fill: leadRowFill(context, interaction),
-                focusVisible: interaction.focusVisible,
-                child: child!,
-              ),
+              builder: (context, interaction, child) =>
+                  LeadRowSurface(state: interaction, child: child!),
               child: padded,
             ),
           if (extras.isNotEmpty)
@@ -279,16 +259,16 @@ class LeadTaskFooter extends StatelessWidget {
     required this.onClose,
     required this.helper,
     required this.phone,
-    this.quiet = false,
-    this.followButtonFocus,
-    this.onOpenFollowUp,
-    this.following = false,
-    this.controller,
-    this.fieldFocus,
-    this.placeholder,
-    this.sending = false,
-    this.onSend,
-    this.onCancelFollowUp,
+    required this.quiet,
+    required this.followButtonFocus,
+    required this.onOpenFollowUp,
+    required this.following,
+    required this.controller,
+    required this.fieldFocus,
+    required this.placeholder,
+    required this.sending,
+    required this.onSend,
+    required this.onCancelFollowUp,
   });
 
   final String closeLabel;
@@ -302,19 +282,19 @@ class LeadTaskFooter extends StatelessWidget {
   /// Something above holds the page's primary button, so none here is one.
   final bool quiet;
 
-  final FocusNode? followButtonFocus;
+  final FocusNode followButtonFocus;
 
   /// Null leaves the follow-up out.
   final VoidCallback? onOpenFollowUp;
 
   /// The follow-up field is up, in place of the buttons.
   final bool following;
-  final TextEditingController? controller;
-  final FocusNode? fieldFocus;
+  final TextEditingController controller;
+  final FocusNode fieldFocus;
   final String? placeholder;
   final bool sending;
-  final VoidCallback? onSend;
-  final VoidCallback? onCancelFollowUp;
+  final VoidCallback onSend;
+  final VoidCallback onCancelFollowUp;
 
   @override
   Widget build(BuildContext context) {
@@ -334,15 +314,15 @@ class LeadTaskFooter extends StatelessWidget {
               ? _followUp()
               : [
                   _buttons(context, t),
-                  if (helper.isNotEmpty)
+                  if (helper.isNotEmpty) ...[
                     const SizedBox(height: CarbonSpacing.spacing04),
-                  if (helper.isNotEmpty)
                     Text(
                       helper.join(' '),
                       style: t.typography.helper.copyWith(
                         color: t.colors.textSecondary,
                       ),
                     ),
+                  ],
                 ],
         ),
       ),
@@ -351,22 +331,17 @@ class LeadTaskFooter extends StatelessWidget {
 
   List<Widget> _followUp() {
     final size = phone ? CarbonButtonSize.large : CarbonButtonSize.medium;
-    Widget button({required bool enabled}) => CarbonButton(
-      label: kLeadQuestionSend,
-      kind: quiet ? CarbonButtonKind.tertiary : CarbonButtonKind.primary,
-      size: size,
-      expand: phone,
-      busy: sending,
-      onPressed: enabled ? onSend : null,
+    final send = ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => CarbonButton(
+        label: kLeadQuestionSend,
+        kind: quiet ? CarbonButtonKind.tertiary : CarbonButtonKind.primary,
+        size: size,
+        expand: phone,
+        busy: sending,
+        onPressed: sending || controller.text.trim().isNotEmpty ? onSend : null,
+      ),
     );
-    final field = controller;
-    final send = field == null
-        ? button(enabled: false)
-        : ListenableBuilder(
-            listenable: field,
-            builder: (context, _) =>
-                button(enabled: sending || field.text.trim().isNotEmpty),
-          );
     final cancel = CarbonButton(
       label: kLeadCancel,
       kind: CarbonButtonKind.ghost,
@@ -377,7 +352,7 @@ class LeadTaskFooter extends StatelessWidget {
       CarbonTextInput(
         controller: controller,
         focusNode: fieldFocus,
-        label: kLeadFollowUpField,
+        label: kLeadFollowUp,
         placeholder: placeholder,
         variant: CarbonTextInputVariant.multiline,
         minLines: 2,

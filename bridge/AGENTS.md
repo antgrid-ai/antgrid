@@ -499,6 +499,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
 - **The report that proves a goal is kept as a file.** It goes to
   `lead-answers/<taskId>.json` beside the store (`src/lead/answers.ts`) as the agent's own Markdown,
   with the ids of the goals it proved; which goal it settles is read from those, never from the text.
+  The app does look in the text for the "Not verified" and "Not done" lines, by the labels
+  `src/lead/templates.ts` asks agents for.
   The app reads it for every task, but `get_state` gives it to the Lead only for a `noBranch` task,
   where the report is the result. A kept report alone does not make a task answered: `isAnswered`
   (`src/lead/contracts.ts`) also needs `noBranch`, and is mirrored by hand in the app's `LeadTaskModel`.

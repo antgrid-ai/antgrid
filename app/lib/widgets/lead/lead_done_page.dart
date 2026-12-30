@@ -185,7 +185,6 @@ class _LeadDoneTaskBodyState extends ConsumerState<LeadDoneTaskBody> {
               // The summary is the report in one line.
               summary: r.summary,
             ),
-            LeadLeftOpen(taskId: r.id),
           ] else if (r.summary case final summary?
               when summary.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),

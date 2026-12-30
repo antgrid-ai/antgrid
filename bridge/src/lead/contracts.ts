@@ -782,6 +782,16 @@ export const LeadTaskChangesSchema = z.object({
 });
 export type LeadTaskChanges = z.infer<typeof LeadTaskChangesSchema>;
 
+export const LeadChangedFileSchema = z.object({
+  path: z.string(),
+  oldPath: z.string().optional(),
+  status: z.enum(["M", "A", "D", "R"]),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  binary: z.literal(true).optional(),
+});
+export type LeadChangedFile = z.infer<typeof LeadChangedFileSchema>;
+
 export const LeadTaskSchema = z.object({
   id: Id,
   title: z.string().min(1).max(TITLE_MAX),
@@ -848,9 +858,12 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 /** Nothing more will be done on it, whether or not it is closed yet. */
 export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
 
-/** Finished without a branch and with a kept answer, so there is something to read and nothing to review. */
+/** Every task keeps its reports for the app; only without a branch is the report itself the result. */
+export const hasAnswer = (t: Pick<LeadTask, "answeredAt" | "noBranch">): boolean => t.noBranch === true && t.answeredAt !== undefined;
+
+/** Finished with an answer, so there is something to read and nothing to review. */
 export const isAnswered = (t: Pick<LeadTask, "answeredAt" | "noBranch"> & { state: string }): boolean =>
-  t.state === "done" && t.noBranch === true && t.answeredAt !== undefined;
+  t.state === "done" && hasAnswer(t);
 
 /** False when the answer is from before the task was last reopened, so what finished it now left none. */
 export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAt">): boolean =>
@@ -2036,22 +2049,12 @@ export type LeadAnswers = z.infer<typeof LeadAnswersSchema>;
 
 /** `get_changes`: the files the task's agents committed. */
 export const LeadChangesReplySchema = z.object({
-  files: z.array(z.object({
+  files: z.array(LeadChangedFileSchema.extend({
     /** What `get_change_diff` takes. */
     id: z.string().min(1).max(64),
-    path: z.string(),
-    oldPath: z.string().optional(),
-    status: z.enum(["M", "A", "D", "R"]),
-    additions: z.number().int().nonnegative(),
-    deletions: z.number().int().nonnegative(),
-    binary: z.literal(true).optional(),
   })),
   /** Counts every file, listed or not. */
-  totals: z.object({
-    files: z.number().int().nonnegative(),
-    additions: z.number().int().nonnegative(),
-    deletions: z.number().int().nonnegative(),
-  }),
+  totals: LeadTaskChangesSchema.omit({ at: true }),
   notListed: z.number().int().nonnegative(),
 });
 export type LeadChangesReply = z.infer<typeof LeadChangesReplySchema>;

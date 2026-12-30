@@ -159,6 +159,8 @@ class DiffViewer extends StatefulWidget {
   final String path;
   final String? gitStatus;
   final String diff;
+
+  /// Shown in the header only.
   final int additions;
   final int deletions;
 
@@ -197,8 +199,8 @@ class DiffViewer extends StatefulWidget {
     required this.path,
     this.gitStatus,
     required this.diff,
-    required this.additions,
-    required this.deletions,
+    this.additions = 0,
+    this.deletions = 0,
     this.onViewFile,
     this.onClose,
     this.closeAsBack = false,
@@ -582,20 +584,19 @@ class _DiffViewerState extends State<DiffViewer> {
                   additions: widget.additions,
                   deletions: widget.deletions,
                 ),
-              if (widget.onViewFile == null)
-                const SizedBox.shrink()
-              else if (compact)
-                CarbonButton.iconOnly(
-                  icon: const CarbonIcon(CarbonIcons.document),
-                  semanticLabel: 'View file',
-                  onPressed: widget.onViewFile,
-                )
-              else
-                CarbonLink(
-                  label: 'View file',
-                  size: CarbonLinkSize.small,
-                  onPressed: widget.onViewFile,
-                ),
+              if (widget.onViewFile != null)
+                if (compact)
+                  CarbonButton.iconOnly(
+                    icon: const CarbonIcon(CarbonIcons.document),
+                    semanticLabel: 'View file',
+                    onPressed: widget.onViewFile,
+                  )
+                else
+                  CarbonLink(
+                    label: 'View file',
+                    size: CarbonLinkSize.small,
+                    onPressed: widget.onViewFile,
+                  ),
               if (!widget.closeAsBack)
                 CarbonButton.iconOnly(
                   icon: const CarbonIcon(CarbonIcons.close),

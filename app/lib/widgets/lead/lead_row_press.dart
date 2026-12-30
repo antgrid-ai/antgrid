@@ -22,13 +22,11 @@ const double kLeadRowBleed = CarbonSpacing.spacing03;
 class LeadRowSurface extends StatelessWidget {
   const LeadRowSurface({
     super.key,
-    required this.fill,
-    required this.focusVisible,
+    required this.state,
     required this.child,
   });
 
-  final Color? fill;
-  final bool focusVisible;
+  final CarbonInteractionState state;
   final Widget child;
 
   Widget _bled(Widget child) => Positioned(
@@ -44,11 +42,18 @@ class LeadRowSurface extends StatelessWidget {
     clipBehavior: Clip.none,
     fit: StackFit.passthrough,
     children: [
-      _bled(ColoredBox(color: fill ?? const Color(0x00000000))),
+      _bled(
+        ColoredBox(
+          color: leadRowFill(context, state) ?? const Color(0x00000000),
+        ),
+      ),
       child,
       // Over the content, whose rule line would cut into the ring.
       _bled(
-        CarbonFocusRing(visible: focusVisible, child: const SizedBox.expand()),
+        CarbonFocusRing(
+          visible: state.focusVisible,
+          child: const SizedBox.expand(),
+        ),
       ),
     ],
   );
@@ -95,21 +100,21 @@ class _LeadLinkRowState extends State<LeadLinkRow> {
     onPressed: widget.onPressed,
     excludeChildSemantics: widget.excludeChildSemantics,
     builder: (context, s, child) {
-      final fill = leadRowFill(
-        context,
-        _onLink
-            ? CarbonInteractionState(hovered: s.hovered, enabled: s.enabled)
-            : s,
-      );
+      final own = _onLink
+          ? CarbonInteractionState(
+              hovered: s.hovered,
+              focusVisible: s.focusVisible,
+              enabled: s.enabled,
+            )
+          : s;
       return widget.bleeds
           ? LeadRowSurface(
-              fill: fill,
-              focusVisible: s.focusVisible,
+              state: own,
               child: widget.builder(context, null, child!),
             )
           : CarbonFocusRing(
-              visible: s.focusVisible,
-              child: widget.builder(context, fill, child!),
+              visible: own.focusVisible,
+              child: widget.builder(context, leadRowFill(context, own), child!),
             );
     },
     child: widget.child,

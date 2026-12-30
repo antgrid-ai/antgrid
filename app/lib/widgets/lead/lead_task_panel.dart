@@ -371,7 +371,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     final done = task.state == LeadTaskState.done;
     final preview = finished ? _preview(state, task.id) : null;
     // A finished task's page reads its report for itself.
-    final answer = !done && task.noBranch && task.hasAnswer
+    final answer = !done && task.hasAnswer
         ? ref.watch(leadAnswerProvider(task.id))
         : null;
     final canFollow = done && leadTaskTakesMessages(task);
@@ -578,7 +578,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           ? goalByIdAll[g.replacedBy]
           : null;
       final struck = g.state == LeadGoalState.dropped;
-      final change = leadGoalChange(g);
       final row = Padding(
         padding: EdgeInsets.symmetric(
           vertical: CarbonSpacing.spacing03,
@@ -616,20 +615,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                       button: true,
                       onPressed: () => _revealGoal(replacedBy.id),
                     ),
-                  if (g.assumed != null && g.assumed!.isNotEmpty)
-                    Text(
-                      leadAssumed(g.assumed!),
-                      style: t.typography.helper.copyWith(
-                        color: c.textHelper,
-                      ),
-                    ),
-                  if (change != null)
-                    Text(
-                      change,
-                      style: t.typography.helper.copyWith(
-                        color: c.textHelper,
-                      ),
-                    ),
+                  ...leadGoalNotes(context, g),
                   goalTrailing(g),
                   if (g.needsEvidence &&
                       (g.state == LeadGoalState.open ||
@@ -656,16 +642,15 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       );
     }
 
-    // A finished task lists its goals apart, and has nothing to fold.
-    final foldDone = phone && !done;
     bool folded(LeadGoalModel g) =>
-        foldDone && !_doneOpen && g.state == LeadGoalState.done;
+        phone && !_doneOpen && g.state == LeadGoalState.done;
 
     final openSession = sessionWorker == null
         ? null
         : CarbonLink(
             label: kLeadOpenSession,
-            size: phone ? CarbonLinkSize.medium : CarbonLinkSize.small,
+            icon: done ? const CarbonIcon(CarbonIcons.arrowRight) : null,
+            size: done || phone ? CarbonLinkSize.medium : CarbonLinkSize.small,
             button: true,
             onPressed: () =>
                 openLeadWorkerSession(ref, sessionWorker.sessionId),
@@ -692,17 +677,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             task: task,
             goals: listedGoals,
             allGoals: allGoals,
-            openPoints: _openPoints(task, detail),
-            links: [
-              if (sessionWorker != null)
-                CarbonLink(
-                  label: kLeadOpenSession,
-                  icon: const CarbonIcon(CarbonIcons.arrowRight),
-                  button: true,
-                  onPressed: () =>
-                      openLeadWorkerSession(ref, sessionWorker.sessionId),
-                ),
-            ],
+            openPoints: leadReportIsNew(task, detail),
+            links: [?openSession],
           );
 
     final mergedInto = _mergedInto(allGoals);
@@ -853,7 +829,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                       ),
               ),
           ],
-          if (!done && task.noBranch && task.hasAnswer) ...[
+          if (!done && task.hasAnswer) ...[
             const SizedBox(height: CarbonSpacing.spacing06),
             LeadAnswerSection(taskId: task.id),
             const SizedBox(height: CarbonSpacing.spacing03),
@@ -884,33 +860,35 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 rowFocus: widget.fileRowFocus,
               ),
             ],
-          if (!done) const SizedBox(height: CarbonSpacing.spacing04),
-          if (!done) Semantics(
-            container: true,
-            label: kLeadGoalsAria,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (foldDone && doneGoals.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: CarbonDisclosureButton(
-                      label: leadDoneToggle(doneGoals.length),
-                      open: _doneOpen,
-                      onPressed: () => setState(() => _doneOpen = !_doneOpen),
+          if (!done) ...[
+            const SizedBox(height: CarbonSpacing.spacing04),
+            Semantics(
+              container: true,
+              label: kLeadGoalsAria,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (phone && doneGoals.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: CarbonDisclosureButton(
+                        label: leadDoneToggle(doneGoals.length),
+                        open: _doneOpen,
+                        onPressed: () => setState(() => _doneOpen = !_doneOpen),
+                      ),
                     ),
-                  ),
-                for (final g in listedGoals) ...[
-                  if (!folded(g)) goalRow(g),
-                  // Outlives the fold of its goal: the task waits here
-                  // exactly once that goal is done.
-                  if (leadStopAfter(allGoals, g) case final stop? when !finished)
-                    LeadStopLine(stop: stop),
+                  for (final g in listedGoals) ...[
+                    if (!folded(g)) goalRow(g),
+                    // Outlives the fold of its goal: the task waits here
+                    // exactly once that goal is done.
+                    if (leadStopAfter(allGoals, g) case final stop? when !finished)
+                      LeadStopLine(stop: stop),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
+          ],
           if (decisionsLive.isNotEmpty ||
               decisionsEnded.isNotEmpty ||
               projectLive.isNotEmpty) ...[
@@ -1045,7 +1023,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           child: LeadResultSection(
             taskId: task.id,
             heading: task.noBranch ? kLeadAnswerHeading : kLeadResultHeading,
-            hasReport: task.hasAnswer,
+            hasReport: task.hasReport,
             openPointsApart: openPoints,
             summary: goal?.proofLine ?? task.doneSummary ?? goal?.title,
             waivedLine: goal != null && goal.waived ? goal.proofLine : null,
@@ -1058,7 +1036,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             links: links,
           ),
         ),
-        if (openPoints) LeadLeftOpen(taskId: task.id),
       ];
     }
     return [
@@ -1066,7 +1043,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       gap,
       LeadReviewGoals(
         taskId: task.id,
-        hasReport: task.hasAnswer,
+        hasReport: task.hasReport,
         goals: goals,
         allGoals: allGoals,
         rowKey: _goalKey,
@@ -1081,14 +1058,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         ),
       ],
     ];
-  }
-
-  /// Whether what the newest report left open still counts. A report from
-  /// before the task was last reopened says nothing of the work since.
-  static bool _openPoints(LeadTaskModel task, LeadTaskDetailModel? detail) {
-    final at = task.answeredAt;
-    final reopened = detail?.reopenedAt;
-    return at != null && (reopened == null || at > reopened);
   }
 
   /// The branches the task's finished merge goals went into.
@@ -1224,8 +1193,7 @@ class _FinishedLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final noChanges =
-        !merged && task.pr == null && task.changes?.files == 0;
+    final noChanges = !merged && task.pr == null && task.changedNothing;
     final branch = phone || merged || noChanges ? null : _branch();
     final line = [
       ?when,

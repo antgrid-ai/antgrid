@@ -1100,7 +1100,7 @@ void main() {
     final branch = LeadTaskModel.fromJson(
       leadTaskJson('b', state: 'done', answeredAt: 5),
     )!;
-    expect(branch.hasAnswer, isTrue);
+    expect((branch.hasReport, branch.hasAnswer), (true, false));
     expect(branch.isAnswered, isFalse);
     // For a task with a branch the bridge sends only the newer field.
     final sent = LeadTaskModel.fromJson({
@@ -1108,6 +1108,36 @@ void main() {
       'reportAt': 6,
     })!;
     expect((sent.answeredAt, sent.isAnswered), (6, false));
+  });
+
+  test('a finished task says where its work is', () {
+    LeadWorkPlace place({
+      bool pr = false,
+      bool merged = false,
+      bool nothing = false,
+      bool folder = false,
+      bool answered = false,
+    }) => LeadTaskModel.fromJson({
+      ...leadTaskJson(
+        'a',
+        state: 'done',
+        noBranch: folder,
+        answeredAt: answered ? 5 : null,
+        pr: pr ? {'url': 'https://example.com/pull/1'} : null,
+        goals: [
+          leadGoalJson('a-g1', state: 'done', proofKind: merged ? 'merge' : 'report'),
+        ],
+      ),
+      if (nothing)
+        'changes': {'files': 0, 'additions': 0, 'deletions': 0, 'at': 1},
+    })!.workPlace;
+    expect(place(pr: true, merged: true), LeadWorkPlace.pullRequest);
+    expect(place(merged: true, nothing: true), LeadWorkPlace.merged);
+    expect(place(nothing: true), LeadWorkPlace.nothingChanged);
+    expect(place(answered: true, folder: true), LeadWorkPlace.answer);
+    // Nothing was kept to read, so it waits for review like any other.
+    expect(place(folder: true), LeadWorkPlace.projectFolder);
+    expect(place(answered: true), LeadWorkPlace.branch);
   });
 
   test('the newest report is the one sent last, not the one cited last', () {

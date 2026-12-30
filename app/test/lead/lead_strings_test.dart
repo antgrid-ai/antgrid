@@ -336,32 +336,23 @@ void main() {
   });
 
   test('a ready row says where the work is', () {
-    String where({
-      bool pr = false,
-      bool merged = false,
-      bool answered = false,
-      bool folder = false,
-    }) => leadReadyRowWhere(
-      prOpened: pr,
-      merged: merged,
-      answered: answered,
-      noBranch: folder,
-    );
-    expect(where(pr: true, merged: true), 'PR opened');
-    expect(where(merged: true), 'Merged');
-    expect(where(answered: true, folder: true), 'Answered');
-    // Nothing was kept to read, so it waits for review like any other.
-    expect(where(folder: true), 'Project folder');
-    expect(where(), 'On its branch');
+    expect(LeadWorkPlace.values.map(leadReadyRowWhere), [
+      'PR opened',
+      'Merged',
+      kLeadNoChanges,
+      'Answered',
+      'Project folder',
+      'On its branch',
+    ]);
   });
 
   test('a ready row knows when its result already says where', () {
-    expect(leadReadyRowSays('PR #397 open into main', kLeadPrOpened), isTrue);
-    expect(leadReadyRowSays('Opened a pull request', kLeadPrOpened), isTrue);
-    expect(leadReadyRowSays('Improved the login', kLeadPrOpened), isFalse);
-    expect(leadReadyRowSays('Merged as 32506fef', kLeadMerged), isTrue);
-    expect(leadReadyRowSays('PR #397 pushed', kLeadMerged), isFalse);
-    expect(leadReadyRowSays('Merged, on its branch', kLeadOnItsBranch), isFalse);
+    expect(leadReadyRowSays('PR #397 open into main', LeadWorkPlace.pullRequest), isTrue);
+    expect(leadReadyRowSays('Opened a pull request', LeadWorkPlace.pullRequest), isTrue);
+    expect(leadReadyRowSays('Improved the login', LeadWorkPlace.pullRequest), isFalse);
+    expect(leadReadyRowSays('Merged as 32506fef', LeadWorkPlace.merged), isTrue);
+    expect(leadReadyRowSays('PR #397 pushed', LeadWorkPlace.merged), isFalse);
+    expect(leadReadyRowSays('Merged, on its branch', LeadWorkPlace.branch), isFalse);
   });
 
   test('a finished task says where it merged and names its pull request', () {

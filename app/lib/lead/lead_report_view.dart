@@ -2,6 +2,8 @@
 /// lines say it left open. Display only; the text itself is never changed.
 library;
 
+import '../models/lead_state.dart' show LeadAnswer;
+
 /// About how much of a report shows before the reader asks for the rest.
 const int kLeadReportOpeningChars = 600;
 
@@ -35,6 +37,8 @@ class LeadReportView {
   final String? notDone;
 }
 
+/// The labels the bridge asks agents for (`REPORT_LAST_LINES`,
+/// `bridge/src/lead/templates.ts`); nothing fails when the two drift apart.
 final RegExp _label = RegExp(
   r'^ {0,3}(?:[-*+]\s+)?(?<bold>\*\*|__)?(?<label>not verified|not done)'
   r'(?:\*\*|__)?\s*:(?:\*\*|__)?(?=\s|$)\s*(?<value>.*)$',
@@ -215,6 +219,13 @@ String _opening(List<String> lines) {
   }
   return upTo(blocks[taken - 1].end);
 }
+
+final _views = Expando<LeadReportView>();
+
+/// [answer] as [leadReportView] reads it, worked out once: a long report takes
+/// longer than a frame, and its page is rebuilt on every state.
+LeadReportView leadAnswerView(LeadAnswer answer) =>
+    _views[answer] ??= leadReportView(answer.text);
 
 LeadReportView leadReportView(String report) {
   final lines = report.replaceAll('\r\n', '\n').split('\n');

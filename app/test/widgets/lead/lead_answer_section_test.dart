@@ -162,7 +162,6 @@ void main() {
 
   test('a goal is covered by an answer that has its id', () {
     final answer = AsyncData(LeadAnswers.fromJson(_two.result)!);
-    expect(leadAnswerCovers(answer), isTrue);
     expect(leadAnswerCovers(answer, goalId: 't1-g2'), isTrue);
     expect(leadAnswerCovers(answer, goalId: _second), isFalse);
   });

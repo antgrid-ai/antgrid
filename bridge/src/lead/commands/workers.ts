@@ -913,7 +913,7 @@ async function saveTurnChanges(ctx: LeadCtx, worker: LeadWorker): Promise<"saved
   } catch {
     // The number on the task itself is cleared all the same.
   }
-  log.warn({ component: "lead", code }, "lead_changes_not_saved");
+  log.warn({ code }, "lead_changes_not_saved");
   return "failed";
 }
 

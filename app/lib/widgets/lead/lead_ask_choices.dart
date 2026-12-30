@@ -73,7 +73,7 @@ class LeadAskChoices extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ask = item.ask;
-    if (ask == null || ask.withdrawnBy != null) return const SizedBox.shrink();
+    if (ask == null) return const SizedBox.shrink();
     final bucket = ref.watch(leadDraftsProvider).questions;
     final draft = LeadChoiceDraft.of(context, bucket, item.id);
     // Every state brings new models, and one sent after the bridge took an

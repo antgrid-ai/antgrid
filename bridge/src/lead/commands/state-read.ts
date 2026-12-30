@@ -7,6 +7,7 @@ import {
   GET_STATE_OLD_MESSAGE_CHARS,
   GET_STATE_RESULT_CHARS,
   LeadRefusal,
+  hasAnswer,
   type LeadDoneRecord,
   type LeadAnswer,
   type LeadAnswers,
@@ -59,9 +60,6 @@ export async function getState(ctx: LeadCtx, input: { taskIds?: string[]; messag
 // ---------------------------------------------------------------------------
 // One task
 // ---------------------------------------------------------------------------
-
-/** Every task keeps its reports for the app; the Lead is offered them only where the report is the result. */
-const keptForLead = (task: LeadTask): boolean => task.noBranch === true && task.answeredAt !== undefined;
 
 async function workerFacts(ctx: LeadCtx, task: LeadTask, w: LeadWorker): Promise<Row> {
   const report = ctx.reports.get(w.sessionId);
@@ -144,7 +142,7 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
       ...(g.evidence && g.evidence.length > 0 ? { evidence: g.evidence.map((e) => ({ name: e.name, bytes: e.bytes })) } : {}),
     })),
     ...(stopped ? { atStop: { goalId: stopped.id, kind: stopped.stop!.kind } } : {}),
-    ...(keptForLead(task) ? { answerKept: true } : {}),
+    ...(hasAnswer(task) ? { answerKept: true } : {}),
     ...(task.noBranch ? { noBranch: true, folder: "works in the user's project folder, no branch, changes nothing" } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
@@ -310,7 +308,7 @@ function finishedEntry(state: LeadStoreState, task: LeadTask): { row: Row; open:
       id: task.id,
       title: task.title,
       finishedAt: task.finishedAt,
-      ...(keptForLead(task) ? { answerKept: true } : {}),
+      ...(hasAnswer(task) ? { answerKept: true } : {}),
       ...(closesAt !== undefined ? { closesAt } : {}),
       ...(task.pr ? { pr: task.pr.url } : {}),
       ...(branches.length === 1 ? { branch: branches[0] } : branches.length > 1 ? { branches } : {}),
@@ -871,7 +869,7 @@ function searchTasks(ctx: LeadCtx, search: string): Result {
         state: t.state,
         closed: t.closedAt !== undefined,
         ...(t.finishedAt !== undefined ? { finishedAt: t.finishedAt } : {}),
-        ...(keptForLead(t) ? { answerKept: true } : {}),
+        ...(hasAnswer(t) ? { answerKept: true } : {}),
         ...(record ? whereWork(record) : {}),
       },
     });

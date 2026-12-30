@@ -5,13 +5,13 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { z } from "zod/v4";
 import { atomicWriteFile } from "../discovery";
 import { isCommitSha, parseNameStatusZ, parseNumstatZ } from "../git-log";
 import { spawnGit } from "../git-spawn";
-import type { LeadGit } from "./contracts";
-import { leadStorePath } from "./store";
+import { LeadChangedFileSchema, type LeadChangedFile, type LeadChangesReply, type LeadGit } from "./contracts";
+import { parseTaskFile, readTaskFile, taskFilePath } from "./task-file";
 
 export const CHANGES_LIST_MAX = 500;
 export const CHANGE_DIFF_MAX_BYTES = 256 * 1024;
@@ -19,16 +19,6 @@ export const CHANGE_DIFF_MAX_BYTES = 256 * 1024;
 const REFLOG_MAX = 5000;
 
 const ShaSchema = z.string().refine(isCommitSha);
-
-export const LeadChangedFileSchema = z.object({
-  path: z.string(),
-  oldPath: z.string().optional(),
-  status: z.enum(["M", "A", "D", "R"]),
-  additions: z.number().int().nonnegative(),
-  deletions: z.number().int().nonnegative(),
-  binary: z.literal(true).optional(),
-});
-export type LeadChangedFile = z.infer<typeof LeadChangedFileSchema>;
 
 /** A run of neighbouring own commits; `from` is null for a root commit. */
 export const LeadChangeRangeSchema = z.object({
@@ -51,19 +41,6 @@ export type LeadCopyChanges = z.infer<typeof LeadCopyChangesSchema>;
 export const LeadChangesSchema = z.object({ copies: z.record(z.string(), LeadCopyChangesSchema) });
 export type LeadChanges = z.infer<typeof LeadChangesSchema>;
 
-export interface LeadChangeTotals {
-  files: number;
-  additions: number;
-  deletions: number;
-}
-
-export interface LeadChangesView {
-  files: (LeadChangedFile & { id: string })[];
-  /** Counts every file, listed or not. */
-  totals: LeadChangeTotals;
-  notListed: number;
-}
-
 /** The actions git writes when a commit was made in this copy, as opposed to HEAD moving onto one. */
 const MADE_HERE = /^(?:commit(?: \((?:initial|amend|cherry-pick)\))?|cherry-pick|revert|am)$/;
 /** A rebase replays whatever is on the branch, other tasks' commits included. */
@@ -81,7 +58,7 @@ async function reflogIsWhole(git: LeadGit, copyDir: string): Promise<boolean> {
   try {
     return /^0+ /.test(readFileSync(resolve(copyDir, path.stdout.trim()), "utf8"));
   } catch {
-    // The reftable format keeps its reflogs elsewhere, and `git log -g` has just read this one.
+    // The reftable format keeps its reflogs elsewhere, where `git log -g` still reads this one.
     return true;
   }
 }
@@ -97,10 +74,13 @@ export async function reflogMark(git: LeadGit, copyDir: string): Promise<string 
 
 /** Oldest first. Undefined when the reflog cannot tell, which is not the same as no commits. */
 export async function ownCommits(git: LeadGit, copyDir: string): Promise<OwnCommit[] | undefined> {
-  const log = await git(copyDir, ["log", "-g", "--no-show-signature", `-n${REFLOG_MAX}`, "--format=%H%x09%P%x09%at %ae%x09%gs", "HEAD", "--"]);
-  if (log.exitCode !== 0) return undefined;
+  const [log, whole] = await Promise.all([
+    git(copyDir, ["log", "-g", "--no-show-signature", `-n${REFLOG_MAX}`, "--format=%H%x09%P%x09%at %ae%x09%gs", "HEAD", "--"]),
+    reflogIsWhole(git, copyDir),
+  ]);
+  if (log.exitCode !== 0 || !whole) return undefined;
   const rows = log.stdout.split("\n").filter((l) => l !== "");
-  if (rows.length === 0 || rows.length >= REFLOG_MAX || !(await reflogIsWhole(git, copyDir))) return undefined;
+  if (rows.length === 0 || rows.length >= REFLOG_MAX) return undefined;
   // Creation order, so a commit always comes after the parent it was made on.
   const made = new Map<string, OwnCommit & { change: string }>();
   // A replay keeps the author's date and address, which tells this copy's commits from the others.
@@ -174,12 +154,6 @@ function diffArgs(range: { from: string | null; to: string }, format: string[]):
   return ["diff-tree", ...DIFF_FLAGS, ...format, ...ends];
 }
 
-/** numstat writes `-` for both counts of a binary file, with a rename's two paths in the next tokens. */
-function binaryPaths(numstat: string): Set<string> {
-  const tokens = numstat.split("\0").filter((t) => t !== "");
-  return new Set(tokens.flatMap((t, i) => (t.startsWith("-\t-\t") ? [t.slice(4) || tokens[i + 2]!] : [])));
-}
-
 /** Undefined when the copy's commits cannot be told or git fails: unknown, never "no changes". */
 export async function copyChanges(git: LeadGit, copyDir: string): Promise<LeadCopyChanges | undefined> {
   const commits = await ownCommits(git, copyDir);
@@ -187,16 +161,16 @@ export async function copyChanges(git: LeadGit, copyDir: string): Promise<LeadCo
   const ranges: LeadChangeRange[] = [];
   let outside = false;
   for (const range of joinRanges(commits)) {
-    const names = await git(copyDir, diffArgs(range, ["--name-status", "-z"]));
-    const counts = await git(copyDir, diffArgs(range, ["--numstat", "-z"]));
+    const [names, counts] = await Promise.all([
+      git(copyDir, diffArgs(range, ["--name-status", "-z"])),
+      git(copyDir, diffArgs(range, ["--numstat", "-z"])),
+    ]);
     if (names.exitCode !== 0 || counts.exitCode !== 0) return undefined;
     const stats = parseNumstatZ(counts.stdout);
-    const binary = binaryPaths(counts.stdout);
     const files = [...parseNameStatusZ(names.stdout)].map(([path, info]) => ({
       path,
       ...info,
       ...(stats.get(path) ?? { additions: 0, deletions: 0 }),
-      ...(binary.has(path) ? { binary: true as const } : {}),
     }));
     ranges.push({ ...range, files });
     if (files.length === 0 && !outside) {
@@ -216,20 +190,19 @@ interface Touch {
 
 type Row = LeadChangedFile & { touches: Touch[] };
 
+const summed = (a: Row, b: Row) => ({
+  additions: a.additions + b.additions,
+  deletions: a.deletions + b.deletions,
+  ...(a.binary || b.binary ? { binary: true as const } : {}),
+  touches: [...a.touches, ...b.touches],
+});
+
 /** One file's earlier changes and a later one as a single row. Undefined when it was made and removed again. */
 function joinRow(before: Row | undefined, next: Row): Row | undefined {
   if (!before) return next;
-  const sum: Row = {
-    path: next.path,
-    status: next.status,
-    additions: before.additions + next.additions,
-    deletions: before.deletions + next.deletions,
-    ...(before.binary || next.binary ? { binary: true as const } : {}),
-    touches: [...before.touches, ...next.touches],
-  };
+  const sum: Row = { path: next.path, status: next.status, ...summed(before, next) };
   if (before.status === "A") return next.status === "D" ? undefined : { ...sum, status: "A" };
   if (next.status === "D") return { ...sum, path: before.oldPath ?? next.path };
-  if (before.status === "D") return { ...sum, status: next.status === "A" ? "M" : next.status, oldPath: next.oldPath };
   const origin = before.oldPath ?? next.oldPath;
   return origin !== undefined && origin !== sum.path ? { ...sum, status: "R", oldPath: origin } : { ...sum, status: "M" };
 }
@@ -243,10 +216,7 @@ function sharePath(a: Row, b: Row): Row {
     path: a.path,
     status,
     ...(oldPath === undefined ? {} : { oldPath }),
-    additions: a.additions + b.additions,
-    deletions: a.deletions + b.deletions,
-    ...(a.binary || b.binary ? { binary: true as const } : {}),
-    touches: [...a.touches, ...b.touches],
+    ...summed(a, b),
   };
 }
 
@@ -274,7 +244,7 @@ function mergedRows(saved: LeadChanges): Row[] {
   return [...rows.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-export function changesView(saved: LeadChanges): LeadChangesView {
+export function changesView(saved: LeadChanges): LeadChangesReply {
   const rows = mergedRows(saved);
   const totals = { files: rows.length, additions: 0, deletions: 0 };
   for (const row of rows) {
@@ -288,30 +258,14 @@ export function changesView(saved: LeadChanges): LeadChangesView {
   };
 }
 
-/** Undefined for an id the bridge never issues, so none can name a path. */
 export function changesPath(abDir: string, projectId: string, taskId: string): string | undefined {
-  if (!/^[A-Za-z0-9_-]+$/.test(taskId)) return undefined;
-  return join(dirname(leadStorePath(abDir, projectId)), "lead-changes", `${taskId}.json`);
+  return taskFilePath(abDir, projectId, "lead-changes", taskId);
 }
 
 /** Undefined when nothing is kept; throws when the file is there and cannot be read. */
 export function readChanges(abDir: string, projectId: string, taskId: string): LeadChanges | undefined {
   const path = changesPath(abDir, projectId, taskId);
-  if (path === undefined) return undefined;
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (err) {
-    // With a file where the folder should be, Windows says ENOENT and POSIX says ENOTDIR.
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
-    throw err;
-  }
-  try {
-    return LeadChangesSchema.safeParse(JSON.parse(text)).data;
-  } catch {
-    return undefined;
-  }
+  return path === undefined ? undefined : parseTaskFile(LeadChangesSchema, readTaskFile(path));
 }
 
 /** Replaces what was kept for this copy, or forgets it, leaving the other copies. Throws when it could not be written. */
@@ -330,9 +284,7 @@ export function saveCopyChanges(
 }
 
 /** A git read that stops at `maxBytes`, so a huge diff is never held whole. */
-export type LeadPatch = (cwd: string, args: string[], maxBytes: number) => Promise<{ exitCode: number; stdout: Uint8Array; truncated: boolean }>;
-
-export const defaultLeadPatch: LeadPatch = async (cwd, args, maxBytes) => {
+async function readPatch(cwd: string, args: string[], maxBytes: number): Promise<{ exitCode: number; stdout: Uint8Array; truncated: boolean }> {
   const proc = spawnGit(cwd, args);
   const stderr = new Response(proc.stderr).arrayBuffer();
   const reader = proc.stdout.getReader();
@@ -351,13 +303,22 @@ export const defaultLeadPatch: LeadPatch = async (cwd, args, maxBytes) => {
   }
   const [exitCode] = await Promise.all([proc.exited, stderr]);
   return { exitCode: truncated ? 0 : exitCode, stdout: Buffer.concat(chunks).subarray(0, maxBytes), truncated };
-};
+}
 
 export type LeadChangeDiff =
   | { kind: "ok"; path: string; oldPath?: string; diff: string; truncated: boolean }
   /** Git no longer has a commit the change was made in. */
   | { kind: "gone" }
   | { kind: "failed" };
+
+/** Asked only once a patch has failed: git says the same for a lost commit as for any other bad object. */
+async function hasLostCommit(git: LeadGit, projectDir: string, row: Row): Promise<boolean> {
+  for (const sha of new Set(row.touches.flatMap(({ range }) => (range.from === null ? [range.to] : [range.from, range.to])))) {
+    const { exitCode } = await git(projectDir, ["cat-file", "-e", sha]);
+    if (exitCode !== 0) return exitCode === 1;
+  }
+  return false;
+}
 
 /**
  * The patches of every range that touched one file of [changesView], run in `projectDir` because the
@@ -368,14 +329,9 @@ export async function fileDiff(
   projectDir: string,
   saved: LeadChanges,
   id: string,
-  patch: LeadPatch = defaultLeadPatch,
 ): Promise<LeadChangeDiff | undefined> {
   const row = mergedRows(saved).slice(0, CHANGES_LIST_MAX).find((r) => fileId(r.path) === id);
   if (!row) return undefined;
-  for (const sha of new Set(row.touches.flatMap(({ range }) => (range.from === null ? [range.to] : [range.from, range.to])))) {
-    const { exitCode } = await git(projectDir, ["cat-file", "-e", sha]);
-    if (exitCode !== 0) return { kind: exitCode === 1 ? "gone" : "failed" };
-  }
   const parts: Uint8Array[] = [];
   let room = CHANGE_DIFF_MAX_BYTES;
   let truncated = false;
@@ -390,8 +346,8 @@ export async function fileDiff(
       // then, as the exclusion matches a submodule itself.
       ...paths.filter((p) => holds(p) && !paths.some((q) => q.startsWith(`${p}/`))).map((p) => `:(exclude,literal)${p}/`),
     ];
-    const run = await patch(projectDir, args, room);
-    if (run.exitCode !== 0) return { kind: "failed" };
+    const run = await readPatch(projectDir, args, room);
+    if (run.exitCode !== 0) return { kind: (await hasLostCommit(git, projectDir, row)) ? "gone" : "failed" };
     parts.push(run.stdout);
     room -= run.stdout.byteLength;
     truncated = run.truncated;

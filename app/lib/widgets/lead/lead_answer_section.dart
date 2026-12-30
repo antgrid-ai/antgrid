@@ -7,67 +7,50 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../providers/lead_answer.dart';
+import '../../providers/lead_kept_read.dart';
 import '../carbon_disclosure_button.dart';
 import '../transcript/markdown_body.dart';
 import 'lead_selectable.dart';
 
-/// Whether [answer], or its part for the goal [goalId], is on the page or on
-/// its way there, so that a one-line summary of it would only repeat it. A goal
-/// can be done without a part of its own: the bridge may fail to write it, or
-/// drop it from a full file.
-bool leadAnswerCovers(AsyncValue<LeadAnswers> answer, {String? goalId}) {
+/// Whether the part of [answer] for the goal [goalId] is on the page or on its
+/// way there, so that a one-line summary of it would only repeat it. A goal can
+/// be done without a part of its own: the bridge may fail to write it, or drop
+/// it from a full file.
+bool leadAnswerCovers(
+  AsyncValue<LeadAnswers> answer, {
+  required String goalId,
+}) {
   if (answer.isLoading) return true;
   final kept = answer.value;
   if (kept == null) return false;
-  return goalId == null ||
-      kept.answers.any((a) => a.goals.any((g) => g.id == goalId));
+  return kept.answers.any((a) => a.goals.any((g) => g.id == goalId));
 }
 
 /// What a task's agent found, in full. It takes its whole height: the page
 /// around it scrolls.
-class LeadAnswerSection extends ConsumerStatefulWidget {
+class LeadAnswerSection extends ConsumerWidget {
   const LeadAnswerSection({super.key, required this.taskId});
 
   final String taskId;
 
   @override
-  ConsumerState<LeadAnswerSection> createState() => _LeadAnswerSectionState();
-}
-
-class _LeadAnswerSectionState extends ConsumerState<LeadAnswerSection> {
-  final _markdown = <int, TranscriptMarkdownCache>{};
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    final answer = ref.watch(leadAnswerProvider(widget.taskId));
+  Widget build(BuildContext context, WidgetRef ref) {
+    final answer = ref.watch(leadAnswerProvider(taskId));
     final kept = answer.value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       spacing: CarbonSpacing.spacing03,
       children: [
-        Semantics(
-          header: true,
-          child: Text(
-            kLeadAnswerHeading,
-            style: t.typography.heading.copyWith(color: t.colors.textPrimary),
-          ),
-        ),
-        if (kept != null) LeadSelectable(child: _answers(t, kept)),
-        // A reload behind an answer already shown stays quiet unless the last
-        // one failed.
-        if (answer.isLoading && (kept == null || answer.hasError))
-          const CarbonInlineLoading(status: CarbonInlineLoadingStatus.active)
-        else if (answer.hasError)
-          LeadReportFailure(taskId: widget.taskId, error: answer.error),
+        const LeadSectionHeading(kLeadAnswerHeading),
+        if (kept != null)
+          LeadSelectable(child: _answers(CarbonTheme.of(context), kept)),
+        ?leadReportStatus(taskId, answer),
       ],
     );
   }
 
   Widget _answers(CarbonThemeData t, LeadAnswers kept) {
-    final body = t.typography.body.copyWith(color: t.colors.textPrimary);
-    final quiet = body.copyWith(color: t.colors.textSecondary);
     // The page names the goal of a lone answer already.
     final named = kept.answers.length > 1 || kept.olderDropped;
     return Column(
@@ -75,34 +58,71 @@ class _LeadAnswerSectionState extends ConsumerState<LeadAnswerSection> {
       mainAxisSize: MainAxisSize.min,
       spacing: CarbonSpacing.spacing05,
       children: [
-        if (kept.olderDropped) Text(kLeadAnswersDropped, style: quiet),
-        for (final (i, a) in kept.answers.indexed)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            spacing: CarbonSpacing.spacing03,
-            children: [
-              if (named)
-                for (final g in a.goals)
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      g.title,
-                      style: t.typography.heading.copyWith(
-                        color: t.colors.textPrimary,
-                      ),
-                    ),
-                  ),
-              _markdown
-                  .putIfAbsent(i, TranscriptMarkdownCache.new)
-                  .of(a.text, prose: body),
-              if (a.endCut) Text(kLeadAnswerEndCut, style: quiet),
-            ],
+        if (kept.olderDropped)
+          Text(
+            kLeadAnswersDropped,
+            style: t.typography.body.copyWith(color: t.colors.textSecondary),
+          ),
+        for (final a in kept.answers)
+          LeadReportText(answer: a, text: a.text, titled: named),
+      ],
+    );
+  }
+}
+
+/// One kept report as [text] shows it, under the goals it is about when
+/// [titled].
+class LeadReportText extends StatefulWidget {
+  const LeadReportText({
+    super.key,
+    required this.answer,
+    required this.text,
+    this.titled = false,
+  });
+
+  final LeadAnswer answer;
+  final String text;
+  final bool titled;
+
+  @override
+  State<LeadReportText> createState() => _LeadReportTextState();
+}
+
+class _LeadReportTextState extends State<LeadReportText> {
+  final _markdown = TranscriptMarkdownCache();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final body = t.typography.body.copyWith(color: t.colors.textPrimary);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      spacing: CarbonSpacing.spacing03,
+      children: [
+        if (widget.titled)
+          for (final g in widget.answer.goals) LeadSectionHeading(g.title),
+        _markdown.of(widget.text, prose: body),
+        if (widget.answer.endCut)
+          Text(
+            kLeadAnswerEndCut,
+            style: body.copyWith(color: t.colors.textSecondary),
           ),
       ],
     );
   }
+}
 
+/// That a report is loading or why it did not load; null when there is neither
+/// to say, or no report is kept.
+Widget? leadReportStatus(String taskId, AsyncValue<LeadAnswers>? answer) {
+  if (answer == null) return null;
+  if (leadReadShowsLoading(answer)) {
+    return const CarbonInlineLoading(status: CarbonInlineLoadingStatus.active);
+  }
+  return answer.hasError
+      ? LeadReportFailure(taskId: taskId, error: answer.error)
+      : null;
 }
 
 /// Why a report did not load, with a retry where asking again can help.
@@ -120,7 +140,9 @@ class LeadReportFailure extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
     final error = this.error;
-    if (error is LeadAnswerFailure && error.notFound) {
+    final failure = error is LeadReadFailure ? error : null;
+    // Asking again would not help.
+    if (failure?.code == 'ANSWER_NOT_FOUND') {
       return Text(
         kLeadAnswerNotFound,
         style: t.typography.body.copyWith(color: t.colors.textSecondary),
@@ -128,9 +150,7 @@ class LeadReportFailure extends ConsumerWidget {
     }
     return CarbonInlineLoading(
       status: CarbonInlineLoadingStatus.error,
-      description: leadOutcomeErrorText(
-        error is LeadAnswerFailure ? error.outcome : null,
-      ),
+      description: leadOutcomeErrorText(failure?.outcome),
       retryLabel: kLeadRetry,
       onRetry: () => ref.invalidate(leadAnswerProvider(taskId)),
     );
@@ -177,8 +197,8 @@ class LeadResultSection extends ConsumerStatefulWidget {
   /// False for a task the bridge keeps no report for, so none is asked for.
   final bool hasReport;
 
-  /// The page shows what the newest report left open in a [LeadLeftOpen], so
-  /// the full report leaves it out.
+  /// What the newest report left open shows in a [LeadLeftOpen] under the
+  /// section instead of in the full report.
   final bool openPointsApart;
 
   /// The result in one line.
@@ -198,7 +218,7 @@ class LeadResultSection extends ConsumerStatefulWidget {
 }
 
 class _LeadResultSectionState extends ConsumerState<LeadResultSection> {
-  final _markdown = <int, TranscriptMarkdownCache>{};
+  final _opening = TranscriptMarkdownCache();
   bool _full = false;
 
   @override
@@ -212,7 +232,7 @@ class _LeadResultSectionState extends ConsumerState<LeadResultSection> {
     final kept = answer?.value;
     final reports = kept?.answers ?? const <LeadAnswer>[];
     final newest = reports.isEmpty ? null : kept!.newest;
-    final view = newest == null ? null : leadReportView(newest.text);
+    final view = newest == null ? null : leadAnswerView(newest);
     final more = view != null && (view.hasMore || reports.length > 1);
     final waiting = answer != null && answer.isLoading && kept == null;
     final summary = widget.summary;
@@ -220,12 +240,8 @@ class _LeadResultSectionState extends ConsumerState<LeadResultSection> {
         ? null
         : LeadSelectable(child: Text(summary, style: body));
 
-    Widget markdown(int slot, String data) => _markdown
-        .putIfAbsent(slot, TranscriptMarkdownCache.new)
-        .of(data, prose: body);
-
     String full(LeadAnswer a) {
-      final view = leadReportView(a.text);
+      final view = leadAnswerView(a);
       return widget.openPointsApart && identical(a, newest)
           ? view.body
           : view.full;
@@ -248,21 +264,11 @@ class _LeadResultSectionState extends ConsumerState<LeadResultSection> {
           children: [
             if (kept.olderDropped) Text(kLeadAnswersDropped, style: quiet),
             if (opened)
-              for (final (i, a) in reports.indexed)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: CarbonSpacing.spacing03,
-                  children: [
-                    if (titled)
-                      for (final g in a.goals) LeadSectionHeading(g.title),
-                    markdown(i + 1, full(a)),
-                    if (a.endCut) Text(kLeadAnswerEndCut, style: quiet),
-                  ],
-                )
+              for (final a in reports)
+                LeadReportText(answer: a, text: full(a), titled: titled)
             else ...[
               if (view.opening.isNotEmpty)
-                markdown(0, view.opening)
+                _opening.of(view.opening, prose: body)
               else
                 ?line,
               if (newest!.endCut) Text(kLeadAnswerEndCut, style: quiet),
@@ -282,7 +288,7 @@ class _LeadResultSectionState extends ConsumerState<LeadResultSection> {
         ),
       ...widget.links,
     ];
-    return Column(
+    final section = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       spacing: CarbonSpacing.spacing03,
@@ -296,14 +302,7 @@ class _LeadResultSectionState extends ConsumerState<LeadResultSection> {
             if (report != null) report else if (!waiting) ?line,
           ],
         ),
-        // A reload behind a report already shown stays quiet unless the last
-        // one failed.
-        if (answer != null &&
-            answer.isLoading &&
-            (kept == null || answer.hasError))
-          const CarbonInlineLoading(status: CarbonInlineLoadingStatus.active)
-        else if (answer != null && answer.hasError)
-          LeadReportFailure(taskId: widget.taskId, error: answer.error),
+        ?leadReportStatus(widget.taskId, answer),
         if (report != null && waived != null && waived.isNotEmpty)
           Text(waived, style: quiet),
         ...widget.details,
@@ -315,6 +314,12 @@ class _LeadResultSectionState extends ConsumerState<LeadResultSection> {
             children: links,
           ),
       ],
+    );
+    if (!widget.openPointsApart || !widget.hasReport) return section;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [section, LeadLeftOpen(taskId: widget.taskId)],
     );
   }
 }
@@ -337,7 +342,7 @@ class _LeadLeftOpenState extends ConsumerState<LeadLeftOpen> {
   Widget build(BuildContext context) {
     final kept = ref.watch(leadAnswerProvider(widget.taskId)).value;
     if (kept == null || kept.answers.isEmpty) return const SizedBox.shrink();
-    final view = leadReportView(kept.newest.text);
+    final view = leadAnswerView(kept.newest);
     final rows = [
       if (view.notVerified case final value?) (kLeadNotVerified, value),
       if (view.notDone case final value?) (kLeadNotDone, value),

@@ -130,7 +130,6 @@ const String kLeadNewTask = 'New task';
 const String kLeadRename = 'Rename';
 const String kLeadTaskTitleField = 'Task title';
 const String kLeadNewGoalField = 'New goal';
-const String kLeadFollowUpField = 'Follow up';
 String leadGoalFieldLabel(int i) => 'Goal $i';
 const String kLeadEdit = 'Edit';
 const String kLeadRemove = 'Remove';
@@ -435,32 +434,28 @@ String leadReadyRowLine({
     ? _goalsDone(n, m)
     : '';
 
-/// Where a finished task's work is, as far as the task itself says.
-String leadReadyRowWhere({
-  required bool prOpened,
-  required bool merged,
-  required bool answered,
-  required bool noBranch,
-  bool noChanges = false,
-}) => prOpened
-    ? kLeadPrOpened
-    : merged
-    ? kLeadMerged
-    : noChanges
-    ? kLeadNoChanges
-    : answered
-    ? kLeadStateAnswered
-    : noBranch
-    ? kLeadNoBranchTag
-    : kLeadOnItsBranch;
+String leadReadyRowWhere(LeadWorkPlace place) => switch (place) {
+  LeadWorkPlace.pullRequest => kLeadPrOpened,
+  LeadWorkPlace.merged => kLeadMerged,
+  LeadWorkPlace.nothingChanged => kLeadNoChanges,
+  LeadWorkPlace.answer => kLeadStateAnswered,
+  LeadWorkPlace.projectFolder => kLeadNoBranchTag,
+  LeadWorkPlace.branch => kLeadOnItsBranch,
+};
 
 /// Whether [line], a row's own result, already tells of the pull request or
-/// the merge that [where] names.
-bool leadReadyRowSays(String line, String where) => switch (where) {
-  kLeadPrOpened => RegExp(r'\b(PR|pull request)\b', caseSensitive: false),
-  kLeadMerged => RegExp(r'\bmerged\b', caseSensitive: false),
-  _ => null,
-}?.hasMatch(line) ?? false;
+/// the merge that [place] stands for.
+bool leadReadyRowSays(String line, LeadWorkPlace place) => switch (place) {
+  LeadWorkPlace.pullRequest => RegExp(
+    r'\b(PR|pull request)\b',
+    caseSensitive: false,
+  ).hasMatch(line),
+  LeadWorkPlace.merged => RegExp(
+    r'\bmerged\b',
+    caseSensitive: false,
+  ).hasMatch(line),
+  _ => false,
+};
 
 const String kLeadMerged = 'Merged';
 const String kLeadOnItsBranch = 'On its branch';
