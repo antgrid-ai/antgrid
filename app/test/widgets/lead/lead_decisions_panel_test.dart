@@ -106,19 +106,6 @@ void main() {
     expect(find.text('Replaced by: Use spaces'), findsOneWidget);
   });
 
-  test("the count takes in each task's own live decisions", () {
-    final s = leadStateFixture(
-      decisions: [
-        leadDecisionJson('p', scope: 'project', taskId: null),
-        leadDecisionJson('own'),
-        leadDecisionJson('gone', state: 'undone'),
-        leadDecisionJson('loose', taskId: null),
-      ],
-    );
-    expect(s.tasks.any((t) => t.id == 't1'), isTrue);
-    expect(leadPanelDecisionCount(s), 3);
-  });
-
   testWidgets('a live decision offers Undo and nothing is Material', (
     tester,
   ) async {

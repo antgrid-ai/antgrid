@@ -12,6 +12,7 @@ import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
 import 'lead_done_rows.dart';
+import 'lead_row_press.dart';
 import 'lead_task_card_row.dart';
 import 'lead_todo_rows.dart';
 import 'lead_worker_settings.dart';
@@ -222,33 +223,28 @@ class _LeadTasksBodyState extends ConsumerState<LeadTasksBody> {
       onPressed: () => ref
           .read(leadTasksFoldedProvider(widget.sessionId).notifier)
           .toggle(g),
-      builder: (context, s, _) => CarbonFocusRing(
-        visible: s.focusVisible,
+      builder: (context, s, _) => LeadRowSurface(
+        state: s,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: t.controlHeight),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: s.hovered ? t.colors.layerHover01 : null,
-            ),
-            child: Row(
-              children: [
-                CarbonIcon(
-                  open ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
-                  color: t.colors.iconPrimary,
-                ),
-                const SizedBox(width: CarbonSpacing.spacing03),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.heading.copyWith(
-                      color: t.colors.textPrimary,
-                    ),
+          child: Row(
+            children: [
+              CarbonIcon(
+                open ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
+                color: t.colors.iconPrimary,
+              ),
+              const SizedBox(width: CarbonSpacing.spacing03),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.heading.copyWith(
+                    color: t.colors.textPrimary,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

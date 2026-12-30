@@ -19,6 +19,7 @@ describe("classifyTurnEndError", () => {
     network: "turn_failed",
     auth: null,
     context_overflow: null,
+    content_filter: null,
     aborted: null,
     unknown: null,
   };

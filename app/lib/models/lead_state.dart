@@ -481,6 +481,7 @@ class LeadRunModel {
     this.cleanupOptions = LeadCleanupAfter.legacyOptions,
     this.quietPushes = const {},
     this.freshFrom,
+    this.freshAt,
     this.compacting = false,
   });
 
@@ -509,6 +510,10 @@ class LeadRunModel {
 
   /// The Lead chat a fresh start replaced; null for one opened or switched.
   final String? freshFrom;
+
+  /// When the conversation this chat carries was started fresh; null when it
+  /// never was. It outlives a tool switch, unlike [freshFrom].
+  final int? freshAt;
 
   /// The user's compaction is running; lines wait until it ends.
   final bool compacting;
@@ -548,6 +553,7 @@ class LeadRunModel {
           : LeadCleanupAfter.legacyOptions,
       quietPushes: _quietPushes(json['quietPushes']),
       freshFrom: json['freshFrom'] is String ? json['freshFrom'] as String : null,
+      freshAt: _int(json['freshAt']),
       compacting: json['compacting'] == true,
     );
   }
@@ -2197,6 +2203,7 @@ class LeadTaskDetailModel {
     this.waitingOn,
     this.waitingOnTaskId,
     this.answeredAt,
+    this.changes,
   });
 
   final String id;
@@ -2256,8 +2263,9 @@ class LeadTaskDetailModel {
   /// The task this paused task waits for, when one was named.
   final String? waitingOnTaskId;
 
-  /// When the task's answer was last written; see [LeadTaskModel.hasAnswer].
+  /// When the task's answer was last written; see [LeadTaskModel.hasReport].
   final int? answeredAt;
+  final LeadTaskChanges? changes;
 
   /// The issue the task's to-do came from.
   LeadTodoLink? get link => todos?.link;
@@ -2329,8 +2337,167 @@ class LeadTaskDetailModel {
       waitingOn: _str(json['waitingOn']),
       waitingOnTaskId: _str(json['waitingOnTaskId']),
       answeredAt: _int(json['answeredAt']),
+      changes: LeadTaskChanges.parse(json['changes']),
     );
   }
+}
+
+/// Whether [task]'s newest report is about the work as it stands; mirrors the
+/// bridge's `isAnswerNew`. One from before the task was last reopened says
+/// nothing of the work since.
+bool leadReportIsNew(LeadTaskModel task, LeadTaskDetailModel? detail) {
+  final at = task.answeredAt;
+  final reopened = detail?.reopenedAt;
+  return at != null && (reopened == null || at > reopened);
+}
+
+/// What a task's agents committed, counted. A task without one predates the
+/// count or could not be read, which is not the same as no changes.
+@immutable
+class LeadTaskChanges {
+  const LeadTaskChanges({
+    required this.files,
+    this.additions = 0,
+    this.deletions = 0,
+    this.at = 0,
+  });
+
+  /// Zero means the agent committed nothing.
+  final int files;
+  final int additions;
+  final int deletions;
+
+  /// When the bridge last worked it out.
+  final int at;
+
+  static LeadTaskChanges? parse(Object? raw) => raw is Map
+      ? LeadTaskChanges.fromJson(Map<String, dynamic>.from(raw))
+      : null;
+
+  static LeadTaskChanges? fromJson(Map<String, dynamic> json) {
+    final files = _int(json['files']);
+    if (files == null || files < 0) return null;
+    return LeadTaskChanges(
+      files: files,
+      additions: _int(json['additions']) ?? 0,
+      deletions: _int(json['deletions']) ?? 0,
+      at: _int(json['at']) ?? 0,
+    );
+  }
+}
+
+/// One file of a `get_changes` result.
+@immutable
+class LeadChangedFile {
+  const LeadChangedFile({
+    required this.id,
+    required this.path,
+    this.oldPath,
+    required this.status,
+    this.additions = 0,
+    this.deletions = 0,
+    this.binary = false,
+  });
+
+  /// What `get_change_diff` is asked for; the app never sends a path.
+  final String id;
+  final String path;
+
+  /// The path a renamed file came from.
+  final String? oldPath;
+
+  /// The git status letter.
+  final String status;
+  final int additions;
+  final int deletions;
+  final bool binary;
+
+  static LeadChangedFile? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final path = json['path'];
+    if (id is! String || path is! String) return null;
+    return LeadChangedFile(
+      id: id,
+      path: path,
+      oldPath: _str(json['oldPath']),
+      status: _str(json['status']) ?? 'M',
+      additions: _int(json['additions']) ?? 0,
+      deletions: _int(json['deletions']) ?? 0,
+      binary: json['binary'] == true,
+    );
+  }
+}
+
+/// A `get_changes` result.
+@immutable
+class LeadChangeList {
+  const LeadChangeList({
+    required this.files,
+    required this.additions,
+    required this.deletions,
+    this.notListed = 0,
+  });
+
+  final List<LeadChangedFile> files;
+
+  /// Over every file, listed or not.
+  final int additions;
+  final int deletions;
+
+  /// How many changed files [files] leaves out.
+  final int notListed;
+
+  static LeadChangeList? fromJson(Map<String, dynamic> json) {
+    final files = json['files'];
+    final totals = json['totals'];
+    if (files is! List || totals is! Map) return null;
+    return LeadChangeList(
+      files: _list(files, LeadChangedFile.fromJson),
+      additions: _int(totals['additions']) ?? 0,
+      deletions: _int(totals['deletions']) ?? 0,
+      notListed: _int(json['notListed']) ?? 0,
+    );
+  }
+}
+
+/// A `get_change_diff` result: one file's patches.
+@immutable
+class LeadChangeDiff {
+  const LeadChangeDiff({
+    required this.path,
+    this.oldPath,
+    required this.diff,
+    this.truncated = false,
+  });
+
+  final String path;
+  final String? oldPath;
+  final String diff;
+
+  /// The end was too long for the bridge to send.
+  final bool truncated;
+
+  static LeadChangeDiff? fromJson(Map<String, dynamic> json) {
+    final path = json['path'];
+    final diff = json['diff'];
+    if (path is! String || diff is! String) return null;
+    return LeadChangeDiff(
+      path: path,
+      oldPath: _str(json['oldPath']),
+      diff: diff,
+      truncated: json['truncated'] == true,
+    );
+  }
+}
+
+/// Where a finished task's work is.
+enum LeadWorkPlace {
+  pullRequest,
+  merged,
+  nothingChanged,
+  answer,
+  projectFolder,
+  branch,
 }
 
 /// The light task summary every surface reads. A draft carries its full body in
@@ -2376,6 +2543,7 @@ class LeadTaskModel {
     this.digest,
     this.summaryHash = 0,
     this.answeredAt,
+    this.changes,
   });
 
   final String id;
@@ -2456,12 +2624,37 @@ class LeadTaskModel {
   /// When the answer the bridge keeps for this task was last written.
   final int? answeredAt;
 
-  /// An answer is kept for this task. A follow-up reopens the task and leaves
-  /// the earlier answer readable meanwhile.
-  bool get hasAnswer => answeredAt != null;
+  final LeadTaskChanges? changes;
+
+  /// A report is kept for this task. A follow-up reopens the task and leaves the
+  /// earlier one readable meanwhile.
+  bool get hasReport => answeredAt != null;
+
+  /// The report is an answer: the task ran without a branch, so there is nothing
+  /// to review but what it says.
+  bool get hasAnswer => hasReport && noBranch;
 
   /// Finished with an answer to read rather than work to review.
   bool get isAnswered => state == LeadTaskState.done && hasAnswer;
+
+  /// A finished goal merged the work.
+  bool get merged =>
+      goals.any((g) => g.isMerge && g.state == LeadGoalState.done);
+
+  bool get changedNothing => changes?.files == 0;
+
+  /// Where the task's work is once it finished, as far as the task itself says.
+  LeadWorkPlace get workPlace => pr != null
+      ? LeadWorkPlace.pullRequest
+      : merged
+      ? LeadWorkPlace.merged
+      : changedNothing
+      ? LeadWorkPlace.nothingChanged
+      : isAnswered
+      ? LeadWorkPlace.answer
+      : noBranch
+      ? LeadWorkPlace.projectFolder
+      : LeadWorkPlace.branch;
 
   /// The branch a draft's agent will work from; a started task's frame does
   /// not carry it.
@@ -2529,6 +2722,7 @@ class LeadTaskModel {
         digest: _str(json['digest']),
         summaryHash: summaryHash,
         answeredAt: draft.answeredAt,
+        changes: LeadTaskChanges.parse(json['changes']),
       );
     }
 
@@ -2579,7 +2773,10 @@ class LeadTaskModel {
       routineCount: _int(json['routineCount']) ?? 0,
       reportOnly: _bool(json['reportOnly']),
       summaryHash: summaryHash,
-      answeredAt: _int(json['answeredAt']),
+      // A bridge without `reportAt` keeps reports only for tasks it sends
+      // `answeredAt` for.
+      answeredAt: _int(json['reportAt']) ?? _int(json['answeredAt']),
+      changes: LeadTaskChanges.parse(json['changes']),
     );
   }
 }
@@ -3017,6 +3214,19 @@ class LeadStateModel {
   LeadTodoItemModel? todoById(String id) =>
       todos.items.firstWhereOrNull((i) => i.id == id);
 
+  LeadUserMessageModel? userMessageById(String id) =>
+      userMessages.firstWhereOrNull((m) => m.id == id);
+
+  /// The short name of a task or to-do. A confirmed to-do is cited by id like a
+  /// task but travels only in the to-do list, so the name is looked up in both.
+  String? shortNameOf(String id) {
+    final t = taskById(id);
+    if (t != null) return t.short.isEmpty ? t.title : t.short;
+    final i = todoById(id);
+    if (i != null) return i.short.isEmpty ? i.title : i.short;
+    return null;
+  }
+
   /// Live decisions a task carries.
   List<LeadDecisionModel> liveFor(String taskId) => [
     for (final d in decisions)
@@ -3127,6 +3337,7 @@ class LeadDoneRecord {
     this.pr,
     this.noBranch = false,
     this.answer = false,
+    this.changes,
   });
 
   final String id;
@@ -3159,6 +3370,12 @@ class LeadDoneRecord {
   /// The bridge still keeps the task's answer.
   final bool answer;
 
+  final LeadTaskChanges? changes;
+
+  /// Its branches hold nothing of its own. False while that is not known.
+  bool get changedNothing =>
+      changes?.files == 0 && mergedInto.isEmpty && pr == null;
+
   LeadDoneRecord withCopiesKept(int copiesKept) => LeadDoneRecord(
     id: id,
     title: title,
@@ -3175,6 +3392,7 @@ class LeadDoneRecord {
     pr: pr,
     noBranch: noBranch,
     answer: answer,
+    changes: changes,
   );
 
   static LeadDoneRecord? fromJson(Map<String, dynamic> json) {
@@ -3206,6 +3424,7 @@ class LeadDoneRecord {
       pr: _str(json['pr']),
       noBranch: json['noBranch'] == true,
       answer: json['answer'] == true,
+      changes: LeadTaskChanges.parse(json['changes']),
     );
   }
 }
@@ -3232,12 +3451,13 @@ class LeadDonePage {
 /// A goal an answer settled, titled as it was then.
 typedef LeadAnswerGoal = ({String id, String title});
 
-/// One report that proved goals of a task without a branch.
+/// One report that proved goals of a task.
 @immutable
 class LeadAnswer {
   const LeadAnswer({
     required this.goals,
     required this.text,
+    this.at,
     this.endCut = false,
   });
 
@@ -3245,6 +3465,9 @@ class LeadAnswer {
 
   /// The agent's own Markdown.
   final String text;
+
+  /// When the agent sent the report; null when the bridge did not note it.
+  final int? at;
 
   /// The end was too long for the bridge to keep.
   final bool endCut;
@@ -3259,17 +3482,24 @@ class LeadAnswer {
         return id is String && title is String ? (id: id, title: title) : null;
       }),
       text: text,
+      at: _int(json['at']),
       endCut: json['endCut'] == true,
     );
   }
 }
 
-/// A `get_answer` result, oldest first.
+/// A `get_answer` result, in the order the goals were proved.
 @immutable
 class LeadAnswers {
   const LeadAnswers({required this.answers, this.olderDropped = false});
 
   final List<LeadAnswer> answers;
+
+  /// The report the agent sent last. A goal proved late can cite an earlier
+  /// report, so the last in the list is only the best guess without the times.
+  LeadAnswer get newest => answers.reduce(
+    (a, b) => (a.at ?? 0) > (b.at ?? a.at ?? 0) ? a : b,
+  );
 
   /// Older answers went to make room.
   final bool olderDropped;

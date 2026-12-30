@@ -145,6 +145,8 @@ class GitPanelHarness {
     List<Map<String, Object?>> files,
   ) async {
     await emit('git:commit-files-result', {'sha': sha, 'files': files});
+    // One pump delivers the reply, the next draws it.
+    await tester.pump();
     await tester.pump();
   }
 }

@@ -1,5 +1,5 @@
 // The LEADS section: one row per warm project Lead, between NEEDS YOU and
-// SESSIONS, with its tasks under it and a row menu.
+// SESSIONS, with a row menu.
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/open_lead.dart' show OpenLeadSession;
@@ -15,6 +15,8 @@ import 'package:antgrid/providers/lead.dart' show leadStateProvider;
 import 'package:antgrid/providers/lead_sidebar.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/project_index.dart';
+import 'package:antgrid/providers/sessions.dart' show activeSessionIdProvider;
+import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/carbon_status_dot.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_leads.dart';
@@ -23,6 +25,7 @@ import 'package:antgrid/widgets/sidebar/sidebar_section_header.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -96,9 +99,10 @@ void main() {
     CarbonDensity? density,
     List<String> quietPushes = const [],
     bool stateLoaded = true,
-    List<Map<String, Object?>>? tasks,
     OpenLeadSession? opener,
     String leadStatus = 'running',
+    GlobalKey<ScaffoldState>? drawerOf,
+    double textScale = 1,
   }) async {
     final s = summary ?? _summary();
     final List<Override> o = [
@@ -109,7 +113,7 @@ void main() {
         throw StateError('not reachable in this test');
       }),
       leadRowsProvider.overrideWithValue([_row(s)]),
-      if (opener != null) leadReviewOpenerProvider.overrideWithValue(opener),
+      if (opener != null) leadRowOpenerProvider.overrideWithValue(opener),
       leadNeedsYouProvider.overrideWithValue([
         if (needsYou)
           const LeadNeedsYouRow(
@@ -125,10 +129,7 @@ void main() {
         (ref) => Stream.value(
           stateLoaded
               ? leadStateFixture(
-                  tasks: tasks ?? [
-                    leadTaskJson('t2', title: 'Second task', order: 2),
-                    leadTaskJson('t1', title: 'First task', order: 1),
-                  ],
+                  tasks: [leadTaskJson('t1', title: 'First task')],
                   lead: {
                     'sessionId': 'lead-row',
                     'tool': 'claude',
@@ -146,28 +147,45 @@ void main() {
       ProviderScope(
         overrides: o,
         child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
           home: AbCarbonScope(
             density: density,
-            child: Scaffold(
-              body: CarbonSideNav(
-                width: 288,
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: const [
-                      SidebarNeedsYou(),
-                      SidebarLeads(),
-                      SidebarSectionHeader(label: 'Sessions'),
-                    ],
+            child: Builder(
+              builder: (context) {
+                const nav = CarbonSideNav(
+                  width: 288,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SidebarNeedsYou(),
+                        SidebarLeads(),
+                        SidebarSectionHeader(label: 'Sessions'),
+                      ],
+                    ),
                   ),
-                ),
-              ),
+                );
+                return Scaffold(
+                  key: drawerOf,
+                  drawer: drawerOf == null ? null : const Drawer(child: nav),
+                  body: drawerOf == null ? nav : const SizedBox(),
+                );
+              },
             ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    if (drawerOf != null) {
+      drawerOf.currentState!.openDrawer();
+      await tester.pumpAndSettle();
+    }
   }
 
   Future<void> openMenu(WidgetTester tester) async {
@@ -246,12 +264,6 @@ void main() {
     expect(find.byType(CarbonLink), findsNothing);
   });
 
-  testWidgets('with no task at all the row says none are open', (tester) async {
-    await pump(tester, summary: _summary(tasks: 0, unfinished: 0));
-    expect(find.text(kLeadRowNoOpenTasks), findsOneWidget);
-    expect(find.byType(CarbonLink), findsNothing);
-  });
-
   testWidgets('the review link opens the chat and asks for its Tasks tab', (
     tester,
   ) async {
@@ -272,8 +284,6 @@ void main() {
     expect(opened, ['p1/lead-row']);
     expect(container.read(leadTasksRequestProvider), 'lead-row');
     expect(container.read(pendingAgentPageProvider)?.value, isTrue);
-    // The link is not the row's own target: it does not expand.
-    expect(find.text('First task'), findsNothing);
   });
 
   testWidgets('a pointer over the row leaves the review link clickable', (
@@ -307,44 +317,67 @@ void main() {
     expect(size.width, greaterThanOrEqualTo(AbCarbonScope.touchTarget));
   });
 
-  testWidgets('the orchestrator row expands to its tasks in order', (tester) async {
-    await pump(tester);
-    expect(find.text('First task'), findsNothing);
-    await tester.tap(find.text('4 open'));
-    await tester.pumpAndSettle();
-    expect(find.text('First task'), findsOneWidget);
-    expect(top(tester, 'First task'), greaterThan(top(tester, 'antgrid')));
-    expect(top(tester, 'First task'), lessThan(top(tester, 'Second task')));
-  });
+  for (final density in [CarbonDensity.compact, CarbonDensity.touch]) {
+    group('at large text (${density.name})', () {
+      testWidgets('the count sits under the name', (tester) async {
+        await pump(tester, density: density, textScale: 2);
+        final name = tester.getRect(find.text('antgrid'));
+        final count = tester.getRect(find.text('4 open'));
+        expect(count.top, greaterThanOrEqualTo(name.bottom));
+        expect(count.left, name.left);
+      });
 
-  testWidgets('finished tasks are left out of the rows and the count', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      summary: _summary(tasks: 3, unfinished: 1),
-      tasks: [
-        leadTaskJson('t1', title: 'Done task', state: 'done', order: 1),
-        leadTaskJson('t2', title: 'Dropped task', state: 'cancelled', order: 2),
-        leadTaskJson('t3', title: 'Open task', order: 3),
-        leadTaskJson(
-          't4',
-          title: 'Answered task',
-          state: 'done',
-          order: 4,
-          noBranch: true,
-          answeredAt: 5,
-        ),
-      ],
-    );
-    await tester.tap(find.text('1 open'));
-    await tester.pumpAndSettle();
-    expect(find.text('Open task'), findsOneWidget);
-    expect(find.text('Answered task'), findsNothing);
-    expect(find.text('Done task'), findsNothing);
-    expect(find.text('Dropped task'), findsNothing);
-    expect(find.text(kLeadRowNoOpenTasks), findsNothing);
-  });
+      testWidgets('the review link sits under the name, inside the row', (
+        tester,
+      ) async {
+        await pump(
+          tester,
+          summary: _summary(tasks: 4, unfinished: 0, drafts: 1),
+          density: density,
+          textScale: 2,
+        );
+        final row = tester.getRect(find.byType(CarbonSideNavLink));
+        final name = tester.getRect(find.text('antgrid'));
+        final drafts = tester.getRect(find.text('1 draft'));
+        final link = tester.getRect(find.text('4 to review'));
+        expect(drafts.top, greaterThanOrEqualTo(name.bottom));
+        expect(link.top, greaterThanOrEqualTo(drafts.bottom));
+        expect(link.bottom, lessThanOrEqualTo(row.bottom));
+        expect(link.left, name.left);
+      });
+
+      testWidgets('the review link opens Tasks, the space beside it the chat', (
+        tester,
+      ) async {
+        var opened = 0;
+        await pump(
+          tester,
+          summary: _summary(tasks: 4, unfinished: 0),
+          density: density,
+          textScale: 2,
+          opener:
+              (container, {required registrationId, required sessionId}) async {
+                opened++;
+                return OpenSessionOutcome.opened;
+              },
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SidebarLeads)),
+        );
+        final row = tester.getRect(find.byType(CarbonSideNavLink));
+        final link = tester.getRect(find.text('4 to review'));
+        await tester.tapAt(Offset(row.left + 4, link.center.dy));
+        await tester.pumpAndSettle();
+        expect(warmed, 1);
+        expect(container.read(leadTasksRequestProvider), isNull);
+
+        await tester.tap(find.text('4 to review'));
+        await tester.pumpAndSettle();
+        expect(opened, 1);
+        expect(container.read(leadTasksRequestProvider), 'lead-row');
+      });
+    });
+  }
 
   testWidgets('finished tasks and drafts read as review then drafts', (
     tester,
@@ -352,82 +385,95 @@ void main() {
     await pump(
       tester,
       summary: _summary(tasks: 1, unfinished: 0, drafts: 3),
-      tasks: [leadTaskJson('t1', title: 'Done task', state: 'done')],
     );
     expect(find.text('1 to review'), findsOneWidget);
     expect(find.text('3 drafts'), findsOneWidget);
-    await tester.tap(
-      find.byWidgetPredicate(
-        (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronDown,
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Done task'), findsNothing);
-    expect(find.text(kLeadRowNoOpenTasks), findsOneWidget);
   });
 
-  testWidgets('tapping the orchestrator name opens the chat and does not expand', (
+  testWidgets('with no task at all the row shows no count', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pump(tester, summary: _summary(tasks: 0, unfinished: 0));
+    expect(find.text(kLeadRowNoOpenTasks), findsNothing);
+    expect(find.byType(CarbonLink), findsNothing);
+    expect(find.bySemanticsLabel('antgrid'), findsOneWidget);
+    handle.dispose();
+  });
+
+  for (final density in [CarbonDensity.compact, CarbonDensity.touch]) {
+    for (final (where, at) in [
+      ('the start edge', (Rect r) => r.centerLeft + const Offset(2, 0)),
+      ('the empty middle', (Rect r) => r.center),
+      ('the bottom edge', (Rect r) => r.bottomCenter - const Offset(0, 2)),
+    ]) {
+      testWidgets('a tap on $where opens the chat (${density.name})', (
+        tester,
+      ) async {
+        await pump(tester, density: density);
+        expect(warmed, 0);
+        await tester.tapAt(at(tester.getRect(find.byType(CarbonSideNavLink))));
+        await tester.pumpAndSettle();
+        // Opening the chat warms the project first.
+        expect(warmed, 1);
+        expect(find.text('First task'), findsNothing);
+      });
+    }
+  }
+
+  testWidgets('a tap on the count opens the chat', (tester) async {
+    await pump(tester);
+    await tester.tap(find.text('4 open'));
+    await tester.pumpAndSettle();
+    expect(warmed, 1);
+  });
+
+  testWidgets('Enter on the focused row opens the chat', (tester) async {
+    await pump(tester, density: CarbonDensity.compact);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(warmed, 1);
+  });
+
+  testWidgets('the row is current only while its chat is on screen', (
     tester,
   ) async {
     await pump(tester);
-    expect(warmed, 0);
+    bool current() => tester
+        .widget<CarbonSideNavLink>(find.byType(CarbonSideNavLink))
+        .current;
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SidebarLeads)),
+    );
+    expect(current(), isFalse);
+    container.read(activeSessionIdProvider.notifier).set('lead-row');
+    container
+        .read(workbenchSurfaceProvider.notifier)
+        .set(WorkbenchSurface.workspace);
+    await tester.pumpAndSettle();
+    expect(current(), isTrue);
+    container
+        .read(workbenchSurfaceProvider.notifier)
+        .set(WorkbenchSurface.scheduler);
+    await tester.pumpAndSettle();
+    expect(current(), isFalse);
+  });
+
+  testWidgets('opening from the phone drawer closes it', (tester) async {
+    final scaffold = GlobalKey<ScaffoldState>();
+    await pump(tester, density: CarbonDensity.touch, drawerOf: scaffold);
+    expect(scaffold.currentState!.isDrawerOpen, isTrue);
     await tester.tap(find.text('antgrid'));
     await tester.pumpAndSettle();
-    // openLeadChat warms the project; the row stays folded.
     expect(warmed, 1);
-    expect(find.text('First task'), findsNothing);
+    expect(scaffold.currentState!.isDrawerOpen, isFalse);
   });
 
-  testWidgets('on touch the open-chat target fills the row height', (
-    tester,
-  ) async {
-    await pump(tester, density: CarbonDensity.touch);
-    final target = find.ancestor(
-      of: find.text('antgrid'),
-      matching: find.byType(GestureDetector),
-    );
-    expect(target, findsWidgets);
-    final size = tester.getSize(target.first);
-    expect(size.height, greaterThanOrEqualTo(AbCarbonScope.touchTarget));
-    // A tap in the row's lower edge, outside the text line, opens the chat.
-    final rect = tester.getRect(target.first);
-    await tester.tapAt(Offset(rect.left + 4, rect.bottom - 2));
-    await tester.pumpAndSettle();
-    expect(warmed, 1);
-  });
-
-  testWidgets('tapping the chevron expands without opening the chat', (
-    tester,
-  ) async {
+  testWidgets('names line up with and without a needs-you dot', (tester) async {
     await pump(tester);
-    final chevron = find.byWidgetPredicate(
-      (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronDown,
-    );
-    expect(chevron, findsOneWidget);
-    await tester.tap(chevron);
-    await tester.pumpAndSettle();
-    expect(find.text('First task'), findsOneWidget);
-  });
-
-  testWidgets('the chevron stays beside the name while hovered', (
-    tester,
-  ) async {
-    await pump(tester, density: CarbonDensity.compact);
-    final chevron = find.byWidgetPredicate(
-      (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronDown,
-    );
-    double gap() =>
-        tester.getRect(chevron).left -
-        tester.getRect(find.text('antgrid')).right;
-    expect(gap(), inInclusiveRange(0, CarbonSpacing.spacing03));
-
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getCenter(find.text('antgrid')));
-    await tester.pumpAndSettle();
-    expect(find.text('4 open').hitTestable(), findsNothing);
-    expect(gap(), inInclusiveRange(0, CarbonSpacing.spacing03));
+    final plain = tester.getTopLeft(find.text('antgrid')).dx;
+    await pump(tester, summary: _summary(needsYou: 1));
+    expect(tester.getTopLeft(find.text('antgrid')).dx, plain);
   });
 
   testWidgets('drafts join the count', (tester) async {
@@ -444,14 +490,6 @@ void main() {
     );
     expect(find.text('1 draft'), findsOneWidget);
     expect(find.textContaining('Done'), findsNothing);
-  });
-
-  testWidgets('expanding an orchestrator row warms its project', (tester) async {
-    await pump(tester);
-    expect(warmed, 0);
-    await tester.tap(find.text('4 open'));
-    await tester.pumpAndSettle();
-    expect(warmed, 1);
   });
 
   testWidgets('the ORCHESTRATORS section hides in project grouping', (tester) async {
@@ -486,20 +524,6 @@ void main() {
     expect(find.text(kLeadMenuPause), findsNothing);
     expect(find.text(kLeadMenuResume), findsNothing);
     expect(find.text(kLeadMenuClose), findsOneWidget);
-  });
-
-  testWidgets("a task row's spoken name includes its state", (tester) async {
-    final handle = tester.ensureSemantics();
-    await pump(tester, summary: _summary());
-    await tester.tap(find.text('4 open'));
-    await tester.pumpAndSettle();
-    expect(
-      find.bySemanticsLabel(
-        'First task, ${leadStateWord(LeadTaskState.working)}',
-      ),
-      findsOneWidget,
-    );
-    handle.dispose();
   });
 
   testWidgets('the row menu ticks what the orchestrator notifies, between Pause and '

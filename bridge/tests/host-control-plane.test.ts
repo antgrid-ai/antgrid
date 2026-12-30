@@ -1,13 +1,14 @@
 import { createHostPolicyFixture } from "./host-policy-fixture";
 import { test, expect, beforeEach, afterEach, spyOn } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { HostServer, type HostRemoteConfig, type RemoteRuntime } from "../src/host-server";
 import { installFakeSession } from "./fake-session";
 import { MessageBus } from "../src/message-bus";
 import { createMessage } from "../src/protocol";
 import { SessionBusRepoKeys } from "../src/session-bus/repo-key";
+import { bundledPluginPath } from "antgrid-agents/assets";
 import { hostFilePath, readHostFile } from "../src/host-discovery";
 
 // --- shared fakes (mirror host-server.test.ts) -----------------------------
@@ -58,6 +59,15 @@ test("opens one control-plane registration equal to the bare deviceUuid", async 
   await host.shutdown();
   host = null;
   expect(true).toBe(true);
+});
+
+test("startControlPlane updates hook scripts a project installed under an earlier version", async () => {
+  const installed = join(abDir!, "agent-assets", "a".repeat(64), "hooks", "on-stop");
+  mkdirSync(dirname(installed), { recursive: true });
+  writeFileSync(installed, "old");
+  host = createHostPolicyFixture({});
+  await host.startControlPlane();
+  expect(readFileSync(installed, "utf8")).toBe(readFileSync(bundledPluginPath(abDir!, "hooks", "on-stop"), "utf8"));
 });
 
 test("startControlPlane echoes the app's ownerBuild into host.json", async () => {

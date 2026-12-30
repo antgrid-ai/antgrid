@@ -10,18 +10,24 @@ import { stripAnsi } from "../../ansi";
 import { logger } from "../../logger";
 import { AGENTS } from "antgrid-agents/builtins";
 import {
+  freshStartedAt,
   isFinished,
   LEAD_WORKER_TOOLS,
   LeadRefusal,
   DEFAULT_CLEANUP_AFTER_DAYS,
   MAX_WORKERS_PER_LEAD,
+  REPORT_TAIL_CHARS,
   type LeadClientInfo,
   type LeadStoreState,
   type LeadTask,
+  type LeadTaskChanges,
   type LeadWorker,
   type WorkerTurnEndInfo,
 } from "../contracts";
+import { ANSWER_FILE_MAX_BYTES } from "../answers";
 import { nextLeadBranch } from "../branch-names";
+import { assertAnswersKept, placeEarlierAnswers, removeEarlierAnswers } from "../earlier-answers";
+import { changesView, copyChanges, readChanges, reflogMark, saveCopyChanges, type LeadCopyChanges } from "../changes";
 import { ensureEvidenceInbox, evidenceInboxDir } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome, type LineIdPrefix } from "../outbound-gate";
 import { liveDecisionsFor } from "../decisions";
@@ -100,6 +106,12 @@ export { closeTask } from "./tasks";
 
 const log = logger.child({ component: "lead" });
 const REPORT_RING = 20;
+
+// A message has no size limit of its own. The head is past what the answer file takes, so it still reads as cut there, and the tail keeps its last lines citable.
+const boundedReport = (report: string): string =>
+  report.length <= ANSWER_FILE_MAX_BYTES + REPORT_TAIL_CHARS
+    ? report
+    : `${report.slice(0, ANSWER_FILE_MAX_BYTES)}\n${report.slice(-REPORT_TAIL_CHARS)}`;
 
 // ---------------------------------------------------------------------------
 // The gate
@@ -286,6 +298,21 @@ function firstMessage(
   };
 }
 
+/** Puts the earlier reports in the agent's folder. An agent without them still has its goals,
+ *  so a failure holds nothing up: `notes` tells the Lead. Called before the agent is recorded,
+ *  because a Stop between that and the agent's start would find nothing running to stop. */
+async function giveEarlierAnswers(ctx: LeadCtx, taskId: string, folder: string, ids: readonly string[] | undefined): Promise<{ file?: string; notes: string[] }> {
+  if (!ids || ids.length === 0) return { notes: [] };
+  const placed = await placeEarlierAnswers({ abDir: ctx.deps.abDir, projectId: ctx.projectId, taskId, folder }, ids).catch((err) => {
+    ctx.deps.reportError(err, "lead:earlierAnswers");
+    return { missing: [...ids] };
+  });
+  return {
+    ...placed,
+    notes: placed.missing.length > 0 ? [`The reports of task ${placed.missing.join(", ")} could not be put in the agent's folder. Tell the agent what it needs from them.`] : [],
+  };
+}
+
 /** Remembers which decisions an agent was told, once the line is queued or held for approval. */
 async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
@@ -306,7 +333,7 @@ function assertWorkerTool(ctx: LeadCtx, tool: string): void {
 export async function startWorker(
   ctx: LeadCtx,
   actor: Actor,
-  input: { taskId: string; tool: string; name: string; instruction: string },
+  input: { taskId: string; tool: string; name: string; instruction: string; earlierTaskIds?: string[] | undefined },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator starts agents.");
   assertWorkerTool(ctx, input.tool);
@@ -319,6 +346,8 @@ export async function startWorker(
       "This task already has an agent; send it the work. To start over with an empty conversation, stop it with stop_worker and call restart_worker with fresh: true.",
     );
   }
+  const earlierTaskIds = input.earlierTaskIds && [...new Set(input.earlierTaskIds)];
+  if (earlierTaskIds) assertAnswersKept(ctx.deps.abDir, ctx.projectId, earlierTaskIds);
   // A task with no branch runs in the user's own folder: nothing to cut, nothing to check.
   const inFolder = task.noBranch === true;
   const base = inFolder ? "" : task.base?.branch ?? "";
@@ -352,6 +381,8 @@ export async function startWorker(
   // True once the session is either recorded as a worker or already torn down;
   // until then a failure has to put the created row away itself.
   let settled = false;
+  // The user's own folder holds a file of earlier reports that no worker row accounts for yet.
+  let looseAnswers = false;
   try {
     // Before the session exists, so a folder that cannot be made leaves nothing to put away.
     const evidenceDir = await ensureEvidenceInbox(ctx.projectId, task.id);
@@ -380,6 +411,10 @@ export async function startWorker(
       checkoutPath = record.path;
       profile = await profileFor(ctx, checkoutPath, branch, checkoutId!);
     }
+    // An earlier start of this task may have left its own there.
+    if (inFolder && task.earlierTaskIds) await removeEarlierAnswers(checkoutPath, task.id);
+    looseAnswers = inFolder && earlierTaskIds !== undefined;
+    const earlier = await giveEarlierAnswers(ctx, task.id, checkoutPath, earlierTaskIds);
 
     const committed = await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
@@ -400,6 +435,8 @@ export async function startWorker(
         wantRunning: true,
         profile,
       });
+      if (earlierTaskIds) t.earlierTaskIds = earlierTaskIds;
+      else delete t.earlierTaskIds;
       for (const g of t.goals) if (g.state === "open") g.state = "active";
       hist(t, at, "worker_started", `Agent started: ${input.name}`);
       return true;
@@ -410,6 +447,7 @@ export async function startWorker(
       throw new LeadRefusal("TASK_NOT_ACTIVE", "The task changed while the agent was starting, so it was stopped.");
     }
     settled = true;
+    looseAnswers = false;
 
     try {
       await ctx.deps.sessions.start(entry.id);
@@ -432,6 +470,7 @@ export async function startWorker(
       checkoutPath,
       ...(branch !== null ? { branch, baseBranch: base } : { inProjectFolder: true }),
       evidenceDir,
+      earlierAnswers: earlier.file,
     });
     const work = freshWork(ctx, task, input.instruction);
     const first = firstMessage(ctx, task.id, preamble, work.text);
@@ -444,6 +483,7 @@ export async function startWorker(
     if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
     const notes = [
       ...(baseFact !== undefined ? [baseFact] : []),
+      ...earlier.notes,
       ...(work.allDropped ? ["Every goal was dropped while the agent was starting, so it was told to wait and did not get your instruction."] : []),
     ];
     return {
@@ -459,6 +499,7 @@ export async function startWorker(
       if (t?.busy?.attemptId === attemptId) delete t.busy;
     }).catch(() => undefined);
     if (sessionId !== undefined && !settled) await putAway(ctx, sessionId);
+    if (looseAnswers) await removeEarlierAnswers(ctx.projectPath, task.id);
     // A branch made between the check above and the copy being cut is the same refusal.
     if (!inFolder && task.newBranch && err instanceof WorktreeError && err.code === "WORKTREE_CONFLICT" && sessionId === undefined) {
       throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
@@ -701,6 +742,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
   let unrecorded: string | undefined;
   try {
     const evidenceDir = await ensureEvidenceInbox(ctx.projectId, task.id);
+    const earlier = await giveEarlierAnswers(ctx, task.id, old.profile.checkoutPath, task.earlierTaskIds);
     const entry = await ctx.deps.sessions.create(
       old.name,
       inFolder
@@ -730,6 +772,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
       checkoutPath: old.profile.checkoutPath,
       ...(inFolder ? { inProjectFolder: true } : { branch: old.branch ?? "", baseBranch: task.base?.branch ?? "" }),
       evidenceDir,
+      earlierAnswers: earlier.file,
     });
     const first = firstMessage(ctx, task.id, preamble, freshWork(ctx, task).text);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
@@ -737,7 +780,11 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
     if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
     // The Lead made its own call, so it is not told what it did.
     if (by === "user") ctx.event("user_restarted_worker", { t: task.title, restarted: 0 }, [task.id]);
-    return { workerId: entry.id, ...(outcome.status === "refused" ? { status: outcome.code } : {}) };
+    return {
+      workerId: entry.id,
+      ...(outcome.status === "refused" ? { status: outcome.code } : {}),
+      ...(earlier.notes.length > 0 ? { note: earlier.notes.join(" ") } : {}),
+    };
   } catch (err) {
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
@@ -873,6 +920,56 @@ export function onWorkerPlan(
 // Worker events
 // ---------------------------------------------------------------------------
 
+/**
+ * Saves what the agent's copy has committed, while the copy is there to be asked. After "failed" the
+ * files saved before stay and the next turn end tries again.
+ */
+async function saveTurnChanges(ctx: LeadCtx, worker: LeadWorker): Promise<"saved" | "unchanged" | "failed"> {
+  const copy = worker.profile.checkoutPath;
+  const kept = () => readChanges(ctx.deps.abDir, ctx.projectId, worker.taskId)?.copies[copy];
+  const save = (changes: LeadCopyChanges | undefined) => saveCopyChanges(ctx.deps.abDir, ctx.projectId, worker.taskId, copy, changes);
+  let code = "CHANGES_UNKNOWN";
+  try {
+    const mark = await reflogMark(ctx.git, copy);
+    if (mark !== undefined && mark === kept()?.mark) return "unchanged";
+    // The copy's folder that matches the project's, so paths read the same in both.
+    const prefix = await gitOut(ctx, ctx.projectPath, ["rev-parse", "--show-prefix"]);
+    const changes = prefix === null ? undefined : await copyChanges(ctx.git, join(copy, prefix));
+    if (changes) {
+      save({ ...changes, mark });
+      return "saved";
+    }
+  } catch (err) {
+    code = (err as NodeJS.ErrnoException).code ?? "CHANGES_ERROR";
+  }
+  try {
+    // "No files" may no longer be true, and another agent's turn end would sum it again.
+    const before = kept();
+    if (before && changesView({ copies: { [copy]: before } }).totals.files === 0) save(undefined);
+  } catch {
+    // The number on the task itself is cleared all the same.
+  }
+  log.warn({ code }, "lead_changes_not_saved");
+  return "failed";
+}
+
+/** The task's numbers over all its copies. Undefined when nothing is kept, or when "no files" would not be the whole truth. */
+function taskChanges(ctx: LeadCtx, state: LeadStoreState, taskId: string, at: number): LeadTaskChanges | undefined {
+  let kept;
+  try {
+    kept = readChanges(ctx.deps.abDir, ctx.projectId, taskId);
+  } catch {
+    return undefined;
+  }
+  if (!kept) return undefined;
+  const { totals } = changesView(kept);
+  const unread = state.workers.some(
+    (w) => w.taskId === taskId && w.checkoutKind === "managed-worktree" && !kept.copies[w.profile.checkoutPath],
+  );
+  const outside = Object.values(kept.copies).some((c) => c.outside);
+  return totals.files === 0 && (unread || outside) ? undefined : { ...totals, at };
+}
+
 /** Runs before the turn end is forwarded: forwarding it as work status can
  *  drain the outbox before {@link workerTurnEnd} has decided on the card. */
 export function noteWorkerTurnEnding(ctx: LeadCtx, sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
@@ -931,23 +1028,23 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     ringBuf.push(tail);
     if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
     ctx.reports.set(sessionId, ringBuf);
-    if (worker.checkoutKind === "project") {
-      const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: report }];
-      ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
-    }
+    const full = [...(ctx.fullReports.get(sessionId) ?? []), { at: info.at, text: boundedReport(report) }];
+    ctx.fullReports.set(sessionId, full.slice(-REPORT_RING));
   }
 
   const cwd = worker.profile.checkoutPath;
   // In the user's own folder the tip, the branch counts and the dirty files are the user's, not the agent's.
   const inFolder = worker.checkoutKind === "project";
   const base = inFolder ? "" : task.base?.branch ?? "";
-  const [tip, counts, status] = inFolder
-    ? [null, null, null]
-    : await Promise.all([
-      gitOut(ctx, cwd, ["rev-parse", "HEAD"]),
-      base ? gitOut(ctx, cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
-      gitOut(ctx, cwd, ["status", "--porcelain=v1", "-uall"]),
-    ]);
+  // A copy that is gone makes git fail to start, which must not cost the report.
+  const read = (args: string[]) => (inFolder ? Promise.resolve(null) : gitOut(ctx, cwd, args).catch(() => null));
+  // A failed turn may have committed all the same. Saved before the report is queued, so the numbers are there when it is acted on.
+  const [tip, counts, status, changes] = await Promise.all([
+    read(["rev-parse", "HEAD"]),
+    base ? read(["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
+    read(["status", "--porcelain=v1", "-uall"]),
+    inFolder ? Promise.resolve("unchanged" as const) : saveTurnChanges(ctx, worker),
+  ]);
   const [behindRaw, aheadRaw] = (counts ?? "0 0").split(/\s+/);
   const dirtyCount = status ? status.split("\n").filter((l) => l.length > 0).length : 0;
 
@@ -960,7 +1057,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       checkoutPath: w.profile.checkoutPath,
       base,
       ...(w.checkoutKind === "project" ? { projectReport: w.sessionId === sessionId ? tail : "" } : {}),
-    })), goalsDone)
+    })), goalsDone).catch(() => "")
     : "";
 
   const excerpt = outcome.excerpt;
@@ -979,6 +1076,14 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     if (!outcome.failed) w.lastReportAt = info.at;
     if (tip) w.lastHeadSha = tip;
     const at = ctx.now();
+    if (changes === "failed") {
+      if (t.changes?.files === 0) delete t.changes;
+    } else if (changes === "saved" || !t.changes) {
+      // Summed under the lock, so two agents ending turns at once cannot leave the older sum.
+      const sum = taskChanges(ctx, d, t.id, at);
+      if (sum) t.changes = sum;
+      else delete t.changes;
+    }
     let raised = false;
     if (outcome.kind === "finished") {
       clearWorkerFailed(d, at, sessionId);
@@ -1009,7 +1114,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     }
     if (nowText !== undefined && !isFinished(t)) t.now = { text: nowText, at, by: "worker" };
     if (!countStalls || t.state !== "working") return { step: "none" as const, raised };
-    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn || stopAt(t) !== undefined, now: ctx.now() });
+    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn || info.awaitingBackground === true || stopAt(t) !== undefined, now: ctx.now() });
     t.stall = r.next;
     if (r.step === "no_progress") hist(t, at, "stall", "No progress over several turns; the orchestrator was told.");
     return { step: r.step, raised };
@@ -1353,6 +1458,9 @@ async function replaceLeadRow(
       const wasPaused = d.lead.status === "paused";
       d.lead.sessionId = entry.id;
       d.lead.tool = tool;
+      // A switch hands the conversation over, so its fresh start is still the one that counts.
+      const freshAt = event === "lead_started_fresh" ? at : freshStartedAt(d.lead);
+      if (freshAt !== undefined) d.lead.freshAt = freshAt;
       d.lead.openedAt = at;
       if (event === "lead_started_fresh") d.lead.freshFrom = oldId;
       else delete d.lead.freshFrom;

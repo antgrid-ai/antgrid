@@ -17,7 +17,7 @@ import { CLAUDE_IN_CHROME_SERVER, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, leadVio
 import { BUS_MCP_SERVER } from "../mcp-commands";
 import { agentError } from "../../structured/agent-error";
 import { denyMessage, shellCommandText } from "../../structured/permission-command";
-import { adoptLiveTurn, claudeResumeReplay } from "./resume-replay";
+import { adoptLiveTurn, adoptSelfStartedTurn, claudeResumeReplay, keepLaunchTurnIds } from "./resume-replay";
 import { readClaudeTranscript } from "./transcript-read";
 import { logger } from "../../host";
 import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES, WORKER_FULL_ACCESS_ROW } from "./permission-modes";
@@ -229,6 +229,12 @@ export class ClaudeDriver extends ChatSession {
   private history: any[] = [];
   /** The prompt that opened the live turn, for [adoptLiveTurn]. */
   private livePrompt?: { turnId: string; prompt: string; at: number };
+  /** The newest turn Claude opened itself, for [adoptSelfStartedTurn]. */
+  private selfStartedTurnId?: string;
+  /** A `/compact` whose result has not arrived. It opens no turn, and when it
+   *  fails the CLI answers with an ordinary assistant message that must not
+   *  pass for a turn Claude started. */
+  private compactPending = false;
 
   // ── Background tasks ─────────────────────────────────────────────────────
   // The SDK reports backgrounded work (run_in_background Bash, subagents,
@@ -258,6 +264,11 @@ export class ClaudeDriver extends ChatSession {
   // summary) arrives — settling on the patch would otherwise drop that summary
   // on the floor forever. Bounded (RECENTLY_SETTLED_CAP), oldest evicted first.
   private recentlySettled = new Map<string, { itemId?: string; turnId: string; itemSnapshot?: Record<string, unknown> }>();
+
+  // Open tool calls of background subagents, which keep streaming after the turn
+  // that launched them ended. The result can land after a later turn boundary
+  // cleared the item cache, so the call's own fields and turn are kept here.
+  private subagentCalls = new Map<string, { launchItemId: string; turnId: string; fields: Record<string, unknown> }>();
 
   // Last raw SDK model list, kept so resolvedModel-based mapping (default row →
   // concrete alias, system:init.model → alias) can run outside mapModelInfos,
@@ -581,7 +592,7 @@ export class ClaudeDriver extends ChatSession {
   }
 
   private onCompactBoundary(c: any): void {
-    const turnId = this.activeTurnId ?? "";
+    const turnId = this.turnFor(c);
     const meta = c?.compact_metadata ?? {};
     const summary = typeof meta.trigger === "string"
       ? `Context compacted (${meta.trigger}): ${meta.pre_tokens ?? "?"} -> ${meta.post_tokens ?? "?"} tokens`
@@ -605,16 +616,45 @@ export class ClaudeDriver extends ChatSession {
     return undefined;
   }
 
+  /** The background task whose subagent sent [c]. */
+  private launchOf(c: any) {
+    return c?.parent_tool_use_id ? this.taskByItemId(`tool:${c.parent_tool_use_id}`) : undefined;
+  }
+
+  /** The turn [c]'s items belong to: a background subagent's stay with the turn
+   *  that launched it, whatever is running now. */
+  private turnFor(c: any): string {
+    return this.launchOf(c)?.turnId ?? this.activeTurnId ?? this.lastTurnId ?? "";
+  }
+
+  /** Claude answers finished background work in a turn no prompt opened. The CLI
+   *  announces it with nothing but its first main-thread message, and closes it
+   *  with a `result` like any other (measured on CLI 2.1.358). Left unopened,
+   *  that result reports no turn end to anyone waiting for one. */
+  private openSelfStartedTurn(): void {
+    this.openTurn();
+    this.selfStartedTurnId = this.activeTurnId ?? undefined;
+    // The same boundary readClaudeTranscript leaves for the turn on disk.
+    this.pushHistory({ type: "user", message: { role: "user", content: "" } });
+  }
+
+  /** Several pieces of background work can run at once, so a turn that reports
+   *  one of them can end while the subagent of another waits for the user. */
+  protected override promptOutlivesTurn(itemId: string): boolean {
+    return this.subagentCalls.has(itemId);
+  }
+
   private onTaskStarted(c: any): void {
     if (!c?.task_id || c.skip_transcript) return;
     const itemId = c.tool_use_id ? `tool:${c.tool_use_id}` : undefined;
+    const call = itemId ? this.subagentCalls.get(itemId) : undefined;
     const task = {
       taskId: String(c.task_id),
       kind: String(c.task_type ?? (c.subagent_type ? "subagent" : "shell")),
       title: String(c.description ?? c.task_id),
       status: "running",
       itemId,
-      turnId: this.activeTurnId ?? "",
+      turnId: call?.turnId ?? this.turnFor(c),
       startedAt: Date.now(),
       itemSnapshot: itemId ? this.cachedItem(itemId) : undefined,
     };
@@ -627,7 +667,7 @@ export class ClaudeDriver extends ChatSession {
       // `kind` is restated rather than left to the merge: a resumed session (or
       // any task_started landing past its turn's cache clear) has nothing to
       // merge over, and an item frame without one fails AgentItemSchema.
-      this.emitItem(itemId, { kind: "tool_call", status: "running" }, { turnId: task.turnId });
+      this.emitItem(itemId, { ...call?.fields, kind: "tool_call", status: "running" }, { turnId: task.turnId });
       task.itemSnapshot = this.cachedItem(itemId);
     }
     this.publishBackgroundTasks();
@@ -685,6 +725,7 @@ export class ClaudeDriver extends ChatSession {
   private settleTask(task: { taskId: string; itemId?: string; turnId: string; title: string; itemSnapshot?: Record<string, unknown> }, status: string, summary: string | undefined, opts?: { recoverable?: boolean }): void {
     this.backgroundTasks.delete(task.taskId);
     if (task.itemId) {
+      for (const [id, call] of this.subagentCalls) if (call.launchItemId === task.itemId) this.subagentCalls.delete(id);
       this.emitItem(task.itemId, this.settledItemFields(task.itemId, task.itemSnapshot, task.title, status, summary), { turnId: task.turnId });
       if (opts?.recoverable) {
         this.recentlySettled.set(task.taskId, { itemId: task.itemId, turnId: task.turnId, itemSnapshot: this.cachedItem(task.itemId) });
@@ -741,6 +782,7 @@ export class ClaudeDriver extends ChatSession {
   // also can't deliver a late notification, so nothing is left to recover.
   private clearBackgroundTasks(): void {
     this.recentlySettled.clear();
+    this.subagentCalls.clear();
     if (this.backgroundTasks.size === 0) return;
     this.backgroundTasks.clear();
     this.publishBackgroundTasks();
@@ -939,7 +981,9 @@ export class ClaudeDriver extends ChatSession {
   private onAssistant(c: any): void {
     // A subagent's failure must not label the main turn.
     if (typeof c?.error === "string" && c.parent_tool_use_id == null) this.turnApiError = c.error;
-    const turnId = this.activeTurnId ?? "";
+    if (c?.parent_tool_use_id == null && !this.activeTurnId && !this.compactPending) this.openSelfStartedTurn();
+    const launch = this.launchOf(c);
+    const turnId = this.turnFor(c);
     // A subagent's call runs in its own context window. Bumping the generation
     // discards a getContextUsage answer requested before this call, which would
     // otherwise rewind the meter.
@@ -960,10 +1004,13 @@ export class ClaudeDriver extends ChatSession {
     }
     for (const t of toolUses) {
       const display = claudeToolDisplay(t.name, t.input, this.cwd);
-      this.emitItem(`tool:${t.id}`, {
+      const itemId = `tool:${t.id}`;
+      const fields = {
         kind: "tool_call", status: "running", toolKind: mapToolKind(t.name), title: t.name, rawInput: t.input,
         ...(display ? { display } : {}),
-      }, { turnId });
+      };
+      if (launch?.itemId) this.subagentCalls.set(itemId, { launchItemId: launch.itemId, turnId, fields });
+      this.emitItem(itemId, fields, { turnId });
     }
   }
 
@@ -973,7 +1020,7 @@ export class ClaudeDriver extends ChatSession {
   // guard below already turns that into a no-op iteration, so those are
   // silently ignored rather than crashing or emitting garbage items.
   private onToolResult(c: any): void {
-    const turnId = this.activeTurnId ?? "";
+    const turnId = this.turnFor(c);
     for (const b of Array.isArray(c?.message?.content) ? c.message.content : []) {
       if (b?.type !== "tool_result") continue;
       const itemId = `tool:${b.tool_use_id}`;
@@ -982,11 +1029,14 @@ export class ClaudeDriver extends ChatSession {
       // running — task_notification is the real settle event. Keep the item
       // running until then.
       const live = this.taskByItemId(itemId);
+      const call = this.subagentCalls.get(itemId);
+      if (!live) this.subagentCalls.delete(itemId);
       this.emitItem(itemId, {
+        ...call?.fields,
         kind: "tool_call",
         status: live ? "running" : b.is_error ? "error" : "completed",
         content: [{ type: "terminal", data }],
-      }, { turnId });
+      }, { turnId: call?.turnId ?? turnId });
       if (live) live.itemSnapshot = this.cachedItem(itemId);
     }
   }
@@ -1017,6 +1067,7 @@ export class ClaudeDriver extends ChatSession {
   private onResult(c: any): void {
     const turnId = this.activeTurnId ?? "";
     if (!turnId) {
+      this.compactPending = false;
       this.settleCompaction();
       return;
     }
@@ -1099,6 +1150,7 @@ export class ClaudeDriver extends ChatSession {
     // literal chat message: status{compacting} -> status{compact_result} ->
     // a mid-stream re-init -> compact_boundary on success (see
     // .superpowers/sdd/sdk-probe-report.md, Q1).
+    this.compactPending = true;
     this.controller.push({ type: "user", message: { role: "user", content: "/compact" }, parent_tool_use_id: null } as any);
   }
 
@@ -1108,9 +1160,18 @@ export class ClaudeDriver extends ChatSession {
   async revert(_t: { turnId?: string; itemId?: string; messageId?: string }): Promise<void> {}
 
   protected async transcriptSnapshot(): Promise<AbMessage[]> {
-    const frames = await this.replayTranscript();
+    const replay = await this.replayTranscript();
+    const turnId = this.activeTurnId;
+    const launches = new Map<string, string>();
+    for (const t of this.backgroundTasks.values()) {
+      // The live turn is the adopt functions' to relabel: they also drop its turn-end.
+      if (t.itemId && t.turnId && t.turnId !== turnId) launches.set(t.itemId, t.turnId);
+    }
+    const frames = keepLaunchTurnIds(replay, launches);
+    if (!turnId) return frames;
+    if (turnId === this.selfStartedTurnId) return adoptSelfStartedTurn(frames, turnId, (id) => this.itemSentIn(id, turnId));
     const live = this.livePrompt;
-    return live && live.turnId === this.activeTurnId ? adoptLiveTurn(frames, live) : frames;
+    return live?.turnId === turnId ? adoptLiveTurn(frames, live) : frames;
   }
 
   private async replayTranscript(): Promise<AbMessage[]> {

@@ -12,8 +12,10 @@ import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
+import '../carbon_diff_stat.dart';
 import 'lead_done_rows.dart' show LeadClosedRow;
 import 'lead_glyph.dart';
+import 'lead_row_press.dart';
 
 /// "Lead · HH:mm": the byline of a row the lead writes into its own chat.
 String leadByline(int? at) =>
@@ -158,18 +160,15 @@ class _CardTile extends ConsumerWidget {
     final status = _statusLine(task, state, now);
     final wake = _wakeLine(task, now);
 
-    return CarbonInteraction(
+    return LeadLinkRow(
       onPressed: () => onOpenTask(task.id),
       label: task.title,
-      builder: (context, interaction, child) => CarbonFocusRing(
-        visible: interaction.focusVisible,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: interaction.hovered ? t.layerHover(CarbonLayer.of(context)) : c.layer01,
-            border: Border.all(color: c.borderSubtle01),
-          ),
-          child: child,
+      builder: (context, fill, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: fill ?? c.layer01,
+          border: Border.all(color: c.borderSubtle01),
         ),
+        child: child,
       ),
       child: Padding(
         padding: const EdgeInsets.all(CarbonSpacing.spacing04),
@@ -230,10 +229,12 @@ class _CardTile extends ConsumerWidget {
                 ),
                 if (task.state != LeadTaskState.queued) ...[
                   const SizedBox(width: CarbonSpacing.spacing03),
-                  CarbonLink(
-                    label: kLeadReply,
-                    size: CarbonLinkSize.small,
-                    onPressed: () => onReply(task.id),
+                  LeadRowLink(
+                    child: CarbonLink(
+                      label: kLeadReply,
+                      size: CarbonLinkSize.small,
+                      onPressed: () => onReply(task.id),
+                    ),
                   ),
                 ],
               ],
@@ -267,13 +268,15 @@ class _CardTile extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(width: CarbonSpacing.spacing03),
-                  CarbonLink(
-                    label: kLeadCancelWake,
-                    semanticLabel: kLeadCancelWakeAria,
-                    size: CarbonLinkSize.small,
-                    button: true,
-                    onPressed: () => unawaited(
-                      LeadActions.of(context, ref).cancelWake(task.id),
+                  LeadRowLink(
+                    child: CarbonLink(
+                      label: kLeadCancelWake,
+                      semanticLabel: kLeadCancelWakeAria,
+                      size: CarbonLinkSize.small,
+                      button: true,
+                      onPressed: () => unawaited(
+                        LeadActions.of(context, ref).cancelWake(task.id),
+                      ),
                     ),
                   ),
                 ],
@@ -310,12 +313,26 @@ class _ReadyRow extends ConsumerWidget {
     final closes = task.closesAt;
     final day = finished == null ? null : leadDayLabel(leadTime(finished), now);
     final line = leadReadyRowLine(
-      answered: task.isAnswered,
+      result: task.doneSummary,
       n: task.n,
       m: task.m,
-      prOpened: task.pr != null,
-      closesToday: closes != null && leadClosesToday(leadTime(closes), now),
     );
+    final where = leadReadyRowWhere(task.workPlace);
+    final said = leadReadyRowSays(line, task.workPlace);
+    final changes = task.changes;
+    final stat = changes == null || changes.files == 0
+        ? null
+        : FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: CarbonDiffStat(
+              additions: changes.additions,
+              deletions: changes.deletions,
+            ),
+          );
+    final closing = closes != null && leadClosesToday(leadTime(closes), now)
+        ? leadMarkedDoneAfter('today')
+        : null;
     void open() => onOpenTask(task.id);
 
     final dayText = day == null
@@ -326,29 +343,31 @@ class _ReadyRow extends ConsumerWidget {
             textAlign: TextAlign.end,
             style: t.typography.helper.copyWith(color: c.textSecondary),
           );
-    return CarbonInteraction(
+    final quiet = t.typography.helper.copyWith(color: c.textSecondary);
+    final scaler = MediaQuery.textScalerOf(context);
+    return LeadLinkRow(
       onPressed: open,
       label: [
         task.title,
-        // The answered row's line says its state itself.
+        // An answered row's place is its state.
         if (!task.isAnswered) kLeadStateReady,
         if (line.isNotEmpty) line,
+        if (!said) where,
+        if (stat != null &&
+            (changes!.additions > 0 || changes.deletions > 0))
+          CarbonDiffStat.describe(changes.additions, changes.deletions),
+        ?closing,
         ?day,
       ].join(', '),
       excludeChildSemantics: true,
-      builder: (context, interaction, child) => CarbonFocusRing(
-        visible: interaction.focusVisible,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: interaction.hovered
-                ? t.layerHover(CarbonLayer.of(context))
-                : null,
-            border: Border(
-              bottom: BorderSide(color: t.borderSubtle(CarbonLayer.of(context))),
-            ),
+      bleeds: true,
+      builder: (context, _, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: t.borderSubtle(CarbonLayer.of(context))),
           ),
-          child: child,
         ),
+        child: child,
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: t.controlHeight),
@@ -358,56 +377,94 @@ class _ReadyRow extends ConsumerWidget {
                 ? CarbonSpacing.spacing04
                 : CarbonSpacing.spacing03,
           ),
-          child: Row(
-            // The phone's second line can wrap, so its marks stay by the title.
-            crossAxisAlignment: t.isTouch
-                ? CrossAxisAlignment.start
-                : CrossAxisAlignment.center,
-            children: [
-              LeadGlyph.task(task),
-              const SizedBox(width: CarbonSpacing.spacing03),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      task.title,
-                      maxLines: t.isTouch ? 2 : 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _body(t),
-                    ),
-                    if (line.isNotEmpty)
-                      Text(
-                        line,
-                        style: t.typography.helper.copyWith(
-                          color: c.textSecondary,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Columns only where the title keeps room beside them.
+              final columns =
+                  !t.isTouch && constraints.maxWidth >= scaler.scale(560);
+              // The size of the change needs more room for a column of its
+              // own, and goes under the result until there is some.
+              final sized =
+                  columns && constraints.maxWidth >= scaler.scale(672);
+              final beside = sized ? null : stat;
+              // Apart from the result, whose length must not cut the close.
+              final under = [
+                if (!columns && !said && stat == null) where,
+                ?closing,
+              ].join(' · ');
+              return Row(
+                // Lines that wrap keep their marks by the title.
+                crossAxisAlignment: columns
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                children: [
+                  LeadGlyph.task(task),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          task.title,
+                          maxLines: t.isTouch ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _body(t),
                         ),
+                        if (line.isNotEmpty)
+                          Text(
+                            line,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: quiet,
+                          ),
+                        if (beside != null)
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: CarbonSpacing.spacing03,
+                            children: [
+                              if (!columns && !said) Text(where, style: quiet),
+                              beside,
+                            ],
+                          ),
+                        if (under.isNotEmpty) Text(under, style: quiet),
+                      ],
+                    ),
+                  ),
+                  if (columns) ...[
+                    const SizedBox(width: CarbonSpacing.spacing04),
+                    SizedBox(
+                      width: scaler.scale(128),
+                      child: Text(where, style: quiet),
+                    ),
+                  ],
+                  if (sized) ...[
+                    const SizedBox(width: CarbonSpacing.spacing04),
+                    SizedBox(
+                      width: scaler.scale(96),
+                      child: stat,
+                    ),
+                  ],
+                  if (!t.isTouch) ...[
+                    const SizedBox(width: CarbonSpacing.spacing04),
+                    LeadRowLink(
+                      child: CarbonLink(label: kLeadReview, onPressed: open),
+                    ),
+                  ],
+                  if (dayText != null) ...[
+                    const SizedBox(width: CarbonSpacing.spacing04),
+                    if (t.isTouch)
+                      dayText
+                    else
+                      // A fixed column keeps the links under each other.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(minWidth: scaler.scale(88)),
+                        child: dayText,
                       ),
                   ],
-                ),
-              ),
-              if (!t.isTouch) ...[
-                const SizedBox(width: CarbonSpacing.spacing04),
-                CarbonLink(
-                  label: task.isAnswered ? kLeadRead : kLeadReview,
-                  onPressed: open,
-                ),
-              ],
-              if (dayText != null) ...[
-                const SizedBox(width: CarbonSpacing.spacing04),
-                if (t.isTouch)
-                  dayText
-                else
-                  // A fixed column keeps the links under each other.
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: CarbonSpacing.spacing10,
-                    ),
-                    child: dayText,
-                  ),
-              ],
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),

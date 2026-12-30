@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart'
     show SelectionArea, SelectableRegionState;
 import 'package:flutter/rendering.dart';
@@ -64,6 +66,29 @@ final _rowBuilders = <String, TranscriptRowBuilder>{};
 void registerTranscriptRowBuilder(String kind, TranscriptRowBuilder builder) =>
     _rowBuilders[kind] = builder;
 
+/// Builds a [MessageRowData.footer] of the kind it was registered under.
+typedef TranscriptFooterBuilder =
+    MessageFooter Function(String sessionId, Object payload);
+
+final _footerBuilders = <String, TranscriptFooterBuilder>{};
+
+void registerTranscriptFooter(String kind, TranscriptFooterBuilder builder) =>
+    _footerBuilders[kind] = builder;
+
+/// Builds what a [MessageRowData.replyMenu] of the kind it was registered under
+/// adds to the reply's Copy action, for the ref's target.
+typedef TranscriptReplyMenuBuilder = ReplyMenuEntries Function(String target);
+
+final _replyMenuBuilders = <String, TranscriptReplyMenuBuilder>{};
+
+void registerTranscriptReplyMenu(
+  String kind,
+  TranscriptReplyMenuBuilder builder,
+) => _replyMenuBuilders[kind] = builder;
+
+ReplyMenuEntries? _replyMenuEntries(TranscriptReplyMenuRef? ref) =>
+    ref == null ? null : _replyMenuBuilders[ref.kind]?.call(ref.target);
+
 /// What one feature adds around a session's transcript; null leaves it
 /// untouched.
 class TranscriptSessionExtras {
@@ -73,6 +98,7 @@ class TranscriptSessionExtras {
     this.beforeComposer,
     this.composer,
     this.allowRevert = true,
+    this.replyActionsAtEnd = false,
     this.wrap,
     this.showPermissionPrompts = true,
   });
@@ -90,6 +116,9 @@ class TranscriptSessionExtras {
   /// Replaces the transcript composer.
   final Widget? composer;
   final bool allowRevert;
+
+  /// See [MessageRow.actionsAtEnd].
+  final bool replyActionsAtEnd;
   final Widget Function(Widget column)? wrap;
 
   /// False where the feature shows the session's permission requests as its
@@ -118,6 +147,8 @@ void registerTranscriptExtras(TranscriptExtrasFor extrasFor) {
 @visibleForTesting
 void debugResetTranscriptExtensions() {
   _rowBuilders.clear();
+  _footerBuilders.clear();
+  _replyMenuBuilders.clear();
   _extrasFor = null;
 }
 
@@ -229,6 +260,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   List<TranscriptRow>? _unmarkedFrom;
   List<TranscriptRow>? _unmarked;
   bool _allowRevert = true;
+  bool _replyActionsAtEnd = false;
   AgentSessionState? _cachedState;
   int _ephemeralVersion = 0;
   int _cachedVersion = -1;
@@ -587,6 +619,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     _allowRevert =
         (extras?.allowRevert ?? true) &&
         (state?.capabilities?.canRevert ?? false);
+    _replyActionsAtEnd = extras?.replyActionsAtEnd ?? false;
 
     Widget body;
     if (state == null) {
@@ -714,15 +747,24 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                 // the drag-time screen coordinates against the new scroll
                 // offset — visibly re-anchoring an active selection onto the
                 // wrong text (StaticSelectionContainerDelegate.didChangeSelectables).
-                child: Stack(
-                  children: [
-                    _transcriptList(state, rows),
-                    if (!_following)
-                      _JumpToLatest(
-                        newMessages: _newSinceScroll,
-                        onPressed: _jumpToLatest,
-                      ),
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final gutter = math.max(
+                      0.0,
+                      (box.maxWidth - _kTranscriptMaxWidth) / 2,
+                    );
+                    return Stack(
+                      children: [
+                        _transcriptList(state, rows, gutter: gutter),
+                        if (!_following)
+                          _JumpToLatest(
+                            newMessages: _newSinceScroll,
+                            gutter: gutter,
+                            onPressed: _jumpToLatest,
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
             );
@@ -763,23 +805,25 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
 
 
     return AbCarbonScope(
-      child: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: _kTranscriptMaxWidth,
-        ),
-        child: NotificationListener<SizeChangedLayoutNotification>(
-          onNotification: _onComposerResized,
-          child: _wrapColumn(
-            extras,
-            Column(
-            key: _columnKey,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Both slots always exist, so the list keeps its position among
-              // the children when an extra appears or goes.
-              extras?.top ?? const SizedBox.shrink(),
-              Expanded(child: body),
+      child: NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: _onComposerResized,
+        child: _wrapColumn(
+          extras,
+          Column(
+          key: _columnKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Both slots always exist, so the list keeps its position among
+            // the children when an extra appears or goes.
+            _ReadingWidth(child: extras?.top ?? const SizedBox.shrink()),
+            // Full width, unlike its siblings: the scrollbar is painted at the
+            // list's own edge, so the list insets its rows instead.
+            Expanded(child: body),
+            _ReadingWidth(
+              child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               extras?.beforeComposer ?? const SizedBox.shrink(),
               BackgroundTasksStrip(
                 tasks: effectiveState.backgroundTasks?.tasks ?? const [],
@@ -832,10 +876,11 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
               extras?.composer ??
                   TranscriptComposer(sessionId: widget.sessionId),
             ],
-          ),
+            ),
+            ),
+          ],
           ),
         ),
-      ),
       ),
     );
   }
@@ -861,16 +906,21 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           (_expandedItemIds.contains(r.item.itemId) ? 1 : 0) |
               (backgroundItemIds.contains(r.item.itemId) ? 2 : 0),
         TurnFoldRowData r => _expandedTurnIds.contains(r.turnId) ? 1 : 0,
-        // The revert affordance is not part of the row, so a memoised user
-        // row must not survive the switch.
+        // Neither the revert affordance nor the place of the actions is part
+        // of the row, so a memoised row must not survive a switch.
         MessageRowData r when r.isUser => _allowRevert ? 0 : 1,
+        MessageRowData() => _replyActionsAtEnd ? 1 : 0,
         _ => 0,
       };
 
   /// The selectable, scrolling transcript list. Row widgets come from
   /// [_rowWidgets], so a rebuild of the list re-runs the item builder but only
   /// builds the rows whose inputs changed.
-  Widget _transcriptList(AgentSessionState state, List<TranscriptRow> rows) {
+  Widget _transcriptList(
+    AgentSessionState state,
+    List<TranscriptRow> rows, {
+    required double gutter,
+  }) {
     final backgroundItemIds = <String>{
       for (final t
           in state.backgroundTasks?.tasks ?? const <AgentBackgroundTask>[])
@@ -888,9 +938,11 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
             state,
             rows,
             backgroundItemIds,
-            horizontalInset: CarbonTheme.of(scoped).isTouch
-                ? _kTouchListInset
-                : _kDesktopListInset,
+            horizontalInset:
+                gutter +
+                (CarbonTheme.of(scoped).isTouch
+                    ? _kTouchListInset
+                    : _kDesktopListInset),
           ),
         );
       },
@@ -1000,6 +1052,12 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     MessageRowData r => MessageRow(
       data: r,
       rowIndex: rowIndex,
+      replyMenu: _replyMenuEntries(r.replyMenu),
+      footer: switch (r.footer) {
+        final f? => _footerBuilders[f.kind]?.call(widget.sessionId, f.payload),
+        null => null,
+      },
+      actionsAtEnd: _replyActionsAtEnd,
       onRevert: r.isUser && _allowRevert
           ? () => detached(
               'AgentTranscriptView',
@@ -1082,6 +1140,21 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       _rowBuilders[r.kind]?.call(context, widget.sessionId, r.payload) ??
           const SizedBox.shrink(),
   };
+}
+
+class _ReadingWidth extends StatelessWidget {
+  const _ReadingWidth({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    heightFactor: 1,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: _kTranscriptMaxWidth),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
 }
 
 class _EarlierAnchor {
@@ -1220,9 +1293,16 @@ class _HydrationRetryRow extends StatelessWidget {
 /// pill; touch shrinks it to a 44pt square so it covers as little text as
 /// possible, with a square dot standing in for "new messages".
 class _JumpToLatest extends StatelessWidget {
-  const _JumpToLatest({required this.newMessages, required this.onPressed});
+  const _JumpToLatest({
+    required this.newMessages,
+    required this.gutter,
+    required this.onPressed,
+  });
 
   final bool newMessages;
+
+  /// Space between the list's edge and the reading column.
+  final double gutter;
   final VoidCallback onPressed;
 
   @override
@@ -1252,7 +1332,7 @@ class _JumpToLatest extends StatelessWidget {
       );
     }
     return PositionedDirectional(
-      end: _kTouchListInset + CarbonSpacing.spacing03,
+      end: gutter + _kTouchListInset + CarbonSpacing.spacing03,
       bottom: CarbonSpacing.spacing03,
       child: Stack(
         clipBehavior: Clip.none,

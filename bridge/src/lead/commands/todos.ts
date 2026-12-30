@@ -424,6 +424,22 @@ function newBranchNameOk(name: string): boolean {
 // propose_todos / confirm_plan / get_plan
 // ---------------------------------------------------------------------------
 
+/** The Lead's open chat questions about the messages this plan comes from, less those it
+ *  listed. A plan that names no message may rest on any of them. A question on a plan
+ *  already confirmed stays with that plan, whose item index would not fit this one. */
+function unlistedQuestions(d: LeadStoreState, i: ToolInput<"propose_todos">): string[] {
+  const from = new Set<string>([
+    ...(i.askedBy !== undefined ? [i.askedBy] : []),
+    ...(i.source.kind === "chat" ? i.source.userMessageIds : []),
+    ...i.items.flatMap((it) => it.goals.flatMap((g) => (g.userMessageId !== undefined ? [g.userMessageId] : []))),
+  ]);
+  const taken = new Set([...(i.questionIds ?? []), ...d.todos.plans.flatMap((p) => (p.status === "confirmed" ? p.questionIds : []))]);
+  return d.needsYou
+    .filter((n) => n.kind === "lead_question" && n.taskId === null && n.resolvedAt === undefined && n.ask !== undefined && !taken.has(n.id))
+    .filter((n) => from.size === 0 || n.ask!.aboutMessageIds.some((id) => from.has(id)))
+    .map((n) => n.id);
+}
+
 export async function proposeTodos(
   ctx: LeadCtx,
   roots: LeadReadRoots,
@@ -556,12 +572,15 @@ export async function proposeTodos(
       itemOf.set(q.questionId, q.itemIndex);
     }
 
+    const added = unlistedQuestions(d, i);
+    const questionIds = [...new Set([...(i.questionIds ?? []), ...added])];
+
     // The user answers whichever plan card is open, so a new plan supersedes every waiting one
     // whether or not the Lead named it; leaving two open would let an OK land on stale items.
     for (const p of waiting) p.status = "replaced";
     // An index from a plan this one replaces would point into the wrong item list,
     // including on a card the new plan no longer lists.
-    for (const id of new Set([...waiting.flatMap((p) => p.questionIds), ...(i.questionIds ?? [])])) {
+    for (const id of new Set([...waiting.flatMap((p) => p.questionIds), ...questionIds])) {
       const ask = d.needsYou.find((n) => n.id === id)?.ask;
       if (!ask) continue;
       const idx = itemOf.get(id);
@@ -603,7 +622,7 @@ export async function proposeTodos(
         ...(it.decisionIds ? { decisionIds: [...it.decisionIds] } : {}),
       })),
       leftOut: i.leftOut.map((l) => ({ text: l.text, why: l.why })),
-      questionIds: [...(i.questionIds ?? [])],
+      questionIds,
     };
     const plans = d.todos.plans;
     while (plans.length >= 10) {
@@ -616,6 +635,9 @@ export async function proposeTodos(
       planId: plan.id,
       whatOkDoes: PLAN_OK_FACT,
       keepGoing: d.todos.keepGoing,
+      ...(added.length > 0
+        ? { addedQuestionIds: added, addedQuestions: "These open questions are about the same messages, or this plan names no message, so they are on its card too and hold its items until they are answered." }
+        : {}),
       ...(waiting.length > 0
         ? { replacedPlanIds: waiting.map((p) => p.id), replaced: `This plan replaced the plan that was waiting for the user (${waiting.length}); only this one is open now.` }
         : {}),

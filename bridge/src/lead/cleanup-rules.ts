@@ -97,6 +97,19 @@ export async function copyState(git: LeadGit, cwd: string, partlyRemoved = false
   return changesState(git, cwd, codes, partlyRemoved);
 }
 
+async function sideHasWork(git: LeadGit, cwd: string, side: readonly string[]): Promise<boolean> {
+  const diff = async (format: string): Promise<string | null> => {
+    const r = await git(cwd, ["diff", ...side, format, "--ignore-cr-at-eol", "--no-ext-diff", "--no-textconv"]);
+    return r.exitCode === 0 ? r.stdout.trim() : null;
+  };
+  const counts = await diff("--numstat");
+  if (counts === null) return true;
+  if (counts === "") return false;
+  if (counts.split("\n").some((line) => !line.startsWith("-\t-\t"))) return true;
+  // numstat also lists a binary file whose timestamp changed and content did not (see git-spawn.ts); the patch leaves it out.
+  return (await diff("--patch")) !== "";
+}
+
 /** The same answer for a caller that has read the status already, from its two-letter codes. */
 export async function changesState(git: LeadGit, cwd: string, codes: readonly string[], partlyRemoved: boolean): Promise<CopyState> {
   let staged = false;
@@ -107,10 +120,8 @@ export async function changesState(git: LeadGit, cwd: string, codes: readonly st
     staged ||= xy[0] !== " ";
     unstaged ||= xy[1] !== " ";
   }
-  const diffs = [...(staged ? [["--cached"]] : []), ...(unstaged ? [partlyRemoved ? ["--diff-filter=d"] : []] : [])].map((side) =>
-    git(cwd, ["diff", ...side, "--numstat", "--ignore-cr-at-eol", "--no-ext-diff", "--no-textconv"]),
-  );
-  return (await Promise.all(diffs)).some((d) => d.exitCode !== 0 || d.stdout.trim().length > 0) ? "dirty" : "clean";
+  const sides = [...(staged ? [["--cached"]] : []), ...(unstaged ? [partlyRemoved ? ["--diff-filter=d"] : []] : [])];
+  return (await Promise.all(sides.map((side) => sideHasWork(git, cwd, side)))).includes(true) ? "dirty" : "clean";
 }
 
 /** An unreadable copy counts as work. */

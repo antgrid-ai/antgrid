@@ -221,7 +221,25 @@ List<LeadDoneRecord> leadDoneRowsToShow(
     if (s.taskById(r.id) == null) r,
 ];
 
-/// The worker a task's "Open session" and "Open the diff" go to: a running one
+/// The question a finished task's page asks: the oldest one the orchestrator
+/// still has open about it. Null when there is none.
+LeadNeedsYouModel? leadTaskQuestion(LeadStateModel s, String taskId) {
+  LeadNeedsYouModel? oldest;
+  for (final n in s.needsYou) {
+    final ask = n.ask;
+    if (n.taskId != taskId ||
+        n.kind != LeadNeedsYouKind.leadQuestion ||
+        n.resolvedAt != null ||
+        ask == null ||
+        ask.withdrawnBy != null) {
+      continue;
+    }
+    if (oldest == null || n.since < oldest.since) oldest = n;
+  }
+  return oldest;
+}
+
+/// The worker a task's "Open session" goes to: a running one
 /// first, else the one the state lists last. Null when the task has none.
 LeadWorkerModel? leadWorkerForTask(LeadStateModel s, String taskId) {
   LeadWorkerModel? pick;

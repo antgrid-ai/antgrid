@@ -7,6 +7,8 @@ import {
   LEAD_ANSWERS_WIRE_WINDOW_MS,
   LEAD_STATE_MAX_BYTES,
   LeadRefusal,
+  freshStartedAt,
+  hasAnswer,
   isReportOnly,
   SHORT_TITLE_MAX,
   TASK_WIRE_TARGET_BYTES,
@@ -121,7 +123,9 @@ function startedTaskWire(
       ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
     ...(task.noBranch ? { noBranch: true as const } : {}),
-    ...(task.answeredAt !== undefined ? { answeredAt: task.answeredAt } : {}),
+    ...(task.answeredAt !== undefined ? { reportAt: task.answeredAt } : {}),
+    ...(hasAnswer(task) ? { answeredAt: task.answeredAt } : {}),
+    ...(task.changes ? { changes: task.changes } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.now ? { now: task.now } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
@@ -174,8 +178,10 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
     if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   }
   const base = task;
-  // A done goal whose stop is not passed may be what the task waits at.
-  let goals = base.goals.filter((g) => g.state === "open" || g.state === "active" || (g.state === "done" && g.stop !== undefined && !g.stop.passed));
+  // A done goal whose stop is not passed may be what the task waits at, and a finished task's merge says where its work is.
+  let goals = base.goals.filter((g) =>
+    g.state === "open" || g.state === "active" ||
+    (g.state === "done" && ((g.stop !== undefined && !g.stop.passed) || (task.state === "done" && g.proofKind === "merge"))));
   const withGoals = (): LeadTaskWire => ({ ...base, goals });
   if (byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
     goals = goals.map((g) => (g.title.length > SHORT_TITLE_MAX ? { ...g, title: `${g.title.slice(0, SHORT_TITLE_MAX - 1)}…` } : g));
@@ -309,7 +315,7 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
 }
 
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
-  const { history: _h, historyDropped: _d, stall: _s, todos, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, todos, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
   const meta = todos ? (({ changes: _c, pending: _p, ...kept }) => kept)(todos) : undefined;
   return { ...rest, ...(meta ? { todos: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
@@ -485,6 +491,8 @@ function todosWire(state: LeadStoreState, leadUp: boolean): TodosWire {
   const dropped = state.tasks
     .filter((t) => t.todos?.dropped !== undefined)
     .sort((a, b2) => b2.todos!.dropped!.at - a.todos!.dropped!.at);
+  // A dropped item has no line to act on; the Dropped group still lists it.
+  const gone = new Set(dropped.map((t) => t.id));
 
   return {
     keepGoing: b.keepGoing,
@@ -509,11 +517,12 @@ function todosWire(state: LeadStoreState, leadUp: boolean): TodosWire {
       id: cs.id,
       at: cs.at,
       ...(cs.finishedTaskId ? { finishedTaskId: cs.finishedTaskId } : {}),
-      ...(cs.nextUpTaskId ? { nextUpTaskId: cs.nextUpTaskId } : {}),
-      nextUp: cs.nextUp,
+      ...(cs.nextUpTaskId && gone.has(cs.nextUpTaskId)
+        ? { nextUp: "none" as const }
+        : { ...(cs.nextUpTaskId ? { nextUpTaskId: cs.nextUpTaskId } : {}), nextUp: cs.nextUp }),
       changes: cs.changeIds.flatMap((id) => {
         const hit = changeIndex.get(id);
-        if (!hit) return [];
+        if (!hit || gone.has(hit.task.id)) return [];
         return [{
           kind: hit.change.kind,
           title: hit.task.title,
@@ -610,6 +619,8 @@ export function buildLeadStateWire(input: {
     input.running(lead.sessionId) &&
     !(lead.unavailable && lead.unavailable.wokenAt === undefined);
 
+  const freshAt = lead ? freshStartedAt(lead) : undefined;
+
   return fitFrame({
     projectId,
     at: now,
@@ -624,6 +635,7 @@ export function buildLeadStateWire(input: {
           quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
           ...(lead.freshFrom ? { freshFrom: lead.freshFrom } : {}),
+          ...(freshAt !== undefined ? { freshAt } : {}),
           ...(input.compacting ? { compacting: true } : {}),
         }
       : null,
@@ -649,6 +661,6 @@ export function buildLeadStateWire(input: {
 export function buildLeadTaskDetail(state: LeadStoreState, taskId: string): LeadTaskDetail {
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}. Call get_state to see the current ids.`);
-  const { history: _h, historyDropped: _d, stall: _s, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, ...rest } = task;
   return rest;
 }

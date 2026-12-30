@@ -89,6 +89,8 @@ abstract final class LeadActionKind {
   static const setQuietPushes = 'set_quiet_pushes';
   static const getEvidence = 'get_evidence';
   static const getAnswer = 'get_answer';
+  static const getChanges = 'get_changes';
+  static const getChangeDiff = 'get_change_diff';
   static const switchTool = 'switch_tool';
   static const compactLead = 'compact_lead';
   static const startFresh = 'start_fresh';
@@ -149,6 +151,8 @@ abstract final class LeadActionKind {
     setQuietPushes,
     getEvidence,
     getAnswer,
+    getChanges,
+    getChangeDiff,
     switchTool,
     compactLead,
     startFresh,

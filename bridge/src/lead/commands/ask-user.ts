@@ -5,6 +5,7 @@
 
 import {
   LeadRefusal,
+  MAX_OPEN_CHAT_CARDS,
   type LeadLeadQuestion,
   type LeadNeedsYou,
   type LeadStoreState,
@@ -16,7 +17,6 @@ import { setTriage } from "./triage";
 import { assignSlots, findTask, hist, messageById, raiseNeedsYou, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
 import { recordLeadAnswer } from "./user-text";
 
-const MAX_OPEN_CHAT_CARDS = 3;
 const OPTION_IDS = ["a", "b", "c", "d"] as const;
 
 const isLeadCard = (n: LeadNeedsYou): boolean => n.kind === "lead_question" && n.ask !== undefined;

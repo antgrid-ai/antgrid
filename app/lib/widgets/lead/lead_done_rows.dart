@@ -11,6 +11,7 @@ import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
 import '../../providers/lead_done.dart';
 import 'lead_glyph.dart';
+import 'lead_row_press.dart';
 
 /// One line for a task that is done or cancelled.
 class LeadClosedRow extends StatelessWidget {
@@ -42,15 +43,8 @@ class LeadClosedRow extends StatelessWidget {
       onPressed: onPressed,
       label: [title, if (label.isNotEmpty) label].join(', '),
       excludeChildSemantics: true,
-      builder: (context, interaction, child) => CarbonFocusRing(
-        visible: interaction.focusVisible,
-        child: ColoredBox(
-          color: interaction.hovered
-              ? t.layerHover(CarbonLayer.of(context))
-              : const Color(0x00000000),
-          child: child,
-        ),
-      ),
+      builder: (context, interaction, child) =>
+          LeadRowSurface(state: interaction, child: child!),
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: t.controlHeight),
         child: Row(

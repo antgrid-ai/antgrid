@@ -34,7 +34,7 @@ describe("hook profile declarations", () => {
       // NOT derivable from its (empty) `events`.
       opencode: ["/session-title", "/turn-start", "/turn-activity", "/notify", "/handler-event", "/memory/bootstrap"],
       "cursor-agent": ["/session-title", "/notify"],
-      "github-copilot": ["/session-title", "/turn-start", "/turn-activity", "/handler-event"],
+      "github-copilot": ["/session-title", "/turn-start", "/turn-activity", "/notify", "/handler-event"],
       // Posted by the bare-`node` hook script agy's global hooks.json runs, so
       // this list is not derivable from its (empty) `events` either.
       antigravity: ["/session-title", "/notify"],

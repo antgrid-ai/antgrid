@@ -323,6 +323,18 @@ void main() {
     expect(detail.safeguards.length, 2);
   });
 
+  test('freshAt is read, and is null when the bridge sends none', () {
+    LeadRunModel? run(Map<String, dynamic> extra) => LeadRunModel.fromJson({
+      'sessionId': 's-lead',
+      'tool': 'claude',
+      'status': 'running',
+      'concurrency': 3,
+      ...extra,
+    });
+    expect(run({'freshAt': 1234})!.freshAt, 1234);
+    expect(run({})!.freshAt, isNull);
+  });
+
   test('slotsUsed and waitingOnTaskId are read, and default to absent', () {
     LeadRunModel? run(Map<String, dynamic> extra) => LeadStateModel.fromJson(
       _frame(
@@ -1083,6 +1095,62 @@ void main() {
     expect(task(state: 'working').hasAnswer, isTrue);
     expect(task(answeredAt: null).isAnswered, isFalse);
     expect(task(answeredAt: 'soon').isAnswered, isFalse);
+
+    // A task with a branch keeps a report and is still reviewed.
+    final branch = LeadTaskModel.fromJson(
+      leadTaskJson('b', state: 'done', answeredAt: 5),
+    )!;
+    expect((branch.hasReport, branch.hasAnswer), (true, false));
+    expect(branch.isAnswered, isFalse);
+    // For a task with a branch the bridge sends only the newer field.
+    final sent = LeadTaskModel.fromJson({
+      ...leadTaskJson('b', state: 'done'),
+      'reportAt': 6,
+    })!;
+    expect((sent.answeredAt, sent.isAnswered), (6, false));
+  });
+
+  test('a finished task says where its work is', () {
+    LeadWorkPlace place({
+      bool pr = false,
+      bool merged = false,
+      bool nothing = false,
+      bool folder = false,
+      bool answered = false,
+    }) => LeadTaskModel.fromJson({
+      ...leadTaskJson(
+        'a',
+        state: 'done',
+        noBranch: folder,
+        answeredAt: answered ? 5 : null,
+        pr: pr ? {'url': 'https://example.com/pull/1'} : null,
+        goals: [
+          leadGoalJson('a-g1', state: 'done', proofKind: merged ? 'merge' : 'report'),
+        ],
+      ),
+      if (nothing)
+        'changes': {'files': 0, 'additions': 0, 'deletions': 0, 'at': 1},
+    })!.workPlace;
+    expect(place(pr: true, merged: true), LeadWorkPlace.pullRequest);
+    expect(place(merged: true, nothing: true), LeadWorkPlace.merged);
+    expect(place(nothing: true), LeadWorkPlace.nothingChanged);
+    expect(place(answered: true, folder: true), LeadWorkPlace.answer);
+    // Nothing was kept to read, so it waits for review like any other.
+    expect(place(folder: true), LeadWorkPlace.projectFolder);
+    expect(place(answered: true), LeadWorkPlace.branch);
+  });
+
+  test('the newest report is the one sent last, not the one cited last', () {
+    String newest(List<int?> times) => LeadAnswers.fromJson({
+      'answers': [
+        for (final (i, at) in times.indexed)
+          {'goals': <Object?>[], 'text': '$i', 'at': ?at},
+      ],
+    })!.newest.text;
+    expect(newest([5, 3]), '0');
+    expect(newest([3, 5]), '1');
+    expect(newest([null, null]), '1');
+    expect(newest([5, null]), '1');
   });
 
   test('the task detail reads answeredAt and reopenedAt', () {

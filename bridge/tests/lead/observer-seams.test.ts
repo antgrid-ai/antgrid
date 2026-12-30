@@ -88,6 +88,26 @@ describe("lead observers in the core", () => {
     expect(ended.mock.calls[0]![1]).toMatchObject({ stopReason: "end_turn" });
   });
 
+  test("a worker turn that ends on its own running background work says so", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const chat = await rig.startChat("w1");
+    const ending = spyOn(rig.core.lead!, "onWorkerTurnEnding").mockImplementation(() => {});
+    const ended = spyOn(rig.core.lead!, "onWorkerTurnEnd").mockImplementation(() => {});
+    const tasks = (...ids: string[]) => chat.send(createMessage("agent:background-tasks", {
+      sessionId: "w1", tasks: ids.map((taskId) => ({ taskId, kind: "shell", title: taskId, status: "running", startedAt: 1 })),
+    }));
+    const end = (turnId: string) => chat.send(createMessage("agent:turn-end", { sessionId: "w1", turnId, stopReason: "end_turn" }));
+    tasks("a", "b");
+    end("t1");
+    tasks("b");
+    end("t2");
+    tasks();
+    end("t3");
+    expect(ending.mock.calls.map((c) => c[1].awaitingBackground)).toEqual([true, true, undefined]);
+    await rig.waitFor(() => ended.mock.calls.length === 3, "the three reports");
+    expect(ended.mock.calls.map((c) => c[1].awaitingBackground)).toEqual([true, true, undefined]);
+  });
+
   test("a running-to-stopped flip not caused by the lead calls onWorkerExited", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
     await rig.startChat("w1");

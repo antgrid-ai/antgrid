@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { answerPath, readAnswers } from "../../src/lead/answers";
+import { ANSWER_FILE_MAX_BYTES, answerPath, readAnswers } from "../../src/lead/answers";
 import { autoCloseFinished } from "../../src/lead/commands/tasks";
 import { DAY_MS, GET_STATE_RESULT_CHARS, isAnswered, isAnswerNew, type LeadStoreState } from "../../src/lead/contracts";
 import { doneLogPath, doneRecordFor } from "../../src/lead/done-log";
@@ -16,6 +16,8 @@ const ctxOf = () => (rig.svc as unknown as { ctx: LeadCtx }).ctx;
 const leadEvents = () => rig.injected.filter((l) => l.kind === "lead-event").map((l) => l.text).join("\n");
 const mutate = (fn: (d: LeadStoreState) => void) => ctxOf().mutate(fn);
 const stored = (taskId: string) => readAnswers(rig.abDir, "p", taskId);
+/** The kept answers as the orchestrator is given them, without the times. */
+const forLead = (taskId: string) => stored(taskId)!.answers.map(({ at: _at, ...a }) => a);
 /** What is kept, as each answer's goal titles and text. */
 const said = (taskId: string) => stored(taskId)?.answers.map((a) => [...a.goals.map((g) => g.title), a.text]);
 const ask = (taskId: string, who = LOCAL) => rig.svc.request({ kind: "get_answer", taskId } as never, who);
@@ -56,7 +58,7 @@ describe("marking a goal done", () => {
     expect(isAnswered(task())).toBe(true);
     expect(task().answeredAt).toBe(task().finishedAt!);
     const { id, title } = task().goals[0]!;
-    expect(stored(taskId)).toEqual({ answers: [{ goals: [{ id, title }], text: LONG.slice(0, LONG.lastIndexOf("\nNow:")) }] });
+    expect(stored(taskId)).toEqual({ answers: [{ goals: [{ id, title }], text: LONG.slice(0, LONG.lastIndexOf("\nNow:")), at: expect.any(Number) }] });
     expect(await ask(taskId)).toEqual({ ...stored(taskId) });
     expect(await ask(taskId, REMOTE)).toEqual({ ...stored(taskId) });
   });
@@ -157,14 +159,83 @@ describe("marking a goal done", () => {
     await expect(ask(taskId)).rejects.toMatchObject({ code: "ANSWER_NOT_FOUND" });
   });
 
-  test("a task with a branch keeps none", async () => {
-    rig = makeRig();
-    const p = await provenTask(rig, { merge: false });
-    await rig.svc.onWorkerTurnEnd(p.workerId, { stopReason: "end_turn", reportTail: "bun test passes at abc1234.", at: Date.now() } as never);
-    expect((await rig.call(p.id, "mark_goal_done", { goalId: p.goalId, summary: "fixed", citation: "bun test passes at abc1234." })).ok).toBe(true);
-    expect(p.task().answeredAt).toBeUndefined();
-    expect(stored(p.taskId)).toBeUndefined();
-    await expect(ask(p.taskId)).rejects.toMatchObject({ code: "ANSWER_NOT_FOUND", message: "No answer is kept for that task." });
+  test("a report too long to hold is bounded, and its end stays citable", async () => {
+    const { taskId, report, done } = await folderTask();
+    await report(`START\n${"filler line of the report\n".repeat(40_000)}The clock drifts.`);
+    expect(ctxOf().fullReports.get("pw1")![0]!.text.length).toBeLessThan(ANSWER_FILE_MAX_BYTES + 5_000);
+    expect((await done(0, "The clock drifts.")).ok).toBe(true);
+    expect(stored(taskId)!.answers).toMatchObject([{ text: expect.stringMatching(/^START/), endCut: true }]);
+  });
+});
+
+/** A started task with a branch and its agent, which has reported. */
+async function branchTask(report: string, merge = false) {
+  rig = makeRig();
+  const p = await provenTask(rig, { merge });
+  rig.svc.onWorkerTurnEnd(p.workerId, { stopReason: "end_turn", reportTail: report, at: Date.now() } as never);
+  const done = (goalId: string, citation: string) => rig.call(p.id, "mark_goal_done", { goalId, summary: "fixed", citation });
+  return { ...p, done };
+}
+
+const PASSES = "bun test passes at abc1234.";
+const BOTH = `${PASSES} Merged into main at def5678.`;
+
+describe("a task with a branch", () => {
+  test("keeps the report and is not answered by it", async () => {
+    const t = await branchTask(PASSES);
+    expect((await t.done(t.goalId, PASSES)).ok).toBe(true);
+    expect(t.task().state).toBe("done");
+    expect(t.task().answeredAt).toBe(t.task().finishedAt!);
+    expect(isAnswered(t.task())).toBe(false);
+    const row = rig.svc.wire().tasks.find((x) => x.id === t.taskId)!;
+    expect(row).toMatchObject({ reportAt: t.task().answeredAt });
+    expect(row).not.toHaveProperty("answeredAt");
+    expect(await ask(t.taskId)).toEqual({ answers: [{ goals: [{ id: t.goalId, title: "Fix it" }], text: PASSES, at: expect.any(Number) }] });
+    expect(await ask(t.taskId, REMOTE)).toEqual({ ...stored(t.taskId) });
+    expect(leadEvents()).not.toContain("Answered");
+  });
+
+  test("two goals proved by one report share an answer", async () => {
+    const t = await branchTask(BOTH, true);
+    await t.done(t.goalId, PASSES);
+    await t.done(t.mergeGoalId!, "Merged into main at def5678.");
+    expect(said(t.taskId)).toEqual([["Fix it", "Merge it", BOTH]]);
+  });
+
+  test("a waived goal keeps nothing", async () => {
+    const t = await branchTask("I could not run the tests.");
+    await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "x", askUser: true });
+    const card = rig.svc.state().needsYou.find((n) => n.kind === "no_proof" && n.resolvedAt === undefined)!;
+    await rig.svc.request({ kind: "answer_needs_you", needsYouId: card.id, choice: "mark_done_anyway" } as never, LOCAL);
+    expect(t.task().state).toBe("done");
+    expect(t.task().answeredAt).toBeUndefined();
+    await expect(ask(t.taskId)).rejects.toMatchObject({ code: "ANSWER_NOT_FOUND", message: "No answer is kept for that task." });
+  });
+
+  test("the orchestrator reads nothing new about it, open or closed", async () => {
+    const t = await branchTask(PASSES);
+    await t.done(t.goalId, PASSES);
+    const read = async (args: object = {}) => {
+      const r = await rig.call(t.id, "get_state", args);
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r.result as Record<string, any>;
+    };
+    const quiet = async () => {
+      for (const args of [{}, { taskIds: [t.taskId] }, { search: "login" }]) {
+        const text = JSON.stringify(await read(args));
+        expect(text).not.toContain("answerKept");
+        expect(text).not.toContain('"answers"');
+      }
+    };
+    await quiet();
+    await rig.svc.request({ kind: "close_task", taskId: t.taskId } as never, LOCAL);
+    await quiet();
+    expect(ctxOf().fullReports.size).toBe(0);
+    expect(await ask(t.taskId)).toEqual({ ...stored(t.taskId) });
+    expect((await dropTask(t.taskId)).answer).toBe(true);
+    expect((await read({ search: "login" })).matches[0]).not.toHaveProperty("answerKept");
+    expect((await rig.call(t.id, "get_state", { taskIds: [t.taskId] })).ok).toBe(false);
+    expect(await ask(t.taskId)).toEqual({ ...stored(t.taskId) });
   });
 });
 
@@ -198,7 +269,7 @@ describe("where a kept answer shows", () => {
   test("the app's task rows and get_task carry the time, and the advert leaves the task out of review", async () => {
     const { taskId, task } = await answered();
     const at = task().answeredAt!;
-    expect(rig.svc.wire().tasks.find((t) => t.id === taskId)).toMatchObject({ state: "done", answeredAt: at });
+    expect(rig.svc.wire().tasks.find((t) => t.id === taskId)).toMatchObject({ state: "done", reportAt: at, answeredAt: at });
     expect(await rig.svc.request({ kind: "get_task", taskId } as never, LOCAL)).toMatchObject({ id: taskId, answeredAt: at });
     expect(leadAdvertSummary(rig.svc.state())).toMatchObject({ tasks: 0, unfinished: 0 });
     await mutate((d) => void delete d.tasks[0]!.answeredAt);
@@ -246,7 +317,7 @@ describe("the orchestrator reading it", () => {
     expect(entry).toMatchObject({ id: taskId, answerKept: true });
     expect(JSON.stringify(entry)).not.toContain("zebra");
     const full = (await read(id, { taskIds: [taskId] })).tasks[0];
-    expect(full.answers).toEqual(stored(taskId)!.answers);
+    expect(full.answers).toEqual(forLead(taskId));
     expect(full.olderAnswersDropped).toBeUndefined();
     expect(full.answerKept).toBeUndefined();
   });
@@ -255,7 +326,7 @@ describe("the orchestrator reading it", () => {
     const { id, taskId } = await answered();
     await dropTask(taskId);
     const r = await read(id, { taskIds: [taskId, "nope"] });
-    expect(r.tasks).toMatchObject([{ id: taskId, title: "Flaky login", recordOnly: true, noBranch: true, answers: stored(taskId)!.answers }]);
+    expect(r.tasks).toMatchObject([{ id: taskId, title: "Flaky login", recordOnly: true, noBranch: true, answers: forLead(taskId) }]);
     expect(r.notFound).toEqual(["nope"]);
   });
 

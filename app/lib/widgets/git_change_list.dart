@@ -80,11 +80,15 @@ class GitPathTitle extends StatelessWidget {
     super.key,
     required this.name,
     required this.folder,
+    this.folderColor,
     this.deleted = false,
   });
 
   final String name;
   final String? folder;
+
+  /// Defaults to the helper colour.
+  final Color? folderColor;
 
   /// Strikes the name through, as a deleted file reads in the Changes list.
   final bool deleted;
@@ -106,7 +110,9 @@ class GitPathTitle extends StatelessWidget {
           if (folder != null)
             TextSpan(
               text: '  $folder',
-              style: type.helper.copyWith(color: colors.textHelper),
+              style: type.helper.copyWith(
+                color: folderColor ?? colors.textHelper,
+              ),
             ),
         ],
       ),

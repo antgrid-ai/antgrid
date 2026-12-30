@@ -584,10 +584,7 @@ void main() {
         state: _state(tasks: [_ready()], doneCount: 0),
       );
       await _open(tester, rig, 't1');
-      expect(
-        find.text('Ready for review · 3 of 3 goals done'),
-        findsOneWidget,
-      );
+      expect(find.text('Ready for review'), findsOneWidget);
 
       rig.bridge.record = [
         leadDoneRecordJson(
@@ -616,7 +613,6 @@ void main() {
       ];
       final ys = [for (final f in order) tester.getTopLeft(f).dy];
       expect([...ys]..sort(), ys);
-      expect(find.text('Open the diff'), findsNothing);
       expect(find.byType(CarbonTextInput), findsNothing);
       expect(
         tester.widget<CarbonIcon>(

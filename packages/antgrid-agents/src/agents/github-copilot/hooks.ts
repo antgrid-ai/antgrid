@@ -47,6 +47,14 @@ function materializeCopilotPlugin(
           timeoutSec: 5,
         },
       ],
+      // Fires only once a prompt is on screen, and Copilot does not wait for it.
+      notification: [
+        {
+          type: "command",
+          command: hookShellCommand(command, "github-copilot", "notification"),
+          timeoutSec: 5,
+        },
+      ],
     },
   };
   return materializeJson("bundled Copilot plugin", { [manifestPath]: manifest }) ? targetDir : null;
@@ -72,12 +80,27 @@ const CopilotPayloadSchema = z.object({
     .nullish(),
 });
 
-export const events = ["session-start", "agent-stop", "user-prompt", "post-tool-use"] as const;
+const NotificationPayloadSchema = z.object({
+  notification_type: z.string().nullish(),
+  message: z.string().nullish(),
+  // Must not cost the alert if it changes shape: Copilot already writes its
+  // time as text in the hooks it runs for Claude's settings.
+  timestamp: z.number().nullish().catch(undefined),
+});
+
+// The two that block on the user. Copilot sends others through the same event,
+// such as a finished shell command, and none of those needs an answer.
+const BLOCKING_NOTIFICATIONS = new Map([
+  ["permission_prompt", "permission_request"],
+  ["elicitation_dialog", "question"],
+]);
+
+export const events = ["session-start", "agent-stop", "user-prompt", "post-tool-use", "notification"] as const;
 
 // `user-prompt` is userPromptSubmitted, which fires before each submitted prompt
 // reaches the model, so Copilot's turn start is reported rather than inferred
-// from a keystroke. `agent-stop` is the only closer: Copilot's OSC desktop
-// notification never reaches the work status (no `normalizeTerminalNotification`).
+// from a keystroke. `agent-stop` is the only closer: Copilot's OSC "Agent
+// finished" never reaches the work status (no `normalizeTerminalNotification`).
 export const turnBoundaryEvents = {
   start: ["user-prompt"],
   end: ["agent-stop"],
@@ -88,9 +111,10 @@ export const turnBoundaryEvents = {
 export const provisionalTurnStart = true;
 
 // `/handler-event` carries only `turn_end`, which closes the work-status turn
-// without filing a notification.
-export const posts = ["/session-title", "/turn-start", "/turn-activity", "/handler-event"] as const;
-export const observation = { notifications: false, titles: true, handler: false, turnStart: true, turnEnd: true, hookAlive: false } as const;
+// without filing a notification. It takes an open prompt down with it: no
+// Copilot hook reports a prompt as answered.
+export const posts = ["/session-title", "/turn-start", "/turn-activity", "/notify", "/handler-event"] as const;
+export const observation = { notifications: true, titles: true, handler: false, turnStart: true, turnEnd: true, hookAlive: false } as const;
 
 // Copilot's plugin host runs hooks without our environment, so the port has to
 // come off disk.
@@ -111,10 +135,22 @@ export async function toPosts(
   if (invocation.event === "post-tool-use") {
     return terminalId ? [{ port, path: "/turn-activity", body: { terminalId } }] : [];
   }
+  if (invocation.event === "notification") {
+    const notice = parseOrEmpty(NotificationPayloadSchema, raw);
+    const type = BLOCKING_NOTIFICATIONS.get(notice?.notification_type ?? "");
+    return type && terminalId
+      ? [{ port, path: "/notify", body: {
+          type, agent: "github-copilot", terminalId,
+          ...(notice?.message ? { message: notice.message } : {}),
+          // Copilot does not wait for this hook, so the user can answer first.
+          ...(notice?.timestamp ? { raisedAt: notice.timestamp } : {}),
+        } }]
+      : [];
+  }
   const posts: Array<HookPost | null> = [];
   // Ahead of the parse: the turn must close even on a payload we cannot read.
   if (invocation.event === "agent-stop" && terminalId) {
-    posts.push({ port, path: "/handler-event", body: { terminalId, agent: "github-copilot", event: "turn_end" } });
+    posts.push({ port, path: "/handler-event", body: { terminalId, agent: "github-copilot", event: "turn_end", closesPrompts: true } });
   }
   const input = parseOrEmpty(CopilotPayloadSchema, raw);
   if (!input) return compact(posts);

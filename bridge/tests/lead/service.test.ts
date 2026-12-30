@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentRuntime } from "../../src/agent-runtime";
-import { LeadStoreStateSchema, type LeadNotice } from "../../src/lead/contracts";
+import { LeadStoreStateSchema, STALL_TURN_ENDS, type LeadNotice } from "../../src/lead/contracts";
 import { closeLead, closeTask as closeTaskCommand, pauseLead, restartLead, resumeLead, stopAll } from "../../src/lead/commands/workers";
 import { raiseNeedsYou, resetStore, setCleanupAfter, startTask } from "../../src/lead/commands/tasks";
 import { LEAD_USER_PREFIX_RE } from "../../src/lead/templates";
@@ -550,6 +550,23 @@ describe("lead service: workers", () => {
     await new Promise((r) => setTimeout(r, 5));
     rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "Still waiting.", at: Date.now() });
     await until(() => stall().noProgressTurnEnds === 1, "the stall count");
+  });
+
+  test("turns that wait for the agent's own background work never count as no progress", async () => {
+    rig = makeRig();
+    const { workerId } = await working(rig);
+    const stall = () => rig.svc.state().tasks[0]!.stall;
+    const turn = async (awaitingBackground: boolean) => {
+      await new Promise((r) => setTimeout(r, 5));
+      const at = Date.now();
+      rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "Waiting for the tests.", at, ...(awaitingBackground ? { awaitingBackground } : {}) });
+      await until(() => rig.svc.state().workers[0]!.lastReportAt === at, "the turn");
+    };
+    for (let i = 0; i <= STALL_TURN_ENDS + 1; i++) await turn(true);
+    expect(stall()).toMatchObject({ noProgressTurnEnds: 0 });
+    expect(stall().toldAt).toBeUndefined();
+    await turn(false);
+    expect(stall().noProgressTurnEnds).toBe(1);
   });
 
   test("a hand_to_fresh choice makes a new row in the old copy with the preamble", async () => {

@@ -106,6 +106,8 @@ const MERGE_LINE =
 const DOUBT_LINE =
   "- What was asked can be wrong for this project in a way the code you are changing does not show. Before you build, look at what the change has to fit, such as how the project runs in production and what else uses that part, as far as the change could reach. If it would not give the user what they want, change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.";
 
+// The app finds the two labels in the report and shows them apart (`_label` in
+// app/lib/lead/lead_report_view.dart), so a new wording here goes there too.
 const REPORT_LAST_LINES =
   "Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.";
 
@@ -137,6 +139,9 @@ const PROJECT_WORKER_PREAMBLE_LINES = [
 const EVIDENCE_LINE =
   "- If a goal asks for a file as evidence, save it in {evidenceDir} (the one place outside this folder you may save files), and name its full path in your end-of-turn report.";
 
+const EARLIER_ANSWERS_LINE =
+  "- {earlierAnswers} in this folder holds the full reports of the work yours builds on. Look there before finding something out again. It is background: its goals and limits are not yours, and the project may have changed.";
+
 export function renderWorkerPreamble(a: {
   checkoutPath: string;
   /** Empty or absent for an agent working in the project folder. */
@@ -144,6 +149,8 @@ export function renderWorkerPreamble(a: {
   baseBranch?: string;
   /** Where the agent may save files that prove a goal; the line is left out without it. */
   evidenceDir?: string;
+  /** The file with the kept answers of earlier tasks, inside checkoutPath. */
+  earlierAnswers?: string | undefined;
   /** The agent works in the user's own folder, with no branch. */
   inProjectFolder?: boolean;
 }): string {
@@ -152,6 +159,7 @@ export function renderWorkerPreamble(a: {
     branch: oneLine(a.branch ?? "", 200),
     baseBranch: oneLine(a.baseBranch ?? "", 200),
     evidenceDir: oneLine(a.evidenceDir ?? "", 1024),
+    earlierAnswers: oneLine(a.earlierAnswers ?? "", 1024),
   };
   const project = a.inProjectFolder === true;
   // With no base branch there is nothing to merge in, so the line would only mislead.
@@ -161,13 +169,15 @@ export function renderWorkerPreamble(a: {
       ? WORKER_PREAMBLE_LINES.filter((l) => l !== MERGE_LINE)
       : WORKER_PREAMBLE_LINES;
   const lines = [...base];
+  // After the line that names the folder.
+  if (a.earlierAnswers) lines.splice(2, 0, EARLIER_ANSWERS_LINE);
   if (a.evidenceDir) {
     // Before the report lines, so the closing "Now:" line stays last.
     lines.splice(lines.length - 2, 0, EVIDENCE_LINE);
   }
   const template = lines.join("\n");
   // A function replacer: a value holding "$&" must not be read as a pattern.
-  return template.replace(/\{(checkoutPath|branch|baseBranch|evidenceDir)\}/g, (_m, k: string) => values[k]!);
+  return template.replace(/\{(checkoutPath|branch|baseBranch|evidenceDir|earlierAnswers)\}/g, (_m, k: string) => values[k]!);
 }
 
 // ---------------------------------------------------------------------------
@@ -853,7 +863,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   decisions_not_sent: (a) =>
     `Task "${t(a)}" has more decisions than fit in one message to its agent; ${a.count} older ones for every task were left out.`,
   user_not_this: (a) =>
-    `The user tapped Not this on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
+    `The user tapped Try again on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
       oneLine(a.t, 60) ? ` for task "${t(a)}"` : ""
     }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading, so a goal added or replaced on the old one no longer has their words behind it, and an agent that was passed the words does not know.`,
   user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet. The tap is the user's own request for a task.`,

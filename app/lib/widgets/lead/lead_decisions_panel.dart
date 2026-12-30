@@ -5,24 +5,6 @@ import '../../lead/lead_strings.dart';
 import '../../models/lead_state.dart';
 import 'lead_decision_list.dart';
 
-/// How many decisions the Tasks tab's Decisions side lists, live ones only. A
-/// task's own decision counts only while its task is in the state, as that list
-/// shows it.
-int leadPanelDecisionCount(LeadStateModel s) {
-  final taskIds = {for (final t in s.tasks) t.id};
-  var n = 0;
-  for (final d in s.decisions) {
-    if (!d.isLive) continue;
-    if (d.scope == LeadDecisionScope.project ||
-        d.scope == LeadDecisionScope.lead ||
-        (d.scope == LeadDecisionScope.task &&
-            (d.taskId == null || taskIds.contains(d.taskId)))) {
-      n++;
-    }
-  }
-  return n;
-}
-
 /// Every decision in one place: those for every task, how the lead reports,
 /// each task's own, and those not on a task yet. A task's own decisions show
 /// in its task page too. The Tasks tab supplies the chrome and scrolling.

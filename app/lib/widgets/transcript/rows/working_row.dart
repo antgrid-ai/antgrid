@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../../models/agent_work_status.dart';
+import '../../carbon_status_dot.dart';
 import '../format.dart';
 import '../transcript_carbon_kit.dart';
 import '../transcript_rows.dart';
@@ -29,7 +31,9 @@ class _WorkingRowState extends State<WorkingRow> {
   void initState() {
     super.initState();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _elapsed += const Duration(seconds: 1));
+      _elapsed += const Duration(seconds: 1);
+      // The waiting label shows no time, and this row can wait for hours.
+      if (!widget.data.waitingOnUser) setState(() {});
     });
   }
 
@@ -52,7 +56,15 @@ class _WorkingRowState extends State<WorkingRow> {
       ),
       child: Row(
         children: [
-          const CarbonSpinner(size: TranscriptDisclosureRow.iconSlot),
+          if (widget.data.waitingOnUser)
+            const SizedBox.square(
+              dimension: TranscriptDisclosureRow.iconSlot,
+              child: Center(
+                child: CarbonWorkStatusDot(status: AgentWorkStatus.attention),
+              ),
+            )
+          else
+            const CarbonSpinner(size: TranscriptDisclosureRow.iconSlot),
           const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: Text(

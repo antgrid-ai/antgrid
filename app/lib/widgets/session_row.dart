@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/material.dart' show Scaffold;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,6 +39,7 @@ import 'carbon_badge_strip.dart';
 import 'carbon_session_badges.dart';
 import 'carbon_session_rename_dialog.dart';
 import 'carbon_status_dot.dart';
+import 'drawer/close_open_drawer.dart';
 import 'drawer/drawer_metrics.dart' show kDrawerPanelWidth;
 import 'drawer_entry_row.dart' show activateDrawerEntryById, ensureRemoteOnline;
 import 'session_action_notice.dart';
@@ -553,18 +553,8 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     BuildContext context,
     ProviderContainer ref,
   ) async {
-    final scaffold = Scaffold.maybeOf(context);
-    if (scaffold == null || !scaffold.isDrawerOpen) {
-      return _activate(context, ref);
-    }
-    // The scaffold's context, not this row's: closing the drawer unmounts the
-    // row long before a cold open finishes, and the open reports its failures
-    // only through a context that is still mounted. It also resolves past the
-    // drawer's own scaffold, so the open does not pop the drawer a second time
-    // while it is still animating shut.
-    final host = scaffold.context;
-    scaffold.closeDrawer();
-    await _activate(host, ref, landOnAgent: true);
+    final host = closeOpenDrawer(context);
+    await _activate(host ?? context, ref, landOnAgent: host != null);
   }
 
   /// Takes the [ProviderContainer], never this row's `ref`: activating a cold

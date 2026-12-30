@@ -8,7 +8,6 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
-import '../../providers/lead_answer.dart';
 import '../../providers/lead_done.dart';
 import '../../providers/now_ticker.dart';
 import '../../providers/sessions.dart';
@@ -17,6 +16,7 @@ import '../../util/detached.dart';
 import '../../util/external_url.dart';
 import '../carbon_confirm.dart';
 import 'lead_answer_section.dart';
+import 'lead_changed_files.dart';
 import 'lead_glyph.dart';
 import 'lead_selectable.dart';
 
@@ -70,21 +70,22 @@ class LeadPageRule extends StatelessWidget {
 
 /// A link to a task's pull request.
 class LeadPrLink extends StatelessWidget {
-  const LeadPrLink._(this._url);
+  const LeadPrLink._(this._url, this._label);
 
   final String _url;
+  final String _label;
 
   /// Null when [url] is not a web address: the text comes from an agent, and
   /// only a web page is safe to hand to the system.
-  static LeadPrLink? forUrl(String? url) {
+  static LeadPrLink? forUrl(String? url, {String label = kLeadOpenPr}) {
     final uri = url == null ? null : Uri.tryParse(url);
     final web = uri != null && (uri.scheme == 'https' || uri.scheme == 'http');
-    return web ? LeadPrLink._(url!) : null;
+    return web ? LeadPrLink._(url!, label) : null;
   }
 
   @override
   Widget build(BuildContext context) => CarbonLink(
-    label: kLeadOpenPr,
+    label: _label,
     onPressed: () => unawaited(openExternalUrl(context, _url)),
   );
 }
@@ -92,9 +93,23 @@ class LeadPrLink extends StatelessWidget {
 /// A closed task as the done record keeps it. Its agent is gone, so all there
 /// is to do here is open its pull request and remove a copy the close left.
 class LeadDoneTaskBody extends ConsumerStatefulWidget {
-  const LeadDoneTaskBody({super.key, required this.record});
+  const LeadDoneTaskBody({
+    super.key,
+    required this.sessionId,
+    required this.record,
+    this.openFileId,
+    this.fileRowFocus,
+  });
 
+  /// The Lead chat whose Tasks tab this is in.
+  final String sessionId;
   final LeadDoneRecord record;
+
+  /// The changed file whose diff covers the page.
+  final String? openFileId;
+
+  /// See [LeadChangedFiles.rowFocus].
+  final FocusNode? fileRowFocus;
 
   @override
   ConsumerState<LeadDoneTaskBody> createState() => _LeadDoneTaskBodyState();
@@ -136,13 +151,11 @@ class _LeadDoneTaskBodyState extends ConsumerState<LeadDoneTaskBody> {
         if (next != null) ref.invalidate(leadKeptCopiesProvider(r.id));
       });
     }
-    // The summary is the answer in one line.
-    final summary =
-        r.answer && leadAnswerCovers(ref.watch(leadAnswerProvider(r.id)))
-        ? null
-        : r.summary;
+    final changes = r.changes;
     final where = [
-      if (r.branches.isNotEmpty)
+      if (r.changedNothing)
+        Text(kLeadNoChanges, style: body)
+      else if (r.branches.isNotEmpty)
         Text(leadDoneOnBranch(leadJoinAnd(r.branches)), style: body),
       if (r.mergedInto.isNotEmpty)
         Text(leadMergedInto(r.mergedInto), style: quiet),
@@ -163,13 +176,29 @@ class _LeadDoneTaskBodyState extends ConsumerState<LeadDoneTaskBody> {
             leadDoneRecordWhen(r, leadDayAt(leadTime(r.closedAt), now)),
             style: quiet,
           ),
-          if (summary != null && summary.isNotEmpty) ...[
+          if (r.answer) ...[
+            const SizedBox(height: CarbonSpacing.spacing06),
+            LeadResultSection(
+              taskId: r.id,
+              heading: r.noBranch ? kLeadAnswerHeading : kLeadResultHeading,
+              hasReport: true,
+              // The summary is the report in one line.
+              summary: r.summary,
+            ),
+          ] else if (r.summary case final summary?
+              when summary.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),
             LeadSelectable(child: Text(summary, style: body)),
           ],
-          if (r.answer) ...[
+          if (changes != null && changes.files > 0) ...[
             const SizedBox(height: CarbonSpacing.spacing06),
-            LeadAnswerSection(taskId: r.id),
+            LeadChangedFiles(
+              sessionId: widget.sessionId,
+              taskId: r.id,
+              changes: changes,
+              openFileId: widget.openFileId,
+              rowFocus: widget.fileRowFocus,
+            ),
           ],
           if (where.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),

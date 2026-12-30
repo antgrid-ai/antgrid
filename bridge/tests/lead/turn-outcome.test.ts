@@ -7,6 +7,7 @@ import {
   FAILURE_EXCERPT_CHARS,
   type TurnOutcomeKind,
 } from "../../src/lead/turn-outcome";
+import { mapOpencodeError } from "../../../packages/antgrid-agents/src/agents/opencode/mapping";
 
 const AT = Date.UTC(2026, 11, 14, 12, 0, 0);
 const err = (error?: unknown, stopReason = "error") => ({ stopReason, error, reportTail: "", at: AT });
@@ -26,6 +27,7 @@ test("error categories map to kinds and labels", () => {
     [{ category: "server_error", message: "x" }, "outage", "failed: service unavailable"],
     [{ category: "network", message: "x" }, "outage", "failed: service unavailable"],
     [{ category: "context_overflow", message: "x" }, "context_full", "failed: context full"],
+    [{ category: "content_filter", message: "x" }, "content_filter", "failed: blocked by content filter"],
     [{ category: "quota_exceeded", message: "x" }, "usage_limit", "failed: usage limit, no reset time given"],
     [{ category: "aborted", message: "x" }, "cancelled", "cancelled"],
   ];
@@ -56,9 +58,18 @@ test("the excerpt is one line and capped", () => {
   expect(turnOutcome(err({ category: "auth", message: "  " })).excerpt).toBeUndefined();
 });
 
-test("only sign-in and unknown escalate to the user", () => {
-  const kinds = ["finished", "cancelled", "usage_limit", "outage", "sign_in", "context_full", "unknown"] as const;
-  expect(kinds.filter((kind) => escalatesToUser({ kind }))).toEqual(["sign_in", "unknown"]);
+test("only sign-in, a content filter and unknown escalate to the user", () => {
+  const kinds = ["finished", "cancelled", "usage_limit", "outage", "sign_in", "context_full", "content_filter", "unknown"] as const;
+  expect(kinds.filter((kind) => escalatesToUser({ kind }))).toEqual(["sign_in", "content_filter", "unknown"]);
+});
+
+test("an OpenCode outage is left to a wait, and a certificate failure goes to the user", () => {
+  const outcome = (name: string, message = "x") => turnOutcome(err(mapOpencodeError({ name, data: { message } })));
+  for (const name of ["provider.transport", "provider.internal", "provider.timeout"]) {
+    expect([name, outcome(name).kind, escalatesToUser(outcome(name))]).toEqual([name, "outage", false]);
+  }
+  const certificate = outcome("provider.transport", "CERT_HAS_EXPIRED: certificate has expired");
+  expect([certificate.kind, escalatesToUser(certificate)]).toEqual(["unknown", true]);
 });
 
 test("clockLabel shows the time within a day and the date beyond it", () => {

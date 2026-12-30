@@ -542,12 +542,12 @@ void main() {
       expect(leadClosePreviewText(d, none), isNull);
       expect(
         leadClosesLine(d, null, now),
-        'Marked done automatically after Dec 29',
+        'Marked done automatically after Dec 29.',
       );
       expect(leadClosesLine(s.taskById('n')!, null, now), isNull);
       expect(
         leadClosesLine(c, copy, now),
-        'Its copy is removed automatically after Dec 29',
+        'Its copy is removed automatically after Dec 29.',
       );
       expect(leadClosesLine(c, none, now), isNull);
     });
@@ -783,23 +783,6 @@ void main() {
       openLeadWorkerSession(ref, 'w1');
       expect(c.read(activeSessionIdProvider), 'w1');
       expect(c.read(pendingAgentPageProvider)?.value, isTrue);
-    });
-
-    testWidgets("the diff hands Git over for the worker's session", (
-      tester,
-    ) async {
-      final (c, ref, _) = await pumpRef(tester);
-      openLeadTaskDiff(
-        ref,
-        leadStateFixture(
-          workers: [leadWorkerJson(sessionId: 'w1', taskId: 't1')],
-        ),
-        't1',
-      );
-      expect(c.read(activeSessionIdProvider), 'w1');
-      expect(revealed(c), WorkspaceView.git);
-      // The transcript must not be asked for, or a phone lands off Git.
-      expect(c.read(pendingAgentPageProvider), isNull);
     });
   });
 

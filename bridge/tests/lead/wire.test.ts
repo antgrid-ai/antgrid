@@ -242,10 +242,11 @@ describe("firstWords", () => {
 });
 
 describe("buildLeadTaskDetail", () => {
-  test("returns the full task, never history or stall", () => {
+  test("returns the full task, never history, stall or the reports its agent was given", () => {
     const t = task({
       id: "t1", goals: [goal({ id: "g1", quote: "QUOTE-BODY", citation: "CITE" })],
       history: [{ id: "h1", at: 1, kind: "stall", text: "HISTORY-TEXT" }],
+      earlierTaskIds: ["t0"],
     });
     const d = buildLeadTaskDetail(store({ tasks: [t] }), "t1");
     expect(LeadTaskDetailSchema.safeParse(d).success).toBe(true);
@@ -253,6 +254,7 @@ describe("buildLeadTaskDetail", () => {
     const text = JSON.stringify(d);
     expect(text).not.toContain("HISTORY-TEXT");
     expect("stall" in d).toBe(false);
+    expect("earlierTaskIds" in d).toBe(false);
   });
 
   test("an unknown task is UNKNOWN_TASK", () => {
@@ -574,6 +576,28 @@ describe("the lead's wire additions", () => {
     expect(w.todos.dropped).toHaveLength(20);
     expect(w.todos.dropped[0]!.id).toBe("x24");
     expect(w.todos.droppedCount).toBe(25);
+    expect(frame(w).success).toBe(true);
+  });
+
+  test("a change set leaves out a dropped item's line and keeps the rest", () => {
+    const change = (id: string) => ({ id, at: 5, actor: "lead", kind: "added", detail: "" });
+    const kept = task({ id: "a", title: "Alpha", state: "draft", order: 1, todos: meta({ confirmed, changes: [change("c1")] }) });
+    const gone = task({
+      id: "x", title: "Gone", state: "cancelled", finishedAt: 5, closedAt: 5,
+      todos: meta({ changes: [change("c2")], dropped: { at: 9, by: "user" } }),
+    });
+    const w = wire(store({
+      tasks: [kept, gone],
+      todos: { keepGoing: false, imports: [], plans: [], leftOut: [], changeSets: [
+        { id: "cs1", at: 6, nextUp: "none", changeIds: ["c1", "c2"] },
+        { id: "cs2", at: 7, nextUp: "none", changeIds: ["c2"] },
+        { id: "cs3", at: 8, nextUp: "started", nextUpTaskId: "x", changeIds: [] },
+        { id: "cs4", at: 8, nextUp: "started", nextUpTaskId: "a", changeIds: [] },
+      ] },
+    }));
+    expect(w.todos.changeSets.map((c) => [c.id, c.changes.map((l) => l.taskId)])).toEqual([["cs1", ["a"]], ["cs2", []], ["cs3", []], ["cs4", []]]);
+    expect(w.todos.changeSets.slice(2).map((c) => [c.nextUp, c.nextUpTaskId])).toEqual([["none", undefined], ["started", "a"]]);
+    expect(w.todos.dropped.map((d) => d.id)).toEqual(["x"]);
     expect(frame(w).success).toBe(true);
   });
 

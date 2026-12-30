@@ -230,3 +230,11 @@ class _HarnessState extends State<_Harness> {
     );
   }
 }
+
+/// Whether a visible indicator asks for another frame within one step of the
+/// shared [CarbonIndicatorClock].
+Future<bool> indicatorAnimates(WidgetTester tester) async {
+  await tester.pump();
+  await tester.binding.delayed(CarbonIndicatorClock.interval);
+  return tester.binding.hasScheduledFrame;
+}

@@ -14,6 +14,7 @@ class LeadTasksTabState {
   const LeadTasksTabState({
     this.side = LeadTasksSide.tasks,
     this.taskId,
+    this.fileId,
     this.jumpTo,
     this.takeFocus = false,
   });
@@ -22,6 +23,9 @@ class LeadTasksTabState {
 
   /// The task open over the list, or null while the list shows.
   final String? taskId;
+
+  /// The changed file of [taskId] whose diff shows over the task's page.
+  final String? fileId;
 
   /// A group to unfold and scroll to, once.
   final LeadTaskGroup? jumpTo;
@@ -34,11 +38,12 @@ class LeadTasksTabState {
       other is LeadTasksTabState &&
       other.side == side &&
       other.taskId == taskId &&
+      other.fileId == fileId &&
       other.jumpTo == jumpTo &&
       other.takeFocus == takeFocus;
 
   @override
-  int get hashCode => Object.hash(side, taskId, jumpTo, takeFocus);
+  int get hashCode => Object.hash(side, taskId, fileId, jumpTo, takeFocus);
 }
 
 class LeadTasksTabController extends Notifier<LeadTasksTabState> {
@@ -66,9 +71,22 @@ class LeadTasksTabController extends Notifier<LeadTasksTabState> {
 
   void closeTask() => state = LeadTasksTabState(side: state.side);
 
-  /// Drops the one-time requests once the tab has acted on them.
-  void consume() =>
+  /// Shows one file of the open task's changes; [closeFile] returns to the task.
+  void openFile(String fileId) {
+    final taskId = state.taskId;
+    if (taskId == null) return;
+    state = LeadTasksTabState(side: state.side, taskId: taskId, fileId: fileId);
+  }
+
+  void closeFile() =>
       state = LeadTasksTabState(side: state.side, taskId: state.taskId);
+
+  /// Drops the one-time requests once the tab has acted on them.
+  void consume() => state = LeadTasksTabState(
+    side: state.side,
+    taskId: state.taskId,
+    fileId: state.fileId,
+  );
 }
 
 /// The Tasks tab of the Lead chat with this session id.

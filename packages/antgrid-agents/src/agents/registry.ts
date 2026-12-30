@@ -12,12 +12,12 @@ import { join } from "node:path";
 import { readCodexVersionJson, codexHomeDir } from "./codex/home";
 import { observeAntigravityTitles } from "./antigravity/title-watcher";
 import { isAntigravityBinary, primeAntigravityCertCache } from "./antigravity/startup";
+import { prepareAntigravityTerminal } from "./antigravity/terminal";
 import { antigravityCliHome, resolveAntigravityTitle } from "./antigravity/title";
 import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES as CLAUDE_PERMISSION_MODES } from "./claude-code/permission-modes";
 import { resolveClaudeTranscriptTitle } from "./claude-code/title";
 import { codexThreadExistsSync, resolveCodexThreadTitle } from "./codex/title";
 import { copilotSessionExistsSync, resolveCopilotSessionTitle } from "./github-copilot/title";
-import { injectConfig } from "./config-inject";
 import { ETX } from "./types";
 import * as antigravityHooks from "./antigravity/hooks";
 import * as claudeHooks from "./claude-code/hooks";
@@ -30,6 +30,7 @@ import * as copilotHooks from "./github-copilot/hooks";
 import * as copilotMcp from "./github-copilot/mcp";
 import * as opencodeHooks from "./opencode/hooks";
 import * as kiloHooks from "./kilo/hooks";
+import { kiloAttentionEnv } from "./kilo/attention";
 import * as kimiHooks from "./kimi/hooks";
 import { kiloFork } from "./kilo/fork";
 import { prepareKimiTerminal } from "./kimi/terminal";
@@ -44,7 +45,7 @@ import { readTranscript as readOpencodeTranscript } from "./opencode/transcript"
 import { claudeFork } from "./claude-code/fork";
 import { codexFork } from "./codex/fork";
 import { opencodeFork } from "./opencode/fork";
-import { prepareKiloTerminal } from "./kilo/terminal";
+import { KILO_NO_DAEMON_ENV, prepareKiloTerminal } from "./kilo/terminal";
 import { installedKiloLine } from "./kilo/version";
 import { resolveOpencodeNamingModel } from "./opencode/naming-model";
 import { opencodeUpgradeArgs } from "./opencode/version";
@@ -376,10 +377,6 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // one it generates arrives inline on the plugin's post and is dropped
     // (see ResolvedTitle), so an opencode session is named only by
     // generation off the transcript above.
-    env: ({ abDir }) =>
-      injectConfig("OPENCODE_TUI_CONFIG", abDir, "opencode-tui.json", {
-        attention: { enabled: true },
-      }),
     update: { npmPackage: "@opencode/cli", command: "opencode", updateArgs: opencodeUpgradeArgs },
   },
   "cursor-agent": {
@@ -418,7 +415,16 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     approvalPolicies: { bypass: { terminal: true, terminalArgs: ["--yolo"], risk: "bypasses-approvals" } },
     hookName: "github-copilot",
     hookDir: null,
+    // Its hooks report prompts only. A user who turned on Copilot's own terminal
+    // notifications also gets "Agent finished" there, which nothing else sends.
     notificationSource: "osc",
+    // The texts Copilot 1.0.121 writes next to its notification hook, such as
+    // "Needs permission: …". Reworded, the alert would come twice. It has a few
+    // more, such as "Plan ready", which were not seen together with the hook.
+    repeatsHookNotification: ({ body }) => /^Needs (?:permission|information|path access|URL access)\b/.test(body ?? ""),
+    // With several prompts open it stays blocked until the last is answered
+    // (1.0.121), also when its own terminal notifications are off.
+    programStatus: "prompts-end",
     titleSource: "structured",
     // Copilot's optional-value --resume drops a space-separated value.
     resume: (id) => [`--resume=${id}`],
@@ -529,6 +535,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // `agy --conversation <uuid>` is a global flag, so it goes before any raw
     // args. See `agy --help`.
     resume: (id) => ["--conversation", id],
+    prepareTerminal: prepareAntigravityTerminal,
     // Measured against 1.4.3 in an untrusted folder: "Yes, I trust this
     // folder" is highlighted.
     startupPrompts: ["Do you trust the contents of this project?", "Yes, I trust this folder"],
@@ -566,10 +573,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // Same reason as opencode's: Kilo routes to whatever providers the user
     // configured, so it names with the model Kilo would title its own sessions with.
     resolveNamingModel: resolveKiloNamingModel,
-    env: ({ abDir }) =>
-      injectConfig("KILO_TUI_CONFIG", abDir, "kilo-tui.json", {
-        attention: { enabled: true },
-      }),
+    env: ({ abDir }) => kiloAttentionEnv(abDir),
     headless: {
       // Kilo is an opencode fork down to the env-var names, so this is
       // opencode's entry with the prefix changed — see it for why "transcript"
@@ -582,7 +586,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
         // are set so the store stays in memory on either line, even when the
         // user's own environment points KILO2_DB at a file. Without --standalone
         // a 2.x run would also start the user's shared service holding them.
-        env: { KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" },
+        env: { ...KILO_NO_DAEMON_ENV, KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" },
         noHistory: "ephemeral-store",
         // No usage descriptor. `kilo run --format json` exists and its event
         // shape was read out of the shipped binary, but no successful run has

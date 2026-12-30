@@ -93,6 +93,9 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
   'ANSWER_NOT_FOUND' => kLeadAnswerNotFound,
+  'CHANGES_NOT_FOUND' => kLeadChangesNotFound,
+  'CHANGES_GONE' => kLeadChangesGone,
+  'CHANGES_FAILED' => kLeadChangesFailed,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
   'COPY_NOT_FOUND' => kLeadGone,
   'COPY_NOT_OWNED' => "That copy isn't this task's to remove.",
@@ -127,7 +130,6 @@ const String kLeadNewTask = 'New task';
 const String kLeadRename = 'Rename';
 const String kLeadTaskTitleField = 'Task title';
 const String kLeadNewGoalField = 'New goal';
-const String kLeadFollowUpField = 'Follow-up';
 String leadGoalFieldLabel(int i) => 'Goal $i';
 const String kLeadEdit = 'Edit';
 const String kLeadRemove = 'Remove';
@@ -176,7 +178,7 @@ const String kLeadComposerPlaceholder = 'Message the orchestrator';
 /// Only while a task can take a message, so `#` is offered when it works.
 const String kLeadComposerPlaceholderTasks = 'Message the orchestrator · # picks a task';
 const String kLeadRemoveTaskAria = 'Remove task';
-const String kLeadWrongTask = 'Wrong task?';
+const String kLeadChangeTask = 'Change task';
 const String kLeadMakeSeparateTask = 'Make it a separate task';
 const String kLeadMakePartOfAnother = 'Make it part of another task';
 
@@ -355,7 +357,6 @@ String leadOwnCopy(String branch) => 'its own copy · $branch';
 // ---- Finished task ---------------------------------------------------------
 
 const String kLeadReview = 'Review';
-const String kLeadRead = 'Read';
 const String kLeadMarkDone = 'Mark done';
 const String kLeadRemoveCopy = 'Remove copy';
 const String kLeadRemoveFromList = 'Remove from list';
@@ -363,11 +364,6 @@ const String kLeadAskOnFinished = 'Ask for a change, a merge or a pull request';
 const String kLeadReopenGoal = 'Reopen a goal';
 
 String leadDoneOnBranch(String branch) => 'The work is on $branch';
-/// "The work is on {branch} · {area} · {area}"; either half may be absent.
-String leadDoneWhere(String? branch, List<String> areas) => [
-  if (branch != null) leadDoneOnBranch(branch),
-  ...areas,
-].join(' · ');
 
 /// What pressing [action] (the button's own label) deletes and keeps, from
 /// `close_preview`. Null when it touches no copy: a task in the project
@@ -426,18 +422,43 @@ String leadFinishedAt(String at) => 'Finished $at';
 
 const String kLeadPrOpened = 'PR opened';
 
-/// The second line of a "Ready for review" or "Research" row.
+/// The second line of a "Ready for review" or "Research" row: what came of the
+/// task, or how far it got when nothing says that.
 String leadReadyRowLine({
-  required bool answered,
+  required String? result,
   required int n,
   required int m,
-  required bool prOpened,
-  required bool closesToday,
-}) => [
-  if (answered) kLeadStateAnswered else if (m > 0) _goalsDone(n, m),
-  if (prOpened) kLeadPrOpened,
-  if (closesToday) leadMarkedDoneAfter('today'),
-].join(' · ');
+}) => result != null && result.isNotEmpty
+    ? result
+    : m > 0
+    ? _goalsDone(n, m)
+    : '';
+
+String leadReadyRowWhere(LeadWorkPlace place) => switch (place) {
+  LeadWorkPlace.pullRequest => kLeadPrOpened,
+  LeadWorkPlace.merged => kLeadMerged,
+  LeadWorkPlace.nothingChanged => kLeadNoChanges,
+  LeadWorkPlace.answer => kLeadStateAnswered,
+  LeadWorkPlace.projectFolder => kLeadNoBranchTag,
+  LeadWorkPlace.branch => kLeadOnItsBranch,
+};
+
+/// Whether [line], a row's own result, already tells of the pull request or
+/// the merge that [place] stands for.
+bool leadReadyRowSays(String line, LeadWorkPlace place) => switch (place) {
+  LeadWorkPlace.pullRequest => RegExp(
+    r'\b(PR|pull request)\b',
+    caseSensitive: false,
+  ).hasMatch(line),
+  LeadWorkPlace.merged => RegExp(
+    r'\bmerged\b',
+    caseSensitive: false,
+  ).hasMatch(line),
+  _ => false,
+};
+
+const String kLeadMerged = 'Merged';
+const String kLeadOnItsBranch = 'On its branch';
 
 /// "Mark done without answering?", for whichever button closes the task.
 String leadCloseAskTitle(String action) => '$action without answering?';
@@ -464,10 +485,58 @@ String leadBranchStays(List<String> branches, {required bool unmerged}) {
 // ---- Answer ----------------------------------------------------------------
 
 const String kLeadAnswerHeading = 'Answer';
-const String kLeadAnswerNotFound = 'This answer is no longer on your computer.';
+const String kLeadAnswerNotFound = 'This report is no longer on your computer.';
 const String kLeadAnswersDropped =
-    'Older answers were left out to save space.';
-const String kLeadAnswerEndCut = 'The rest of this answer was too long to keep.';
+    'Older reports were left out to save space.';
+const String kLeadAnswerEndCut = 'The rest of this report was too long to keep.';
+
+// ---- Finished task ---------------------------------------------------------
+
+const String kLeadResultHeading = 'Result';
+const String kLeadShowFullReport = 'Show full report';
+const String kLeadShowLess = 'Show less';
+const String kLeadLeftOpenHeading = 'Left open by the agent';
+const String kLeadNotVerified = 'Not verified';
+const String kLeadNotDone = 'Not done';
+const String kLeadGoalsHeading = 'Goals';
+const String kLeadFollowUp = 'Follow up';
+
+/// "Ready for review · Merged into main"; [word] alone when nothing merged.
+String leadReviewStatus(String word, List<String> mergedInto) =>
+    mergedInto.isEmpty ? word : '$word · ${leadMergedInto(mergedInto)}';
+String leadOnBranch(String branch) => 'on $branch';
+
+// ---- Changed files ---------------------------------------------------------
+
+const String kLeadChangedFilesHeading = 'Changed files';
+// Not "No changes": the agent may have edited files and left them uncommitted.
+const String kLeadNoChanges = 'No committed changes';
+const String kLeadChangesNotFound =
+    'The list of changed files is no longer on your computer.';
+const String kLeadFileLeftChanges =
+    "This file is no longer among the task's changes.";
+const String kLeadChangesGone =
+    'Git no longer has these commits, so their changes can’t be shown.';
+const String kLeadChangesFailed = "Git couldn't read these changes.";
+const String kLeadChangesLoading = 'Loading changed files…';
+const String kLeadDiffLoading = 'Loading changes…';
+
+String leadShowMoreFiles(int n) =>
+    n == 1 ? 'Show 1 more file' : 'Show $n more files';
+String leadFilesNotListed(int n) => n == 1
+    ? '1 more changed file is not listed.'
+    : '$n more changed files are not listed.';
+String leadRenamedFrom(String path) => 'Renamed from $path';
+
+const String kLeadBackToTask = 'Back to task';
+const String kLeadNextFile = 'Next file';
+String leadFileOf(int i, int n) => 'File $i of $n';
+String leadDiffAria(String name) => 'Changes to $name';
+const String kLeadFileBinary = 'Binary';
+const String kLeadDiffCut =
+    'This diff is too long to show in full. The rest is left out.';
+const String kLeadDiffRenamedOnly = 'Renamed, with nothing changed in it';
+const String kLeadDiffNoLines = 'No lines changed in this file';
 
 // ---- Done record -----------------------------------------------------------
 
@@ -500,7 +569,7 @@ String leadMergedInto(List<String> branches) =>
 
 String leadDoneAsk(LeadDoneRecord r) {
   const ask = 'To carry on, ask the orchestrator for a new task';
-  if (r.noBranch) return '$ask.';
+  if (r.noBranch || r.changedNothing) return '$ask.';
   return switch (r.branches.length) {
     0 => '$ask.',
     1 => '$ask from this branch.',
@@ -621,7 +690,6 @@ String leadCut(String s, int max) =>
 const String kLeadTaskMenuAriaPhone =
     "Task menu: rename, move up, cancel task, show how it's done";
 const String kLeadAddToTaskAria = 'Add to this task';
-const String kLeadOpenTheDiff = 'Open the diff';
 const String kLeadMoreExpanded = 'More';
 const String kLeadUndo = 'Undo';
 const String kLeadUntilNextCommit = '· until its next commit';
@@ -720,7 +788,7 @@ String leadRowDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
 /// The sidebar row's count: open tasks, else what waits for review, and the
 /// drafts waiting on the user. Finished work beside open work is left out, and
 /// answers show only when nothing else does.
-String leadRowCount({
+String? leadRowCount({
   required int open,
   required int toReview,
   required int drafts,
@@ -734,7 +802,7 @@ String leadRowCount({
     if (drafts > 0) leadRowDrafts(drafts),
   ];
   if (parts.isNotEmpty) return parts.join(' · ');
-  return answered > 0 ? leadStatusAnswered(answered) : kLeadRowNoOpenTasks;
+  return answered > 0 ? leadStatusAnswered(answered) : null;
 }
 const String kLeadRowNoOpenTasks = 'No open tasks';
 const String kLeadRowNeedsYouTitle = 'A task needs you';
@@ -891,19 +959,18 @@ const String kLeadDecisionGone = 'That decision is no longer there.';
 
 // ---- Triage and lead questions ---------------------------------------------
 
-const String kLeadTriageDiscussion = 'Discussion';
-String leadTriageDiscussionOn(String s) => 'Discussion · $s';
-String leadTriageMoreFor(String s) => 'More for $s';
-String leadTriageMoreForSent(String s) => 'More for $s · sent to its agent';
-String leadTriageNewGoalOn(String s) => 'New goal on $s';
-const String kLeadTriageNewTask = 'New task';
-String leadTriageNewTasks(int n) => 'New tasks · $n';
-const String kLeadTriageAsking = 'Asking you';
-const String kLeadNotThis = 'Not this';
+// Each is followed by the task's name.
+const String kLeadTriageMoreFor = 'More for';
+const String kLeadTriageSentTo = 'Sent to';
+const String kLeadTriageNewGoalOn = 'New goal on';
+const String kLeadTriageNewTask = 'New task:';
+String leadTriageNewTasks(int n) => '$n new tasks';
+const String kLeadTryAgain = 'Try again';
 const String kLeadMakeThisATask = 'Make this a task';
 String leadAddThisTo(String s) => 'Add this to $s';
 String leadAssumed(String t) => 'Assumed: $t';
-const String kLeadNotThisDone = 'You said not this · the orchestrator will re-read it';
+const String kLeadTryAgainDone =
+    'The orchestrator will read your message again';
 const String kLeadAskTitle = 'The orchestrator asks';
 const String kLeadAskRowTitle = 'Question from the orchestrator';
 String leadQuestionOfN(int i, int n) => 'Question $i of $n';
@@ -1015,6 +1082,12 @@ const String kLeadTurnOnKeepGoing = 'Turn on keep going';
 const String kLeadLandsOnNewPrefix = 'Works on new branch ';
 const String kLeadFromSep = ' · from ';
 const String kLeadOpenPr = 'Open pull request';
+
+/// The pull request by its number, where the address gives one.
+String leadPrLabel(String url) {
+  final number = RegExp(r'/pull/(\d+)').firstMatch(url)?.group(1);
+  return number == null ? kLeadOpenPr : 'PR #$number';
+}
 
 // ---- Lead unavailable ------------------------------------------------------
 

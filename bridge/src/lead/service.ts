@@ -108,6 +108,8 @@ import {
   dropGoal,
   editDraft,
   getAnswerAction,
+  getChangeDiffAction,
+  getChangesAction,
   getEvidenceAction,
   getTaskAction,
   hist,
@@ -264,7 +266,7 @@ export interface LeadCtx {
   readonly outbox: SessionBusDeliveryQueue;
   readonly approvedLines: Set<string>;
   readonly reports: Map<string, string[]>;
-  /** The same reports whole, only for agents in the user's folder: there the report is the result. */
+  /** The same reports uncut, for the file that keeps what proved a goal (answers.ts). */
   readonly fullReports: Map<string, { at: number; text: string }[]>;
   readonly bridgeStopped: Set<string>;
   readonly promptOptions: Map<string, WorkerPermissionInfo["options"]>;
@@ -796,6 +798,8 @@ export class LeadService implements LeadServiceHost {
       case "list_done": return { ...this.doneLog.page(a.offset, a.limit) };
       case "get_evidence": return getEvidenceAction(c, a);
       case "get_answer": return getAnswerAction(c, a);
+      case "get_changes": return getChangesAction(c, a);
+      case "get_change_diff": return getChangeDiffAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
       case "undo_decision": return undoDecision(c, u, a);

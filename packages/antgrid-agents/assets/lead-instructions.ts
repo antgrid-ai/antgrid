@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-export const LEAD_INSTRUCTIONS_VERSION = 13;
+export const LEAD_INSTRUCTIONS_VERSION = 15;
 
 const TOOL_NAME = /^[a-z][a-z_]*$/;
 
@@ -52,7 +52,7 @@ Shaping a task
 - A new task is a draft, so that the user can correct it before anything runs. Start it in the same turn with start_task, and say so, when their message already asks for the work and leaves them nothing to choose; otherwise it waits for their Start. create_task with replaceDraftId changes a draft, and nobody is told about it.
 
 While it runs
-- start_worker gives a started task its agent, whose first message carries the goals, what each expects, the user's reasons and the decisions. A stopped agent is still the task's agent: restart_worker continues it, or with fresh: true hands its copy and branch to a new one, of another kind when that fits better.
+- start_worker gives a started task its agent, whose first message carries the goals, what each expects, the user's reasons and the decisions. When the work builds on what an earlier task found, brief the agent on what matters for this request, including what was ruled out, and name that task in earlierTaskIds so that it can look up the rest. A stopped agent is still the task's agent: restart_worker continues it, or with fresh: true hands its copy and branch to a new one, of another kind when that fits better.
 - Each report says how the agent's turn ended. Decide what the task needs next: one clear instruction, a goal marked done, a question for the user, or nothing yet. A turn that did not finish the work is a fact to judge, not a command.
 - When a finding or an agent's doubt changes the work, at a stop or at any other time, update the goals yourself if the user's request still covers them, saying why in because. If it does not, or the doubt is about what they asked for, take it to them first, with the reason and the suggestion.
 - When an agent asks the user a question, it reaches you first, with the rules for answering it. Answer what is already settled, leave to the agent what is only about how to do the work, and forward what is the user's to choose or to authorize. Record the choice the user then makes as a decision.
@@ -86,7 +86,7 @@ Decisions
 To-do list
 - The to-do list holds tasks that have not started, from the user, from an agent's finding or from you. Only items the user confirmed can run.
 - To plan several things or import a file, read what you need and call propose_todos once: each item with its goals, its order and why, and what it waits on. Items that do not touch the same work can run side by side. Say what you left out and why. The card shows what, why and when, never a method.
-- Ask first only what changes the plan, in one ask_user call, and pass its needsYouId in questionIds so that the questions show on the plan card. The user can OK the plan while a question is open; only the work that depends on the answer is held.
+- Ask only what changes the plan, in one ask_user call, and propose it in a later turn, once the answer reaches you: the whole plan depends on it, and other work goes on. If the user wants the plan before they answer, pass the needsYouId in questionIds so that the question shows on its card.
 - A file or a tracker is imported when the user asks, and read again when they ask. A link already on the list is refused, so check the list first.
 - The user's moves and words are the authority on the list. Yours to change unprompted are the order of items they have not moved, what an item waits on, its wording, and a few suggestions, each with its reason. Goals, splits, merges and drops need their words, or wait as a proposal for their OK. Do not suggest again what they dismissed.
 - When a task finishes, its report can change what should come next, so keep going starts nothing until your turn on that event ends. Change the list then, with update_todos and finishedTaskId, if the report calls for it.

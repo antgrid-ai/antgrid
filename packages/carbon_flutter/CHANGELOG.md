@@ -18,6 +18,9 @@ gallery only; see "Verification status" in `doc/coverage.md`.
 - `CarbonTheme`, `CarbonLayer`, `CarbonLayerSurface` and `CarbonScopeRelay`
   for scoping theme, density and layer context, including into Navigator
   routes.
+- `CarbonIndicatorClock`, a shared ten-steps-a-second clock for looping
+  indicators; a `CarbonSpinner` up to 32px follows it, and a larger one moves
+  at the display rate.
 - `CarbonContrast` for WCAG contrast checks of built-in and custom palettes.
 - `CarbonLicenses.register()` for the bundled font and icon notices.
 - Icons `branch`, `calendar`, `launch`, `menu`, `play` and `renew` join the
@@ -157,6 +160,8 @@ gallery only; see "Verification status" in `doc/coverage.md`.
 
 ### Interaction-state fixes
 
+- Inside a `SelectionArea`, buttons, links and option list rows show their
+  own cursor over their labels instead of the text I-beam.
 - Text input and search paint selection handles in `text-primary` (Material and
   iOS), show a not-allowed cursor when disabled, and build their selection
   toolbar from Carbon colours instead of the host's Material theme. The

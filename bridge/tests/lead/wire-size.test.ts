@@ -64,6 +64,18 @@ test("a task over its share gives up the reasons for its goal changes before any
   expect(bytes(shed)).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
 });
 
+test("a finished task over its share keeps the goal that says it was merged", () => {
+  const wire = (state: string) => build(store({ tasks: [task({
+    state, ...(state === "done" ? { finishedAt: 1 } : {}),
+    goals: [
+      ...Array.from({ length: 12 }, (_, g) => goal({ id: uuid("22222222", g), title: "G".repeat(TITLE_MAX), state: "done" })),
+      goal({ id: "merge", state: "done", proof: { kind: "merge", into: "main" } }),
+    ],
+  })] })).tasks[0] as { goals: { id: string }[] };
+  expect(wire("done").goals.map((g) => g.id)).toEqual(["merge"]);
+  expect(wire("working").goals).toEqual([]);
+});
+
 test("fifty maximum-size worker questions beside twenty full tasks still fit the frame", () => {
   const tasks: ReturnType<typeof task>[] = [];
   for (let i = 0; i < 20; i++) {

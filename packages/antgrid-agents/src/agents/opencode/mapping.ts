@@ -86,17 +86,109 @@ const ERROR_BY_NAME: Record<string, ErrorClass> = {
   // carries its own type instead of provider.auth. Only the account owner can
   // fix it, so it stays out of the transient path as provider.auth did.
   "provider.go-access": { category: "auth", retryable: false },
+  "provider.rate-limit": { category: "rate_limited", retryable: true },
+  // OpenCode retries these itself, so one that ends the turn has outlasted that.
+  // The outage may still pass, so a later try can succeed.
+  "provider.transport": { category: "network", retryable: true },
+  "provider.internal": { category: "server_error", retryable: true },
+  // A deadline on a queued job. An HTTP timeout arrives as provider.transport.
+  "provider.timeout": { category: "network", retryable: true },
+  "provider.quota": { category: "quota_exceeded", retryable: false },
+  "provider.go-limit": { category: "quota_exceeded", retryable: false },
+  "provider.free-limit": { category: "quota_exceeded", retryable: false },
+  "provider.budget-limit": { category: "quota_exceeded", retryable: false },
+  "provider.model-budget-limit": { category: "quota_exceeded", retryable: false },
+  "provider.chatgpt-limit": { category: "quota_exceeded", retryable: false },
+  "provider.chatgpt-workspace-limit": { category: "quota_exceeded", retryable: false },
+  // The free allowance is spent while a free model is still selected. The Go
+  // subscription itself is in good standing, so this is not go-access's auth.
+  "provider.go-active": { category: "quota_exceeded", retryable: false },
+  "provider.content-filter": { category: "content_filter", retryable: false },
+  "provider.context-overflow": { category: "context_overflow", retryable: false },
   aborted: { category: "aborted", retryable: false },
 };
+
+const INVALID_REQUEST = "provider.invalid-request";
+const TRANSPORT = "provider.transport";
+const INVALID_OUTPUT = "provider.invalid-output";
+
+// OpenCode's own list (model-retry.ts, CERTIFICATE_FAILURE). It sends these as
+// provider.transport, but nothing changes until someone fixes the certificate
+// or the trust store.
+const CERTIFICATE_TEXT =
+  /ERR_CERT_|ERR_TLS_CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_SIGNATURE_FAILURE|CERT_REVOKED|HOSTNAME_MISMATCH|UNKNOWN_CA|certificate verify failed|self[ -]signed certificate/i;
+
+// A reply cut off by a closed connection shares its type with a reply that does
+// not decode, and only the first can come out differently next time.
+const CUT_OFF_TEXT = /\bstream ended without finish_reason\b|\bprovider response ended unexpectedly\b/i;
+
+const OVERFLOW_CODE = /"(?:code|type|error_type)"\s*:\s*"(?:context_length_exceeded|model_context_window_exceeded)"/i;
+const OVERFLOW_TEXT = [
+  /\bcontext[_ ]length[_ ]exceeded\b/i,
+  /\bmaximum context length (?:is|of)\b/i,
+  /\bexceed(?:s|ed)?\b.{0,40}\bcontext (?:window|length|limit|size)\b/i,
+  /\bcontext (?:window|limit)\b.{0,30}\bexceed(?:s|ed)\b/i,
+  /\blonger than the model'?s context length\b/i,
+  /\bprompt is too long\b/i,
+  /\binput is too long for (?:the )?(?:requested|selected) model\b/i,
+  /\binput token count\b.{0,40}\bexceeds the maximum\b/i,
+  /\btoo large for the model'?s configured input limit\b/i,
+  // OpenCode's own overflow list has these too, some of them looser. Its bare
+  // "exceeds the limit of N", "too many tokens", "token limit exceeded" and
+  // "request_too_large" also match a rate limit, an oversized body or image, or
+  // a bad parameter.
+  /\bmaximum prompt length is \d/i,
+  /\bprompt token count\b.{0,40}\bexceeds the limit of \d/i,
+  /\bexceeded model token limit\b/i,
+  /\btokens in request more than max tokens allowed\b/i,
+  /\btoo large for model with \d+ maximum context length\b/i,
+  /\brange of input length should be\b/i,
+  /\b(?:tokens|prompt)\b.{0,60}\bis greater than the context length\b/i,
+  /\bcontext length is only \d+ tokens\b/i,
+  /\binput length\b.{0,40}\bexceeds\b.{0,40}\b(?:context|maximum input) length\b/i,
+  /\bprompt (?:too long|exceeds max length)\b/i,
+  /\bprompt has [\d,]+ tokens?, but the configured context size is \d/i,
+  /\bexceeds (?:the )?maximum allowed input length of \d/i,
+];
+
+/** OpenCode 2 sends one type for a full context, an oversized body, too many
+ *  attachments and a bad parameter alike, so only the provider's own code or
+ *  wording can tell them apart. Prose is read from the message alone: a
+ *  response body can echo the user's prompt. */
+function isContextOverflow(err: any, message: string): boolean {
+  // Some gateways put the overflow code on a request over their byte cap.
+  const codeCounts = err?.data?.statusCode !== 413;
+  const body = err?.data?.response?.body;
+  return (codeCounts && typeof body === "string" && OVERFLOW_CODE.test(body))
+    || OVERFLOW_TEXT.some((pattern) => pattern.test(message));
+}
+
+/** Whether this failure ends the turn for good: waiting and sending the same
+ *  request again cannot succeed. A name we do not know is not final. */
+export function isFinalOpencodeFailure(err: any, category: AgentError["category"]): boolean {
+  return category === "auth" || category === "context_overflow" || category === "content_filter"
+    || err?.name === INVALID_REQUEST
+    || (err?.name === TRANSPORT && category === "unknown");
+}
+
+function classify(err: any, name: string, message: string): ErrorClass {
+  if (name === INVALID_REQUEST && isContextOverflow(err, message)) return ERROR_BY_NAME["provider.context-overflow"]!;
+  if (name === TRANSPORT && CERTIFICATE_TEXT.test(message)) return { category: "unknown", retryable: false };
+  if (name === INVALID_OUTPUT && CUT_OFF_TEXT.test(message)) return ERROR_BY_NAME[TRANSPORT]!;
+  return byName(ERROR_BY_NAME, name);
+}
 
 export function mapOpencodeError(err: any): AgentError {
   const name: string = typeof err === "string" ? err : (err?.name ?? "unknown");
   const message: string =
     (err && typeof err === "object" ? (err.data?.message ?? err.message) : undefined) ??
     (typeof err === "string" ? err : "agent error");
-  const mapped = byName(ERROR_BY_NAME, name);
+  const mapped = classify(err, name, message);
+  const retryAfterMs: unknown = err?.data?.retryAfterMs;
   return agentError({
-    category: mapped.category, message, retryable: mapped.retryable, provider: "opencode", raw: err,
+    category: mapped.category, message, retryable: mapped.retryable,
+    ...(typeof retryAfterMs === "number" ? { retryAfterMs } : {}),
+    provider: "opencode", raw: err,
   });
 }
 

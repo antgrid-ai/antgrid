@@ -19,6 +19,7 @@ import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
 
 import '../../helpers/carbon_guard.dart';
+import '../../helpers/hover.dart';
 
 AgentItem _item({required String text, String role = 'assistant'}) =>
     AgentItem(itemId: 'i1', kind: 'message', role: role, text: text);
@@ -431,6 +432,7 @@ void main() {
       ),
     );
     expect(glyph(CarbonIcons.checkmark), findsOneWidget);
+    expect(tester.takeAnnouncements().single.message, 'Copied');
     await tester.pump(const Duration(seconds: 2));
     expect(glyph(CarbonIcons.copy), findsOneWidget);
     expect(glyph(CarbonIcons.checkmark), findsNothing);
@@ -577,5 +579,463 @@ void main() {
     expect(identical(await pumpRow(), first), isTrue);
 
     expect(identical(await pumpRow('hi **bold** again'), first), isFalse);
+  });
+
+  group('with a footer', () {
+    final menu = find.byType(CarbonOverflowMenu, skipOffstage: false);
+    final trigger = find.descendant(
+      of: menu,
+      matching: find.byType(CarbonButton, skipOffstage: false),
+      skipOffstage: false,
+    );
+    final link = find.byType(CarbonLink);
+
+    Future<void> pumpRow(
+      WidgetTester tester, {
+      String text = 'answer',
+      Widget? footer,
+      bool withEntries = true,
+      CarbonDensity density = CarbonDensity.touch,
+      AgentTokenUsage? usage,
+      double width = 390,
+      double textScale = 1,
+      TranscriptSelectionController? controller,
+    }) async {
+      await _pump(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            child: MediaQuery.withClampedTextScaling(
+              minScaleFactor: textScale,
+              maxScaleFactor: textScale,
+              child: MessageRow(
+                data: MessageRowData(
+                  _item(text: text),
+                  isUser: false,
+                  isReply: true,
+                  timestamp: DateTime(2026, 7, 3, 12),
+                  usage: usage,
+                ),
+                rowIndex: 0,
+                footer: footer == null ? null : (note: null, line: footer),
+                actionsAtEnd: true,
+                replyMenu: (context, ref) => [
+                  if (withEntries)
+                    CarbonMenuItem(label: 'Extra', onPressed: () {}),
+                ],
+              ),
+            ),
+          ),
+        ),
+        density: density,
+        controller: controller,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    double endEdge(WidgetTester tester) =>
+        tester.getTopRight(find.byType(MessageRow)).dx - CarbonSpacing.spacing03;
+
+    testWidgets('on touch the menu ends the same line and opens inward', (
+      tester,
+    ) async {
+      await pumpRow(tester, footer: CarbonLink(label: 'Go', onPressed: () {}));
+      final button = tester.getRect(trigger);
+      final target = tester.getRect(link);
+      expect(button.right, endEdge(tester));
+      expect(target.center.dy, button.center.dy);
+      expect(target.height, greaterThanOrEqualTo(44));
+      expect(button.height, greaterThanOrEqualTo(44));
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.text('Extra'), findsOneWidget);
+      final popup = tester.getRect(find.byType(CarbonMenu));
+      expect(popup.right, closeTo(button.right, 1));
+    });
+
+    testWidgets('on touch the actions keep to the end edge without one', (
+      tester,
+    ) async {
+      await pumpRow(tester);
+      expect(tester.getRect(trigger).right, endEdge(tester));
+      await pumpRow(tester, withEntries: false);
+      expect(tester.getRect(copyButton()).right, endEdge(tester));
+      expect(tester.getRect(copyButton()).height, 44);
+    });
+
+    testWidgets('it stays while the reply has no text to act on', (
+      tester,
+    ) async {
+      for (final density in CarbonDensity.values) {
+        await pumpRow(
+          tester,
+          text: '',
+          footer: CarbonLink(label: 'Go', onPressed: () {}),
+          density: density,
+        );
+        expect(link.hitTestable(), findsOneWidget, reason: '$density');
+        expect(trigger, findsNothing, reason: '$density');
+      }
+    });
+
+    testWidgets('on desktop it always shows, and hovering adds the meta to its '
+        'line without moving it', (tester) async {
+      await pumpRow(
+        tester,
+        footer: CarbonLink(label: 'Go', onPressed: () {}),
+        density: CarbonDensity.compact,
+        width: 700,
+        usage: const AgentTokenUsage(inputTokens: 1500, outputTokens: 200),
+      );
+      expect(
+        find.ancestor(of: link, matching: find.byType(Visibility)),
+        findsNothing,
+      );
+      expect(link.hitTestable(), findsOneWidget);
+      expect(trigger.hitTestable(), findsNothing);
+      final height = tester.getSize(find.byType(MessageRow)).height;
+      final at = tester.getRect(link);
+
+      await hoverRow(tester, link);
+      expect(trigger.hitTestable(), findsOneWidget);
+      expect(tester.getSize(find.byType(MessageRow)).height, height);
+      expect(tester.getRect(link), at);
+
+      final button = tester.getRect(trigger);
+      final time = tester.getRect(find.text('5 mins ago'));
+      final usage = tester.getRect(find.textContaining('1.5k in'));
+      expect(button.right, endEdge(tester));
+      expect(at.bottom, greaterThan(button.top));
+      // Time, usage and menu sit together at the end, not spread out.
+      expect(usage.right, button.left - CarbonSpacing.spacing03);
+      expect(time.right, usage.left - CarbonSpacing.spacing03);
+      expect(time.left, greaterThan(at.right + 100));
+    });
+
+    testWidgets('on desktop a long one leaves room for the time and menu', (
+      tester,
+    ) async {
+      for (final width in [360.0, 700.0]) {
+        await pumpRow(
+          tester,
+          footer: Text('word ' * 12),
+          density: CarbonDensity.compact,
+          width: width,
+          usage: const AgentTokenUsage(inputTokens: 1500, outputTokens: 200),
+        );
+        expect(tester.takeException(), isNull, reason: '$width');
+        final footer = tester.getRect(find.text('word ' * 12));
+        final button = tester.getRect(trigger);
+        expect(button.right, endEdge(tester));
+        expect(footer.right, lessThan(button.left));
+        // Beside its last line, not its middle.
+        expect(button.bottom, closeTo(footer.bottom, 0.5));
+      }
+    });
+
+    testWidgets('on touch the menu is beside the last line of a long one', (
+      tester,
+    ) async {
+      await pumpRow(tester, footer: Text('word ' * 12));
+      final footer = tester.getRect(find.text('word ' * 12));
+      final button = tester.getRect(trigger);
+      expect(footer.height, greaterThan(button.height));
+      expect(button.bottom, closeTo(footer.bottom, 0.5));
+      expect(button.right, endEdge(tester));
+    });
+
+    testWidgets('on desktop the time stays beside a usage that lost figures', (
+      tester,
+    ) async {
+      await pumpRow(
+        tester,
+        footer: CarbonLink(label: 'Go', onPressed: () {}),
+        density: CarbonDensity.compact,
+        width: 700,
+        usage: const AgentTokenUsage(
+          inputTokens: 24100,
+          outputTokens: 812,
+          totalTokens: 24912,
+          cacheReadTokens: 18000,
+        ),
+      );
+      final time = tester.getRect(find.text('5 mins ago'));
+      final usage = tester.getRect(find.textContaining('24.1k in'));
+      expect(find.textContaining('tok'), findsNothing);
+      expect(usage.right, tester.getRect(trigger).left - CarbonSpacing.spacing03);
+      expect(time.right, usage.left - CarbonSpacing.spacing03);
+    });
+
+    testWidgets('on desktop a short one leaves the usage all its figures', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1400, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpRow(
+        tester,
+        footer: CarbonLink(label: 'Go', onPressed: () {}),
+        density: CarbonDensity.compact,
+        width: 1200,
+        usage: const AgentTokenUsage(
+          inputTokens: 24100,
+          outputTokens: 812,
+          totalTokens: 24912,
+          cacheReadTokens: 18000,
+        ),
+      );
+      expect(find.textContaining('18.0k cached'), findsOneWidget);
+    });
+
+    testWidgets('on desktop a long name gets all but what the meta needs', (
+      tester,
+    ) async {
+      for (final textScale in [1.0, 2.0]) {
+        await pumpRow(
+          tester,
+          footer: CarbonLink(label: 'word ' * 20, onPressed: () {}),
+          density: CarbonDensity.compact,
+          width: 700,
+          textScale: textScale,
+          withEntries: false,
+        );
+        final time = tester.getRect(find.text('5 mins ago'));
+        expect(
+          time.left - tester.getRect(link).right,
+          closeTo(CarbonSpacing.spacing03, 0.5),
+          reason: '$textScale',
+        );
+      }
+    });
+
+    for (final density in CarbonDensity.values) {
+      testWidgets('its arrival and departure keep focus and an open menu, '
+          '$density', (tester) async {
+        final footer = CarbonLink(label: 'Go', onPressed: () {});
+        await pumpRow(tester, density: density);
+        final node = tester.widget<CarbonButton>(trigger).focusNode!;
+        node.requestFocus();
+        await tester.pump();
+        await pumpRow(tester, density: density, footer: footer);
+        expect(tester.widget<CarbonButton>(trigger).focusNode, same(node));
+        expect(node.hasPrimaryFocus, isTrue);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Extra'), findsOneWidget);
+        await pumpRow(tester, density: density);
+        expect(find.text('Extra'), findsOneWidget);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(node.hasPrimaryFocus, isTrue);
+        node.unfocus();
+        await tester.pumpAndSettle();
+        expect(
+          trigger.hitTestable(),
+          density == CarbonDensity.touch ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
+    testWidgets('Tab goes to it and then to the menu', (tester) async {
+      await pumpRow(
+        tester,
+        footer: CarbonLink(label: 'Go', onPressed: () {}),
+        density: CarbonDensity.compact,
+      );
+      bool within(Finder f) {
+        final focused = FocusManager.instance.primaryFocus?.context;
+        if (focused == null) return false;
+        final target = tester.element(f);
+        var found = identical(focused, target);
+        focused.visitAncestorElements((e) {
+          found = found || identical(e, target);
+          return !found;
+        });
+        return found;
+      }
+
+      for (var i = 0; i < 8 && !within(link); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(within(link), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(within(trigger), isTrue);
+    });
+
+    testWidgets('it is left out of a text selection', (tester) async {
+      for (final density in CarbonDensity.values) {
+        await pumpRow(tester, footer: const Text('chrome'), density: density);
+        expect(
+          SelectionContainer.maybeOf(tester.element(find.text('chrome'))),
+          isNull,
+          reason: '$density',
+        );
+      }
+    });
+  });
+
+  testWidgets('on touch an ordinary reply keeps Copy at its start edge', (
+    tester,
+  ) async {
+    final data = MessageRowData(
+      _item(text: 'answer'),
+      isUser: false,
+      isReply: true,
+    );
+    await _pump(tester, MessageRow(data: data, rowIndex: 0));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(copyButton()).dx,
+      tester.getTopLeft(find.byType(MessageRow)).dx + CarbonSpacing.spacing03,
+    );
+  });
+
+  group('with a reply menu', () {
+    final data = MessageRowData(
+      _item(text: 'answer'),
+      isUser: false,
+      isReply: true,
+      timestamp: DateTime(2026, 7, 3, 12),
+    );
+    final menu = find.byType(CarbonOverflowMenu, skipOffstage: false);
+
+    Future<void> pumpRow(
+      WidgetTester tester, {
+      bool withMenu = true,
+      bool withEntries = true,
+      CarbonDensity density = CarbonDensity.compact,
+      TranscriptClipboardSink? sink,
+    }) => _pump(
+      tester,
+      MessageRow(
+        data: data,
+        rowIndex: 0,
+        replyMenu: withMenu
+            ? (context, ref) => [
+                if (withEntries)
+                  CarbonMenuItem(label: 'Extra', onPressed: () {}),
+              ]
+            : null,
+      ),
+      density: density,
+      controller: sink == null
+          ? null
+          : TranscriptSelectionController(sink: sink),
+    );
+
+    Future<void> open(WidgetTester tester) async {
+      await tester.tap(menu, warnIfMissed: false);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Copy leads it and shows a checkmark for a moment', (
+      tester,
+    ) async {
+      final sink = _FakeSink();
+      await pumpRow(tester, density: CarbonDensity.touch, sink: sink);
+      await tester.pumpAndSettle();
+      expect(copyButton(), findsNothing);
+      final trigger = tester.getSize(
+        find.descendant(of: menu, matching: find.byType(CarbonButton)),
+      );
+      expect(trigger.width, greaterThanOrEqualTo(44));
+      expect(trigger.height, greaterThanOrEqualTo(44));
+
+      await open(tester);
+      expect(
+        tester.getTopLeft(find.text(kCopyReplyLabel)).dy,
+        lessThan(tester.getTopLeft(find.text('Extra')).dy),
+      );
+      await tester.tap(find.text(kCopyReplyLabel));
+      await tester.pumpAndSettle();
+      expect(sink.writes, hasLength(1));
+      final check = find.byWidgetPredicate(
+        (w) => w is CarbonIcon && w.icon == CarbonIcons.checkmark,
+      );
+      expect(check, findsOneWidget);
+      expect(tester.takeAnnouncements().single.message, 'Copied');
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(check, findsNothing);
+    });
+
+    testWidgets('Copy alone is a plain button', (tester) async {
+      await pumpRow(tester, withEntries: false, density: CarbonDensity.touch);
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(copyButton(), findsOneWidget);
+    });
+
+    testWidgets('losing its entries waits for it to close and keeps focus', (
+      tester,
+    ) async {
+      await pumpRow(tester, density: CarbonDensity.touch);
+      await tester.pumpAndSettle();
+      final trigger = find.descendant(
+        of: menu,
+        matching: find.byType(CarbonButton),
+      );
+      final node = tester.widget<CarbonButton>(trigger).focusNode!;
+      node.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Extra'), findsOneWidget);
+
+      await pumpRow(tester, withEntries: false, density: CarbonDensity.touch);
+      await tester.pumpAndSettle();
+      expect(find.text('Extra'), findsNothing);
+      expect(find.text(kCopyReplyLabel), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(tester.widget<CarbonButton>(copyButton()).focusNode, same(node));
+      expect(node.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('the footer stays shown only while it is open', (tester) async {
+      bool metaVisible() => tester
+          .widget<Visibility>(
+            find.ancestor(of: menu, matching: find.byType(Visibility)).first,
+          )
+          .visible;
+      Future<void> openByKey() async {
+        Focus.of(
+          tester.element(
+            find
+                .descendant(
+                  of: menu,
+                  matching: find.byType(CarbonIcon, skipOffstage: false),
+                )
+                .first,
+          ),
+        ).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Extra'), findsOneWidget);
+      }
+
+      await pumpRow(tester);
+      await tester.pumpAndSettle();
+      expect(metaVisible(), isFalse);
+      await openByKey();
+      expect(metaVisible(), isTrue);
+
+      // A menu unmounted while open never reports that it closed.
+      await pumpRow(tester, withMenu: false);
+      await tester.pumpAndSettle();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await pumpRow(tester);
+      await tester.pumpAndSettle();
+      expect(metaVisible(), isFalse);
+    });
   });
 }

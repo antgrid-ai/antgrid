@@ -102,6 +102,10 @@ export const LEAD_ERRORS = {
   EVIDENCE_TOO_LARGE: 413,
   NO_BRANCH_TASK: 422,
   ANSWER_NOT_FOUND: 404,
+  // changed files
+  CHANGES_NOT_FOUND: 404,
+  CHANGES_GONE: 410,
+  CHANGES_FAILED: 500,
   // new branches
   BRANCH_EXISTS: 409,
   BRANCH_NAME_INVALID: 400,
@@ -183,6 +187,8 @@ export const MAX_AREAS = 4;
 export const USER_TEXT_MAX = MAX_DELIVERY_CHARS;
 /** An alias of the shared reply cap, not a second value. */
 export const LEAD_LINE_MAX = MAX_LINE_CHARS;
+/** Tasks whose kept answers one agent can be given. */
+export const MAX_EARLIER_TASKS = 5;
 export const STOP_PASSED_MAX = 200;
 export const MAX_TASKS_STORED = 300;
 export const MAX_WORKERS_STORED = 200;
@@ -228,6 +234,12 @@ export const MAX_FILE_IMPORTS_KEPT = 20;
 export const MAX_LINK_IMPORTS_KEPT = MAX_OPEN_TODOS;
 export const MAX_LEAD_SUGGESTIONS = 3;
 export const MAX_PLAN_ITEMS = 30;
+/** Questions on one question card. */
+export const MAX_CARD_QUESTIONS = 3;
+/** Open question cards at once, in the chat and on each task. */
+export const MAX_OPEN_CHAT_CARDS = 3;
+/** The three a plan may list, and every open chat card the bridge may add to them. */
+export const MAX_PLAN_QUESTIONS = 3 + MAX_OPEN_CHAT_CARDS;
 export const MAX_TASK_DEPS = 10;
 
 export const WAKE_MIN_MINUTES = 5;
@@ -563,10 +575,10 @@ export const LeadLeadQuestionSchema = z.object({
       }),
     )
     .min(1)
-    .max(3),
+    .max(MAX_CARD_QUESTIONS),
   // Empty only for a question about a task, such as how a done task ends.
   aboutMessageIds: z.array(Id).min(0).max(5),
-  answerMessageIds: z.array(Id).max(3).optional(),
+  answerMessageIds: z.array(Id).max(MAX_CARD_QUESTIONS).optional(),
   withdrawnBy: Id.optional(),
   /** 0-based index into the items of the latest plan that lists this card; absent when it is about the whole plan. */
   itemIndex: z.number().int().min(0).max(MAX_PLAN_ITEMS - 1).optional(),
@@ -762,6 +774,26 @@ export type LeadTaskBase = z.infer<typeof LeadTaskBaseSchema>;
 export const DONE_BRANCHES_MAX = 10;
 export const DONE_BRANCH_TEXT_MAX = 200;
 
+/** What the task's agents committed, counted from their copies. Absent is unknown, 0 files is none. For the app only. */
+export const LeadTaskChangesSchema = z.object({
+  files: z.number().int().nonnegative(),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** When it was worked out. */
+  at: Ms,
+});
+export type LeadTaskChanges = z.infer<typeof LeadTaskChangesSchema>;
+
+export const LeadChangedFileSchema = z.object({
+  path: z.string(),
+  oldPath: z.string().optional(),
+  status: z.enum(["M", "A", "D", "R"]),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  binary: z.literal(true).optional(),
+});
+export type LeadChangedFile = z.infer<typeof LeadChangedFileSchema>;
+
 export const LeadTaskSchema = z.object({
   id: Id,
   title: z.string().min(1).max(TITLE_MAX),
@@ -793,6 +825,9 @@ export const LeadTaskSchema = z.object({
   noBranch: z.literal(true).optional(),
   /** When what the task found was last kept (answers.ts); it stays set while a follow-up is worked on. */
   answeredAt: Ms.optional(),
+  changes: LeadTaskChangesSchema.optional(),
+  /** The tasks whose kept answers its agent was given (earlier-answers.ts), for a fresh agent to be given too. */
+  earlierTaskIds: z.array(Id).max(MAX_EARLIER_TASKS).optional(),
   /** The branch the task's work starts from. */
   base: LeadTaskBaseSchema.optional(),
   /** The branch the user asked the task's agent to work on; one task per name. */
@@ -827,9 +862,12 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 /** Nothing more will be done on it, whether or not it is closed yet. */
 export const isFinished = (t: { state: LeadTask["state"] }): boolean => t.state === "done" || t.state === "cancelled";
 
-/** Finished with a kept answer, so there is something to read and nothing to review. */
-export const isAnswered = (t: Pick<LeadTask, "answeredAt"> & { state: string }): boolean =>
-  t.state === "done" && t.answeredAt !== undefined;
+/** Every task keeps its reports for the app; only without a branch is the report itself the result. */
+export const hasAnswer = (t: Pick<LeadTask, "answeredAt" | "noBranch">): boolean => t.noBranch === true && t.answeredAt !== undefined;
+
+/** Finished with an answer, so there is something to read and nothing to review. */
+export const isAnswered = (t: Pick<LeadTask, "answeredAt" | "noBranch"> & { state: string }): boolean =>
+  t.state === "done" && hasAnswer(t);
 
 /** False when the answer is from before the task was last reopened, so what finished it now left none. */
 export const isAnswerNew = (t: Pick<LeadTask, "answeredAt" | "reopenedAt">): boolean =>
@@ -977,7 +1015,7 @@ export const TodosPlanSchema = z.object({
     .min(1)
     .max(MAX_PLAN_ITEMS),
   leftOut: z.array(z.object({ text: z.string().max(120), why: z.string().max(80) })).max(20),
-  questionIds: z.array(Id).max(3),
+  questionIds: z.array(Id).max(MAX_PLAN_QUESTIONS),
   confirmedAt: Ms.optional(),
   taskIds: z.array(Id).optional(),
 });
@@ -1075,6 +1113,8 @@ export const LeadStoreStateSchema = z.object({
       openedAt: Ms,
       /** The Lead row a fresh start replaced; this row was given none of its conversation. */
       freshFrom: Id.optional(),
+      /** When the conversation now held was started fresh. Apart from `openedAt`, which a tool switch moves. */
+      freshAt: Ms.optional(),
       closedAt: Ms.optional(),
       unavailable: z
         .object({
@@ -1100,6 +1140,10 @@ export const LeadStoreStateSchema = z.object({
   cleanup: z.object({ lastPassAt: Ms, graceFrom: Ms.optional(), graceUntil: Ms.optional() }).optional(),
 });
 export type LeadStoreState = z.infer<typeof LeadStoreStateSchema>;
+
+/** A store written before `freshAt` has only the fresh start's mark, and its row opened at that start. */
+export const freshStartedAt = (lead: NonNullable<LeadStoreState["lead"]>): number | undefined =>
+  lead.freshAt ?? (lead.freshFrom ? lead.openedAt : undefined);
 
 // ---------------------------------------------------------------------------
 // Row predicates and fail-closed persisted parsers
@@ -1452,7 +1496,7 @@ export const LEAD_TOOL_SPECS = [
           }),
         )
         .min(1)
-        .max(3),
+        .max(MAX_CARD_QUESTIONS),
     }),
   },
   {
@@ -1466,7 +1510,7 @@ export const LEAD_TOOL_SPECS = [
     name: "propose_todos",
     area: "tasks",
     description:
-      "Proposes an ordered to-do list, from a file you read or from chat messages, as one plan card. Nothing runs or is authorized until the user's OK, which starts the first item; the others start by themselves only while Keep going is on. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show; needsEvidence only when the user asked for a file as proof. stop makes the agent stop after that goal until you (check) or the user (user) agree. An item's decisionIds carry decisions made in the discussion onto its task. For a tracker import the user asked for, use source kind tracker with the tracker's name, askedBy and askedQuote (their words that ask), each item's https issue link, and the issue's own words in the goals. A plan still waiting is replaced by this one; the result lists it. questionIds are your open question cards about the plan; when one is about a single item, name it in questionItems with that item's 0-based index. After the OK, the first item is held while an open question is about it or the whole plan.",
+      "Proposes an ordered to-do list, from a file you read or from chat messages, as one plan card. Nothing runs or is authorized until the user's OK, which starts the first item; the others start by themselves only while Keep going is on. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show; needsEvidence only when the user asked for a file as proof. stop makes the agent stop after that goal until you (check) or the user (user) agree. An item's decisionIds carry decisions made in the discussion onto its task. For a tracker import the user asked for, use source kind tracker with the tracker's name, askedBy and askedQuote (their words that ask), each item's https issue link, and the issue's own words in the goals. A plan still waiting is replaced by this one; the result lists it. questionIds are your open question cards about the plan; Antgrid adds any you leave out that is about the same messages, or all of them when the plan names no message, so give askedBy when a message asked for it. When one is about a single item, name it in questionItems with that item's 0-based index. After the OK, the first item is held while an open question is about it or the whole plan.",
     input: S({
       source: z.discriminatedUnion("kind", [
         S({ kind: z.literal("file"), path: Str(1, 1000) }),
@@ -1554,6 +1598,12 @@ export const LEAD_TOOL_SPECS = [
       tool: WorkerToolInput,
       name: Str(1, 40),
       instruction: Str(1, LEAD_LINE_MAX),
+      earlierTaskIds: z
+        .array(Id)
+        .min(1)
+        .max(MAX_EARLIER_TASKS)
+        .optional()
+        .describe("Tasks this work builds on. The agent gets their kept reports whole, as a file to look things up in; put what matters most in instruction."),
     }),
   },
   {
@@ -1708,8 +1758,11 @@ export const LeadTaskWire = z.object({
   newBranch: z.string().max(200).optional(),
   /** The agent works in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
-  /** Set when `get_answer` has something to give; the task is answered once it is also done. */
+  /** Set when `get_answer` has something to give: when a report was last kept. */
+  reportAt: Ms.optional(),
+  /** The same time, only on a task without a branch: an older app shows any done task that has it as answered. */
   answeredAt: Ms.optional(),
+  changes: LeadTaskChangesSchema.optional(),
   /** The issue this task's to-do item came from. */
   link: LeadTodoLinkSchema.optional(),
   /** Set when the Lead proved the pull request goal with the agent's link. */
@@ -1737,6 +1790,8 @@ export const LeadDraftWire = LeadTaskSchema.omit({
   stall: true,
   todos: true,
   branchesLeft: true,
+  earlierTaskIds: true,
+  changes: true,
 }).extend({
   todos: LeadTodosMetaSchema.omit({ changes: true, pending: true }).optional(),
   state: z.literal("draft"),
@@ -1833,7 +1888,7 @@ export const LeadPlanHeaderWire = z.object({
   sourceKind: z.enum(["file", "chat", "tracker"]),
   itemCount: z.number().int().nonnegative(),
   itemTitles: z.array(z.string().max(TITLE_MAX)).max(MAX_PLAN_ITEMS),
-  questionIds: z.array(Id).max(3),
+  questionIds: z.array(Id).max(MAX_PLAN_QUESTIONS),
   askedBy: Id.optional(),
   confirmedAt: Ms.optional(),
   answered: z.number().int().nonnegative(),
@@ -1914,6 +1969,7 @@ export const LeadStateWireSchema = z.object({
       quietPushes: z.array(LeadQuietPushKindSchema).max(2),
       since: z.number().optional(),
       freshFrom: z.string().optional(),
+      freshAt: z.number().optional(),
       /** The user's compaction is running, so lines wait for it to end. */
       compacting: z.boolean().optional(),
     })
@@ -1945,7 +2001,7 @@ export const LeadEvidenceChunkSchema = z.object({
 export type LeadEvidenceChunk = z.infer<typeof LeadEvidenceChunkSchema>;
 
 /** `get_task`: the full task without its bridge-only ring. */
-export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true, branchesLeft: true });
+export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true, branchesLeft: true, earlierTaskIds: true });
 export type LeadTaskDetail = z.infer<typeof LeadTaskDetailSchema>;
 
 export const DONE_PAGE_MAX = 50;
@@ -1970,6 +2026,7 @@ export const LeadDoneRecordSchema = z.object({
   noBranch: z.literal(true).optional(),
   /** `get_answer` still has what the task found. */
   answer: z.literal(true).optional(),
+  changes: LeadTaskChangesSchema.optional(),
   /** Copies still on disk after the close. Only when above zero. */
   copiesKept: z.number().int().positive().optional(),
 });
@@ -1981,12 +2038,14 @@ export const LeadDonePageSchema = z.object({
 });
 export type LeadDonePage = z.infer<typeof LeadDonePageSchema>;
 
-/** One report that proved goals of a task without a branch. */
+/** One report that proved goals of a task. */
 export const LeadAnswerSchema = z.object({
   /** The goals it settled, titled as they were then: the record of a task the store has dropped names none. */
   goals: z.array(z.object({ id: Id, title: z.string() })).min(1),
   /** The agent's own Markdown. */
   text: z.string().min(1),
+  /** When the agent sent it: answers are in the order their goals were proved. Absent on an older one. */
+  at: Ms.optional(),
   /** The end was too long to keep. */
   endCut: z.literal(true).optional(),
 });
@@ -1998,6 +2057,27 @@ export const LeadAnswersSchema = z.object({
   olderDropped: z.literal(true).optional(),
 });
 export type LeadAnswers = z.infer<typeof LeadAnswersSchema>;
+
+/** `get_changes`: the files the task's agents committed. */
+export const LeadChangesReplySchema = z.object({
+  files: z.array(LeadChangedFileSchema.extend({
+    /** What `get_change_diff` takes. */
+    id: z.string().min(1).max(64),
+  })),
+  /** Counts every file, listed or not. */
+  totals: LeadTaskChangesSchema.omit({ at: true }),
+  notListed: z.number().int().nonnegative(),
+});
+export type LeadChangesReply = z.infer<typeof LeadChangesReplySchema>;
+
+/** `get_change_diff`: one file's patches. */
+export const LeadChangeDiffReplySchema = z.object({
+  path: z.string(),
+  oldPath: z.string().optional(),
+  diff: z.string(),
+  truncated: z.literal(true).optional(),
+});
+export type LeadChangeDiffReply = z.infer<typeof LeadChangeDiffReplySchema>;
 
 export const LeadAdvertSummarySchema = z.object({
   open: z.boolean(),
@@ -2030,18 +2110,16 @@ export type LeadAdvertSummary = z.infer<typeof LeadAdvertSummarySchema>;
 // App actions
 // ---------------------------------------------------------------------------
 
-const PlanAnswers = z
-  .array(
-    z.object({
-      questionId: Str(1, 8),
-      /** The card the question is on: question ids are numbered per card. */
-      needsYouId: Id.optional(),
-      optionId: Str(1, 8).optional(),
-      text: Str(1, USER_TEXT_MAX).optional(),
-    }),
-  )
-  .min(1)
-  .max(3);
+const QuestionAnswer = z.object({
+  questionId: Str(1, 8),
+  /** The card the question is on: question ids are numbered per card. */
+  needsYouId: Id.optional(),
+  optionId: Str(1, 8).optional(),
+  text: Str(1, USER_TEXT_MAX).optional(),
+});
+const CardAnswers = z.array(QuestionAnswer).min(1).max(MAX_CARD_QUESTIONS);
+/** One OK carries the answers to every card on the plan. */
+const PlanAnswers = z.array(QuestionAnswer).min(1).max(MAX_PLAN_QUESTIONS * MAX_CARD_QUESTIONS);
 
 const NeedsYouChoice = z.enum([
   "stop_task", "hand_to_fresh", "restart", "mark_done_anyway",
@@ -2096,7 +2174,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     text: Str(1, 1000).optional(),
     optionIds: z.array(Str(1, QUESTION_OPTION_ID_MAX)).min(1).max(QUESTION_OPTIONS_MAX).optional(),
     plainOptionIndex: z.number().int().min(0).max(3).optional(),
-    answers: PlanAnswers.optional(),
+    answers: CardAnswers.optional(),
   }),
   z.object({ kind: z.literal("drop_goal"), goalId: Id }),
   z.object({ kind: z.literal("step_in"), sessionId: Id }),
@@ -2119,6 +2197,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     offset: z.number().int().nonnegative().optional(),
   }),
   S({ kind: z.literal("get_answer"), taskId: Id }),
+  S({ kind: z.literal("get_changes"), taskId: Id }),
+  S({ kind: z.literal("get_change_diff"), taskId: Id, fileId: Str(1, 64) }),
   S({ kind: z.literal("todo_move"), taskId: Id, toPosition: z.number().int().min(1) }),
   S({ kind: z.literal("todo_drop"), taskId: Id }),
   S({ kind: z.literal("todo_ok"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
@@ -2188,6 +2268,8 @@ export interface WorkerTurnEndInfo {
   error?: unknown;
   reportTail: string;
   at: number;
+  /** The turn ended to wait for the agent's own background work (BackgroundWaits). */
+  awaitingBackground?: boolean;
 }
 /** The agent:question payload without its type and session id. */
 export interface WorkerQuestionInfo {

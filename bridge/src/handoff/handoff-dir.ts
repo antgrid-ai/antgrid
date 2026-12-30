@@ -528,6 +528,18 @@ export async function materializeHandoff(
   }
 }
 
+/** Writes one text file for an agent into `<folder>/.antgrid/handoff/<id>/`, out of
+ *  git's sight, over an earlier one of the same name. Returns its path inside the folder. */
+export async function placeHandoffFile(folder: string, id: string, name: string, text: string): Promise<string> {
+  assertSessionUuid(id);
+  const parts = [".antgrid", "handoff", id, name];
+  await assertNoLinks(folder, parts);
+  await mkdir(join(folder, ...parts.slice(0, -1)), { recursive: true });
+  await ensureHandoffExcluded(folder, id);
+  await writeFile(join(folder, ...parts), text);
+  return parts.join("/");
+}
+
 /** Removes a session's staging dir and its copy in the checkout. Best-effort and
  *  never throws: nothing a delete does may be blocked by leftover files. */
 export async function removeHandoff(sessionsDir: string | undefined, handoffRoot: string | undefined, id: string): Promise<void> {

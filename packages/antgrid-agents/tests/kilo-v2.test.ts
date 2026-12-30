@@ -11,6 +11,7 @@ import {
   installedKiloLine, kiloLineOf, parseKiloVersion, requireKiloV2, setKiloVersionProbe,
 } from "../src/agents/kilo/version";
 import type { HeadlessCommand, NamingModelProbe } from "../src/agents/types";
+import type { TerminalLaunchRequest } from "../src/agents/terminal-launch";
 import { createAgentRunScope } from "../src/run-scope";
 import { withAgentHost, type AgentHostServices, type AgentLogger } from "../src/host";
 import { BUILTIN_PLUGIN, commandLine, fakeServeProcess, locatedIn } from "./fixtures/opencode-serve";
@@ -68,9 +69,10 @@ describe("headless naming spawn", () => {
     expect(transcript().env).toMatchObject({ KILO_DB: ":memory:", KILO2_DB: ":memory:", OPENCODE_DB: ":memory:" });
   });
 
-  test("Kilo 7.x never receives the flag it rejects", () => {
+  test("Kilo 7.x never receives the flag it rejects, and skips a running daemon through the environment", () => {
     setKiloVersionProbe(() => "7.8.27\n");
     expect(transcript().cmd("p")).toEqual(["kilo", "run", "--agent", "plan", "p"]);
+    expect(transcript().env).toMatchObject({ KILO_NO_DAEMON: "1", KILO_DB: ":memory:" });
   });
 });
 
@@ -80,14 +82,14 @@ describe("terminal launch", () => {
     logger: log, stateDirectory: () => "unused", hookCommand: () => ({ binary: "unused", preargs: [] }),
     stripInheritedCertOverrides: (env) => env, killChildTree: async (child) => { child.kill(); },
   };
-  async function launch(version: string) {
+  async function launch(version: string, request: Partial<TerminalLaunchRequest> = {}) {
     setKiloVersionProbe(() => version);
     const directory = mkdtempSync(join(tmpdir(), "kilo-v2-terminal-"));
     const scope = createAgentRunScope({ runId: "t", isCurrent: () => true, emit() {} });
     try {
       return withAgentHost(host, () => prepareKiloTerminal({
         tool: "kilo", configured: { name: "kilo", command: "kilo" }, cwd: directory, storeDir: directory,
-        approvalPolicy: "default", conversation: { kind: "fresh" }, scope, signal: scope.signal,
+        approvalPolicy: "default", conversation: { kind: "fresh" }, scope, signal: scope.signal, ...request,
       }));
     } finally { await scope.dispose(); rmSync(directory, { recursive: true, force: true }); }
   }
@@ -100,6 +102,23 @@ describe("terminal launch", () => {
 
   test("Kilo 7.x starts exactly as before", async () => {
     expect((await launch("7.8.27")).args).not.toContain("--standalone");
+  });
+
+  // Kilo 7.x would otherwise attach to the user's daemon, which has neither the
+  // identity plugin nor the MCP servers.
+  test("every Kilo launch skips a running daemon and keeps its injected config", async () => {
+    const launches: Array<Partial<TerminalLaunchRequest>> = [
+      {},
+      { tool: undefined },
+      { conversation: { kind: "resume", sessionId: "ses_a" } },
+      { conversation: { kind: "fork", sourceSessionId: "ses_a" } },
+      { rawArgs: "--auto" },
+    ];
+    for (const request of launches) {
+      const { env } = await launch("7.8.27", request);
+      expect(env.KILO_NO_DAEMON).toBe("1");
+      expect(env.KILO_CONFIG).toBeDefined();
+    }
   });
 });
 

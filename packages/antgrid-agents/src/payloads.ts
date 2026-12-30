@@ -4,7 +4,7 @@ import { PERMISSION_COMMAND_MAX, PERMISSION_CWD_MAX, PERMISSION_NOTE_MAX } from 
 export const AgentErrorSchema = z.object({
   category: z.enum([
     "rate_limited", "server_error", "auth", "context_overflow",
-    "quota_exceeded", "network", "aborted", "unknown",
+    "quota_exceeded", "content_filter", "network", "aborted", "unknown",
   ]),
   message: z.string(),
   retryable: z.boolean(),
