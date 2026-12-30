@@ -122,7 +122,7 @@ describe("gate: lead task in the project folder", () => {
       if (!answer.ok) throw new Error(JSON.stringify(answer.error));
       return answer.result;
     };
-    const kept = { answers: [{ goals: [{ id: finished.goals[0].id, title: GOAL }], text: REPORT }] };
+    const kept = { answers: [{ goals: [{ id: finished.goals[0].id, title: GOAL }], text: REPORT, at: expect.any(Number) }] };
     expect(await readAnswer()).toEqual(kept);
     expect(done.needsYou.some((n: any) => n.kind === "lead_question" && n.resolvedAt === undefined)).toBe(false);
 
