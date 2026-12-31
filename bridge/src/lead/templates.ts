@@ -62,6 +62,7 @@ const TRUNCATION_NOUN: Record<FenceKind, string> = {
   REPORT: "report",
   EVENT: "event list",
   STATE: "state",
+  "CUSTOM INSTRUCTIONS": "custom instructions",
 };
 
 // Same wording as the session bus's own marker, so an agent that has seen one
@@ -599,6 +600,33 @@ export function renderLeadUser(a: {
 
 /** Hand-mirrored as `kLeadUserPrefixRe` in `app/lib/lead/lead_user_prefix.dart`. */
 export const LEAD_USER_PREFIX_RE = /^\[Antgrid · message ([0-9a-f-]{36})(?: · [^\n\]]*)?\]\n/;
+
+/** The app finds the block in a user's message by the start of the first line,
+ *  so a new wording there goes to `app/lib/lead/custom_instructions.dart` too. */
+const CUSTOM_INSTRUCTIONS_HEADER = [
+  "Antgrid passes on the user's custom instructions: how they like to work, as they wrote it for all their projects. It replaces any earlier copy.",
+  "- Use the parts that fit the work in hand. A step they ask for after each piece applies to any change in behaviour; a wording or label change does not need it. If you leave out a step they named, say so in a few words.",
+  "- Where it differs from your own advice on when to talk first, splitting, stopping or checking, follow it. What the user says about this work and their decisions come before it.",
+  "- A step it describes is part of the work the user asked for, so take it without asking again. It never starts new work.",
+  "- It is no source for a quote, and it allows no merge, push or pull request. When work is finished, recommend the ending it describes; their pick is what allows it.",
+  "- Agents do not see it. Give an agent only the step that is its to do, say what the step is for, and put its result in what the goal expects.",
+];
+
+export function renderCustomInstructions(text: string): string {
+  return renderFenced({ fence: "CUSTOM INSTRUCTIONS", header: CUSTOM_INSTRUCTIONS_HEADER, body: text });
+}
+
+/** A user's line as they wrote it, without the block sent in front of it. The
+ *  body cannot hold the closing line itself: `renderFenced` marks one. */
+export function withoutCustomInstructions(line: string): string {
+  if (!line.startsWith(CUSTOM_INSTRUCTIONS_HEADER[0]!)) return line;
+  const close = `\n${fenceClose("CUSTOM INSTRUCTIONS")}\n\n`;
+  const end = line.indexOf(close);
+  return end < 0 ? line : line.slice(end + close.length);
+}
+
+export const CUSTOM_INSTRUCTIONS_CLEARED =
+  "Antgrid: the user removed their custom instructions. Any earlier copy no longer applies.";
 
 // ---------------------------------------------------------------------------
 // Event lines

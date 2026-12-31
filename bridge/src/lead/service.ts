@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { AGENTS } from "antgrid-agents/builtins";
+import { readCustomInstructions } from "../custom-instructions";
 import { errorName } from "../line-key";
 import { sanitizeProvenanceLabel } from "../session-bus/delivery";
 import { logger } from "../logger";
@@ -59,7 +60,13 @@ import { withoutQuestionReports } from "./withdrawn-reports";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
 import { LeadDoneLog } from "./done-log";
-import { restartedTaskIds, withStateBlock } from "./state-header";
+import {
+  CUSTOM_INSTRUCTIONS_LOST,
+  customInstructionsAfterCompaction,
+  restartedTaskIds,
+  withCustomInstructions,
+  withStateBlock,
+} from "./state-header";
 import { workerModeFor } from "./worker-mode";
 import { stopAhead } from "./stops";
 import { LEAD_EVENT, isTaskDoneLine, renderLeadEvent, renderStopHolds, type EventTaskIds, type LeadEventName } from "./templates";
@@ -370,6 +377,10 @@ export class LeadService implements LeadServiceHost {
   private limitTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What the store's `customInstructionsRead` will hold once the writes under way have landed; the next line can go out before they do. */
+  private instructionsRead: { sessionId: string; seen: string | undefined } | undefined;
+  /** The last line handed over with custom instructions on it; `seen` until the Lead has it. */
+  private instructionsLine: { id: string; sessionId: string; seen?: string } | undefined;
   private readonly ctx: LeadCtx;
 
   constructor(deps: LeadServiceDeps) {
@@ -395,7 +406,7 @@ export class LeadService implements LeadServiceHost {
       canDeliver: (id) => this.canDeliver(id),
       // The state block is built when the Lead can read the line, so a retry carries a fresh one.
       inject: (line) => {
-        const outcome = deps.inject(withStateBlock(line as LeadQueuedLine, this.store.state(), now()));
+        const outcome = deps.inject(this.withInstructions(withStateBlock(line as LeadQueuedLine, this.store.state(), now())));
         if (outcome !== "refused" && line.id.startsWith(DECISIONS_LINE)) this.ctx.decisionTurns.add(line.sessionId);
         // An agent that does not announce its turns never confirms a line, so the hand-over is all the proof there is.
         if (outcome === "submitted" && line.sessionId === this.currentLeadId()) this.noteLeadRead(line);
@@ -899,11 +910,54 @@ export class LeadService implements LeadServiceHost {
     // Not delivered if the turn changed something: the Lead may already have acted on it.
     const retry = turn?.line !== undefined && turn.changes === 0 ? turn.line : undefined;
     if (unavailable) this.ctx.leadHeld = true;
-    if (retry) this.ctx.outbox.requeueFront(sessionId, retry);
+    if (retry) {
+      // The failed turn may or may not have left the copy in the conversation.
+      if (this.instructionsLine?.id === retry.id) this.setInstructionsRead(sessionId, CUSTOM_INSTRUCTIONS_LOST);
+      this.ctx.outbox.requeueFront(sessionId, retry);
+    }
     if (unavailable) this.becomeUnavailable(unavailable, outcome, at);
     else if (retry) this.unseeQuestions(retry);
     // Nothing to read again, and a turn that failed did not pass on the question: it could not finish.
     else this.passHeldQuestions(at, false, "lead_unavailable");
+  }
+
+  onLeadCompacted(sessionId: string): void {
+    if (this.disposed || this.store.unreadable || !this.isCurrentLeadRow(sessionId)) return;
+    const seen = this.instructionsSeen(sessionId);
+    const left = customInstructionsAfterCompaction(seen);
+    if (left !== undefined && left !== seen) this.setInstructionsRead(sessionId, left);
+    // A line on its way in can be summarised with the rest before the Lead reads it.
+    const sent = this.instructionsLine;
+    if (sent?.seen !== undefined) sent.seen = customInstructionsAfterCompaction(sent.seen);
+  }
+
+  onLeadConversationStarted(sessionId: string): void {
+    if (this.disposed || this.store.unreadable || !this.isCurrentLeadRow(sessionId)) return;
+    if (this.instructionsLine?.sessionId === sessionId) this.instructionsLine = undefined;
+    if (this.instructionsSeen(sessionId) !== undefined) this.setInstructionsRead(sessionId, undefined);
+  }
+
+  private instructionsSeen(sessionId: string): string | undefined {
+    if (this.instructionsRead?.sessionId === sessionId) return this.instructionsRead.seen;
+    const lead = this.store.state().lead;
+    return lead?.sessionId === sessionId ? lead.customInstructionsRead : undefined;
+  }
+
+  private setInstructionsRead(sessionId: string, seen: string | undefined): void {
+    this.instructionsRead = { sessionId, seen };
+    void this.mutate((d) => {
+      if (d.lead?.sessionId !== sessionId) return;
+      if (seen === undefined) delete d.lead.customInstructionsRead;
+      else d.lead.customInstructionsRead = seen;
+    }, { silent: true }).catch((err) => this.deps.reportError(err, "lead:setInstructionsRead"));
+  }
+
+  private withInstructions(line: LeadQueuedLine): LeadQueuedLine {
+    if (line.sessionId !== this.currentLeadId()) return line;
+    const added = withCustomInstructions(line, readCustomInstructions(this.deps.abDir), this.instructionsSeen(line.sessionId));
+    if (added.seen !== undefined) this.instructionsLine = { id: line.id, sessionId: line.sessionId, seen: added.seen };
+    else if (this.instructionsLine?.id === line.id) this.instructionsLine = undefined;
+    return added.line;
   }
 
   private beginLeadCompaction(): void {
@@ -1191,6 +1245,11 @@ export class LeadService implements LeadServiceHost {
 
   /** The line is the Lead's now, so a question it carries has been put in front of it. */
   private noteLeadRead(line: QueuedLine): void {
+    const sent = this.instructionsLine;
+    if (sent?.id === line.id && sent.seen !== undefined) {
+      this.setInstructionsRead(sent.sessionId, sent.seen);
+      delete sent.seen;
+    }
     // Not filtered on leadSeenAt here: a failed turn's unseeing can still be waiting
     // for the lock, and skipping on the mark it is about to clear would leave the
     // question held after the Lead has read it. Mutations apply in order.

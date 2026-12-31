@@ -1137,6 +1137,8 @@ export const LeadStoreStateSchema = z.object({
       freshFrom: Id.optional(),
       /** When the conversation now held was started fresh. Apart from `openedAt`, which a tool switch moves. */
       freshAt: Ms.optional(),
+      /** Which copy of the user's custom instructions this conversation was given: its revision, "none" once it was told they are gone, or "lost" when it may no longer hold the copy. Absent when it was given none. */
+      customInstructionsRead: z.string().max(64).optional(),
       closedAt: Ms.optional(),
       unavailable: z
         .object({
@@ -2356,6 +2358,10 @@ export interface LeadServiceApi {
   onWorkerTurnEnd(sessionId: string, info: WorkerTurnEndInfo): void;
   /** The Lead's own turn is ending; a question held for it goes to the user if it was read and not answered. */
   onLeadTurnEnding(sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void;
+  /** The Lead's vendor rewrote its context, so what it was told once may be gone. */
+  onLeadCompacted(sessionId: string): void;
+  /** The Lead's row is starting on an empty vendor conversation, so it holds nothing it was told before. */
+  onLeadConversationStarted(sessionId: string): void;
   onWorkerItem(sessionId: string, at: number): void;
   onWorkerPlan(sessionId: string, entries: ReadonlyArray<{ text: string; status: string }>, at: number): void;
   onWorkerPermissionRequest(sessionId: string, req: WorkerPermissionInfo): "held";

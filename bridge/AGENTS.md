@@ -447,6 +447,14 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   change code, and those still read them. Claude gets `claudeMdExcludes`, Codex
   `project_doc_max_bytes: 0`. Two files have no off switch in the vendor CLIs and still load: a
   managed `CLAUDE.md`, and Codex's own `~/.codex/AGENTS.md`.
+- **Custom instructions reach only the Lead, and authorize nothing.** The user's text
+  (`src/custom-instructions.ts`, one file per machine, read on every use) is added to a Lead line
+  as it is handed over. It is never stored in the outbox, a user message or `taskAuthorization`,
+  and never shown to a worker or logged. An unreadable file is not an empty text: it is neither
+  reported as removed nor written over. `lead.customInstructionsRead` records the copy this
+  conversation has read, so anything new that gives the Lead a fresh conversation must clear it.
+  The phone RPC passes the same gate as Memory's (`authorizeNativeApp`). The length limit is
+  mirrored by hand as `kCustomInstructionsMax` in `app/lib/lead/custom_instructions.dart`.
 - **A message behind a live project decision backs any number of tasks.** It is never evicted or
   cut while the decision lives; every other message keeps the limit on extra tasks.
 - **A Lead permission request is a Lead card.** A request the Lead's vendor raises (a

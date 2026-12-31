@@ -21,6 +21,7 @@ import { autoCloseDueAt } from "../cleanup-rules";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions } from "../decisions";
 import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
 import { openUserWaits } from "../lead-advert";
+import { readCustomInstructions } from "../../custom-instructions";
 import type { LeadCtx } from "../service";
 import { lastReportAt, queuedCause, slotUsage } from "../slots";
 import { stopAt } from "../stops";
@@ -430,8 +431,11 @@ async function overview(ctx: LeadCtx): Promise<Result> {
     recentlyDismissed,
     items: allItems,
   };
+  const instructions = readCustomInstructions(ctx.deps.abDir);
   const body = {
     nowMs: ctx.now(),
+    // Never cut below: after a handover or a compaction this can be the only copy the Lead has.
+    ...(instructions.ok && instructions.text !== "" ? { customInstructions: instructions.text } : {}),
     slots: {
       used: usage.used,
       limit: usage.limit,

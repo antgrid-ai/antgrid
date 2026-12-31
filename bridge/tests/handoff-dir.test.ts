@@ -13,6 +13,7 @@ import {
 import {
   assertSessionUuid, materializeHandoff, readPredecessorTask, removeHandoff, stageHandoff, stageLegacyText, stagingDir, sweepHandoffs,
 } from "../src/handoff/handoff-dir";
+import { renderCustomInstructions } from "../src/lead/templates";
 
 const ID = "11111111-2222-4333-8444-555555555555";
 const OTHER = "99999999-2222-4333-8444-555555555555";
@@ -154,6 +155,20 @@ describe("stageHandoff excerpt", () => {
     expect(excerpt).toContain("port the parser to rust");
     expect(excerpt).toContain("Starting with the lexer.");
     expect(manifest.warnings).toEqual([]);
+  });
+
+  it("shows the request without the custom instructions the bridge sent in front of it", async () => {
+    const store = tmp();
+    const manifest = await stage(store, writingSnapshot, "scroll", ID, undefined, {
+      events: async (_dir, _manifest, sink) => {
+        sink(user(`${renderCustomInstructions("Ask me first.")}\n\nport the parser to rust`, "fixture.jsonl:1"));
+        sink({ kind: "assistant", text: "Starting with the lexer.", at: "fixture.jsonl:2" });
+      },
+    });
+    const excerpt = readFileSync(join(stagingDir(store, ID), "excerpt.md"), "utf8");
+    expect(excerpt).toContain("port the parser to rust");
+    expect(excerpt).not.toContain("Ask me first.");
+    expect(manifest.originalTask?.text).toBe("port the parser to rust");
   });
 
   it("falls back to the scrollback excerpt when the parser throws", async () => {

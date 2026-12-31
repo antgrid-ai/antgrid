@@ -4,6 +4,7 @@
 // commands/* (they reach the service, which reaches this file).
 
 import { z } from "zod";
+import type { CustomInstructionsRead } from "../custom-instructions";
 import { logger } from "../logger";
 import { MAX_DELIVERY_CHARS } from "../session-bus/delivery";
 import { todoItemView, todosSummary, firstUnfinishedDep } from "./todo-order";
@@ -14,6 +15,8 @@ import { leadReportingDecisions, liveDecisionsFor, projectDecisions } from "./de
 import { openUserWaits } from "./lead-advert";
 import type { LeadQueuedLine } from "./outbox";
 import {
+  CUSTOM_INSTRUCTIONS_CLEARED,
+  renderCustomInstructions,
   renderLeadStateBlock,
   type LeadStateGoalView,
   type LeadStateTaskView,
@@ -178,6 +181,36 @@ export function withStateBlock(line: LeadQueuedLine, state: LeadStoreState, now:
   const block = renderLeadStateBlock(view, Math.min(STATE_BLOCK_MAX, MAX_DELIVERY_CHARS - line.text.length - 2));
   log.debug({ kind: line.kind, tasks: view.tasks.length, omitted: view.omitted, chars: block.length }, "lead_state_block");
   return { ...line, text: `${line.text}\n\n${block}` };
+}
+
+/** The conversation was given a copy and may hold it or not, as after a compaction. */
+export const CUSTOM_INSTRUCTIONS_LOST = "lost";
+const NO_CUSTOM_INSTRUCTIONS = "none";
+
+/** `seen` as in {@link withCustomInstructions}. */
+export function customInstructionsAfterCompaction(seen: string | undefined): string | undefined {
+  return seen === undefined || seen === NO_CUSTOM_INSTRUCTIONS ? seen : CUSTOM_INSTRUCTIONS_LOST;
+}
+
+/** Adds the user's custom instructions, or the note that they are gone, to a
+ *  line whose reader has not been given the current copy. `seen` in the result is
+ *  what its conversation has been given once it has read the line; absent when
+ *  the line carries nothing extra.
+ *
+ *  In front of the user's own words, so those stay last, and behind the facts of
+ *  a report, which `withStateBlock` has already sized. The delivery limit bounds
+ *  what others can write into a line and does not count this text. */
+export function withCustomInstructions(
+  line: LeadQueuedLine,
+  current: CustomInstructionsRead,
+  seen: string | undefined,
+): { line: LeadQueuedLine; seen?: string } {
+  if (!current.ok || current.revision === seen) return { line };
+  const cleared = current.text === "";
+  if (cleared && seen === undefined) return { line };
+  const block = cleared ? CUSTOM_INSTRUCTIONS_CLEARED : renderCustomInstructions(current.text);
+  const text = line.kind === "lead-user" ? `${block}\n\n${line.text}` : `${line.text}\n\n${block}`;
+  return { line: { ...line, text }, seen: current.revision };
 }
 
 /** The tasks a restart interrupted, in the order the owner made them. */

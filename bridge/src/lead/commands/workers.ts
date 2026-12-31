@@ -1462,6 +1462,7 @@ async function replaceLeadRow(
       const freshAt = event === "lead_started_fresh" ? at : freshStartedAt(d.lead);
       if (freshAt !== undefined) d.lead.freshAt = freshAt;
       d.lead.openedAt = at;
+      delete d.lead.customInstructionsRead;
       if (event === "lead_started_fresh") d.lead.freshFrom = oldId;
       else delete d.lead.freshFrom;
       if (!wasPaused) d.lead.status = "running";
