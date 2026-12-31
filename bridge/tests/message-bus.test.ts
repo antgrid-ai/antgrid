@@ -190,13 +190,6 @@ describe("MessageBus.getSnapshot", () => {
     expect(snap.map((m) => m.type).sort()).toEqual(["agent:status", "git:status"]);
   });
 
-  test("returns all cached state frames when called with ['*']", () => {
-    const bus = new MessageBus();
-    const git = createMessage("git:status", { projectId: "p1", files: [] });
-    bus.publish(git, "control");
-    expect(bus.getSnapshot(["*"]).map((m) => m.type)).toEqual(["git:status"]);
-  });
-
   test("returns empty array when nothing has been cached for the type yet", () => {
     const bus = new MessageBus();
     expect(bus.getSnapshot(["git:status"])).toEqual([]);

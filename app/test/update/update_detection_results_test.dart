@@ -123,14 +123,6 @@ void main() {
     });
   }
 
-  test('unpublished iOS storefront is unsupported', () async {
-    final service = IosAppStoreUpdateService(
-      httpClient: MockClient((_) async => http.Response('{"results":[]}', 200)),
-      systemVersion: () async => '18',
-    );
-    expect((await service.check()).status, UpdateCheckStatus.unsupported);
-  });
-
   for (final failure in ['malformed', 'offline', 'timeout', 'unsupported']) {
     test('Android $failure never claims up to date or starts a flow', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;

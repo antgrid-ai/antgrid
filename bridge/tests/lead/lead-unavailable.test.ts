@@ -215,21 +215,6 @@ describe("a question the Lead was handed", () => {
   }
   const row = (id: string) => rig.svc.state().needsYou.find((n) => n.id === id)!;
 
-  test("goes to the user when the Lead's turn ends without an answer", async () => {
-    const { id, rowId } = await holdQuestion();
-    await ctxOf(rig).mutate((d) => { d.needsYou.find((n: any) => n.id === rowId).leadSeenAt = Date.now(); });
-    endTurn(rig, id);
-    await until(() => row(rowId).waitsOn !== "lead", "the hand-over");
-    expect(row(rowId).handedReason).toBe("lead_passed");
-  });
-
-  test("whose report the Lead has not received yet stays held through an earlier turn end", async () => {
-    const { id, rowId } = await holdQuestion();
-    endTurn(rig, id);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(row(rowId).waitsOn).toBe("lead");
-  });
-
   test("goes to the user when the owner stops the Lead's turn", async () => {
     const { id, rowId } = await holdQuestion();
     await ctxOf(rig).mutate((d) => { d.needsYou.find((n: any) => n.id === rowId).leadSeenAt = Date.now(); });

@@ -90,37 +90,6 @@ void main() {
       expect(find.text('Loading files…'), findsOneWidget);
     });
 
-    testWidgets('shows tree view when tree data is available', (tester) async {
-      const tree = FileNode(
-        name: 'project',
-        path: 'project',
-        type: FileNodeType.directory,
-        children: [
-          FileNode(
-            name: 'src',
-            path: 'project/src',
-            type: FileNodeType.directory,
-          ),
-          FileNode(
-            name: 'README.md',
-            path: 'project/README.md',
-            type: FileNodeType.file,
-            extension: 'md',
-          ),
-        ],
-      );
-
-      final state = const FileTreeState(root: tree);
-
-      await tester.pumpWidget(
-        await buildTestWidget(treeState: AsyncData(state)),
-      );
-      await tester.pump();
-
-      expect(find.text('src'), findsOneWidget);
-      expect(find.text('README.md'), findsOneWidget);
-    });
-
     testWidgets(
       'shows loading (no red ErrorWidget, no unhandled exception) while the '
       'session is still constructing',
@@ -169,15 +138,6 @@ void main() {
       // The error object is not copy; only errors that carry a message for
       // the user are shown.
       expect(find.textContaining('Connection failed'), findsNothing);
-    });
-
-    testWidgets('shows loading while the root has not arrived', (tester) async {
-      await tester.pumpWidget(
-        await buildTestWidget(treeState: const AsyncData(FileTreeState())),
-      );
-      await tester.pump();
-
-      expect(find.byType(CarbonLoading), findsOneWidget);
     });
   });
 

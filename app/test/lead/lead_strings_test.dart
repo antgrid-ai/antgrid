@@ -257,11 +257,6 @@ void main() {
     }
   });
 
-  test('refusals read as plain sentences', () {
-    expect(leadErrorText('LEAD_NOT_OPEN'), kLeadNotRunning);
-    expect(leadErrorText('NOTHING_TO_MERGE'), kLeadRequestRefused);
-  });
-
   test('the done card names the branch and the pull request link', () {
     expect(leadDoneOnBranch('feat/x'), 'The work is on feat/x');
     expect(kLeadOpenPr, 'Open pull request');

@@ -34,17 +34,6 @@ void main() {
       expect(textRead, isFalse);
     });
 
-    test('image wins over text the clipboard also carries', () async {
-      final attached = <PastedImage>[];
-      final result = await resolveComposerPaste(
-        readImage: () async => image(),
-        onImagePasted: attached.add,
-        readText: () => text('<img src=...>'),
-      );
-      expect(result, isNull);
-      expect(attached, hasLength(1));
-    });
-
     test('no image → text pastes unchanged', () async {
       final attached = <PastedImage>[];
       final result = await resolveComposerPaste(

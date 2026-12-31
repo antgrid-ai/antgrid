@@ -45,12 +45,7 @@ Future<void> _runBestEffortSteps(
 /// final-status cache file; awaiting it first guarantees write-then-purge so
 /// the status clear below can't lose a race to a still-in-flight write.
 ///
-/// Deliberately NOT cleared: drawer order / collapsed-state stores. They're
-/// filtered-on-read (a dead id never matches a live entry) and self-prune on
-/// the next reorder/toggle, so they leak nothing that can resurface — only a
-/// harmless dead id that costs a few bytes until the next drawer interaction.
-///
-/// Preview origin owners are likewise left alone: they are keyed by port, so a
+/// Deliberately NOT cleared: preview origin owners. They are keyed by port, so a
 /// removed project's id left in the map can only cause one extra clear, while
 /// dropping its record would make the port read as clean with its data still
 /// on disk.
@@ -115,9 +110,8 @@ void _logPurgeFailure(String store, Object error) {
 /// let a late write land behind the purge.
 ///
 /// Deliberately NOT cleared:
-///   - The local project list, drawer order and collapsed set. These name
-///     folders on THIS machine and opaque ids; they are filtered on read and
-///     hold nothing an agent reported (same reasoning as [purgeEntryState]).
+///   - The local project list. It names folders on THIS machine and holds
+///     nothing an agent reported.
 ///     Local projects' preferences (expanded folders, split ratio, selected
 ///     tab) survive for the same reason — [clearAccountScoped] filters the
 ///     shared preferences.json by the current local project list rather than

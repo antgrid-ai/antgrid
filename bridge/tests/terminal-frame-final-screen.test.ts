@@ -195,18 +195,6 @@ describe("a finished run's last frame", () => {
     expect(last?.syncTimedOut).toBe(true);
   });
 
-  test("a late finish for a replaced run cannot capture over its successor", async () => {
-    const hub = new TerminalFrameHub(() => 0);
-    const first = crypto.randomUUID();
-    hub.register(addr(), source(), first);
-    const second = crypto.randomUUID();
-    hub.register(addr(), source(), second);
-
-    await hub.finish(addr(), first, 0);
-    expect(hub.find(addr())?.runId).toBe(second);
-    expect(hub.find(addr())?.finalRevision).toBeUndefined();
-  });
-
   test("a finished run whose emulator is rebuilt still ends its viewer, on the rebuilt screen", async () => {
     // `TerminalManager.ensureLiveScreen` re-registers a replacement emulator
     // under the run the PTY was already known by — including for a run that

@@ -335,10 +335,4 @@ void main() {
     expect(find.text('Waiting \u00b7 the orchestrator is paused'), findsWidgets);
     expect(find.textContaining('Waiting for a slot'), findsNothing);
   });
-
-  testWidgets('waiting tasks are not counted under Needs you', (tester) async {
-    await _pump(tester, size: const Size(1280, 800));
-    expect(_header('Needs you \u00b7 2'), findsOneWidget);
-    expect(_header('Waiting \u00b7 4'), findsOneWidget);
-  });
 }

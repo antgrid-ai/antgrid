@@ -67,77 +67,75 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  for (final choice in ['Remind Me Later', 'Skip This Version']) {
-    testWidgets('$choice releases busy state and allows another update', (
-      tester,
-    ) async {
-      late BuildContext context;
-      await tester.pumpWidget(
-        Builder(
-          builder: (value) {
-            context = value;
-            return const SizedBox.shrink();
-          },
+  testWidgets('a dismissed prompt releases busy state and allows another update', (
+    tester,
+  ) async {
+    late BuildContext context;
+    await tester.pumpWidget(
+      Builder(
+        builder: (value) {
+          context = value;
+          return const SizedBox.shrink();
+        },
+      ),
+    );
+    final appcast = _Appcast();
+    final strategy = _ActiveMacStrategy(sparkle: sparkle, appcast: appcast);
+    final container = ProviderContainer(
+      overrides: [
+        updateStrategyProvider.overrideWithValue(strategy),
+        updateInstallControllerProvider.overrideWith(
+          SpyUpdateInstallController.new,
         ),
-      );
-      final appcast = _Appcast();
-      final strategy = _ActiveMacStrategy(sparkle: sparkle, appcast: appcast);
-      final container = ProviderContainer(
-        overrides: [
-          updateStrategyProvider.overrideWithValue(strategy),
-          updateInstallControllerProvider.overrideWith(
-            SpyUpdateInstallController.new,
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      final controller = container.read(updateCheckControllerProvider.notifier);
-      expect(
-        (await controller.checkManually()).status,
-        UpdateCheckStatus.available,
-      );
-      expect(launches, isEmpty);
+      ],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(updateCheckControllerProvider.notifier);
+    expect(
+      (await controller.checkManually()).status,
+      UpdateCheckStatus.available,
+    );
+    expect(launches, isEmpty);
 
-      expect(await strategy.install(context), UpdateInstallResult.handedOff);
-      await tester.pump();
-      expect(sparkle.flowRunning, isTrue);
-      expect(launches, hasLength(1));
-      expect((launches.single.arguments as Map)['inBackground'], isFalse);
-      expect(
-        container.read(updateCheckControllerProvider).result?.status,
-        UpdateCheckStatus.downloading,
-      );
-      expect(
-        (await controller.checkManually()).status,
-        UpdateCheckStatus.downloading,
-      );
-      expect(await strategy.install(context), UpdateInstallResult.notInstalled);
-      expect(launches, hasLength(1));
-      expect(appcast.checks, 1);
+    expect(await strategy.install(context), UpdateInstallResult.handedOff);
+    await tester.pump();
+    expect(sparkle.flowRunning, isTrue);
+    expect(launches, hasLength(1));
+    expect((launches.single.arguments as Map)['inBackground'], isFalse);
+    expect(
+      container.read(updateCheckControllerProvider).result?.status,
+      UpdateCheckStatus.downloading,
+    );
+    expect(
+      (await controller.checkManually()).status,
+      UpdateCheckStatus.downloading,
+    );
+    expect(await strategy.install(context), UpdateInstallResult.notInstalled);
+    expect(launches, hasLength(1));
+    expect(appcast.checks, 1);
 
-      // Both choices finish normally: no error or no-update event is emitted.
-      await finishCycle();
-      await tester.pump();
-      expect(sparkle.flowRunning, isFalse);
-      expect(
-        container.read(updateCheckControllerProvider).result?.status,
-        UpdateCheckStatus.available,
-      );
-      expect(container.read(updateAvailableProvider), isTrue);
-      expect(
-        (await controller.checkManually()).status,
-        UpdateCheckStatus.available,
-      );
-      expect(appcast.checks, 2);
+    // Both choices finish normally: no error or no-update event is emitted.
+    await finishCycle();
+    await tester.pump();
+    expect(sparkle.flowRunning, isFalse);
+    expect(
+      container.read(updateCheckControllerProvider).result?.status,
+      UpdateCheckStatus.available,
+    );
+    expect(container.read(updateAvailableProvider), isTrue);
+    expect(
+      (await controller.checkManually()).status,
+      UpdateCheckStatus.available,
+    );
+    expect(appcast.checks, 2);
 
-      expect(await strategy.install(context), UpdateInstallResult.handedOff);
-      await tester.pump();
-      expect(launches, hasLength(2));
-      expect(sparkle.flowRunning, isTrue);
-      await finishCycle();
-      expect(sparkle.flowRunning, isFalse);
-    }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
-  }
+    expect(await strategy.install(context), UpdateInstallResult.handedOff);
+    await tester.pump();
+    expect(launches, hasLength(2));
+    expect(sparkle.flowRunning, isTrue);
+    await finishCycle();
+    expect(sparkle.flowRunning, isFalse);
+  }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
 
   testWidgets('error callbacks cannot release a cycle before it finishes', (
     tester,

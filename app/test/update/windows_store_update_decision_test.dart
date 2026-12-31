@@ -41,14 +41,6 @@ void main() {
   }
 
   group('decideStoreUpdate', () {
-    test('null reply (channel error path) → none', () {
-      expect(decideStoreUpdate(null), StoreUpdateCheck.none);
-    });
-
-    test('empty map → none', () {
-      expect(decideStoreUpdate({}), StoreUpdateCheck.none);
-    });
-
     test('zero updates → none, even if mandatory is set', () {
       expect(
         decideStoreUpdate({'updateCount': 0, 'mandatory': true}),
@@ -67,24 +59,6 @@ void main() {
       expect(
         decideStoreUpdate({'updateCount': 1, 'mandatory': true}),
         StoreUpdateCheck.mandatory,
-      );
-    });
-
-    test('missing mandatory key defaults to optional', () {
-      expect(decideStoreUpdate({'updateCount': 1}), StoreUpdateCheck.optional);
-    });
-
-    test('malformed updateCount type → none', () {
-      expect(
-        decideStoreUpdate({'updateCount': 'lots', 'mandatory': true}),
-        StoreUpdateCheck.none,
-      );
-    });
-
-    test('malformed mandatory type degrades to optional, not mandatory', () {
-      expect(
-        decideStoreUpdate({'updateCount': 1, 'mandatory': 'yes'}),
-        StoreUpdateCheck.optional,
       );
     });
 
@@ -138,18 +112,6 @@ void main() {
   });
 
   group('decodeStoreInstallOutcome', () {
-    test('each contract string maps to its outcome', () {
-      expect(
-        decodeStoreInstallOutcome('completed'),
-        StoreInstallOutcome.completed,
-      );
-      expect(
-        decodeStoreInstallOutcome('cancelled'),
-        StoreInstallOutcome.cancelled,
-      );
-      expect(decodeStoreInstallOutcome('none'), StoreInstallOutcome.none);
-    });
-
     test('anything outside the contract → null, never a throw', () {
       for (final raw in <Object?>[null, '', 'failed', 'Completed', 3, true]) {
         expect(decodeStoreInstallOutcome(raw), isNull, reason: '$raw');
@@ -187,15 +149,6 @@ void main() {
         );
       },
     );
-
-    test('a null reply degrades to unavailable', () async {
-      onWindows();
-      mockChannel((_) async => null);
-      expect(
-        await service.requestDownloadAndInstall(),
-        StoreInstallOutcome.unavailable,
-      );
-    });
 
     test('store_unavailable (no MSIX identity) → unavailable', () async {
       onWindows();

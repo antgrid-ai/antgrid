@@ -9,7 +9,6 @@ import '../storage/recent_agents_store.dart';
 import 'account_agents.dart';
 import 'demo_mode.dart';
 import 'device_provisioning.dart';
-import 'drawer_order.dart';
 import 'projects.dart';
 import 'recent_agents.dart';
 
@@ -54,33 +53,8 @@ List<DrawerEntry> mergeDrawerEntries({
   ];
 }
 
-/// Applies a user-defined ordering to [entries]. Ids from [order] that match
-/// an entry come first (in order); any entries whose id isn't in [order] are
-/// appended in their original source order. Stale ids (in [order] but not in
-/// [entries]) are silently skipped.
-List<DrawerEntry> applyDrawerOrder(
-  List<DrawerEntry> entries,
-  List<String> order,
-) {
-  if (order.isEmpty) return entries;
-  final byId = {for (final e in entries) e.id: e};
-  final result = <DrawerEntry>[];
-  final used = <String>{};
-  for (final id in order) {
-    final e = byId[id];
-    if (e != null) {
-      result.add(e);
-      used.add(id);
-    }
-  }
-  for (final e in entries) {
-    if (!used.contains(e.id)) result.add(e);
-  }
-  return List.unmodifiable(result);
-}
-
-/// Merged + user-ordered drawer list. Re-derives whenever projects, recent
-/// agents, inventory, or the persisted order change.
+/// Merged drawer list. Re-derives whenever projects, recent agents or the
+/// inventory change.
 ///
 /// A loading or errored [accountAgentsProvider] keeps its PREVIOUS inventory —
 /// `AsyncValue.value` retains it — so the drawer renders immediately with
@@ -100,15 +74,11 @@ final drawerEntriesProvider = Provider<List<DrawerEntry>>((ref) {
   final remotes = ref.watch(recentAgentsProvider);
   final inventory = ref.watch(accountAgentsProvider).value ?? const [];
   final localUuid = ref.watch(localDeviceUuidProvider).value;
-  final order = ref.watch(drawerOrderProvider);
-  return applyDrawerOrder(
-    mergeDrawerEntries(
-      locals: locals,
-      remotes: remotes,
-      inventory: inventory,
-      localDeviceUuid: localUuid,
-    ),
-    order,
+  return mergeDrawerEntries(
+    locals: locals,
+    remotes: remotes,
+    inventory: inventory,
+    localDeviceUuid: localUuid,
   );
 });
 

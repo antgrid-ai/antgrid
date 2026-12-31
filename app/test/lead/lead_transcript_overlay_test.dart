@@ -235,17 +235,6 @@ void main() {
     expect(line(9).retried, isTrue);
   });
 
-  test('drops report and event deliveries', () {
-    final rows = <TranscriptRow>[
-      _user(1),
-      _reply(1),
-      _user(3, text: '$kLeadReportPrefix${'Rate limit'}", goal(s) none.'),
-      _user(4, text: '$kLeadEventPrefix (newest last).'),
-    ];
-    final out = LeadRowMerger().merge(rows, _state(const []), raw: false);
-    expect(_labels(out), ['u1', 'a1']);
-  });
-
   test('drops question deliveries, alone or leading a merged batch', () {
     final rows = <TranscriptRow>[
       _user(1),
@@ -497,29 +486,6 @@ void main() {
       );
       expect(_lines(out).keys, ['a1']);
     });
-
-    test('is not in a closed chat', () {
-      final out = LeadRowMerger().filterOnly([
-        _user(1),
-        _reply(1),
-      ], raw: false);
-      expect(_lines(out), isEmpty);
-    });
-  });
-
-  test('a reading with nothing to say adds no line', () {
-    final out = LeadRowMerger().merge(
-      base,
-      _state(
-        [_task('t1', 1)],
-        userMessages: [
-          leadUserMessageJson(_id(1), taskId: 't1', binding: 'lead'),
-          leadUserMessageJson(_id(2), triage: leadTriageJson()),
-        ],
-      ),
-      raw: false,
-    );
-    expect(_lines(out), isEmpty);
   });
 
   test('draft confirm is full only when it is the only task', () {
@@ -611,20 +577,6 @@ void main() {
       );
     });
 
-    test('a REPORT delivery holding an answer makes no bubble', () {
-      final rows = <TranscriptRow>[
-        _user(1),
-        _reply(1),
-        _user(
-          3,
-          text:
-              '${kLeadReportPrefix}Rate limit", goal(s) none.\nThe user answered: A.\n\n[STATE]\nx',
-        ),
-      ];
-      final out = LeadRowMerger().merge(rows, _full(const []), raw: false);
-      expect(_labels(out), ['u1', 'a1']);
-    });
-
     test('report-plus-STATE and event-plus-STATE rows are hidden in chat and '
         'shown in raw', () {
       final rows = <TranscriptRow>[
@@ -659,15 +611,6 @@ void main() {
         raw: false,
       );
       expect(_lines(out)['a2']?.assumed, 'the staging server');
-    });
-
-    test('an unanswered message gets no line', () {
-      final out = LeadRowMerger().merge(
-        [_user(1), _working],
-        _full(const [], userMessages: [_msg(1)]),
-        raw: false,
-      );
-      expect(_labels(out), ['u1', 'working']);
     });
 
     test('the answer caption sits above the answer bubble', () {

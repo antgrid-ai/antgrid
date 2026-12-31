@@ -1,5 +1,4 @@
 import 'package:antgrid/window/window_capabilities.dart';
-import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -43,11 +42,6 @@ void main() {
   });
 
   group('titleBarLeftInset', () {
-    test('reserves 78px for macOS traffic lights', () {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      expect(titleBarLeftInset, 78.0);
-    });
-
     test('is zero elsewhere', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       expect(titleBarLeftInset, 0.0);
@@ -55,15 +49,4 @@ void main() {
       expect(titleBarLeftInset, 0.0);
     });
   });
-
-  test(
-    'titleBarHeight margins the small search field by spacing02 on top and bottom',
-    () {
-      expect(titleBarHeight, 40.0);
-      expect(
-        titleBarHeight,
-        CarbonFieldSize.small.height + CarbonSpacing.spacing02 * 2,
-      );
-    },
-  );
 }

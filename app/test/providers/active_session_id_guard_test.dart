@@ -40,12 +40,6 @@ void main() {
     expect(container.read(activeSessionIdProvider), 'a');
   });
 
-  test('an ordinary session is selected normally', () {
-    final container = _container([_entry('a'), _entry('b')]);
-    container.read(activeSessionIdProvider.notifier).set('b');
-    expect(container.read(activeSessionIdProvider), 'b');
-  });
-
   // Bootstrap: the id is chosen before the project's session list has landed,
   // so a guard demanding presence would drop every one of those writes.
   test('an id the app has never seen is written through', () {

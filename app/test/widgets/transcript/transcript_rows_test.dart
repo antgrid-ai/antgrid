@@ -592,19 +592,6 @@ void main() {
       expect(assistant.usage?.totalTokens, 1200);
     });
 
-    test('item-anchored usage attaches to its assistant message', () {
-      final rows = deriveRows(
-        settledTurn(
-          usageByItem: {'a1': const AgentTokenUsage(totalTokens: 900)},
-        ),
-        expandedTurnIds: const {'t1'},
-      );
-      final message = rows.whereType<MessageRowData>().singleWhere(
-        (row) => row.rowKey == 'msg:a1',
-      );
-      expect(message.usage?.totalTokens, 900);
-    });
-
     test('item-anchored footer suppresses the turn-level one', () {
       final rows = deriveRows(
         settledTurn(
@@ -618,17 +605,6 @@ void main() {
       );
       expect(usages.length, 1);
       expect(usages.single.usage?.totalTokens, 900);
-    });
-
-    test('folded turn keeps its turn-level footer', () {
-      final rows = deriveRows(
-        settledTurn(
-          usageByTurn: {'t1': const AgentTokenUsage(totalTokens: 1200)},
-        ),
-        expandedTurnIds: const {},
-      );
-      final assistant = rows.whereType<MessageRowData>().last;
-      expect(assistant.usage?.totalTokens, 1200);
     });
 
     test('folded tool-only turn keeps a standalone usage fallback', () {

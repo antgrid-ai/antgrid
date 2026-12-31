@@ -23,22 +23,6 @@ void main() {
       expect(s.canPublish, isFalse);
     });
 
-    test('offers Publish, not Push, for a branch with no upstream', () {
-      const s = GitSyncState(branch: 'feature', hasRemote: true);
-      expect(s.canPublish, isTrue);
-      // Push means "send commits the upstream lacks", and there is no upstream
-      // to measure against — the two must never both be offered.
-      expect(s.canPush, isFalse);
-      expect(s.canPull, isFalse);
-    });
-
-    test('offers nothing in a repository with no remote', () {
-      const s = GitSyncState(branch: 'main');
-      expect(s.canPublish, isFalse);
-      expect(s.canPush, isFalse);
-      expect(s.canPull, isFalse);
-    });
-
     test('renders no remote ref label when only one half resolved', () {
       const s = GitSyncState(branch: 'main', remote: 'origin');
       // A dangling "origin/" would reach user-visible copy.

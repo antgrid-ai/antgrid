@@ -58,13 +58,6 @@ describe("lead message registration", () => {
     expect(descriptor).toContain("leadUnavailable:");
   });
 
-  test("the persisted row and the wire row agree on the lead fields", () => {
-    const persisted = src("session-manager.ts");
-    expect(persisted).toMatch(/role\?: "lead" \| "unreadable";/);
-    expect(persisted).toMatch(/leadTaskId\?: string;/);
-    expect(src("protocol.ts")).toContain('role: z.enum(["lead", "unreadable"]).optional()');
-  });
-
   test("the lead kinds are not in the bus DeliveryKindSchema", () => {
     const bus = new Set<string>(DeliveryKindSchema.options);
     for (const kind of LeadDeliveryKindSchema.options) expect(bus.has(kind)).toBe(false);

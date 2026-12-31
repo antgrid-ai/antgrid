@@ -6,7 +6,6 @@ import 'package:antgrid/providers/agent_transport.dart' show selectedTargetProvi
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
-import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
@@ -64,19 +63,6 @@ void main() {
     expect(sent.single.keys.toSet(), {'kind', 'text', 'targetTaskId'});
     expect(sent.single['kind'], 'say');
     expect(sent.single['text'], 'hello');
-  });
-
-  testWidgets('setCleanupAfter sends the days, and a null days for never', (
-    tester,
-  ) async {
-    final sent = <Map<String, Object?>>[];
-    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
-      await a.setCleanupAfter(LeadCleanupAfter.threeDays);
-      await a.setCleanupAfter(LeadCleanupAfter.never);
-    });
-    expect(sent.first, {'kind': 'set_cleanup_after', 'days': 3});
-    expect(sent.last.containsKey('days'), isTrue);
-    expect(sent.last['days'], isNull);
   });
 
   test('the close preview reads what goes, the branches kept and why', () async {
@@ -572,26 +558,6 @@ void main() {
       'needsYouId': 'ny2',
       'choice': 'answer',
     });
-  });
-
-  testWidgets('listBranches sends the bare action', (tester) async {
-    final sent = <Map<String, Object?>>[];
-    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
-      await a.listBranches();
-    });
-    expect(sent, [
-      {'kind': LeadActionKind.listBranches},
-    ]);
-  });
-
-  testWidgets('returnToLead encodes the session id', (tester) async {
-    final sent = <Map<String, Object?>>[];
-    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
-      await a.returnToLead('w1');
-    });
-    expect(sent, [
-      {'kind': LeadActionKind.returnToLead, 'sessionId': 'w1'},
-    ]);
   });
 
   testWidgets('editDraft carries the base only when given', (tester) async {

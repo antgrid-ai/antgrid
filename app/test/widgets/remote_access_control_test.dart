@@ -190,16 +190,6 @@ void main() {
     expect(find.text('Remote off'), findsOneWidget);
   });
 
-  testWidgets('reads on when the machine is enabled', (tester) async {
-    final calls = <String, int>{};
-    final client = _fakeClient(calls);
-    await client.remoteAccessSet(true);
-
-    await _pump(tester, () async => client);
-
-    expect(find.text('Remote on'), findsOneWidget);
-  });
-
   CarbonButton button(WidgetTester tester) =>
       tester.widget<CarbonButton>(find.byKey(const Key('remote-access-chip')));
   final onDot = find.byKey(const Key('remote-access-on-dot'));

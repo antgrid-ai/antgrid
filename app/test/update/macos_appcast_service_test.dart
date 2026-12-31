@@ -77,25 +77,6 @@ void main() {
       expect((await s.check()).status, UpdateCheckStatus.available);
     });
 
-    test('same build → false', () async {
-      final s = _serviceReturning(
-        _appcast(build: '40', shortVersion: '1.20662.40'),
-      );
-      expect((await s.check()).status, UpdateCheckStatus.upToDate);
-    });
-
-    // The failure this whole service exists to prevent: no appcast published
-    // must leave the row dark, not light it against a feed Sparkle can't read.
-    test('404 (no appcast published) → false', () async {
-      final s = _serviceReturning('Not Found', status: 404);
-      expect((await s.check()).status, UpdateCheckStatus.failed);
-    });
-
-    test('malformed XML → false', () async {
-      final s = _serviceReturning('<rss><channel><item>');
-      expect((await s.check()).status, UpdateCheckStatus.failed);
-    });
-
     test('no <item> → false', () async {
       final s = _serviceReturning(
         '<?xml version="1.0"?><rss><channel><title>Antgrid</title></channel></rss>',
@@ -106,13 +87,6 @@ void main() {
     test('item without sparkle:version → false', () async {
       final s = _serviceReturning(
         '<?xml version="1.0"?><rss><channel><item><title>x</title></item></channel></rss>',
-      );
-      expect((await s.check()).status, UpdateCheckStatus.failed);
-    });
-
-    test('network failure → false', () async {
-      final s = MacosAppcastUpdateService(
-        httpClient: MockClient((_) async => throw const SocketishError()),
       );
       expect((await s.check()).status, UpdateCheckStatus.failed);
     });

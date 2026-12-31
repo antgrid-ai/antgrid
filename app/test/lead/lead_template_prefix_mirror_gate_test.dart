@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:antgrid/lead/lead_transcript_overlay.dart';
-import 'package:antgrid/lead/lead_user_prefix.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _path = '../bridge/src/lead/templates.ts';
@@ -9,14 +8,6 @@ const _path = '../bridge/src/lead/templates.ts';
 void main() {
   late String source;
   setUpAll(() => source = File(_path).readAsStringSync());
-
-  test('the user prefix pattern equals LEAD_USER_PREFIX_RE', () {
-    final m = RegExp(
-      r'LEAD_USER_PREFIX_RE\s*=\s*/(.+)/([a-z]*);',
-    ).firstMatch(source);
-    expect(m, isNotNull, reason: '$_path: LEAD_USER_PREFIX_RE literal missing');
-    expect(m!.group(1), kLeadUserPrefixPattern);
-  });
 
   test('the report template starts with kLeadReportPrefix', () {
     expect(

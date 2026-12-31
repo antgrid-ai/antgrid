@@ -28,13 +28,6 @@ void main() {
     expect(c.read(selectedRegistrationIdProvider), 'proj-1');
   });
 
-  test('selectedRegistrationIdProvider is null without a typed target', () {
-    final c = ProviderContainer();
-    addTearDown(c.dispose);
-
-    expect(c.read(selectedRegistrationIdProvider), isNull);
-  });
-
   test('selectedRegistrationIdProvider follows typed target changes', () {
     final c = ProviderContainer();
     addTearDown(c.dispose);
@@ -88,16 +81,4 @@ void main() {
       expect(container.read(selectedRegistrationIdProvider), 'proj-1');
     },
   );
-
-  test('typed local to remote target changes registration id', () {
-    final c = ProviderContainer();
-    addTearDown(c.dispose);
-
-    selectProjectInContainer(c, 'local-proj');
-    c
-        .read(selectedTargetProvider.notifier)
-        .set(const RemoteTarget.legacy('agent.project'));
-
-    expect(c.read(selectedRegistrationIdProvider), 'agent.project');
-  });
 }

@@ -568,41 +568,6 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
     });
-
-    testWidgets('a staged row offers Unstage rather than Stage', (
-      tester,
-    ) async {
-      await pumpGroup(tester, const [
-        GitFileStatusEntry(path: 'a.dart', status: 'M', staged: true),
-      ]);
-
-      await tester.longPress(find.text('a.dart'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Unstage changes'), findsOneWidget);
-      expect(find.text('Stage changes'), findsNothing);
-      expect(find.text('Discard changes'), findsOneWidget);
-
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a conflict row offers only Mark Resolved and Copy path', (
-      tester,
-    ) async {
-      await pumpGroup(tester, const [
-        GitFileStatusEntry(path: 'a.dart', status: '!', staged: false),
-      ]);
-
-      await tester.longPress(find.text('a.dart'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Mark resolved'), findsOneWidget);
-      expect(find.text('Copy path'), findsOneWidget);
-      expect(find.text('Stage changes'), findsNothing);
-      expect(find.text('Discard changes'), findsNothing);
-
-      await tester.pumpWidget(const SizedBox());
-    });
   });
 
   group('touch menu button', () {

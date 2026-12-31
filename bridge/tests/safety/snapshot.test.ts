@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import {
-  planSnapshots, takeSnapshots, undoSnapshot, sessionTrashDir, clearSessionTrash, describeSnapshot,
+  planSnapshots, takeSnapshots, undoSnapshot, sessionTrashDir, clearSessionTrash,
   releaseSnapshots, SNAPSHOT_PATTERNS, NO_SNAPSHOT_PATTERNS,
   LEAD_SNAPSHOT_NAMESPACE,
   type GitRun, type SnapshotEntry, type StashSnapshot, type PrePushSnapshot, type TrashSnapshot,
@@ -775,13 +775,6 @@ describe("module surface", () => {
     }
   });
 
-  test("the two namespaces never share a ref prefix, trash directory or store file", () => {
-    expect(LEAD_SNAPSHOT_NAMESPACE.refPrefix).not.toBe(NS.refPrefix);
-    expect(LEAD_SNAPSHOT_NAMESPACE.trashDirName).not.toBe(NS.trashDirName);
-    expect(LEAD_SNAPSHOT_NAMESPACE.storeFileName).not.toBe(NS.storeFileName);
-    expect(sessionTrashDir("s1", LEAD_SNAPSHOT_NAMESPACE, "/ab")).not.toBe(sessionTrashDir("s1", NS, "/ab"));
-  });
-
   test("a session id with path separators cannot escape the trash root", () => {
     const root = join("/ab", "test-trash");
     const dir = sessionTrashDir("../../etc/evil", NS, "/ab");
@@ -842,16 +835,6 @@ describe("module surface", () => {
       // move is outside the project, so there is nothing local to hold.
       expect(planSnapshots(cmd)).toEqual([]);
     }
-  });
-
-  test("describeSnapshot renders one line per mechanism", () => {
-    const b = { id: "i", at: 0, sessionId: "s", projectPath: "/p", trigger: "t" };
-    expect(describeSnapshot({ ...b, kind: "git_stash", headSha: "a".repeat(40), stashSha: "b".repeat(40), backupRef: "r" }))
-      .toBe("saved working tree (bbbbbbb) and HEAD aaaaaaa");
-    expect(describeSnapshot({ ...b, kind: "pre_push_sha", remote: "origin", ref: "refs/heads/main", remoteSha: "c".repeat(40), backupRef: "r" }))
-      .toBe("recorded origin refs/heads/main at ccccccc");
-    expect(describeSnapshot({ ...b, kind: "trash_copy", files: [{ relPath: "a", trashPath: "/t/a" }], bytes: 12 }))
-      .toBe("copied 1 path(s), 12 bytes, to session trash");
   });
 });
 
@@ -940,14 +923,5 @@ describe("snapshot namespaces", () => {
     } finally {
       cleanup();
     }
-  });
-
-  test("the two namespaces share no ref prefix, trash directory or store file", () => {
-    const h = TEST_NAMESPACE;
-    expect(h.refPrefix).not.toBe(LEAD.refPrefix);
-    expect(h.trashDirName).not.toBe(LEAD.trashDirName);
-    expect(h.storeFileName).not.toBe(LEAD.storeFileName);
-    expect(`${h.refPrefix}/`.startsWith(`${LEAD.refPrefix}/`)).toBe(false);
-    expect(`${LEAD.refPrefix}/`.startsWith(`${h.refPrefix}/`)).toBe(false);
   });
 });

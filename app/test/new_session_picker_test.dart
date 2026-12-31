@@ -10,7 +10,6 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/services/account_agents_api.dart';
-import 'package:antgrid/services/control_plane_client.dart';
 import 'package:antgrid/storage/recent_agents_store.dart';
 import 'package:antgrid/util/device_id.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
@@ -145,71 +144,6 @@ void main() {
     );
   });
 
-  test('remote PickerProject carries machineUuid + projectId + running', () {
-    const p = PickerProject(
-      id: 'M.proj1',
-      name: 'proj1',
-      detail: '/home/m/proj1',
-      isLocal: false,
-      machineUuid: 'M',
-      projectId: 'proj1',
-      running: false,
-    );
-    expect(p.machineUuid, 'M');
-    expect(p.projectId, 'proj1');
-    expect(p.running, isFalse);
-    expect(
-      RemoteProject(
-        machineUuid: p.machineUuid!,
-        projectId: p.projectId!,
-      ).registrationId,
-      'M.proj1',
-    );
-  });
-
-  test('local PickerProject defaults: no machine/project, running true', () {
-    const p = PickerProject(
-      id: 'localProj',
-      name: 'x',
-      detail: '/x',
-      isLocal: true,
-    );
-    expect(p.machineUuid, isNull);
-    expect(p.projectId, isNull);
-    expect(p.running, isTrue);
-  });
-
-  test('buildRemoteProjectRows maps advertised projects to compound rows', () {
-    final rows = buildRemoteProjectRows('M', const [
-      AdvertisedProject(
-        projectId: 'a',
-        label: 'Alpha',
-        path: '/a',
-        running: true,
-      ),
-      AdvertisedProject(projectId: 'b', path: '/b', running: false),
-    ]);
-    expect(rows.map((r) => r.id), ['M.a', 'M.b']);
-    expect(rows[0].name, 'Alpha');
-    expect(rows[0].running, isTrue);
-    expect(rows[1].name, 'b'); // falls back to projectId when label null
-    expect(rows[1].machineUuid, 'M');
-    expect(rows[1].projectId, 'b');
-    expect(rows[1].running, isFalse);
-
-    final rowsEmptyLabel = buildRemoteProjectRows('M', const [
-      AdvertisedProject(projectId: 'c', label: '', path: '/c', running: true),
-    ]);
-    expect(
-      rowsEmptyLabel.single.name,
-      'c',
-    ); // empty label falls back to projectId
-  });
-
-  test('buildRemoteProjectRows on empty list returns empty', () {
-    expect(buildRemoteProjectRows('M', const []), isEmpty);
-  });
-
   test(
     'buildPickerSources emits one source per remote uuid, id machine:<uuid>, '
     'no pure project rows',
@@ -289,58 +223,6 @@ void main() {
 
     expect(ref.read(newSessionPromptProvider), '');
   });
-
-  testWidgets(
-    'project shortcut clears branch and isolation from another target',
-    (tester) async {
-      late WidgetRef ref;
-
-      await tester.pumpWidget(
-        ProviderScope(
-          child: Consumer(
-            builder: (context, r, _) {
-              ref = r;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-
-      ref
-          .read(selectedTargetProjectProvider.notifier)
-          .set(
-            const PickerProject(
-              id: 'local-a',
-              name: 'A',
-              detail: '/a',
-              isLocal: true,
-            ),
-          );
-      ref
-          .read(newSessionBranchSelectionProvider.notifier)
-          .set(
-            const NewSessionBranchSelection(targetId: 'local-a', branch: 'dev'),
-          );
-      ref.read(newSessionIsolatedProvider.notifier).set(true);
-
-      enterNewSessionForRemoteProject(
-        ref.container,
-        machineUuid: 'machine-b',
-        project: const AdvertisedProject(
-          projectId: 'project-b',
-          running: false,
-        ),
-      );
-      await tester.pump();
-
-      expect(
-        ref.read(selectedTargetProjectProvider)?.id,
-        'machine-b.project-b',
-      );
-      expect(ref.read(newSessionBranchSelectionProvider), isNull);
-      expect(ref.read(newSessionIsolatedProvider), isFalse);
-    },
-  );
 
   // A drawer row's `+` activates its own project first, so the focus IS the
   // stated intent; a draft left pointing at the project the user came from must

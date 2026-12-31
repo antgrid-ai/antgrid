@@ -136,19 +136,6 @@ void main() {
       expect(_button(tester, find.byKey(const Key('send'))).onPressed, isNull);
     });
 
-    testWidgets('a label gives the labelled form', (tester) async {
-      await _pump(
-        tester,
-        CarbonComposerSendKey(
-          buttonKey: const Key('send'),
-          label: 'Start',
-          semanticLabel: 'Start session',
-          onPressed: () {},
-        ),
-      );
-      expect(_button(tester, find.byKey(const Key('send'))).label, 'Start');
-    });
-
     testWidgets('the labelled form is as wide as the labelled stop key', (
       tester,
     ) async {

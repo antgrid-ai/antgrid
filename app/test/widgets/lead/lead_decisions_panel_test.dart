@@ -123,12 +123,4 @@ void main() {
       );
     }
   });
-
-  testWidgets('the phone menu button is at least 44pt', (tester) async {
-    await _pump(tester, phone: true, decisions: [
-      leadDecisionJson('d3', text: 'Keep the toast', taskId: null),
-    ]);
-    final menu = find.bySemanticsLabel(kLeadDecisionMenuAria);
-    expect(tester.getSize(menu.first).height, greaterThanOrEqualTo(44));
-  });
 }

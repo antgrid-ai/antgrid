@@ -76,6 +76,9 @@ test("composePush: sessionTitle titles a permission request too", () => {
 });
 
 test("suppressed peer → seals payload and delivers", () => {
+  // terminalId is the session id: the phone resolves it back to a cached session
+  // to pick the terminal to open, and a neighbouring id type-checks here and
+  // lands on nothing.
   const { d, delivered, sealed } = harness();
   d.onOutbound(createMessage("notification:push", {
     notificationType: "question", message: "Which env?", sessionId: "s1", projectId: "p1",
@@ -143,14 +146,6 @@ test("a push naming no session collapses per project", () => {
   expect(delivered[2].collapseKey).not.toBe(delivered[0].collapseKey);
 });
 
-test("a composed agent push carries no collapse suffix", () => {
-  const { d, delivered } = harness();
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "question", message: "Which env?", sessionId: "sess-1", projectId: "p1",
-  }));
-  expect(delivered[0].collapseKey).toBe(pushCollapseKey("pk", "machine-uuid-1", "p1", "sess-1"));
-});
-
 test("the collapse key reveals no identifier to the relay", () => {
   // The relay forwards the key in the clear; it must learn nothing but "same
   // thread as before".
@@ -170,17 +165,6 @@ test("a notification that names no session seals no terminalId key at all", () =
   const { d, sealed } = harness();
   d.onOutbound(createMessage("notification:push", { notificationType: "idle", projectId: "p1" }));
   expect(Object.keys(JSON.parse(sealed[0]))).not.toContain("terminalId");
-});
-
-test("a notification that names a session seals it as the terminalId", () => {
-  // The hook path is the primary producer, and the phone resolves this id back
-  // to a cached session uuid to pick the terminal to open — a neighbouring
-  // field (msg.id, the checkoutId) type-checks here and lands on nothing.
-  const { d, sealed } = harness();
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "task_complete", sessionId: "sess-1", projectId: "p1",
-  }));
-  expect(JSON.parse(sealed[0]).terminalId).toBe("sess-1");
 });
 
 test("an unbounded session title is capped before sealing", () => {

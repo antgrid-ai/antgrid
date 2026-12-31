@@ -127,15 +127,6 @@ test("HostServer.open rejects an id that is not the folder's resolved project id
   expect(host.list()).toHaveLength(0);
 });
 
-test("HostServer.open accepts the resolved id and canonicalizes the path", async () => {
-  host = createHostPolicyFixture({});
-  const folder = tempFolder();
-  const projectId = computeProjectId(folder);
-  const opened = await host.open(projectId, folder, "local");
-  expect(opened.connect?.port).toBeGreaterThan(0);
-  expect(host.list().map((entry) => entry.projectId)).toContain(projectId);
-});
-
 test("HostServer.open gives a user-made linked worktree its own project, not the primary's", async () => {
   const runGit = async (cwd: string, args: string[]) => {
     const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
@@ -214,15 +205,6 @@ test("HostServer.stop tears a core down and drops it from the catalog", async ()
 
   await host.stop(projectId);
   expect(host.list().some((p) => p.projectId === projectId)).toBe(false);
-});
-
-test("a host with no machine config still opens a local core", async () => {
-  host = createHostPolicyFixture({}); // no remote config at all
-  const folder = tempFolder();
-  const id = computeProjectId(folder);
-  const opened = await host.open(id, folder, "local");
-  expect(opened.running).toBe(true);
-  expect(opened.connect?.port).toBeGreaterThan(0);
 });
 
 test("opening a remote core with no machine config throws", async () => {

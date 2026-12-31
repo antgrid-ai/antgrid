@@ -60,12 +60,6 @@ void main() {
     );
   }
 
-  testWidgets('App launches without errors', (WidgetTester tester) async {
-    await tester.pumpWidget(buildApp(width: 800));
-    await tester.pump();
-    expect(find.byType(MaterialApp), findsOneWidget);
-  });
-
   testWidgets('mobile signed-out users see SignInScreen', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     try {
@@ -198,21 +192,6 @@ void main() {
     try {
       await tester.pumpWidget(
         buildApp(width: 400, signedIn: true, tier: 'free'),
-      );
-      await tester.pump();
-
-      expect(find.byType(AppShell), findsOneWidget);
-      expect(find.byType(UpgradeScreen), findsNothing);
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
-
-  testWidgets('mobile signed-in pro users land in AppShell', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    try {
-      await tester.pumpWidget(
-        buildApp(width: 400, signedIn: true, tier: 'pro'),
       );
       await tester.pump();
 

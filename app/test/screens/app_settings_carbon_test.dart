@@ -18,7 +18,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
 
 class _FakeAccountApi extends Fake implements AccountApi {
@@ -110,13 +109,6 @@ Tristate _selected(
     .isSelected;
 
 void main() {
-  testWidgets('the screen draws no Ab widget inside its Carbon scope', (
-    tester,
-  ) async {
-    await _withSettings(tester, (_) async {
-      expect(abWidgetsInScope(tester), isEmpty);
-    });
-  });
 
   testWidgets('the header names the surface and closes it', (tester) async {
     var closed = 0;

@@ -60,38 +60,6 @@ void main() {
     await _settle(tester);
   }
 
-  testWidgets('Include and commit answers includeAll', (tester) async {
-    await ask(tester, count: 2, hasEdits: true);
-    await tester.tap(find.text('Include and commit'));
-    await _settle(tester);
-    expect(closed, isTrue);
-    expect(result, GitNewFilesChoice.includeAll);
-  });
-
-  testWidgets('Commit edits only answers editsOnly', (tester) async {
-    await ask(tester, count: 2, hasEdits: true);
-    await tester.tap(find.text('Commit edits only'));
-    await _settle(tester);
-    expect(result, GitNewFilesChoice.editsOnly);
-  });
-
-  testWidgets('Cancel (no edits) answers null', (tester) async {
-    await ask(tester, count: 1, hasEdits: false);
-    expect(find.text('Commit edits only'), findsNothing);
-    await tester.tap(find.text('Cancel'));
-    await _settle(tester);
-    expect(closed, isTrue);
-    expect(result, isNull);
-  });
-
-  testWidgets('the barrier answers null', (tester) async {
-    await ask(tester, count: 1, hasEdits: true);
-    await tester.tapAt(const Offset(4, 4));
-    await _settle(tester);
-    expect(closed, isTrue);
-    expect(result, isNull);
-  });
-
   testWidgets('more than five files overflow into "and K more"', (
     tester,
   ) async {

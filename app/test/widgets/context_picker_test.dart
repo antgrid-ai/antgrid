@@ -5,8 +5,6 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/carbon_guard.dart';
-
 const _entries = <CarbonMenuEntry>[
   CarbonMenuItem(label: 'Alpha'),
   CarbonMenuItem(label: 'Beta'),
@@ -240,11 +238,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(events, [true]);
-  });
-
-  testWidgets('draws no Ab widget', (tester) async {
-    await _mount(tester, _slot(400, _picker()));
-    expect(abWidgetsInScope(tester), isEmpty);
   });
 
   testWidgets('the labelled trigger is a neutral ghost menu button', (

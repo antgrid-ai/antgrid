@@ -202,22 +202,14 @@ async function flush() {
 describe("ClaudeDriver.start", () => {
   it("returns immediately from start() and surfaces session_id via onSessionId after init", async () => {
     const { driver, fake, sessionIds } = makeDriver();
-    const id = await driver.start();       // must NOT hang — no init emitted yet
+    // No init chunk has been emitted: a start() that awaits one deadlocks, because
+    // the SDK only boots its subprocess on the first prompt.
+    const id = await driver.start();
     expect(id).toBeUndefined();
     fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "claude-opus-4-8",
       slash_commands: ["code-review", "compact"], skills: ["code-review"] });
     await flush();
     expect(sessionIds).toContain("sess-1");
-  });
-
-  it("start() does not block on system:init (regression: startup deadlock)", async () => {
-    const { driver } = makeDriver();
-    // No init chunk is emitted. Before the fix this awaited system:init forever.
-    const id = await Promise.race([
-      driver.start(),
-      new Promise<string>((_r, rej) => setTimeout(() => rej(new Error("start() hung awaiting init")), 1000)),
-    ]);
-    expect(id).toBeUndefined();
   });
 
   it("emits agent:capabilities with commands from the init chunk", async () => {
@@ -300,33 +292,17 @@ describe("ClaudeDriver.start", () => {
     if (caps?.type === "agent:capabilities") expect(caps.currentModelId).toBe("opus");
   });
 
-  it("emits an initial agent:capabilities frame synchronously from start(), before any init chunk", async () => {
-    // Regression: the SDK boots its subprocess (and emits system:init) lazily
-    // on the first prompt-stream push, so without an early frame nothing
-    // reaches the app between session:start and the user's own first prompt —
-    // the app's per-session loading indicator (flipped by the first inbound
-    // frame; see agent_session_service.dart) stays stuck on a spinner instead
-    // of showing "Send a message to start".
-    const { driver, sent } = makeDriver();
-    await driver.start(); // no init chunk emitted — must still produce a frame
-    const caps = sent.find((m) => m.type === "agent:capabilities");
-    expect(caps).toBeDefined();
-    // The early frame is explicitly not-ready: models aren't discovered yet, so
-    // the app shows a loading indicator rather than an empty selector row.
-    if (caps?.type === "agent:capabilities") {
-      expect(caps.ready).toBe(false);
-      // Nothing in the Claude backend implements revert, so it must not be offered.
-      expect(caps.canRevert).toBe(false);
-    }
-  });
-
   it("flips ready:false → ready:true once the model catalog is discovered", async () => {
     const fake = makeFakeQuery({ supportedModels: async () => [{ value: "opus", displayName: "Opus" }] });
     const { driver, sent } = makeDriver({ fake });
     await driver.start();
     const first = sent.find((m) => m.type === "agent:capabilities") as any;
+    // Sent by start() itself: the app's per-session loading indicator is cleared
+    // by the first inbound frame, and the SDK sends nothing before a prompt.
     expect(first.ready).toBe(false);
     expect(first.models).toEqual([]);
+    // Nothing in the Claude backend implements revert, so it must not be offered.
+    expect(first.canRevert).toBe(false);
     fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "opus", slash_commands: [], skills: [] });
     await flush();
     const last = sent.filter((m) => m.type === "agent:capabilities").at(-1) as any;
@@ -547,40 +523,15 @@ describe("ClaudeDriver control", () => {
     return h;
   }
 
-  // The client sends the turnId it renders as open. If its turn-end was lost it
-  // names a turn that already finished, and interrupting whatever is live now
-  // would kill a turn the user never asked to stop — while the phantom stayed
-  // open, since returning true suppresses the manager's reconciling turn-end.
-  it("cancel() refuses a stale turnId: the live turn is not interrupted", async () => {
-    const { driver, sent, fake } = await started();
-    await driver.prompt("long task");
-    const live = sent.find((m) => m.type === "agent:turn-start") as any;
-    expect(await driver.cancel(`${live.turnId}-stale`)).toBe(false);
-    expect(fake.control.interrupt).toBe(0);
-    // The live turn is untouched: it still cancels when named, proving the
-    // refusal above didn't poison cancelRequested on the way through.
-    expect(await driver.cancel(live.turnId)).toBe(true);
-    expect(fake.control.interrupt).toBe(1);
-  });
-
-  // Older clients (and the manager's own callers) omit it — cancel whatever
-  // is live, which is the long-standing behavior.
-  it("cancel() with no turnId still interrupts the live turn", async () => {
-    const { driver, fake } = await started();
-    await driver.prompt("long task");
-    expect(await driver.cancel()).toBe(true);
-    expect(fake.control.interrupt).toBe(1);
-  });
-
   it("cancel() interrupts and marks the next result as cancelled", async () => {
     const { driver, sent, fake } = await started();
     await driver.prompt("long task");
-    await driver.cancel();
+    expect(await driver.cancel()).toBe(true);
     expect(fake.control.interrupt).toBe(1);
     fake.emit({ type: "result", subtype: "success", is_error: false, session_id: "sess-1", usage: {} });
     await flush();
-    const end = sent.find((m) => m.type === "agent:turn-end");
-    if (end?.type === "agent:turn-end") expect(end.stopReason).toBe("cancelled");
+    const end = sent.find((m) => m.type === "agent:turn-end") as any;
+    expect(end?.stopReason).toBe("cancelled");
   });
 
   it("compact() pushes a /compact user message", async () => {
@@ -619,16 +570,6 @@ describe("ClaudeDriver dispose", () => {
       driver.dispose(),
       new Promise((_r, rej) => setTimeout(() => rej(new Error("dispose() did not resolve")), 2000)),
     ]);
-  });
-
-  it("emits no agent:error when the consume loop dies after dispose", async () => {
-    const { driver, fake, sent } = makeDriver();
-    await driver.start();
-    fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "m", slash_commands: [], skills: [] });
-    await flush();
-    await driver.dispose();
-    await flush();
-    expect(sent.some((m) => m.type === "agent:error")).toBe(false);
   });
 });
 
@@ -681,7 +622,7 @@ describe("ClaudeDriver process exit", () => {
   });
 
   it("stays silent when the stream dies after dispose()", async () => {
-    const { driver, fake, exits, exitChild } = makeDriver();
+    const { driver, fake, sent, exits, exitChild } = makeDriver();
     await driver.start();
     fake.emit(init);
     await flush();
@@ -690,6 +631,7 @@ describe("ClaudeDriver process exit", () => {
     fake.fail(new Error("Claude Code process exited with code 1"));
     await flush();
     expect(exits).toEqual([]);
+    expect(sent.some((m) => m.type === "agent:error")).toBe(false);
   });
 
   it("stays silent when the stream dies after a Lead read-only stop", async () => {
@@ -1605,14 +1547,6 @@ describe("ClaudeDriver rate-limit snapshot", () => {
     const end = lastTurnEnd(sent);
     expect(end?.error?.category).toBe("rate_limited");
     expect(end?.error?.retryAfterMs).toBeUndefined();
-  });
-
-  it("leaves a failure unclassified when no limit was reported", async () => {
-    const { driver, sent, fake } = await started();
-    await driver.prompt("hi");
-    fake.emit(failedResult());
-    await flush();
-    expect(lastTurnEnd(sent)?.error?.category).toBe("unknown");
   });
 
   it("ignores a status that is not a rejection", async () => {

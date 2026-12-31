@@ -11,7 +11,6 @@ import { join } from "node:path";
 import {
   hookArgv,
   hookShellCommand,
-  mcpArgv,
   resolveBridgeCommand,
   resolveHookCommand,
 } from "../src/hook-command";
@@ -70,13 +69,6 @@ describe("resolveBridgeCommand for the mcp subcommand", () => {
       preargs: ["C:\\repo path\\bridge\\src\\index.ts", "mcp"],
     });
   });
-});
-
-test("mcpArgv adds nothing to the resolved command", () => {
-  expect(mcpArgv({ binary: "/opt/antgrid bridge", preargs: ["mcp"] })).toEqual([
-    "/opt/antgrid bridge",
-    "mcp",
-  ]);
 });
 
 test("hookArgv appends the agent and event", () => {

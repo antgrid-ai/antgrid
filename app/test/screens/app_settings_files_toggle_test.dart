@@ -39,30 +39,6 @@ bool _toggleIsOn(WidgetTester tester) {
 }
 
 void main() {
-  testWidgets('hide-ignored-files toggle row is visible with correct label', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-
-    final (:service, :prefs) = await _buildService();
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [appSettingsServiceProvider.overrideWith(() => service)],
-        child: MaterialApp(
-          theme: buildAbTheme(),
-          home: const AppSettingsScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await _scrollToFiles(tester);
-
-    expect(find.text('Hide git-ignored files'), findsOneWidget);
-
-    debugDefaultTargetPlatformOverride = null;
-  });
 
   testWidgets(
     'the tree shows everything by default — the switch RENDERS off, then on',

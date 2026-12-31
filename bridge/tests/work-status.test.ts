@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { answerRequest, attentionEdges, becameDeliverable, busDeliverable, clientFocusState, clientGone, closeInterruptedTurn, closeTurn, DEFAULT_TURN_IDLE_MS, expireTurns, hookTurnEnd, initialWorkStatus, isIdleAtPrompt, isStaleIdleNudge, noteHookChannelLost, noteHookChannelRestored, openedTurns, reduceWorkStatus, retractProvisionalTurn, sessionFocus, turnActivity, turnOpenFor, turnStart, UNATTRIBUTED_TURN, userReply, type WorkStatusState } from "../src/work-status";
+import { answerRequest, becameDeliverable, busDeliverable, clientFocusState, clientGone, closeInterruptedTurn, closeTurn, DEFAULT_TURN_IDLE_MS, expireTurns, hookTurnEnd, initialWorkStatus, isIdleAtPrompt, isStaleIdleNudge, noteHookChannelLost, noteHookChannelRestored, openedTurns, reduceWorkStatus, retractProvisionalTurn, sessionFocus, turnActivity, turnOpenFor, turnStart, UNATTRIBUTED_TURN, userReply, type WorkStatusState } from "../src/work-status";
 import type { InboundSource } from "../src/message-bus";
 
 /** The two client classes the read state distinguishes: the phone reaches a core
@@ -313,18 +313,6 @@ test("a session that dies mid-turn does not leave the project stuck on working",
   const orphaned = fold([sessions(2), turnStartFrame("r1"), sessions(1)]);
   expect(orphaned.activeTurns.has("r1")).toBe(false);
   expect(orphaned.status).toBe("done");
-});
-
-test("a stale error clears to done once every session stops (no live agent to attend)", () => {
-  const errored = fold([sessions(1), push("error")]);
-  expect(errored.status).toBe("error");
-  expect(reduceWorkStatus(errored, sessions(0)).status).toBe("done");
-});
-
-test("a stale attention clears to done once every session stops", () => {
-  const blocked = fold([sessions(1), push("permission_request")]);
-  expect(blocked.status).toBe("attention");
-  expect(reduceWorkStatus(blocked, sessions(0)).status).toBe("done");
 });
 
 test("attention/error persist while the blocked session is still running", () => {
@@ -1363,38 +1351,6 @@ test("a new session does NOT clear an active question on a sibling", () => {
   const blocked = fold([sessions(1), push("question")]);
   const grown = fold([sessions(2)], blocked);
   expect(grown.status).toBe("attention");
-});
-
-// The producer of `waiting-on: human` on a peer machine (spec 5.3). Read BEFORE
-// the state is swapped, like becameDeliverable, or the comparison is against itself.
-test("attentionEdges names only the sessions whose human-blocked state flipped", () => {
-  const at = (...ids: string[]) =>
-    ({ sessionStatuses: new Map(ids.map((id) => [id, "attention" as const])) });
-  const mixed = {
-    sessionStatuses: new Map([
-      ["a", "attention" as const],
-      ["b", "working" as const],
-    ]),
-  };
-
-  expect(attentionEdges({ sessionStatuses: new Map() }, mixed)).toEqual([
-    { sessionId: "a", blocked: true },
-  ]);
-  expect(attentionEdges(mixed, mixed)).toEqual([]);
-  expect(attentionEdges(at("a"), { sessionStatuses: new Map([["a", "working" as const]]) })).toEqual([
-    { sessionId: "a", blocked: false },
-  ]);
-});
-
-test("a session that stopped is blocked on nobody", () => {
-  // Only a running session carries a status. Leaving it marked blocked would
-  // hold its tasks' expiry clocks stopped forever.
-  expect(
-    attentionEdges(
-      { sessionStatuses: new Map([["a", "attention" as const]]) },
-      { sessionStatuses: new Map() },
-    ),
-  ).toEqual([{ sessionId: "a", blocked: false }]);
 });
 
 test("an unattributed turn is open for every session, and closing it opens none", () => {

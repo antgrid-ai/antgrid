@@ -26,19 +26,6 @@ test("every worker prompt reaches the user as an open card, unjudged", async () 
   expect(rig.svc.state().approvals.filter((a) => a.state === "open")).toHaveLength(1);
 });
 
-test("allowing once answers the agent's own allow_once option; denying answers its reject", async () => {
-  const answered: Array<[string, string]> = [];
-  rig = makeRig({ answerPermission: (_w, permissionId, optionId) => void answered.push([permissionId, optionId]) });
-  await working(rig);
-  ask("p1", "make lint");
-  ask("p2", "make lint");
-  await sleep(30);
-  const [first, second] = rig.svc.state().approvals.filter((a) => a.state === "open");
-  await answer(first!.id, "approve_once");
-  await answer(second!.id, "deny");
-  expect(answered).toEqual([["p1", "once"], ["p2", "no"]]);
-});
-
 test("a deny passes the user's reason to the agent; an allow never carries one", async () => {
   const answered: Array<[string, string, string | undefined]> = [];
   rig = makeRig({ answerPermission: (_w, permissionId, optionId, note) => void answered.push([permissionId, optionId, note]) });

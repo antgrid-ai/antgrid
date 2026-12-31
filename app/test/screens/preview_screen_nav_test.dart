@@ -252,32 +252,6 @@ void main() {
         expect(first.loadedUrls, [_kOrigin, '$_kOrigin$_kLink']);
       },
     );
-
-    testWidgets('navigateExisting false on an open tab loads nothing', (
-      tester,
-    ) async {
-      final rig = await boot(tester);
-      await openLocalTab(rig.preview, _kPort);
-
-      await tester.pumpWidget(host(rig.container, showPreview: true));
-      await settle(tester);
-      final controller = platform.controllers.single;
-      expect(controller.loadedUrls, [_kOrigin]);
-
-      await rig.preview.openTab(_kPort, path: _kLink);
-      await tester.pump();
-      await tester.pump();
-
-      expect(platform.controllers, hasLength(1));
-      expect(controller.loadedUrls, [_kOrigin]);
-
-      // The reopen above emits nothing on the already-active tab, so force
-      // real rebuilds: a queued load would surface on either of them.
-      await forceRebuilds(tester, rig.preview);
-
-      expect(platform.controllers, hasLength(2));
-      expect(controller.loadedUrls, [_kOrigin]);
-    });
   });
 
   group('PreviewScreen website data ownership', () {

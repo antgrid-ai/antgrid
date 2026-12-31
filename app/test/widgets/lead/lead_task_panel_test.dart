@@ -456,12 +456,6 @@ void main() {
     expect(link('Answer it yourself'), findsOneWidget);
   });
 
-  testWidgets('without a held question the goal says Working', (tester) async {
-    await _pump(tester);
-    expect(find.text(heldLine), findsNothing);
-    expect(link('Answer it yourself'), findsNothing);
-  });
-
   testWidgets('a held question is not offered while the owner holds the agent', (
     tester,
   ) async {
@@ -1183,12 +1177,6 @@ void main() {
       expect(sent.where((a) => a['kind'] == 'close_task'), isEmpty);
     });
 
-    testWidgets('a cancelled task asks for the close preview', (tester) async {
-      final sent = <Map<String, Object?>>[];
-      await pumpFinished(tester, 'cancelled', sent: sent);
-      expect(sent, anyElement(equals({'kind': 'close_preview', 'taskId': 't1'})));
-    });
-
     testWidgets('the preview line says what goes and what stays', (
       tester,
     ) async {
@@ -1235,14 +1223,6 @@ void main() {
         find.textContaining('Its copy is removed automatically after today.'),
         findsOneWidget,
       );
-    });
-
-    testWidgets('without closesAt nothing says it closes by itself', (
-      tester,
-    ) async {
-      await pumpFinished(tester, 'done', reply: closing);
-      await tester.pump();
-      expect(find.textContaining('automatically'), findsNothing);
     });
   });
 

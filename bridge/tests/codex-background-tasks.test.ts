@@ -53,13 +53,6 @@ describe("codex mapping", () => {
     expect(mapThreadItem(execItem("inProgress"))).not.toHaveProperty("backgroundTaskId");
     expect(mapThreadItem(execItem("inProgress"))).not.toHaveProperty("processId");
   });
-
-  it("still maps the exec's user-visible fields", () => {
-    const item = mapThreadItem(execItem("inProgress"));
-    expect(item?.title).toBe("bun dev");
-    expect(item?.toolKind).toBe("shell");
-    expect(item?.status).toBe("running");
-  });
 });
 
 describe("codex background terminals", () => {

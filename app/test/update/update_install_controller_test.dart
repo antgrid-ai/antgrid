@@ -662,18 +662,4 @@ void main() {
 
     await tester.pump(const Duration(seconds: 9));
   });
-
-  testWidgets('a real hand-off never re-arms the host', (tester) async {
-    final h = await _pump(tester);
-
-    unawaited(h.start());
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Install & restart'));
-    await tester.pumpAndSettle();
-
-    // The process is going away; spawning a bridge into the Store's window is
-    // the exact tree the update must not find alive.
-    expect(h.host.rearms, 0);
-    expect(h.log, ['drain', 'install']);
-  });
 }

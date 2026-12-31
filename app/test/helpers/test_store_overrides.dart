@@ -11,8 +11,6 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/misc.dart';
 import 'package:antgrid/providers/cached_sessions.dart';
-import 'package:antgrid/providers/collapsed_drawer.dart';
-import 'package:antgrid/providers/drawer_order.dart';
 import 'package:antgrid/providers/first_run.dart';
 import 'package:antgrid/providers/projects.dart';
 import 'package:antgrid/providers/recent_agents.dart';
@@ -22,8 +20,6 @@ import 'package:antgrid/project/project_session_registry.dart'
 import 'package:antgrid/project/project_status_cache.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
-import 'package:antgrid/storage/drawer_collapsed_store.dart';
-import 'package:antgrid/storage/drawer_order_store.dart';
 import 'package:antgrid/storage/first_run_store.dart';
 import 'package:antgrid/storage/pending_forgets_store.dart';
 import 'package:antgrid/storage/project_store.dart';
@@ -34,14 +30,12 @@ class TestStoreOverrides {
   final List<Override> overrides;
   final ProjectStore projectStore;
   final RecentAgentsStore recentAgentsStore;
-  final DrawerOrderStore drawerOrderStore;
   final CachedSessionsStore cachedSessionsStore;
 
   TestStoreOverrides._({
     required this.overrides,
     required this.projectStore,
     required this.recentAgentsStore,
-    required this.drawerOrderStore,
     required this.cachedSessionsStore,
   });
 
@@ -59,7 +53,7 @@ class TestStoreOverrides {
   /// per-test temp stores afterwards, so the write itself is pointless work.
   ///
   /// Same reasoning as the status-cache temp dir, which is left for the OS to
-  /// reap. ProjectStore and DrawerOrderStore have no close() at all.
+  /// reap. ProjectStore has no close() at all.
   Future<void> close() async {
     unawaited(recentAgentsStore.close());
     unawaited(cachedSessionsStore.close());
@@ -70,8 +64,6 @@ Future<TestStoreOverrides> buildTestStoreOverrides() async {
   final (
     projectStore,
     recentAgentsStore,
-    drawerOrderStore,
-    drawerCollapsedStore,
     cachedSessionsStore,
     firstRunStore,
     updateHandoffStore,
@@ -79,8 +71,6 @@ Future<TestStoreOverrides> buildTestStoreOverrides() async {
   ) = await (
     ProjectStore.open(),
     RecentAgentsStore.open(),
-    DrawerOrderStore.open(),
-    DrawerCollapsedStore.open(),
     CachedSessionsStore.open(),
     FirstRunStore.open(),
     UpdateHandoffStore.open(),
@@ -103,8 +93,6 @@ Future<TestStoreOverrides> buildTestStoreOverrides() async {
       projectStoreProvider.overrideWithValue(projectStore),
       pendingForgetsStoreProvider.overrideWithValue(pendingForgetsStore),
       recentAgentsStoreProvider.overrideWithValue(recentAgentsStore),
-      drawerOrderStoreProvider.overrideWithValue(drawerOrderStore),
-      drawerCollapsedStoreProvider.overrideWithValue(drawerCollapsedStore),
       cachedSessionsStoreProvider.overrideWithValue(cachedSessionsStore),
       firstRunStoreProvider.overrideWithValue(firstRunStore),
       updateHandoffStoreProvider.overrideWithValue(updateHandoffStore),
@@ -117,7 +105,6 @@ Future<TestStoreOverrides> buildTestStoreOverrides() async {
     ],
     projectStore: projectStore,
     recentAgentsStore: recentAgentsStore,
-    drawerOrderStore: drawerOrderStore,
     cachedSessionsStore: cachedSessionsStore,
   );
 }

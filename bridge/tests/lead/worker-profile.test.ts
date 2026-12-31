@@ -11,14 +11,6 @@ test("the profile carries the copy and the git roots only", () => {
   });
 });
 
-test("the profile has no allowedTools or Bash rule", () => {
-  const p = leadWorkerProfile(roots);
-  expect(Object.keys(p).sort()).toEqual(["checkoutPath", "gitRoots"]);
-  expect(JSON.stringify(p)).not.toContain("Bash(");
-  expect("allowedTools" in p).toBe(false);
-  expect("writableRoots" in p).toBe(false);
-});
-
 test("no worker profile ever renders a Bash rule into allowedTools", async () => {
   const profile = leadWorkerProfile(roots);
   const seen: any[] = [];

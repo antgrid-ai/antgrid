@@ -116,25 +116,6 @@ describe("file:upload-local admission", () => {
     copyLocal.mockRestore();
   });
 
-  // Only session:* records ever reach a session frame — `receiveSessionRecord`
-  // (peer-session-owner.ts) hands anything else to `onControlMessage`, which
-  // funnels into the exact same `bus.dispatchInbound(msg, "control", "relay",
-  // peerId)` call the project stream uses above, so a `file:upload-local`
-  // arriving there is refused by the same chokepoint and never reaches a core.
-  test("the same funnel the session stream reduces to for a non-session:* record never reaches a core", async () => {
-    const { bus, sent } = await bootRemoteCore();
-    const copyLocal = spyOn(FileUploadManager.prototype, "copyLocal");
-
-    bus.dispatchInbound(createMessage("file:upload-local", {
-      projectId: core!.projectId, requestId: "session-r1", fileName: "a.bin", sourcePath: sourceFile,
-    }), "control", "relay", "some-peer");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-
-    expect(sent.find((m) => m.type === "file:upload-result" && m.requestId === "session-r1")).toBeUndefined();
-    expect(copyLocal).not.toHaveBeenCalled();
-    copyLocal.mockRestore();
-  });
-
   test("a projectId that does not match the core's own project is refused NOT_ALLOWED", async () => {
     const { bus, sent } = await bootRemoteCore();
     bus.dispatchInbound(createMessage("file:upload-local", {

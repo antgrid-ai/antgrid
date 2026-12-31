@@ -80,11 +80,6 @@ void main() {
     expect(find.text('1'), findsOneWidget);
   });
 
-  testWidgets('badge shows two for two ports', (tester) async {
-    await _pumpButton(tester, tabs: const [_tabA, _tabB], activeTabId: 3000);
-    expect(tester.widget<CarbonButton>(_button('Open ports')).badgeCount, 2);
-  });
-
   testWidgets('the accessible name carries the count', (tester) async {
     final handle = tester.ensureSemantics();
     await _pumpButton(tester, tabs: const [_tabA, _tabB], activeTabId: 3000);

@@ -63,16 +63,6 @@ test("a lead worker's row persists no chat mode", async () => {
   expect(f.manager.chatModeOf(lead.id)).toBeUndefined();
 });
 
-test("a worker and a lead drop the last-used mode other chats left behind", async () => {
-  const f = fixture();
-  const other = f.manager.create("Other", { tool: "codex", mode: "chat" });
-  f.manager.setSessionConfig(other.id, "mode", "full-access");
-  const codexWorker = await f.manager.create("W", {
-    tool: "codex", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" },
-  });
-  expect(f.manager.chatModeOf(codexWorker.id)).toBeUndefined();
-});
-
 test("toWire carries role and leadTaskId", async () => {
   const f = fixture();
   const lead = f.manager.create("Lead", { tool: "claude-code", mode: "chat", leadRole: "lead" });

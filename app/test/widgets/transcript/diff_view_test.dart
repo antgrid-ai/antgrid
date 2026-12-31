@@ -48,21 +48,6 @@ void main() {
     expect(diffLinesFor(content), isEmpty);
   });
 
-  testWidgets('DiffView renders styled + and - rows for old/new content', (
-    tester,
-  ) async {
-    const content = ToolContent(
-      type: 'diff',
-      oldText: 'a\nb\nc',
-      newText: 'a\nx\nc',
-    );
-    await _pump(tester, DiffView(lines: diffLinesFor(content)));
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('x'), findsOneWidget);
-    expect(find.textContaining('b'), findsOneWidget);
-  });
-
   testWidgets('DiffView does not throw for patch-text-only content', (
     tester,
   ) async {

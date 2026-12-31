@@ -146,21 +146,6 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a row with no delete in flight carries no badge', (
-    tester,
-  ) async {
-    final transport = FakeAgentTransport();
-    await pumpRows(tester, transport, [_session('a')]);
-
-    expect(find.text('Deleting'), findsNothing);
-    expect(
-      find.descendant(of: rowFor('a'), matching: find.byType(CarbonSpinner)),
-      findsNothing,
-    );
-
-    await tester.pumpWidget(const SizedBox());
-  });
-
   // The app's own in-flight mark has to render identically to the wire flag:
   // it is the whole pending signal until the bridge's first `session:updated`.
   testWidgets('an armed local mark renders the same as the wire flag', (

@@ -175,6 +175,9 @@ describe("ChatSession turn lifecycle", () => {
     expect(Object.keys(end as object)).not.toContain("error");
   });
 
+  // A client whose turn-end was lost names a turn that already finished.
+  // Interrupting the live one instead would stop work the user never asked to
+  // stop, while the phantom turn stayed open.
   it("cancel() refuses a stale turnId, refuses when idle, and clears the intent at the next boundary", async () => {
     const { s } = make();
     await s.start();

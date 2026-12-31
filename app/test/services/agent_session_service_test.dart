@@ -215,23 +215,6 @@ void main() {
     expect(svc.stateFor('p').turns.single.items.single.text, 'think');
   });
 
-  test('agent:usage updates session token usage', () async {
-    final t = FakeAgentTransport();
-    final session = await newSession(t);
-    final svc = AgentSessionService.fromSession(session);
-
-    t.emit('agent:usage', {
-      'sessionId': 'p',
-      'turnId': 't1',
-      'total': {'totalTokens': 1234, 'cacheReadTokens': 100},
-      'contextWindow': 200000,
-    });
-    await Future<void>.delayed(Duration.zero);
-
-    expect(svc.stateFor('p').usage?.total.totalTokens, 1234);
-    expect(svc.stateFor('p').usage?.contextWindow, 200000);
-  });
-
   test(
     'item-updated snapshot replaces the item; turn-end records stopReason',
     () async {
@@ -335,18 +318,6 @@ void main() {
       expect(sent['answer'], '1');
     },
   );
-
-  test('prompt() sends agent:prompt with the text', () async {
-    final t = FakeAgentTransport();
-    final session = await newSession(t);
-    final svc = AgentSessionService.fromSession(session);
-
-    svc.prompt('p', 'do it');
-    await Future<void>.delayed(Duration.zero);
-    final sent = t.sent.firstWhere((m) => m['type'] == 'agent:prompt');
-    expect(sent['sessionId'], 'p');
-    expect(sent['text'], 'do it');
-  });
 
   test('routes turn-start to the matching session id only', () async {
     final t = FakeAgentTransport();
@@ -2390,33 +2361,6 @@ void main() {
       List<Map<String, dynamic>> turnRange(int from, int to) => [
         for (var n = from; n < to; n++) ...page('t$n', 'text $n'),
       ];
-
-      test('asks for as many turns as are held', () async {
-        final t = FakeAgentTransport();
-        final svc = AgentSessionService.fromSession(await newSession(t));
-        t.requestHandler = (m, p) => {
-          'frames': turnRange(30, 60),
-          'hasEarlier': true,
-          'oldestTurnId': 't30',
-        };
-        await svc.hydrateIfNeeded('p');
-        t.requestHandler = (m, p) => {
-          'frames': turnRange(0, 30),
-          'hasEarlier': false,
-        };
-        await svc.loadEarlier('p');
-        expect(svc.stateFor('p').turns, hasLength(60));
-        t.requests.clear();
-        t.requestHandler = (m, p) => {
-          'frames': turnRange(0, 60),
-          'hasEarlier': false,
-        };
-
-        await svc.hydrateIfNeeded('p');
-
-        expect(t.requests.single.params, {'sessionId': 'p', 'limitTurns': 60});
-        expect(svc.stateFor('p').turns, hasLength(60));
-      });
 
       test('a reconnect after one earlier page asks for both pages', () async {
         final t = FakeAgentTransport();

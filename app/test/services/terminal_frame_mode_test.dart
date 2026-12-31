@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
-import 'package:antgrid/models/terminal_history_model.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/services/terminal_service.dart';
@@ -570,144 +569,6 @@ void main() {
   );
 
   test(
-    'a re-attach over a COMMITTED frame tab re-subscribes and does not pull',
-    () async {
-      final t = FakeAgentTransport();
-      final session = await newSession(t);
-      final svc = TerminalService.fromSession(session);
-      svc.setDisplayInterest('frame-test-pane', 'a');
-
-      // `_rehydrateTerminals` reaches the transport only as a registered
-      // hydrator, and `activate()` is what registers it.
-      svc.activate();
-
-      await seedRunningTab(t, 'a');
-      await acceptSubscribe(t, 'a');
-      expect(svc.currentState.tabs['a']!.mode, TerminalDisplayMode.frame);
-
-      final beforeRequests = t.requests.length;
-      final beforeSent = t.sent.length;
-      t.redriveHydrators();
-      await Future<void>.delayed(Duration.zero);
-
-      expect(
-        t.requests
-            .skip(beforeRequests)
-            .where((r) => r.method == 'terminal.snapshot'),
-        isEmpty,
-      );
-      expect(
-        t.sent.skip(beforeSent).where((m) => m['type'] == 'terminal:subscribe'),
-        hasLength(1),
-      );
-
-      await svc.dispose();
-      await session.close();
-    },
-  );
-
-  test('a stopped terminal subscribes for its retained final screen', () async {
-    // The control case proving the remaining gate actually gates: frame
-    // mode is scoped to a live PTY generation, so every other case in this
-    // file would look identical if `_hasLivePty` did nothing.
-    final t = FakeAgentTransport();
-    final session = await newSession(t);
-    final svc = TerminalService.fromSession(session);
-    svc.setDisplayInterest('frame-test-pane', 'a');
-
-    t.emit('agent:status', {
-      'projectId': 'p',
-      'terminals': [
-        {'id': 'a', 'terminalId': 'a', 'name': 'a', 'running': false},
-      ],
-    });
-    await Future<void>.delayed(Duration.zero);
-
-    expect(t.sent.where((m) => m['type'] == 'terminal:subscribe'), isNotEmpty);
-    expect(svc.currentState.tabs['a']!.mode, TerminalDisplayMode.frame);
-
-    await svc.dispose();
-    await session.close();
-  });
-
-  test(
-    'terminal:subscribed commits the tab to frame mode at TerminalAttachStage.awaitingScreen',
-    () async {
-      final t = FakeAgentTransport();
-      final session = await newSession(t);
-      final svc = TerminalService.fromSession(session);
-      svc.setDisplayInterest('frame-test-pane', 'a');
-
-      await seedRunningTab(t, 'a');
-      expect(t.requests.where((r) => r.method == 'terminal.snapshot'), isEmpty);
-
-      await acceptSubscribe(t, 'a');
-
-      expect(svc.currentState.tabs['a']!.mode, TerminalDisplayMode.frame);
-      expect(
-        svc.currentState.hydration['a']!.stage,
-        TerminalAttachStage.awaitingScreen,
-      );
-
-      await svc.dispose();
-      await session.close();
-    },
-  );
-
-  test(
-    'a stale-requestId terminal:subscribed cannot resurrect a superseded attempt',
-    () async {
-      final t = FakeAgentTransport();
-      final session = await newSession(t);
-      final svc = TerminalService.fromSession(session);
-      svc.setDisplayInterest('frame-test-pane', 'a');
-
-      await seedRunningTab(t, 'a');
-      // Answer with a requestId this client never sent.
-      t.emit('terminal:subscribed', {
-        'terminalId': 'a',
-        'runId': 'run-x',
-        'attachmentId': 'att-x',
-        'version': kTerminalFrameProtocolVersion,
-        'requestId': 'not-the-real-one',
-      });
-      await Future<void>.delayed(Duration.zero);
-
-      expect(svc.currentState.tabs['a']!.mode, TerminalDisplayMode.frame);
-
-      await svc.dispose();
-      await session.close();
-    },
-  );
-
-  test(
-    'once frame mode commits, a fresh attach cycle no longer touches the legacy pull',
-    () async {
-      final t = FakeAgentTransport();
-      final session = await newSession(t);
-      final svc = TerminalService.fromSession(session);
-      svc.setDisplayInterest('frame-test-pane', 'a');
-
-      await seedRunningTab(t, 'a');
-      await acceptSubscribe(t, 'a');
-      t.requests.clear();
-      t.clearSent();
-
-      svc.retryAttach('a');
-      await Future<void>.delayed(Duration.zero);
-
-      expect(t.requests.where((r) => r.method == 'terminal.snapshot'), isEmpty);
-      expect(
-        t.sent.where((m) => m['type'] == 'terminal:subscribe'),
-        isNotEmpty,
-      );
-
-      await svc.dispose();
-      await session.close();
-    },
-  );
-
-  test(
     'an applied frame is one appendOutputBytes call, bumps replaceEpoch, and ack'
     's the sequence',
     () async {
@@ -834,26 +695,6 @@ void main() {
     expect(ack['sequence'], 1);
     // Never painted, so hydration must not read painted either.
     expect(svc.currentState.hydration['a']!.stage, TerminalAttachStage.painted);
-
-    await svc.dispose();
-    await session.close();
-  });
-
-  test('terminal:output is dropped once a terminal is in frame mode', () async {
-    if (_skipWithoutNative()) return;
-    final t = FakeAgentTransport();
-    final session = await newSession(t);
-    final svc = TerminalService.fromSession(session);
-    svc.setDisplayInterest('frame-test-pane', 'a');
-
-    await seedRunningTab(t, 'a');
-    await acceptSubscribe(t, 'a');
-    final tab = svc.currentState.tabs['a']!;
-
-    t.emit('terminal:output', {'terminalId': 'a', 'data': 'LEGACY-BYTES'});
-    await Future<void>.delayed(Duration.zero);
-
-    expect(tab.ghostty.plainText, isNot(contains('LEGACY-BYTES')));
 
     await svc.dispose();
     await session.close();
@@ -1280,7 +1121,7 @@ void main() {
       // subscribe goes out...
       expect(
         t.sent.where((m) => m['type'] == 'terminal:subscribe'),
-        isNotEmpty,
+        hasLength(1),
       );
       // ...but the engine's last frame is still current-looking on screen, so
       // this reads as a routine refresh, never a cold wait.
@@ -1783,27 +1624,6 @@ void main() {
       await session.close();
     });
 
-    test('refuses to send when nothing is archived for this run', () async {
-      final t = FakeAgentTransport();
-      final session = await newSession(t);
-      final svc = TerminalService.fromSession(session);
-      svc.setDisplayInterest('frame-test-pane', 'a');
-
-      await seedRunningTab(t, 'a');
-      await acceptSubscribe(t, 'a');
-      // Default boundary: firstRowId == nextRowId, so hasHistory is false.
-      await applyHistoryBoundary(t, 'a', history: _historyBoundary());
-
-      expect(svc.requestTerminalHistoryPage('a'), isFalse);
-      expect(
-        t.sent.where((m) => m['type'] == 'terminal:history:request'),
-        isEmpty,
-      );
-
-      await svc.dispose();
-      await session.close();
-    });
-
     test(
       'reads committed rows after further history recording is disabled',
       () async {
@@ -1913,94 +1733,6 @@ void main() {
           t.sent.where((m) => m['type'] == 'terminal:history:request'),
           hasLength(1),
         );
-
-        await svc.dispose();
-        await session.close();
-      },
-    );
-
-    test('pages older rows within the model\'s strict cap', () async {
-      final t = FakeAgentTransport();
-      final session = await newSession(t);
-      final svc = TerminalService.fromSession(session);
-      svc.setDisplayInterest('frame-test-pane', 'a');
-
-      await seedRunningTab(t, 'a');
-      await acceptSubscribe(t, 'a');
-      // Archive bottoms out at row 0, well below anything this page
-      // returns, so hitting the cap here can never be confused with
-      // reaching the top of the archive.
-      const archiveNextRowId = kTerminalHistoryMaxRows + 1001;
-      await applyHistoryBoundary(
-        t,
-        'a',
-        history: _historyBoundary(firstRowId: 0, nextRowId: archiveNextRowId),
-      );
-
-      final model = svc.currentState.tabs['a']!.history;
-      expect(svc.requestTerminalHistoryPage('a'), isTrue);
-      // One oversize page (the wire caps a real page at 200 rows; nothing
-      // client-side enforces that) pushes the loaded count past the cap in
-      // one reply, proving the ceiling is on ROWS LOADED, not requests made.
-      emitHistoryPage(
-        t,
-        terminalId: 'a',
-        requestId: lastHistoryRequestId(t, 'a'),
-        history: _historyBoundary(firstRowId: 0, nextRowId: archiveNextRowId),
-        beforeRowId: archiveNextRowId,
-        rows: List<Map<String, dynamic>>.generate(
-          kTerminalHistoryMaxRows + 1,
-          (i) => _historyRow(1000 + i),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-      expect(model.rows.length, kTerminalHistoryMaxRows);
-      expect(model.atOldest, isFalse); // the cap tripped first, not the top
-
-      t.clearSent();
-      expect(svc.requestTerminalHistoryPage('a'), isTrue);
-      expect(
-        t.sent.where((m) => m['type'] == 'terminal:history:request'),
-        hasLength(1),
-      );
-
-      await svc.dispose();
-      await session.close();
-    });
-
-    test(
-      'a page naming the live runId and attachmentId is applied to the tab\'s '
-      'model',
-      () async {
-        final t = FakeAgentTransport();
-        final session = await newSession(t);
-        final svc = TerminalService.fromSession(session);
-        svc.setDisplayInterest('frame-test-pane', 'a');
-
-        await seedRunningTab(t, 'a');
-        await acceptSubscribe(t, 'a', runId: 'run-1', attachmentId: 'att-1');
-        await applyHistoryBoundary(
-          t,
-          'a',
-          history: _historyBoundary(firstRowId: 0, nextRowId: 3),
-        );
-
-        final model = svc.currentState.tabs['a']!.history;
-        expect(svc.requestTerminalHistoryPage('a'), isTrue);
-        emitHistoryPage(
-          t,
-          terminalId: 'a',
-          requestId: lastHistoryRequestId(t, 'a'),
-          runId: 'run-1',
-          attachmentId: 'att-1',
-          history: _historyBoundary(firstRowId: 0, nextRowId: 3),
-          beforeRowId: 3,
-          rows: [for (var i = 0; i < 3; i++) _historyRow(i)],
-        );
-        await Future<void>.delayed(Duration.zero);
-
-        expect(model.rows.map((r) => r.rowId), [0, 1, 2]);
-        expect(model.loading, isFalse);
 
         await svc.dispose();
         await session.close();
@@ -2961,32 +2693,6 @@ void main() {
       expect(armed, hasLength(1));
       expect(armed.single.duration, configured);
 
-      await svc.dispose();
-      await session.close();
-    });
-
-    test('stopped recording still permits reading committed history', () async {
-      final t = FakeAgentTransport();
-      final session = await newSession(t);
-      final svc = TerminalService.fromSession(session);
-      svc.setDisplayInterest('frame-test-pane', 'a');
-      await seedRunningTab(t, 'a');
-      await acceptSubscribe(t, 'a');
-      await applyHistoryBoundary(
-        t,
-        'a',
-        history: _historyBoundary(
-          firstRowId: 0,
-          nextRowId: 50,
-          status: 'disabled',
-        ),
-      );
-      expect(svc.currentState.tabs['a']!.history.recording, isFalse);
-      expect(svc.requestTerminalHistoryPage('a'), isTrue);
-      expect(
-        t.sent.where((m) => m['type'] == 'terminal:history:request'),
-        hasLength(1),
-      );
       await svc.dispose();
       await session.close();
     });

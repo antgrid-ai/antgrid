@@ -393,21 +393,4 @@ void main() {
     });
     await tester.pump();
   });
-
-  testWidgets('a clean diverged tree leads with Pull and holds Push back', (
-    tester,
-  ) async {
-    await pump(tester, sync: syncState(ahead: 2, behind: 1));
-    expect(find.text('Commit'), findsNothing);
-    expect(find.text('Pull'), findsOneWidget);
-    // git rejects a push from a branch that is behind.
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is Semantics && w.properties.label == '2 commits not pushed',
-      ),
-      findsOneWidget,
-    );
-    expect(action('2 commits not pushed'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
 }

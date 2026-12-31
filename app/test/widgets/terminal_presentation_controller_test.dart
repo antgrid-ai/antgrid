@@ -1,9 +1,7 @@
-import 'dart:convert';
 
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/widgets/terminal_presentation_controller.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
@@ -73,37 +71,4 @@ void main() {
       expect(first.engine.plainText, contains('new run'));
     },
   );
-
-  test('record native frame ingestion cost with live and frozen surfaces', () {
-    if (!nativeAvailable()) return;
-    final frames = List.generate(
-      100,
-      (i) => _frame(i, List.filled(24, 'frame $i ${'x' * 60}').join('\r\n')),
-    );
-    final tab = TerminalTab(terminalId: 'terminal', name: 'terminal');
-    int measure({TerminalPresentationController? surface}) {
-      final timer = Stopwatch()..start();
-      for (final frame in frames) {
-        tab.ghostty.resize(cols: frame.cols, rows: frame.rows);
-        tab.ghostty.appendOutputBytes(utf8.encode(frame.ansi));
-        if (surface != null) tab.latestFrame.value = frame;
-      }
-      return timer.elapsedMicroseconds;
-    }
-
-    measure();
-    final baseline = measure();
-    final surface = TerminalPresentationController(tab);
-    addTearDown(() {
-      surface.dispose();
-      tab.ghostty.dispose();
-    });
-    final live = measure(surface: surface);
-    surface.freeze();
-    final frozen = measure(surface: surface);
-    debugPrint(
-      '100 native frames (microseconds): authoritative=$baseline live-surface=$live frozen-surface=$frozen',
-    );
-    expect(surface.selecting, isTrue);
-  });
 }

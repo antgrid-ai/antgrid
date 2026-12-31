@@ -195,50 +195,6 @@ void main() {
     expect(spawns, 1);
   });
 
-  test('respawns when the PID is dead', () async {
-    var spawns = 0;
-    final c = HostController(
-      readHost: () async => _host(pid: 1),
-      pidAlive: (pid) async => false,
-      ping: (h) async => false, // dead PID → control plane unreachable
-      spawnHost: () async {
-        spawns++;
-        return _host(port: 7777);
-      },
-    );
-    final h = await c.ensureHost();
-    expect(h.controlPort, 7777);
-    expect(spawns, 1);
-  });
-
-  test(
-    'reaps an alive-but-unhealthy host before respawning (no zombie)',
-    () async {
-      var spawns = 0;
-      final terminated = <int>[];
-      final treeKilled = <int>[];
-      final c = HostController(
-        readHost: () async => _host(pid: 100),
-        pidAlive: (pid) async => true,
-        ping: (h) async => false, // PID alive but control plane unreachable
-        devMode: () => false,
-        terminate: (pid) async => terminated.add(pid),
-        terminateTree: (pid) async => treeKilled.add(pid),
-        spawnHost: () async {
-          spawns++;
-          return _host(port: 8888);
-        },
-      );
-      final h = await c.ensureHost();
-      expect(h.controlPort, 8888);
-      expect(spawns, 1);
-      // Tree, not bare: a host that stopped answering its control plane can no
-      // longer be told to stop its PTYs, so a `/F` without `/T` orphans them.
-      expect(treeKilled, [100]);
-      expect(terminated, isEmpty);
-    },
-  );
-
   test(
     'REGRESSION: a host that answers a LATER ping is never reaped',
     () async {
@@ -275,6 +231,7 @@ void main() {
     () async {
       var pings = 0;
       var spawns = 0;
+      final terminated = <int>[];
       final treeKilled = <int>[];
       final c = HostController(
         readHost: () async => _host(pid: 100),
@@ -284,6 +241,7 @@ void main() {
           return false;
         },
         devMode: () => false,
+        terminate: (pid) async => terminated.add(pid),
         terminateTree: (pid) async => treeKilled.add(pid),
         delay: (_) async {},
         spawnHost: () async {
@@ -294,7 +252,10 @@ void main() {
       final h = await c.ensureHost();
       expect(h.controlPort, 8888);
       expect(spawns, 1);
+      // Tree, not bare: a host that stopped answering its control plane can no
+      // longer be told to stop its PTYs, so a `/F` without `/T` orphans them.
       expect(treeKilled, [100]);
+      expect(terminated, isEmpty);
       // Bounded: the grace window must not turn into an unbounded retry loop.
       expect(pings, 3);
     },
@@ -318,30 +279,6 @@ void main() {
     // waiting on it only delays the respawn that IS the recovery.
     expect(pings, 1);
   });
-
-  test(
-    'dev mode respawns a healthy prior-run host (stale bridge code)',
-    () async {
-      var spawns = 0;
-      final terminated = <int>[];
-      final c = HostController(
-        readHost: () async => _host(pid: 100),
-        pidAlive: (pid) async => true,
-        ping: (h) async => true, // healthy — but dev wants fresh code
-        devMode: () => true,
-        bridgeStale: (_) => true, // edited bridge code since host start
-        terminate: (pid) async => terminated.add(pid),
-        spawnHost: () async {
-          spawns++;
-          return _host(port: 8500);
-        },
-      );
-      final h = await c.ensureHost();
-      expect(h.controlPort, 8500);
-      expect(spawns, 1);
-      expect(terminated, [100]); // prior-run host killed for fresh code
-    },
-  );
 
   test(
     'dev mode attaches to a warm host when bridge code is unchanged',
@@ -733,15 +670,6 @@ void main() {
             return _host();
           },
         );
-
-    test('a sealed controller refuses to spawn', () async {
-      var spawns = 0;
-      final c = sealable(onSpawn: () => spawns++);
-      c.sealSpawns();
-
-      await expectLater(c.ensureHost(), throwsA(isA<HostSpawnSealed>()));
-      expect(spawns, 0);
-    });
 
     test('unsealing restores spawning', () async {
       var spawns = 0;

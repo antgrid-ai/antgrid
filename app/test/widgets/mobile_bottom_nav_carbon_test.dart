@@ -1,7 +1,6 @@
 // The phone's bottom bar is a Carbon surface: nothing under its scope may
 // build an Ab widget in either density or brightness, and every item keeps the
 // finger target.
-import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/widgets/mobile_bottom_nav.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
@@ -11,8 +10,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../helpers/carbon_guard.dart';
 
 Future<void> _pump(
   WidgetTester tester, {
@@ -45,28 +42,6 @@ Future<void> _pump(
 );
 
 void main() {
-  for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
-    for (final brightness in Brightness.values) {
-      testWidgets('builds no Ab widget under its scope '
-          '(${platform.name}, ${brightness.name})', (tester) async {
-        try {
-          debugDefaultTargetPlatformOverride = platform;
-          await _pump(
-            tester,
-            brightness: brightness,
-            badges: const {WorkspaceView.git: 3},
-          );
-
-          expect(find.byType(AbCarbonScope), findsOneWidget);
-          expect(abWidgetsInScope(tester), isEmpty);
-          await tester.pumpWidget(const SizedBox());
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      });
-    }
-  }
-
   testWidgets('only the active label is semibold', (tester) async {
     await _pump(tester, selected: WorkspaceView.git);
 

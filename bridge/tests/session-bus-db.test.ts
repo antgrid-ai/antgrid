@@ -338,10 +338,6 @@ test("nothing that only reads or reclaims brings the database into being", () =>
   expect(existsSync(busDbPath(abDir))).toBe(true);
 });
 
-test("the database is stamped at the version that carries the seen set", () => {
-  expect(BUS_DB_VERSION).toBe(BUS_DB_VERSION);
-});
-
 test("a version 2 database is dropped whole, its routes table with it", () => {
   // Version 2 held `bus_routes`, which nothing reads any more. It has to leave
   // with the version bump rather than linger beside tables that replaced it.

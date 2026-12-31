@@ -726,12 +726,6 @@ test("an expectation that already ends in punctuation does not get a second full
   expect(renderGoalAdded({ title: "T", quote: "q", expects: "all green!" })).not.toContain("!.");
 });
 
-test("the worker preamble asks for a report that leads with the claim", () => {
-  const pre = renderWorkerPreamble({ checkoutPath: "/w", branch: "b", baseBranch: "d" } as never);
-  expect(pre).toContain("concise report that leads with the claim");
-  expect(pre).toContain("then what you ran and its result");
-});
-
 test("an agent in the user's folder, which commits nothing, is asked for the whole answer in every report", () => {
   const pre = renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true });
   expect(pre).toContain("commit nothing");

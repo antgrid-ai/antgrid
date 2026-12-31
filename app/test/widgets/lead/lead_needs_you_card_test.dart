@@ -6,7 +6,6 @@ import 'package:antgrid/lead/lead_stepper_strings.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
-import 'package:antgrid/models/lead_tasks_view.dart';
 import 'package:antgrid/providers/providers.dart' show focusAgentInputProvider;
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/services/app_settings_service.dart';
@@ -290,13 +289,6 @@ void main() {
       expect(find.text('2 of 3'), findsOneWidget);
     });
 
-    testWidgets('the total is the bridge count of cards that need you', (tester) async {
-      final state = leadTasksViewFixture();
-      await _mount(tester, state, stack);
-      expect(leadTasksView(state).needsYouCards, 2);
-      expect(find.text('1 of ${leadTasksView(state).needsYouCards}'), findsOneWidget);
-    });
-
     testWidgets('shows an orchestrator prompt that has no task', (tester) async {
       final state = leadStateFixture(
         approvals: [leadApprovalJson(id: 'lp', taskId: null, goalId: null, kind: 'lead_prompt')],
@@ -541,20 +533,6 @@ void main() {
       await tester.tap(step(kLeadStepperPrevious));
       await tester.pump();
       expect(find.text('Release branch'), findsOneWidget);
-    });
-
-    testWidgets('Chat about this folds the stack, focuses the composer and sends nothing', (tester) async {
-      final sent = <Map<String, Object?>>[];
-      await _mount(tester, three(), stack, sent: sent);
-      var focused = 0;
-      container(tester).read(focusAgentInputProvider.notifier).set(() => focused++);
-      await tester.tap(find.text(kLeadChatAboutThis));
-      await tester.pump();
-      expect(focused, 1);
-      expect(sent, isEmpty);
-      expect(container(tester).read(leadNeedsYouFoldedProvider), isNotEmpty);
-      expect(find.text('Rate limit on relay hello stopped unexpectedly'), findsNothing);
-      expect(find.textContaining(' of '), findsNothing);
     });
 
     testWidgets('a reveal request unfolds the stack and selects that approval', (tester) async {

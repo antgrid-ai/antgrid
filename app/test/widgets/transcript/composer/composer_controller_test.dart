@@ -311,16 +311,6 @@ void main() {
       expect(c.fleather.selection.baseOffset, 'see @lib/main.dart '.length);
     });
 
-    test('absorbs one existing trailing space (no double space)', () {
-      final c = fromDelta([
-        {'insert': 'see @li here\n'},
-      ]);
-      caret(c, 7); // see @li| here
-      c.acceptMention('lib/main.dart');
-      expect(c.fleather.document.toPlainText(), 'see @lib/main.dart here\n');
-      expect(c.fleather.selection.baseOffset, 'see @lib/main.dart '.length);
-    });
-
     test('no-op when no mention token is active', () {
       final c = fromDelta([
         {'insert': 'a@b\n'},

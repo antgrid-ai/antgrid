@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/agent_event.dart';
 
 void main() {
@@ -160,15 +159,6 @@ void main() {
 
   test('returns null for non-agent types', () {
     expect(parseAgentEvent({'type': 'terminal:output'}), isNull);
-  });
-
-  test('parseAbMessage delegates agent:* to parseAgentEvent', () {
-    final parsed = parseAbMessage({
-      'type': 'agent:turn-start',
-      'sessionId': 's',
-      'turnId': 't',
-    });
-    expect(parsed, isA<AgentTurnStart>());
   });
 
   group('AgentItem.display', () {

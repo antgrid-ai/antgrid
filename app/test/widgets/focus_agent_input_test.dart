@@ -119,13 +119,6 @@ void main() {
     return container;
   }
 
-  testWidgets('the agent panel terminal publishes the focus hook', (
-    tester,
-  ) async {
-    final container = await pumpWrapper(tester, isAgentSurface: true);
-    expect(container.read(focusAgentInputProvider), isNotNull);
-  });
-
   testWidgets('calling the hook puts focus on the terminal', (tester) async {
     final container = await pumpWrapper(tester, isAgentSurface: true);
 

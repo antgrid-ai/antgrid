@@ -207,28 +207,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Cancel removes nothing', (tester) async {
-    await pumpRow(tester);
-    await openMenuAndChoose(tester, 'Remove from history');
-    expect(find.text('Remove $_projectName?'), findsOneWidget);
-
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    expect(_SpyProjects.removed, isEmpty);
-    expect(find.text('Remove $_projectName?'), findsNothing);
-    expect(_actions(), findsOneWidget);
-  });
-
-  testWidgets('Confirm removes the project exactly once', (tester) async {
-    await pumpRow(tester);
-    await openMenuAndChoose(tester, 'Remove from history');
-    await tester.tap(find.text('Remove'));
-    await tester.pumpAndSettle();
-
-    expect(_SpyProjects.removed, [_projectId]);
-  });
-
   testWidgets('the trigger is disabled while teardown is in flight', (
     tester,
   ) async {

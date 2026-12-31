@@ -133,14 +133,6 @@ Future<void> _pickView(WidgetTester tester, String label) async {
 }
 
 void main() {
-  testWidgets('the sidebar starts open and the context pane starts closed', (
-    tester,
-  ) async {
-    await _withTabletShell(tester, (container) async {
-      expect(tester.getTopLeft(find.byType(ProjectsDrawer)).dx, 0);
-      expect(container.read(visibleWorkspaceViewProvider), isNull);
-    });
-  });
 
   // The agent bar's hamburger ("Projects") is a TOGGLE, not a one-way
   // reveal — a tap while the sidebar is already open must close it, not sit

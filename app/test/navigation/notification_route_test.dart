@@ -208,21 +208,6 @@ void main() {
       expect(viewFor('something-new'), isNull);
     });
 
-    test('a handler-kind route opens the session with no view', () {
-      final loc = resolveNotificationRoute(
-        const NotificationRoute(
-          registrationId: 'projLocal',
-          terminalId: 'sess-1',
-          kind: 'handler',
-        ),
-        known: _known(),
-        localDeviceUuid: _localUuid,
-      );
-      expect(loc, isNotNull);
-      expect(loc!.sessionId, 'sess-1');
-      expect(loc.view, isNull);
-    });
-
     test('a blank id names nothing rather than a blank project', () {
       expect(
         resolveNotificationRoute(

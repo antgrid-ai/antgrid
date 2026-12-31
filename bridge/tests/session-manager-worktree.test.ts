@@ -736,26 +736,6 @@ describe("isolated session worktree.setup", () => {
     });
   });
 
-  it("PROBE running+pendingStart simultaneously", async () => {
-    await withDir(async (dir) => {
-      await seedCheckout(dir);
-      const opts: { startAgent?: "afterSetup" | "immediate" } = { startAgent: "afterSetup" };
-      const { sm, terminal, runs } = harness(dir, opts);
-      const created = await sm.create("Isolated", { isolation: "worktree" });
-      await sm.start(created.id, "fix the flaky test");
-      runs[0]!.report({ state: "failed", stepIndex: 0, stepCount: 1, exitCode: 1 });
-      await waitForTerminal(terminal, created.id);
-      sm.stop(created.id);
-      opts.startAgent = "immediate";
-      await sm.applySetupAction(created.id, "rerun");
-      await sm.start(created.id);
-      await waitForTerminal(terminal, created.id);
-      const e = sm.get(created.id);
-      console.error("PROBE X running=", e?.running, "pendingStart=", e?.setup?.pendingStart,
-        "state=", e?.setup?.state);
-    });
-  });
-
   it("a rerun re-reads a policy that changed since create", async () => {
     await withDir(async (dir) => {
       await seedCheckout(dir);

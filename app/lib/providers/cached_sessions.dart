@@ -5,8 +5,7 @@ import '../storage/cached_sessions_store.dart';
 
 /// Synchronous handle to the cache store. Opened in `main()` and injected
 /// via `.overrideWithValue` — same convention as `projectStoreProvider`,
-/// `recentAgentsStoreProvider`, `drawerOrderStoreProvider`. Reading without
-/// the override throws.
+/// `recentAgentsStoreProvider`. Reading without the override throws.
 final cachedSessionsStoreProvider = Provider<CachedSessionsStore>((_) {
   throw StateError('cachedSessionsStoreProvider must be overridden in main()');
 });

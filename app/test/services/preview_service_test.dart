@@ -60,34 +60,6 @@ void main() {
       },
     );
 
-    test(
-      'explicit navigation uses the fallback forwarder origin when the port '
-      'is taken locally',
-      () async {
-        final occupied = await ServerSocket.bind(
-          InternetAddress.loopbackIPv4,
-          0,
-        );
-        addTearDown(occupied.close);
-        final session = await newFakeProjectSession(FakeAgentTransport());
-        addTearDown(session.close);
-        final svc = session.previewService;
-        await svc.openTab(occupied.port);
-        final localPort = svc.currentState.activeTab!.localPort;
-        expect(localPort, isNot(occupied.port));
-        expect(
-          svc
-              .existingTabNavigationUrl(
-                occupied.port,
-                scheme: 'http',
-                path: '/login?q=1#form',
-              )
-              .toString(),
-          'http://localhost:$localPort/login?q=1#form',
-        );
-      },
-    );
-
     test('preview:snapshot (heavy) populates state.ports', () async {
       final t = FakeAgentTransport();
       final session = await newFakeProjectSession(t);

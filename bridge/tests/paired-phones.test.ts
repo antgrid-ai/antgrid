@@ -1,5 +1,5 @@
 import { describe, it, expect, spyOn } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPairedPhones } from "../src/paired-phones";
@@ -55,17 +55,6 @@ describe("paired-phones store (machine-level)", () => {
     const fresh = loadPairedPhones(dir);
     expect(fresh.list().length).toBe(1);
     expect(fresh.get("pk1")?.label).toBe("A");
-    rmSync(dir, { recursive: true });
-  });
-
-  it("file lives at agents/paired-phones.json (no projectId segment)", () => {
-    const dir = tempAbDir();
-    loadPairedPhones(dir).upsert({
-      phonePubkey: "pk1", phoneDeviceId: "d1",
-      pairedAt: "2026-01-01T00:00:00Z", lastSeenAt: "2026-01-01T00:00:00Z",
-    });
-    const path = join(dir, "agents", "paired-phones.json");
-    expect(statSync(path).isFile()).toBe(true);
     rmSync(dir, { recursive: true });
   });
 

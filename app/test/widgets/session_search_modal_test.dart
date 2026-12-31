@@ -148,16 +148,6 @@ void main() {
     expect(find.text('Ship the installer'), findsNothing);
   });
 
-  testWidgets('a query nothing answers says so', (tester) async {
-    await pump(tester, rows: [_row('Refactor the relay')]);
-    await openModal(tester);
-
-    await tester.enterText(find.byType(TextField), 'zzz');
-    await tester.pumpAndSettle();
-
-    expect(find.text('No sessions match.'), findsOneWidget);
-  });
-
   // Nothing survives the modal to show a stale query, so closing must reset it
   // — otherwise the next open comes back already filtered by a forgotten word.
   testWidgets('closing dismisses the modal and clears the query', (

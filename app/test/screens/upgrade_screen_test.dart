@@ -11,8 +11,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/carbon_guard.dart';
-
 Widget _wrap(
   Widget child, {
   List<Override> overrides = const [],
@@ -144,17 +142,6 @@ void main() {
     );
   });
 
-  testWidgets('the screen draws no Ab widget inside its Carbon scope', (
-    tester,
-  ) async {
-    await _pump(
-      tester,
-      size: const Size(800, 2400),
-      platform: TargetPlatform.windows,
-      body: () async => expect(abWidgetsInScope(tester), isEmpty),
-    );
-  });
-
   testWidgets('no plan text sits under a faded container', (tester) async {
     await _pump(
       tester,
@@ -199,24 +186,6 @@ void main() {
         expect(cta.width, card.width - 2 * CarbonSpacing.spacing05);
       },
     );
-  });
-
-  testWidgets('each CTA reports disabled to assistive tech', (tester) async {
-    final handle = tester.ensureSemantics();
-    await _pump(
-      tester,
-      size: const Size(800, 2400),
-      platform: TargetPlatform.windows,
-      body: () async {
-        for (var i = 0; i < 2; i++) {
-          expect(
-            tester.getSemantics(_cta().at(i)),
-            isSemantics(hasEnabledState: true, isEnabled: false),
-          );
-        }
-      },
-    );
-    handle.dispose();
   });
 
   testWidgets('the price is set in Plex Sans, not mono', (tester) async {

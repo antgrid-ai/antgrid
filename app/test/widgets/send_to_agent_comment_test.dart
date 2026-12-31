@@ -201,15 +201,6 @@ void main() {
     expect(read(), isNull);
   });
 
-  testWidgets('the popover draws no Ab widget in its Carbon scope', (
-    tester,
-  ) async {
-    _desktopWindow(tester);
-    await _open(tester);
-
-    expect(abWidgetsInScope(tester), isEmpty);
-  });
-
   group('phone width', () {
     void phoneWindow(WidgetTester tester) {
       tester.view.physicalSize = const Size(390, 800);

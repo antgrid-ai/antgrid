@@ -96,13 +96,6 @@ void main() {
       );
       expect(tester.getSize(find.byType(CarbonStatusDot)), const Size(8, 8));
     });
-
-    testWidgets('takes an explicit size', (tester) async {
-      await tester.pumpWidget(
-        _harness(const CarbonStatusDot(color: Color(0xFF123456), size: 10)),
-      );
-      expect(tester.getSize(find.byType(CarbonStatusDot)), const Size(10, 10));
-    });
   });
 
   group('pulse', () {

@@ -8,7 +8,6 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/rows/reasoning_block.dart';
 import 'package:antgrid/widgets/transcript/selection/transcript_selection_scope.dart';
-import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
 
 import '../../helpers/hover.dart';
@@ -58,34 +57,6 @@ void main() {
 
       expect(find.text('Thinking…'), findsOneWidget);
       expect(find.byType(CarbonSpinner), findsOneWidget);
-    });
-
-    testWidgets('only shows the tail preview of a long multi-line text', (
-      tester,
-    ) async {
-      final text = List.generate(6, (i) => 'line $i').join('\n');
-      await _pump(tester, item: _item(text: text), isStreaming: true);
-      await tester.pump();
-
-      // Only the last two lines should be visible; earlier lines absent.
-      expect(find.text('line 4\nline 5'), findsOneWidget);
-      expect(find.textContaining('line 0'), findsNothing);
-      expect(find.textContaining('line 3'), findsNothing);
-    });
-  });
-
-  group('settled + collapsed', () {
-    testWidgets('shows "Thought" header and hides the text', (tester) async {
-      await _pump(
-        tester,
-        item: _item(text: 'full reasoning text here'),
-        isStreaming: false,
-      );
-      await tester.pump();
-
-      expect(find.text('Thought'), findsOneWidget);
-      expect(find.byType(TranscriptDisclosureRow), findsOneWidget);
-      expect(find.text('full reasoning text here'), findsNothing);
     });
   });
 

@@ -182,29 +182,6 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('picking a menu entry fires onSetConfig with the id', (
-      tester,
-    ) async {
-      String? gotKey;
-      String? gotValue;
-      await _pump(
-        tester,
-        ComposerSelectors(
-          capabilities: _caps,
-          onSetConfig: (k, v) {
-            gotKey = k;
-            gotValue = v;
-          },
-        ),
-      );
-      await tester.tap(find.text('GPT-5.2'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('GPT-5.2 Mini'));
-      await tester.pumpAndSettle();
-      expect(gotKey, 'model');
-      expect(gotValue, 'gpt-5.2-mini');
-    });
-
     testWidgets(
       'title-cases hyphenated mode ids and strips the colon prefix for '
       'display, but sends the raw id to onSetConfig',
@@ -419,13 +396,6 @@ void main() {
     ) async {
       await pumpTouch(tester, null, usage: windowOnly);
       expect(summary, findsNothing);
-    });
-
-    testWidgets('shows the gauge once a reading arrives', (tester) async {
-      await pumpTouch(tester, _caps, usage: windowOnly);
-      expect(find.byType(ContextMeter), findsNothing);
-      await pumpTouch(tester, _caps, usage: usage);
-      expect(find.text('46%'), findsOneWidget);
     });
 
     testWidgets('the summary label omits context until a reading arrives', (

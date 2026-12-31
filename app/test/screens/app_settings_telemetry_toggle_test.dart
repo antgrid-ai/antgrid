@@ -28,32 +28,6 @@ Future<void> _scrollToPrivacy(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('telemetry toggle row is visible with correct label', (
-    tester,
-  ) async {
-    // flutter_test defaults to Android; stay on desktop to avoid mobile-only
-    // layout branches that change which sections are shown.
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-
-    final (:service, :prefs) = await _buildService();
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [appSettingsServiceProvider.overrideWith(() => service)],
-        child: MaterialApp(
-          theme: buildAbTheme(),
-          home: const AppSettingsScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await _scrollToPrivacy(tester);
-
-    expect(find.text('Anonymous usage analytics'), findsOneWidget);
-
-    debugDefaultTargetPlatformOverride = null;
-  });
 
   testWidgets('tapping telemetry toggle flips telemetryEnabled to false', (
     tester,

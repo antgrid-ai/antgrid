@@ -5,8 +5,6 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../helpers/carbon_guard.dart';
-
 Future<void> _pump(
   WidgetTester tester,
   Widget child, {
@@ -87,17 +85,6 @@ void main() {
       expect(_ring, findsNothing);
     });
 
-    testWidgets('45% usage paints and exposes 45%', (tester) async {
-      const usage = AgentUsage(
-        total: AgentTokenUsage(totalTokens: 87750),
-        contextWindow: 195000,
-      );
-      await _pump(tester, const ContextMeter(usage: usage));
-
-      expect(_ring, findsOneWidget);
-      expect(find.bySemanticsLabel('45%'), findsOneWidget);
-    });
-
     testWidgets('the semantics node carries the breakdown as its tooltip', (
       tester,
     ) async {
@@ -111,16 +98,6 @@ void main() {
       final node = tester.getSemantics(find.bySemanticsLabel('45%'));
       expect(node.tooltip, contains('tokens'));
       handle.dispose();
-    });
-
-    testWidgets('holds no Ab widget', (tester) async {
-      const usage = AgentUsage(
-        total: AgentTokenUsage(totalTokens: 87750),
-        contextWindow: 195000,
-      );
-      await _pump(tester, const ContextMeter(usage: usage));
-
-      expect(abWidgetsInScope(tester), isEmpty);
     });
 
     testWidgets('a tooltip carries tokens and input/output/cache lines', (

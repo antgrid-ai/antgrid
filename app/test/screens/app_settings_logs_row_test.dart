@@ -42,13 +42,4 @@ void main() {
       expect(find.text('Open log folder'), findsNothing);
     }, variant: TargetPlatformVariant.only(platform));
   }
-
-  testWidgets('Settings does not contain help or logs on desktop', (
-    tester,
-  ) async {
-    await _pumpSignedIn(tester);
-    expect(find.text('Open log folder'), findsNothing);
-    expect(find.text('Help'), findsNothing);
-    expect(find.text('Share logs'), findsNothing);
-  }, variant: TargetPlatformVariant.desktop());
 }
