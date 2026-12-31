@@ -358,3 +358,52 @@ test("a task-scoped decision may replace a project rule, and undoing it tells th
   await until_(() => updates().length === 3, "the update that brings the project rule back");
   expect(updates()[2]!.text).toContain("Do not touch the billing code");
 });
+
+/** Drafts one task per number, each resting on the same message, and says which were refused. */
+async function tasksCiting(leadId: string, msg: string, quote: string, numbers: readonly number[]): Promise<(string | undefined)[]> {
+  const out: (string | undefined)[] = [];
+  for (const n of numbers) {
+    const r = await rig.call(leadId, "create_task", {
+      title: `Work ${n}`, short: `W${n}`, areas: [`area-${n}`], userMessageIds: [msg],
+      goals: [{ title: "Open it", quote, userMessageId: msg, proof: { kind: "report" }, expects: "the pull request link" }],
+    });
+    out.push(errorCode(r as never));
+  }
+  return out;
+}
+
+test("after Start fresh a new Lead conversation finds the message behind a rule for every task and cites it", async () => {
+  rig = makeRig();
+  const first = await openLeadRow(rig);
+  const msg = await say("In this project always open a pull request when work is done.");
+  await record(first, {
+    taskId: null, scope: "project", text: "Open a pull request when work is done", quote: "always open a pull request",
+    scopeQuote: "In this project always", userMessageId: msg,
+  });
+  const fresh = await rig.svc.request({ kind: "start_fresh" } as never, LOCAL);
+  const id = String(fresh.sessionId ?? rig.svc.state().lead!.sessionId);
+  expect(id).not.toBe(first);
+  rig.svc.mintToolSecret(id, "run2");
+  const overview = (await rig.call(id, "get_state")) as unknown as { result: { projectDecisions: { userMessageId: string }[] } };
+  expect(overview.result.projectDecisions.map((d) => d.userMessageId)).toEqual([msg]);
+  expect(await tasksCiting(id, overview.result.projectDecisions[0]!.userMessageId, "always open a pull request", [1])).toEqual([undefined]);
+});
+
+test("the message behind a live rule for every task backs any number of tasks, and only while the rule is live", async () => {
+  rig = makeRig();
+  const id = await openLeadRow(rig);
+  const rule = await say("In this project always open a pull request when work is done.");
+  const made = (await record(id, {
+    taskId: null, scope: "project", text: "Open a pull request when work is done", quote: "always open a pull request",
+    scopeQuote: "In this project always", userMessageId: rule,
+  })) as unknown as { result: { decisionId: string } };
+  expect(await tasksCiting(id, rule, "always open a pull request", [1, 2, 3, 4, 5, 6, 7, 8])).toEqual(Array(8).fill(undefined));
+
+  const once = await say("Open a pull request for each of these.");
+  expect(await tasksCiting(id, once, "Open a pull request", [11, 12, 13, 14, 15, 16, 17])).toEqual([...Array(6).fill(undefined), "INVALID_ARGUMENT"]);
+
+  await rig.svc.request({ kind: "undo_decision", decisionId: made.result.decisionId } as never, LOCAL);
+  expect(await tasksCiting(id, rule, "always open a pull request", [9])).toEqual(["INVALID_ARGUMENT"]);
+  // The tasks it already backs stay as they were.
+  expect(rig.svc.state().userMessages.find((m) => m.id === rule)!.alsoTaskIds).toHaveLength(7);
+});

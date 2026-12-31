@@ -191,6 +191,7 @@ function decisionView(d: LeadStoreState["decisions"][number]) {
     id: d.id,
     text: d.text,
     quote: d.quote,
+    userMessageId: d.sourceMessageId,
     ...(d.why ? { why: d.why.quote } : {}),
     scopeBy: d.scopeBy,
     at: d.at,
@@ -247,7 +248,7 @@ const countDirtyFiles = (workers: Row[]): number => {
   return n;
 };
 
-const bareDecision = (d: Row): Row => ({ id: d.id, text: d.text });
+const bareDecision = (d: Row): Row => ({ id: d.id, text: d.text, userMessageId: d.userMessageId });
 
 /** Replaces entries from the end until the whole result fits; returns how many changed. */
 function shrinkFromEnd<T>(list: T[], to: (item: T) => T, result: unknown, limit = LIMIT): number {

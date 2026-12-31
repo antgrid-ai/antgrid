@@ -21,6 +21,7 @@ import {
   TITLE_MAX,
   WAITING_ON_MAX,
   authorizes,
+  citeAlso,
   citesTask,
   shortTitle,
   uncite,
@@ -830,8 +831,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         m.taskId = id;
         m.binding = "lead";
       } else if (!citesTask(m, id)) {
-        if ((m.alsoTaskIds ?? []).length >= 5) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
-        m.alsoTaskIds = [...(m.alsoTaskIds ?? []), id];
+        citeAlso(d, m, id);
       }
       setTriage(d, m, "new_ask", [id], undefined, at);
     }
@@ -909,15 +909,14 @@ function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: strin
   return m;
 }
 
-function citeQuoted(m: UserMessage, task: LeadTask): void {
+function citeQuoted(d: LeadStoreState, m: UserMessage, task: LeadTask): void {
   if (citesTask(m, task.id)) return;
   if (m.taskId === null) {
     m.taskId = task.id;
     m.binding = "lead";
     return;
   }
-  if ((m.alsoTaskIds ?? []).length >= 5) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
-  m.alsoTaskIds = [...(m.alsoTaskIds ?? []), task.id];
+  citeAlso(d, m, task.id);
 }
 
 const USER_STOP_TEXT =
@@ -930,13 +929,13 @@ export function userStopWords(d: LeadStoreState, task: LeadTask, goal: LeadGoal,
     throw new LeadRefusal("NOT_ASKED", USER_STOP_TEXT);
   }
   const m = quoteSource(d, task, words.userMessageId, words.quote, true);
-  citeQuoted({ ...m }, task);
+  citeQuoted(d, { ...m }, task);
   return m;
 }
 
 /** Puts the words that ended a stop on its task, so they are not handed to the Lead again as unhandled. */
 export function citeStopWords(d: LeadStoreState, task: LeadTask, m: UserMessage, at: number): void {
-  citeQuoted(m, task);
+  citeQuoted(d, m, task);
   if (isUntriaged(m)) setTriage(d, m, "follow_up", [task.id], undefined, at);
 }
 
@@ -1031,7 +1030,7 @@ export async function addGoalTool(
       if (!task.goals.some((g) => g.id === dep)) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${dep} on this task.`);
     }
     const at = ctx.now();
-    citeQuoted(m, task);
+    citeQuoted(d, m, task);
     const goal: LeadGoal = {
       id: randomUUID(),
       title: input.title,
@@ -1161,7 +1160,7 @@ export async function replaceGoal(
       throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
     }
     const at = ctx.now();
-    citeQuoted(m, task);
+    citeQuoted(d, m, task);
     const goal: LeadGoal = {
       id: randomUUID(),
       title: input.title,

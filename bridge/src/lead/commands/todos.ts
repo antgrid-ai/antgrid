@@ -12,6 +12,8 @@ import {
   MAX_TASK_DEPS,
   USER_TEXT_MAX,
   authorizes,
+  canCiteAlso,
+  citeAlso,
   citesTask,
   isAnswered,
   isAnswerNew,
@@ -795,8 +797,8 @@ export async function confirmPlan(
           if (m.taskId === null) {
             m.taskId = taskId;
             m.binding = "lead";
-          } else if (!citesTask(m, taskId) && (m.alsoTaskIds ?? []).length < 5) {
-            m.alsoTaskIds = [...(m.alsoTaskIds ?? []), taskId];
+          } else if (!citesTask(m, taskId) && canCiteAlso(d, m)) {
+            citeAlso(d, m, taskId);
           }
         }
         adoptDecisions(d, taskId, [...sources], item.decisionIds);

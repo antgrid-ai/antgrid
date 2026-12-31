@@ -5,6 +5,7 @@
 import {
   isFinished,
   LeadRefusal,
+  citeAlso,
   citesTask,
   uncite,
   type LeadMessageTriage,
@@ -61,7 +62,7 @@ export function setTriage(
 }
 
 /** Joins a message to a task the Lead chose, never moving one the owner placed. */
-function citeFor(m: UserMessage, task: LeadTask, taskTitle: (id: string) => string | undefined): void {
+function citeFor(d: LeadStoreState, m: UserMessage, task: LeadTask): void {
   if (m.taskId === null) {
     m.taskId = task.id;
     m.binding = "lead";
@@ -71,13 +72,10 @@ function citeFor(m: UserMessage, task: LeadTask, taskTitle: (id: string) => stri
   if (m.binding !== "lead") {
     throw new LeadRefusal(
       "MESSAGE_NOT_BOUND",
-      `The user put this message on task "${taskTitle(m.taskId) ?? "another task"}". Leave it there, or ask the user.`,
+      `The user put this message on task "${d.tasks.find((x) => x.id === m.taskId)?.title ?? "another task"}". Leave it there, or ask the user.`,
     );
   }
-  if ((m.alsoTaskIds ?? []).length >= 5) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
-  }
-  m.alsoTaskIds = [...(m.alsoTaskIds ?? []), task.id];
+  citeAlso(d, m, task.id);
 }
 
 /** Why one of a task's running agents cannot take a line from the owner right
@@ -172,7 +170,7 @@ export async function triageMessage(
       for (const t of tasks) {
         unfinishedForGoal(t);
       }
-      for (const t of tasks) citeFor(m, t, (id) => d.tasks.find((x) => x.id === id)?.title);
+      for (const t of tasks) citeFor(d, m, t);
     }
     // A discussion or new ask may name tasks for display; only a follow-up or new goal binds.
     setTriage(d, m, i.outcome, taskIds, i.assumed, ctx.now());

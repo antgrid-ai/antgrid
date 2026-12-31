@@ -191,6 +191,8 @@ export const LEAD_LINE_MAX = MAX_LINE_CHARS;
 export const MAX_EARLIER_TASKS = 5;
 export const STOP_PASSED_MAX = 200;
 export const MAX_TASKS_STORED = 300;
+/** Tasks one message can back besides its first; the source of a live decision for every task has no such limit. */
+export const ALSO_TASKS_MAX = 5;
 export const MAX_WORKERS_STORED = 200;
 export const MAX_FINISHED_TASKS_KEPT = 100;
 export const MAX_GOALS_PER_TASK = 30;
@@ -415,7 +417,7 @@ export const UserMessageSchema = z.object({
   trimmed: z.boolean().optional(),
   triage: LeadMessageTriageSchema.optional(),
   /** Further tasks that cite this message; the primary stays in `taskId`. */
-  alsoTaskIds: z.array(Id).max(5).optional(),
+  alsoTaskIds: z.array(Id).max(MAX_TASKS_STORED).optional(),
   /** Display data for an answer row; never part of `text`. */
   answerTo: z.object({ needsYouId: Id, question: Str(1, 200) }).optional(),
 });
@@ -440,6 +442,26 @@ export function decisionSource(m: Pick<UserMessage, "trimmed" | "via">): boolean
 
 export function citesTask(m: Pick<UserMessage, "taskId" | "alsoTaskIds">, taskId: string): boolean {
   return m.taskId === taskId || (m.alsoTaskIds ?? []).includes(taskId);
+}
+
+/** True while a live decision for every task rests on this message. */
+export function backsProjectDecision(state: Pick<LeadStoreState, "decisions">, messageId: string): boolean {
+  return state.decisions.some((d) => d.state === "live" && d.scope === "project" && d.sourceMessageId === messageId);
+}
+
+/** Whether one more task may cite a message that already has a task. A rule for
+ *  every task is cited again for each one, so only its source has no limit. */
+export function canCiteAlso(state: Pick<LeadStoreState, "decisions">, m: Pick<UserMessage, "id" | "alsoTaskIds">): boolean {
+  return (m.alsoTaskIds ?? []).length < ALSO_TASKS_MAX || backsProjectDecision(state, m.id);
+}
+
+/** Mutates: callers run it on a store draft. */
+export function citeAlso(state: Pick<LeadStoreState, "decisions" | "tasks">, m: UserMessage, taskId: string): void {
+  if (!canCiteAlso(state, m)) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
+  const also = m.alsoTaskIds ?? [];
+  // Tasks the store has dropped would otherwise fill the list of a rule cited for months.
+  const kept = also.length < ALSO_TASKS_MAX ? also : also.filter((id) => state.tasks.some((t) => t.id === id));
+  m.alsoTaskIds = [...kept, taskId];
 }
 
 /** Mutates: callers run it on a store draft. Promoting an extra task keeps the
@@ -1831,7 +1853,7 @@ export const LeadUserMessageWire = z.object({
   via: z.enum(USER_MESSAGE_WIRE_VIA),
   preview: z.string().max(USER_MESSAGE_PREVIEW_MAX + 1),
   triage: LeadMessageTriageSchema.optional(),
-  alsoTaskIds: z.array(Id).max(5).optional(),
+  alsoTaskIds: z.array(Id).max(MAX_TASKS_STORED).optional(),
   answerTo: z.object({ needsYouId: Id, question: Str(1, 200) }).optional(),
 });
 export type LeadUserMessageWire = z.infer<typeof LeadUserMessageWire>;

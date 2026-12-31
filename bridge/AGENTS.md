@@ -447,6 +447,8 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   change code, and those still read them. Claude gets `claudeMdExcludes`, Codex
   `project_doc_max_bytes: 0`. Two files have no off switch in the vendor CLIs and still load: a
   managed `CLAUDE.md`, and Codex's own `~/.codex/AGENTS.md`.
+- **A message behind a live project decision backs any number of tasks.** It is never evicted or
+  cut while the decision lives; every other message keeps the limit on extra tasks.
 - **A Lead permission request is a Lead card.** A request the Lead's vendor raises (a
   command its Auto judgment or Codex's reviewer leaves to a person, or any call outside the
   allowlist in Default) becomes an approval of kind `lead_prompt`: `taskId` null, `workerId` the

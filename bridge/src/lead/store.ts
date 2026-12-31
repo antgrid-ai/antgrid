@@ -47,6 +47,7 @@ import {
   USER_MESSAGE_PREVIEW_MAX,
   USER_TEXT_BUDGET,
   authorizes,
+  backsProjectDecision,
   citesTask,
   emptyLeadTodos,
   keepRecentImports,
@@ -350,6 +351,8 @@ function enforceUserTextBudget(state: LeadStoreState): void {
     // Unbound text is still waiting for its task; an authorizing message of an
     // open task is the user's own word for what the Lead may do.
     if (m.trimmed || m.binding === null) continue;
+    // The Lead quotes a rule for every task again in each new one, however old the message is.
+    if (backsProjectDecision(state, m.id)) continue;
     // A plan_ok is the user's own word for its item's goals.
     if ((authorizes(m) || m.via === "plan_ok") && messageIsOnOpenTask(state, m)) continue;
     const before = m.text.length;
@@ -413,9 +416,9 @@ export const ring = {
     makeRoom(
       state.userMessages,
       MAX_USER_MESSAGES,
-      (x) => messageIsOnTask(x) && !messageIsOnOpenTask(state, x),
-      (x) => !messageIsOnTask(x) && x.via !== "plan_ok",
-      (x) => !(x.via === "plan_ok" && messageIsOnOpenTask(state, x)),
+      (x) => messageIsOnTask(x) && !messageIsOnOpenTask(state, x) && !backsProjectDecision(state, x.id),
+      (x) => !messageIsOnTask(x) && x.via !== "plan_ok" && !backsProjectDecision(state, x.id),
+      (x) => !(x.via === "plan_ok" && messageIsOnOpenTask(state, x)) && !backsProjectDecision(state, x.id),
     );
     state.userMessages.push(m);
     enforceUserTextBudget(state);

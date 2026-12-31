@@ -3,6 +3,7 @@ import { draftDigest } from "./draft-digest";
 import { goneWait, slotUsage } from "./slots";
 import { autoCloseDueAt, cleanupPeriodDays } from "./cleanup-rules";
 import {
+  ALSO_TASKS_MAX,
   DECISION_WIRE_ENDED_MAX,
   LEAD_ANSWERS_WIRE_WINDOW_MS,
   LEAD_STATE_MAX_BYTES,
@@ -250,6 +251,9 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
       f = todos({ items });
     }
   }
+
+  // A rule cited by every task would otherwise cost the tasks their goals.
+  if (over(f)) f = { ...f, userMessages: f.userMessages.map((m) => ((m.alsoTaskIds?.length ?? 0) > ALSO_TASKS_MAX ? { ...m, alsoTaskIds: m.alsoTaskIds!.slice(-ALSO_TASKS_MAX) } : m)) };
 
   if (!over(f)) return f;
   let size = byteSize(f);
