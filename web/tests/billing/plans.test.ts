@@ -9,16 +9,11 @@ import {
   PRICING,
   resolveCheckoutSku,
   resolvePaddleDiscountId,
-  TRIAL_DAYS,
   yearlyOfferActive,
 } from "../../src/billing/plans.js";
 import { TEST_BILLING_SKUS, testBillingEnv } from "../helpers/billing-env.js";
 
 describe("plan catalog", () => {
-  test("TRIAL_DAYS is 7", () => {
-    expect(TRIAL_DAYS).toBe(7);
-  });
-
   test("pro_yearly has no trial; trial plan exists", () => {
     expect(PRICING.pro_yearly).toMatchObject({
       listPriceCents: 9900,

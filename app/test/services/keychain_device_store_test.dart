@@ -68,13 +68,6 @@ void main() {
     expect(await store.read(), isNull);
   });
 
-  test('the main and controller storage keys are distinct constants', () {
-    expect(
-      kControllerDeviceRecordStorageKey,
-      isNot(equals(kDeviceRecordStorageKey)),
-    );
-  });
-
   test('default constructor writes the main and controller records to '
       'genuinely separate underlying storage', () async {
     // Regression guard: if SecureDeviceSecretStorage's default `key` ever

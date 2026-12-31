@@ -68,7 +68,7 @@ class AbColors extends ThemeExtension<AbColors> {
   /// Non-text tier for icons/glyphs that carry state (unstaged-file marker,
   /// collapse triangle, status dot) but aren't body text — held to SC 1.4.11's
   /// 3:1 floor rather than 1.4.3's 4.5:1, since 4.5:1 has no headroom left
-  /// between it and [textMuted] on any preset (see palette_contrast_test.dart).
+  /// between it and [textMuted] on any preset.
   /// [textDisabled] looks adjacent but is the wrong token: it's WCAG-exempt,
   /// reserved for genuinely inactive controls.
   final Color iconMuted;
