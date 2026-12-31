@@ -67,9 +67,8 @@ void main() {
     );
   });
 
-  test('a blank line sets the block off, before a message and after a report', () {
+  test('the block goes in front of a line, set off by a blank one', () {
     final placing = File(_placing).readAsStringSync();
     expect(placing, contains(r'`${block}\n\n${line.text}`'));
-    expect(placing, contains(r'`${line.text}\n\n${block}`'));
   });
 }

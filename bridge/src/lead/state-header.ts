@@ -196,9 +196,10 @@ export function customInstructionsAfterCompaction(seen: string | undefined): str
  *  what its conversation has been given once it has read the line; absent when
  *  the line carries nothing extra.
  *
- *  In front of the user's own words, so those stay last, and behind the facts of
- *  a report, which `withStateBlock` has already sized. The delivery limit bounds
- *  what others can write into a line and does not count this text. */
+ *  Always in front, so the Lead reads last what outranks it: the user's words and
+ *  decisions about the work in hand. No agent's text can open a line, so only the
+ *  bridge can put a block there. The delivery limit bounds what others can write
+ *  into a line and does not count this text. */
 export function withCustomInstructions(
   line: LeadQueuedLine,
   current: CustomInstructionsRead,
@@ -208,8 +209,7 @@ export function withCustomInstructions(
   const cleared = current.text === "";
   if (cleared && seen === undefined) return { line };
   const block = cleared ? CUSTOM_INSTRUCTIONS_CLEARED : renderCustomInstructions(current.text);
-  const text = line.kind === "lead-user" ? `${block}\n\n${line.text}` : `${line.text}\n\n${block}`;
-  return { line: { ...line, text }, seen: current.revision };
+  return { line: { ...line, text: `${block}\n\n${line.text}` }, seen: current.revision };
 }
 
 /** The tasks a restart interrupted, in the order the owner made them. */

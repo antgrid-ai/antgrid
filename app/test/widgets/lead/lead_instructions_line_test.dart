@@ -119,7 +119,7 @@ void main() {
       tester,
       transcript: _turns([
         _message(1),
-        '$kLeadEventPrefix (newest last).\n\n$_block',
+        '$_block\n\n$kLeadEventPrefix (newest last).',
       ]),
       phone: true,
     );

@@ -106,7 +106,7 @@ void main() {
         final rows = [
           _user(1, _line(1)),
           _reply(1),
-          _user(2, '$text\n\n$block'),
+          _user(2, '$block\n\n$text'),
           _reply(2),
         ];
         expect(_chat(rows), ['ask 1', 'a1', 'given:read', 'a2']);
@@ -118,7 +118,7 @@ void main() {
     final rows = [
       _user(1, '$block\n\n${_line(1)}'),
       _user(2, '$block\n\n${_line(2)}'),
-      _user(3, '$kLeadEventPrefix.\n\n${_block('Ship it.')}'),
+      _user(3, '${_block('Ship it.')}\n\n$kLeadEventPrefix.'),
       _user(4, _line(4)),
       _user(5, '$block\n\n${_line(5)}'),
     ];
@@ -139,7 +139,7 @@ void main() {
       _user(1, '$block\n\n${_line(1)}'),
       _user(2, '$kCustomInstructionsClearedNotice\n\n${_line(2)}'),
       _user(3, '$block\n\n${_line(3)}'),
-      _user(4, '$kLeadEventPrefix.\n\n$kCustomInstructionsClearedNotice'),
+      _user(4, '$kCustomInstructionsClearedNotice\n\n$kLeadEventPrefix.'),
     ];
     expect(_chat(rows), [
       'given:read',
@@ -174,7 +174,7 @@ void main() {
     final rows = [
       _user(1, '$block\n\n${_line(1)}'),
       _reply(1),
-      _user(2, '${kLeadReportPrefix}Login".\n\n${_block('Ship it.')}'),
+      _user(2, '${_block('Ship it.')}\n\n${kLeadReportPrefix}Login".'),
     ];
     expect(_shown(LeadRowMerger().filterOnly(rows, raw: false)), [
       'given:read',
@@ -188,7 +188,7 @@ void main() {
     final rows = [
       _user(1, '$block\n\n${_line(1)}'),
       _reply(1),
-      _user(2, '${kLeadReportPrefix}Login".\n\n$block'),
+      _user(2, '$block\n\n${kLeadReportPrefix}Login".'),
       _user(3, _line(3)),
     ];
     final draft = {...leadDraftJson(id: 'd1'), 'firstMessageId': _id(1)};

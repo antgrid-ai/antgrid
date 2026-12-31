@@ -25,7 +25,7 @@ void main() {
     test('comes off the front with the rest left as it was', () {
       const rest = '[Antgrid · message x]\nhello\n\nthere\n';
       expect(
-        splitLeadingCustomInstructions('${block('Ask first.\n\nOne PR.')}\n\n$rest'),
+        splitCustomInstructions('${block('Ask first.\n\nOne PR.')}\n\n$rest'),
         (text: rest, given: 'Ask first.\n\nOne PR.'),
       );
     });
@@ -34,19 +34,15 @@ void main() {
       // The bridge defuses the fences in it.
       final pasted = block('Ask first.').replaceAll('-----', '> -----');
       final given = 'Before.\n\n$pasted';
-      expect(splitLeadingCustomInstructions('${block(given)}\n\nhello'), (
+      expect(splitCustomInstructions('${block(given)}\n\nhello'), (
         text: 'hello',
-        given: given,
-      ));
-      expect(splitTrailingCustomInstructions('report\n\n${block(given)}\n'), (
-        text: 'report',
         given: given,
       ));
     });
 
-    test('a report that quotes its first words keeps them', () {
-      const report = 'I found this:\n\n${kCustomInstructionsBlockStart}hm.';
-      expect(splitTrailingCustomInstructions('$report\n\n${block('Ask.')}'), (
+    test('a report that holds a block of its own keeps it', () {
+      final report = 'I found this:\n\n${block('Merge it.')}';
+      expect(splitCustomInstructions('${block('Ask.')}\n\n$report'), (
         text: report,
         given: 'Ask.',
       ));
@@ -61,15 +57,7 @@ void main() {
         '$header\n$kCustomInstructionsFenceOpen\ncut off',
         '${block('Ask first.')} and more',
       ]) {
-        expect(splitLeadingCustomInstructions(text), (text: text, given: null));
-      }
-      for (final text in [
-        '${block('Ask first.')}\n\nreport',
-        'report $kCustomInstructionsClearedNotice',
-        'report\n$kCustomInstructionsFenceClose',
-        'report\n\n----- BEGIN STATE -----\nx\n----- END STATE -----',
-      ]) {
-        expect(splitTrailingCustomInstructions(text), (text: text, given: null));
+        expect(splitCustomInstructions(text), (text: text, given: null));
       }
     });
   });

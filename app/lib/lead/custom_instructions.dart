@@ -87,9 +87,9 @@ const String kCustomInstructionsClearedNotice =
 /// gone, and null when it carried neither.
 typedef CustomInstructionsSplit = ({String text, String? given});
 
-/// Splits the block off the front of [text], where the bridge puts it on a
-/// user's message. Those words anywhere else are the user's own.
-CustomInstructionsSplit splitLeadingCustomInstructions(String text) {
+/// Splits the block off the front of [text], the one place the bridge puts it.
+/// Those words anywhere else are the user's or an agent's own.
+CustomInstructionsSplit splitCustomInstructions(String text) {
   final none = (text: text, given: null);
   final int end;
   final String given;
@@ -111,30 +111,6 @@ CustomInstructionsSplit splitLeadingCustomInstructions(String text) {
   if (end == text.length) return (text: '', given: given);
   if (!text.startsWith('\n\n', end)) return none;
   return (text: text.substring(end + 2), given: given);
-}
-
-/// Splits the block off the end of [text], where the bridge puts it on a report
-/// or an event. Only for those: a user's message may well end in such words.
-CustomInstructionsSplit splitTrailingCustomInstructions(String text) {
-  final none = (text: text, given: null);
-  final row = text.trimRight();
-  if (row.endsWith('\n\n$kCustomInstructionsClearedNotice')) {
-    final start = row.length - kCustomInstructionsClearedNotice.length - 2;
-    return (text: row.substring(0, start), given: '');
-  }
-  if (!row.endsWith('\n$kCustomInstructionsFenceClose')) return none;
-  final open = row.lastIndexOf('\n$kCustomInstructionsFenceOpen\n');
-  if (open < 0) return none;
-  // Back from the fence, since the user's own text may repeat the first line.
-  final start = row.lastIndexOf('\n\n$kCustomInstructionsBlockStart', open);
-  if (start < 0) return none;
-  return (
-    text: row.substring(0, start),
-    given: row.substring(
-      open + kCustomInstructionsFenceOpen.length + 2,
-      row.length - kCustomInstructionsFenceClose.length - 1,
-    ),
-  );
 }
 
 class CustomInstructionsException implements Exception {

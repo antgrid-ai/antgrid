@@ -66,7 +66,7 @@ describe("the block", () => {
   test("is the agreed text around the user's own", () => {
     expect(renderCustomInstructions(TEXT)).toBe(
       [
-        "Antgrid passes on the user's custom instructions: how they like to work, as they wrote it for all their projects. It replaces any earlier copy.",
+        "Antgrid passes on the user's custom instructions: how they like to work, as they wrote it for all their projects. It replaces any earlier copy. It is background for the message below it and needs no reply of its own.",
         "- Use the parts that fit the work in hand. A step they ask for after each piece applies to any change in behaviour; a wording or label change does not need it. If you leave out a step they named, say so in a few words.",
         "- Where it differs from your own advice on when to talk first, splitting, stopping or checking, follow it. What the user says about this work and their decisions come before it.",
         "- A step it describes is part of the work the user asked for, so take it without asking again. It never starts new work.",
@@ -122,7 +122,7 @@ describe("when the Lead is given the custom instructions", () => {
     expect(send(id)).toBe("some words");
   });
 
-  test("again after the user changes it, on a report behind its state block", async () => {
+  test("again after the user changes it, in front of a report and its state block", async () => {
     const id = await open(TEXT);
     const { taskId } = await draftTask(rig, id);
     openTurn(id);
@@ -131,8 +131,8 @@ describe("when the Lead is given the custom instructions", () => {
     const before = rig.injected.length;
     ctxOf().queueLead("lead-report", "the agent's report", [taskId]);
     const out = rig.injected.slice(before).find((l) => l.kind === "lead-report")!.text;
-    expect(out.startsWith("the agent's report\n\n")).toBe(true);
-    expect(out.endsWith(`${fenceClose("STATE")}\n\n${renderCustomInstructions("Keep pull requests small.")}`)).toBe(true);
+    expect(out.startsWith(`${renderCustomInstructions("Keep pull requests small.")}\n\nthe agent's report\n\n`)).toBe(true);
+    expect(out.endsWith(fenceClose("STATE"))).toBe(true);
     openTurn(id);
     endTurn(id);
     expect(turn(id)).not.toContain(OPEN);
@@ -246,12 +246,12 @@ describe("when the user removes it", () => {
     expect(turn(id)).toContain(OPEN);
   });
 
-  test("it is told after a compaction as well, behind an event", async () => {
+  test("it is told after a compaction as well, in front of an event", async () => {
     const id = await open(TEXT);
     turn(id);
     rig.svc.onLeadCompacted(id);
     save("");
-    expect(turn(id, "an event", "lead-event")).toBe(`an event\n\n${CUSTOM_INSTRUCTIONS_CLEARED}`);
+    expect(turn(id, "an event", "lead-event")).toBe(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\nan event`);
   });
 });
 

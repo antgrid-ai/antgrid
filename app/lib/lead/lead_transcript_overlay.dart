@@ -132,12 +132,8 @@ class LeadRowMerger {
 
   /// A user row's text without the custom instructions sent with it. Everything
   /// that looks at how such a row begins has to read this one.
-  CustomInstructionsSplit _ownText(AgentItem item) => _split[item] ??= () {
-    final text = item.text ?? '';
-    return _isDelivery(text)
-        ? splitTrailingCustomInstructions(text)
-        : splitLeadingCustomInstructions(text);
-  }();
+  CustomInstructionsSplit _ownText(AgentItem item) =>
+      _split[item] ??= splitCustomInstructions(item.text ?? '');
 
   /// Each reply's item id mapped to the user message it answers. Read from
   /// [base], where a delivery hidden from the chat still ends the message's

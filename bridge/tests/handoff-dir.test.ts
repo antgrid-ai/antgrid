@@ -171,18 +171,20 @@ describe("stageHandoff excerpt", () => {
     expect(manifest.originalTask?.text).toBe("port the parser to rust");
   });
 
-  it("leaves custom instructions out from behind a report too, and never cuts a user's own words", async () => {
+  it("leaves them out of a report and an event too, and never cuts a user's own words", async () => {
     const store = tmp();
     const block = renderCustomInstructions("Ask me first.");
     await stage(store, writingSnapshot, "scroll", ID, undefined, {
       events: async (_dir, _manifest, sink) => {
         sink(user(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\nport the parser to rust`, "fixture.jsonl:1"));
-        sink(user(`Antgrid report for task "Parser", goal(s) G1. Lexer done.\n\n${block}`, "fixture.jsonl:2"));
-        sink(user(`what is this?\n\n${renderCustomInstructions("Pasted text.")}`, "fixture.jsonl:3"));
+        sink(user(`${block}\n\nAntgrid report for task "Parser", goal(s) G1. Lexer done.`, "fixture.jsonl:2"));
+        sink(user(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\nAntgrid events for this project: Parser is done.`, "fixture.jsonl:3"));
+        sink(user(`what is this?\n\n${renderCustomInstructions("Pasted text.")}`, "fixture.jsonl:4"));
       },
     });
     const excerpt = readFileSync(join(stagingDir(store, ID), "excerpt.md"), "utf8");
     expect(excerpt).toContain("Lexer done.");
+    expect(excerpt).toContain("Parser is done.");
     expect(excerpt).not.toContain("Ask me first.");
     expect(excerpt).not.toContain(CUSTOM_INSTRUCTIONS_CLEARED);
     expect(excerpt).toContain("Pasted text.");

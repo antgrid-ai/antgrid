@@ -601,10 +601,10 @@ export function renderLeadUser(a: {
 /** Hand-mirrored as `kLeadUserPrefixRe` in `app/lib/lead/lead_user_prefix.dart`. */
 export const LEAD_USER_PREFIX_RE = /^\[Antgrid · message ([0-9a-f-]{36})(?: · [^\n\]]*)?\]\n/;
 
-/** The app finds the block in a user's message by the start of the first line,
+/** The app finds the block by the start of the first line,
  *  so a new wording there goes to `app/lib/lead/custom_instructions.dart` too. */
 const CUSTOM_INSTRUCTIONS_HEADER = [
-  "Antgrid passes on the user's custom instructions: how they like to work, as they wrote it for all their projects. It replaces any earlier copy.",
+  "Antgrid passes on the user's custom instructions: how they like to work, as they wrote it for all their projects. It replaces any earlier copy. It is background for the message below it and needs no reply of its own.",
   "- Use the parts that fit the work in hand. A step they ask for after each piece applies to any change in behaviour; a wording or label change does not need it. If you leave out a step they named, say so in a few words.",
   "- Where it differs from your own advice on when to talk first, splitting, stopping or checking, follow it. What the user says about this work and their decisions come before it.",
   "- A step it describes is part of the work the user asked for, so take it without asking again. It never starts new work.",
@@ -619,24 +619,14 @@ export function renderCustomInstructions(text: string): string {
 export const CUSTOM_INSTRUCTIONS_CLEARED =
   "Antgrid: the user removed their custom instructions. Any earlier copy no longer applies.";
 
-const LEAD_FACTS_RE = /^Antgrid (?:report|events|question) /;
-
-/** A Lead's line without what `withCustomInstructions` added: in front of the
- *  user's words, behind a report or an event. The body cannot hold either fence
- *  line itself, because `renderFenced` marks one; it may repeat the header. */
+/** A Lead's line without what `withCustomInstructions` put in front of it. The
+ *  body cannot hold the closing fence itself, because `renderFenced` marks one. */
 export function withoutCustomInstructions(line: string): string {
-  const first = CUSTOM_INSTRUCTIONS_HEADER[0]!;
-  const close = `\n${fenceClose("CUSTOM INSTRUCTIONS")}`;
   if (line.startsWith(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\n`)) return line.slice(CUSTOM_INSTRUCTIONS_CLEARED.length + 2);
-  if (line.startsWith(first)) {
-    const end = line.indexOf(`${close}\n\n`);
-    return end < 0 ? line : line.slice(end + close.length + 2);
-  }
-  // Only on Antgrid's own lines: a user's message may well end in such words.
-  if (!LEAD_FACTS_RE.test(line) || !line.trimEnd().endsWith(close)) return line;
-  const open = line.lastIndexOf(`\n${fenceOpen("CUSTOM INSTRUCTIONS")}\n`);
-  const start = open < 0 ? -1 : line.lastIndexOf(`\n\n${first}`, open);
-  return start < 0 ? line : line.slice(0, start);
+  if (!line.startsWith(CUSTOM_INSTRUCTIONS_HEADER[0]!)) return line;
+  const close = `\n${fenceClose("CUSTOM INSTRUCTIONS")}\n\n`;
+  const end = line.indexOf(close);
+  return end < 0 ? line : line.slice(end + close.length);
 }
 
 // ---------------------------------------------------------------------------
