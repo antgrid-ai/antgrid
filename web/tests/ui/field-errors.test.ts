@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { describe, expect, test } from "bun:test";
 import { AccountPage } from "../../src/ui/account.js";
 import { CURRENT_PASSWORD_WRONG, PASSWORDS_DIFFER } from "../../src/ui/password-errors.js";

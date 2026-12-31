@@ -18,7 +18,7 @@ class LegalNotice {
 }
 
 // Titles are fixed here rather than parsed out of the files: LICENSE.md opens
-// with the licence's own wording and Elastic's with a bare heading, so no
+// with the licence's own wording and the others with a Markdown heading, so no
 // single rule reads them all.
 const _legalDocuments = <({String asset, String title})>[
   (asset: 'assets/legal/LICENSE.md', title: 'Mozilla Public License 2.0'),
@@ -32,7 +32,6 @@ const _legalDocuments = <({String asset, String title})>[
     asset: 'assets/legal/SOURCE_OFFER.md',
     title: 'Source code for Antgrid distributions',
   ),
-  (asset: 'assets/legal/ELASTIC-2.0.md', title: 'Elastic License 2.0 (ELv2)'),
 ];
 
 Future<List<LegalNotice>> loadBundledLegalNotices([AssetBundle? bundle]) async {

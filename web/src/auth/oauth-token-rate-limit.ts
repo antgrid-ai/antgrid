@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import type { MiddlewareHandler } from "hono";
 import { normalizePathname } from "@better-auth/core/utils/url";
 import type { ClientIpResolver } from "../util/client-ip.js";

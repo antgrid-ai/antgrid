@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { ButtonLink, ButtonRow, Section } from "./carbon.js";
 
 // The marketing site is a separate deploy; these public URLs are the contract.

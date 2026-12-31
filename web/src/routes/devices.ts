@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { recordStage } from "../auth/flows.js";
 import { Hono } from "hono";
 import { z } from "zod";

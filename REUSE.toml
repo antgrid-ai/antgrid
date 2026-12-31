@@ -10,12 +10,6 @@ SPDX-FileCopyrightText = "2026 Radha AI Products"
 SPDX-License-Identifier = "MPL-2.0"
 
 [[annotations]]
-path = ["relay/**", "web/**"]
-precedence = "override"
-SPDX-FileCopyrightText = "2026 Radha AI Products"
-SPDX-License-Identifier = "LicenseRef-Elastic-2.0"
-
-[[annotations]]
 path = ["packages/auto_updater_macos/**"]
 precedence = "override"
 SPDX-FileCopyrightText = ["2022-2024 LiJianying <lijy91@foxmail.com>", "2026 Radha AI Products"]

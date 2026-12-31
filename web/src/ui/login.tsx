@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import type { Child } from "hono/jsx";
 import { Layout } from "./layout.js";
 import { AUTH_MEMORY_SCRIPT, type AuthMethod } from "./auth-memory.js";

@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { tryGetContext } from "hono/context-storage";
 import { getCookie } from "hono/cookie";
 
@@ -42,9 +39,8 @@ export function themeColorMedia(scheme: Theme, theme: Theme | undefined): string
 
 /**
  * The client half: the same logic as the marketing site's
- * src/scripts/theme.ts (antgrid-site), carried here as an inline string across the
- * licence boundary because this service has no bundle the site's module could be
- * shared into. Keep the
+ * src/scripts/theme.ts (antgrid-site), carried here as an inline string because
+ * this service has no bundle the site's module could be shared into. Keep the
  * two in step by hand: same cookie name, same scope, same meta flip.
  */
 export const THEME_TOGGLE_SCRIPT = `

@@ -44,9 +44,9 @@ import {
   StreamRefused,
 } from "../src/index";
 
-// The bridge's own `streamLabelOf` (`bridge/src/peer/stream-dispatch.ts`) is
-// ELv2 and must not move into this Apache package, so the expected label per
-// open kind is hand-restated here and pinned as a vector instead of imported.
+// The bridge depends on this package, so its `streamLabelOf`
+// (`bridge/src/peer/stream-dispatch.ts`) can't be imported here. The expected
+// label per open kind is hand-restated and pinned as a vector instead.
 function expectedLabel(open: StreamOpen): { kind: string; id: string } {
   switch (open.kind) {
     case "session": return { kind: open.kind, id: "0" };
@@ -59,8 +59,9 @@ function expectedLabel(open: StreamOpen): { kind: string; id: string } {
 }
 
 /** `sha256(json utf8).hex.slice(0, 24)` — the same derivation as the bridge's
- *  `frameIdFor`/the app's `frameIdOf`. This package cannot import either (one
- *  is ELv2, the other Dart), so the pin is computed locally instead. */
+ *  `frameIdFor`/the app's `frameIdOf`. This package cannot import either (the
+ *  bridge depends on it, and the app is Dart), so the pin is computed locally
+ *  instead. */
 function frameIdOfJson(json: string): string {
   return createHash("sha256").update(json, "utf8").digest("hex").slice(0, 24);
 }
@@ -75,7 +76,7 @@ function sessionRecordHex(json: string): string {
 }
 
 /** hello/established have no exported schema of their own in this package
- *  (their `capabilities` shape is ELv2 — see `bridge/src/protocol.ts`), so
+ *  (their `capabilities` shape is in `bridge/src/protocol.ts`), so
  *  their samples are checked shallowly here instead. */
 function assertHelloOrEstablishedShape(name: string, json: string): void {
   const parsed = JSON.parse(json) as { type?: unknown; attemptId?: unknown };

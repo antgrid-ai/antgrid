@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 export type BillingConfig = {
   /** While on, no reader sees a price or a way to buy, and no checkout can
    *  start. Entitlement is untouched: accounts are provisioned with the

@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { asset } from "./asset.js";
 
 /** A page's own script. Always a module: Vite may move code that two entries

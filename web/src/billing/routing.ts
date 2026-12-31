@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import type { ProviderId } from "./plans.js";
 
 export function isProviderId(x: string | null | undefined): x is ProviderId {

@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 /**
  * Checkout client — billing dialog on the subscription page, then the
  * Paddle/Razorpay overlay. The dialog is in the browser's top layer, above

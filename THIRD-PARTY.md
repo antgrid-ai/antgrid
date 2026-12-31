@@ -1,8 +1,7 @@
 # Third-party software
 
-Antgrid's first-party distributed code is primarily MPL-2.0, with `relay/` and
-`web/` under scoped Elastic-2.0 licences. [`LICENSING.md`](LICENSING.md) maps
-the boundary. This file records the separate licences of third-party software
+Antgrid's first-party source is MPL-2.0; [`LICENSING.md`](LICENSING.md) maps
+the exceptions. This file records the separate licences of third-party software
 Antgrid vendors, bundles, links against, or otherwise redistributes.
 
 ## Scope
@@ -213,9 +212,8 @@ their own canonical `LICENSE` copy; [`LICENSING.md`](LICENSING.md) is the full m
 | `packages/antgrid_eval_client` | Dart | MPL-2.0 | CLI wrapper around the above, for end-to-end evals |
 | `packages/carbon_flutter` | Dart | MPL-2.0 | Independent Flutter implementation of the Carbon Design System; bundles the IBM Plex fonts and Carbon icon artwork listed below |
 
-`antgrid_eval_client` depends on `antgrid_relay_client`, and `bridge/` and
-`relay/` depend on `antgrid-wire`. The ELv2 services may distribute the MPL
-wire package as part of a Larger Work; changes to the MPL files stay MPL.
+`antgrid_eval_client` depends on `antgrid_relay_client`, and `bridge/`,
+`relay/` and `web/` depend on `antgrid-wire`.
 
 ---
 

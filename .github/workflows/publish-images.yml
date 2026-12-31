@@ -108,7 +108,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}/tree/${{ github.sha }}
-            org.opencontainers.image.licenses=Elastic-2.0 AND MPL-2.0
+            org.opencontainers.image.licenses=MPL-2.0
             org.opencontainers.image.documentation=https://github.com/${{ github.repository }}/blob/${{ github.sha }}/SOURCE_OFFER.md
           # Scoped per service, not per environment: main and development build
           # the same Dockerfile from the same lockfile, and splitting the scope

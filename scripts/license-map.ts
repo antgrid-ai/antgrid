@@ -35,23 +35,5 @@ export function licenseForPath(path: string): string {
   }
   if (path.startsWith("app/.prebuilt/") || path.startsWith("packages/auto_updater_macos/")) return "MIT";
   if (/^app\/android\/(gradle\/wrapper\/|gradlew)/.test(path)) return "Apache-2.0";
-  if (path.startsWith("relay/") || path.startsWith("web/")) {
-    return "LicenseRef-Elastic-2.0";
-  }
   return "MPL-2.0";
-}
-
-/**
- * Directories whose files carry an in-file SPDX header. MPL-2.0 does not
- * require one (§3.1 is satisfied by LICENSE.md plus the LICENSING.md map), so
- * the rest of the tree is declared by REUSE.toml alone. These two are the
- * exception because they are the ELv2 side of the licence boundary, and a
- * header is the only declaration that survives a file being copied OUT of the
- * repo into MPL territory. `packages/` needs none: every package is unpublished
- * (`private: true` / `publish_to: none`) and carries its own root LICENSE.
- */
-export const headerRequiredPrefixes = ["relay/", "web/"];
-
-export function requiresHeader(path: string): boolean {
-  return headerRequiredPrefixes.some((prefix) => path.startsWith(prefix));
 }
