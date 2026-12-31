@@ -16,8 +16,6 @@ import 'package:antgrid/widgets/new_session/environment_menu.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:antgrid/widgets/new_session/project_menu.dart';
 
-import '../helpers/carbon_guard.dart';
-
 const _project = PickerProject(
   id: 'p1',
   name: 'Project 1',
@@ -93,22 +91,6 @@ void main() {
             t.controlHeight,
             reason: '$type',
           );
-        }
-      });
-
-      testWidgets('no Ab widget renders under the scope, open or closed', (
-        tester,
-      ) async {
-        await tester.pumpWidget(_host(density));
-        await tester.pumpAndSettle();
-        expect(abWidgetsInScope(tester), isEmpty);
-
-        for (final type in [EnvironmentChip, ProjectChip, BranchChip]) {
-          await tester.tap(find.byType(type));
-          await tester.pumpAndSettle();
-          expect(abWidgetsInScope(tester), isEmpty, reason: '$type open');
-          await tester.tapAt(const Offset(780, 580));
-          await tester.pumpAndSettle();
         }
       });
     });

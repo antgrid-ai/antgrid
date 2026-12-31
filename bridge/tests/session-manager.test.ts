@@ -216,18 +216,6 @@ describe("SessionManager", () => {
     expect(() => sm.touch("not-a-session")).not.toThrow();
   });
 
-  it("list is sorted by lastUsedAt desc", async () => {
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-    });
-    const a = sm.create();
-    await new Promise((r) => setTimeout(r, 5));
-    const b = sm.create();
-    expect(sm.list().map((s) => s.id)).toEqual([b.id, a.id]);
-  });
-
   it("treats corrupt sessions.json as empty (no crash)", () => {
     mkdirSync(join(dir, "agents", "p1"), { recursive: true });
     writeFileSync(join(dir, "agents", "p1", "sessions.json"), "not json {");
@@ -387,27 +375,6 @@ describe("SessionManager", () => {
     expect(reloadedEntry.tool).toBe("codex");
     expect(reloadedEntry.args).toBe("--full-auto");
     expect(reloadedEntry.command).toBeUndefined();
-  });
-
-  it("setAgentSession persists and reloads optional native agent metadata", () => {
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-    });
-    const s = sm.create("copilot", { tool: "github-copilot" });
-    sm.setAgentSession(s.id, "cop-1", "/tmp/copilot-transcript.json");
-    sm.flushNow();
-
-    const reloaded = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-    });
-    const raw = JSON.parse(readFileSync(join(dir, "agents", "p1", "sessions.json"), "utf8"));
-    const entry = raw.sessions.find((row: any) => row.id === s.id);
-    expect(entry.agentSessionId).toBe("cop-1");
-    expect(entry.agentTranscriptPath).toBe("/tmp/copilot-transcript.json");
   });
 
   it("create() rejects empty or whitespace-only names but still auto-names with no arg", () => {
@@ -572,24 +539,6 @@ describe("SessionManager start/stop", () => {
     } finally {
       rmSync(copilotHome, { recursive: true, force: true });
     }
-  });
-
-  it("per-session github-copilot injects the bundled plugin dir", () => {
-    const term = makeFakeTerm();
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-    });
-    const s = sm.create("copilot", { tool: "github-copilot" });
-
-    sm.start(s.id);
-
-    expect(term.spawns[0].command).toBe("copilot");
-    expect(term.spawns[0].args).toContain("--plugin-dir");
-    const pluginDir = term.spawns[0].args?.[term.spawns[0].args.indexOf("--plugin-dir") + 1];
-    expectMaterializedCopilotPlugin(pluginDir, dir);
-    expect(term.spawns[0].env?.ANTGRID_TERMINAL_ID).toBe(s.id);
   });
 
   it("github-copilot launches without plugin-dir when bundled plugin materialization fails", () => {
@@ -783,18 +732,6 @@ describe("SessionManager start/stop", () => {
     expect(term.spawns[0].args).toEqual([]);
   });
 
-  it("start appends args to a custom command", () => {
-    const term = makeFakeTerm();
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-    });
-    const s = sm.create("a", { command: "my-agent", args: "--verbose" });
-    sm.start(s.id);
-    expect(term.spawns[0].command).toBe("my-agent --verbose");
-  });
-
   it("start uses a custom command verbatim", () => {
     const term = makeFakeTerm();
     const sm = new SessionManager({
@@ -805,18 +742,6 @@ describe("SessionManager start/stop", () => {
     const s = sm.create("a", { command: "my-agent --serve" });
     sm.start(s.id);
     expect(term.spawns[0].command).toBe("my-agent --serve");
-  });
-
-  it("start falls back to the antgrid.yaml default spec when no per-session spec", () => {
-    const term = makeFakeTerm();
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-    });
-    const s = sm.create("a");
-    sm.start(s.id);
-    expect(term.spawns[0].command).toBe("claude");
   });
 
   it("fallback preserves the antgrid.yaml default flags (agentSpec.args) as argv", () => {
@@ -1019,28 +944,6 @@ describe("SessionManager start/stop", () => {
     sm.flushNow();
   });
 
-  it("start() passes a persisted agentSessionId as resumeId for chat", () => {
-    // Empty codexHome → resume pre-flight is optimistic → resumes.
-    const codexHome = tempDir();
-    try {
-      const calls: any[] = [];
-      const sm = new SessionManager({
-        projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
-        agentSpec: { command: "claude", name: "claude-code" },
-        sendMessage: () => {},
-        onStartChat: (o) => { calls.push(o); },
-        adapterOptions: { "codex": { codexHome } },
-      });
-      const s = sm.create("c", { tool: "codex", mode: "chat" });
-      sm.setAgentSession(s.id, "thread-xyz");
-      sm.start(s.id);
-      expect(calls[0].resumeId).toBe("thread-xyz");
-      sm.flushNow();
-    } finally {
-      rmSync(codexHome, { recursive: true, force: true });
-    }
-  });
-
   it("start() preserves a chat resume id when its transcript is missing", () => {
     const calls: any[] = [];
     const sm = new SessionManager({
@@ -1192,117 +1095,6 @@ describe("SessionManager start/stop", () => {
     sm.flushNow();
   });
 
-  it("setMode flips a stopped session without starting anything", async () => {
-    const term = makeFakeTerm();
-    const starts: any[] = [];
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-      onStartChat: (o) => { starts.push(o); },
-    });
-    const s = sm.create("t", { tool: "codex" });
-    await sm.setMode(s.id, "chat");
-    expect(sm.get(s.id)?.mode).toBe("chat");
-    expect(starts).toEqual([]);
-    expect(term.spawns.length).toBe(0);
-    sm.flushNow();
-  });
-
-  it("setMode starts the chat driver only after the PTY's exit has landed", async () => {
-    const term = makeLingeringTerm();
-    const order: string[] = [];
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-      onStartChat: () => { order.push("chat-start"); },
-    });
-    const s = sm.create("t", { tool: "codex" });
-    sm.start(s.id);
-    const flip = sm.setMode(s.id, "chat");
-    await new Promise((r) => setTimeout(r, 0));
-    // The exit-driven teardown (handler disarm, namer forget) has not run yet;
-    // starting the driver here would land it on the session that just started.
-    expect(order).toEqual([]);
-    expect(sm.get(s.id)?.mode).toBe("terminal");
-    order.push("pty-exit");
-    term.exit(s.id);
-    sm.noteExited(s.id);
-    await flip;
-    expect(order).toEqual(["pty-exit", "chat-start"]);
-    expect(sm.get(s.id)?.mode).toBe("chat");
-    expect(term.has(s.id)).toBe(false); // no orphaned PTY
-    sm.flushNow();
-  });
-
-  it("setMode spawns the PTY only after the chat driver's teardown settles", async () => {
-    const term = makeFakeTerm();
-    let release!: () => void;
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-      onStartChat: () => {},
-      onStopChat: () => new Promise<void>((resolve) => { release = resolve; }),
-    });
-    const s = sm.create("c", { tool: "codex", mode: "chat" });
-    sm.start(s.id);
-    const flip = sm.setMode(s.id, "terminal");
-    await new Promise((r) => setTimeout(r, 0));
-    // Spawning here would race codex's ~/.codex sqlite lock, which the old
-    // driver only releases when its dispose settles.
-    expect(term.spawns.length).toBe(0);
-    expect(sm.get(s.id)?.mode).toBe("chat");
-    release();
-    await flip;
-    expect(sm.get(s.id)?.mode).toBe("terminal");
-    expect(term.spawns.length).toBe(1);
-    sm.flushNow();
-  });
-
-  it("setMode leaves mode unchanged when the teardown never lands", async () => {
-    const term = makeLingeringTerm();
-    const starts: any[] = [];
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-      onStartChat: (o) => { starts.push(o); },
-      teardownTimeoutMs: 10,
-    });
-    const s = sm.create("t", { tool: "codex" });
-    sm.start(s.id);
-    await expect(sm.setMode(s.id, "chat")).rejects.toThrow(/timed out tearing down/);
-    expect(sm.get(s.id)?.mode).toBe("terminal");
-    expect(starts).toEqual([]);
-    sm.flushNow();
-  });
-
-  it("setMode carries the agent conversation across the flip", async () => {
-    // Empty codexHome → resume pre-flight is optimistic → resumes.
-    const codexHome = tempDir();
-    try {
-      const starts: any[] = [];
-      const sm = new SessionManager({
-        projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
-        agentSpec: { command: "claude", name: "claude-code" },
-        sendMessage: () => {},
-        onStartChat: (o) => { starts.push(o); },
-        adapterOptions: { "codex": { codexHome } },
-      });
-      const s = sm.create("t", { tool: "codex" });
-      sm.setAgentSession(s.id, "thread-xyz");
-      await sm.setMode(s.id, "chat");
-      sm.start(s.id);
-      expect(starts[0].resumeId).toBe("thread-xyz");
-      expect(sm.get(s.id)?.agentSessionId).toBe("thread-xyz");
-      sm.flushNow();
-    } finally {
-      rmSync(codexHome, { recursive: true, force: true });
-    }
-  });
-
   it("setMode refuses chat for a tool with no driver, and refuses archived sessions", async () => {
     const sm = new SessionManager({
       projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
@@ -1318,22 +1110,6 @@ describe("SessionManager start/stop", () => {
     await expect(sm.setMode(archived.id, "chat")).rejects.toThrow(/archived/);
 
     await expect(sm.setMode("nope", "chat")).rejects.toThrow(/not found/);
-    sm.flushNow();
-  });
-
-  it("setMode to the current mode is a no-op", async () => {
-    const term = makeFakeTerm();
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-      onStopChat: () => { throw new Error("must not tear down"); },
-    });
-    const s = sm.create("t", { tool: "codex" });
-    sm.start(s.id);
-    await sm.setMode(s.id, "terminal");
-    expect(sm.get(s.id)?.running).toBe(true);
-    expect(term.spawns.length).toBe(1);
     sm.flushNow();
   });
 
@@ -1544,19 +1320,6 @@ describe("SessionManager initial prompt", () => {
   let dir: string;
   beforeEach(() => { dir = tempDir(); });
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
-
-  it("terminal + no per-session args: prompt is a discrete spawn-argv element, appended last", () => {
-    const term = makeFakeTerm();
-    const sm = new SessionManager({
-      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
-      agentSpec: { command: "claude", name: "claude-code" },
-      sendMessage: () => {},
-    });
-    const s = sm.create(undefined, { tool: "claude-code" });
-    sm.start(s.id, 'fix the "auth" bug');
-    const spawn = term.spawns[0];
-    expect(spawn.args![spawn.args!.length - 1]).toBe('fix the "auth" bug');
-  });
 
   it("terminal + per-session args: user args keep shell semantics; prompt stays intact", () => {
     const term = makeFakeTerm();

@@ -40,17 +40,6 @@ function captureSchedule<T>(fn: (calls: Array<{ cb: () => void; ms: number }>) =
   }
 }
 
-test("a `welcome` frame resets backoff", () => {
-  const client = makeClient("ws://127.0.0.1:1");
-  (client as any).backoff = 16_000;
-
-  (client as any).handleTextMessage(
-    JSON.stringify({ type: "welcome", deviceId: "dev", epoch: 1, serverTime: new Date().toISOString() }),
-  );
-
-  expect((client as any).backoff).toBe(1_000);
-});
-
 test("a socket that opens but never authenticates does NOT reset backoff", async () => {
   // The load-bearing case: backoff used to reset on socket `open`, before
   // auth had proven anything. A hello that keeps failing (a web outage

@@ -21,7 +21,8 @@ from the root covers it.
 
 - Run the full local stack from the repo root: `npm run aspire` (default) or
   `npm run dev`.
-- Tests: `bun run --filter antgrid-bridge test` (from the repo root).
+- Tests: `bun run --filter antgrid-bridge test:parallel` (from the repo root)
+  runs the whole suite in parts at once; `test` runs it in one process.
 - Entry point: `src/index.ts`. The default action boots the host from the
   stdin bootstrap payload; the real subcommands are `hook` (internal agent
   hook runner), `init` (regenerate `antgrid.yaml` for the current workspace),

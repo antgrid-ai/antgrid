@@ -98,24 +98,6 @@ void main() {
     expect(find.byKey(const ValueKey('custom-icon')), findsOneWidget);
   });
 
-  for (final brightness in Brightness.values) {
-    for (final density in CarbonDensity.values) {
-      testWidgets('clean guard, ${brightness.name} ${density.name}', (
-        tester,
-      ) async {
-        await _pump(
-          tester,
-          full(),
-          brightness: brightness,
-          density: density,
-        );
-
-        expect(abWidgetsInScope(tester), isEmpty);
-        expect(tester.takeException(), isNull);
-      });
-    }
-  }
-
   testWidgets('centres in a tall pane', (tester) async {
     await _pump(tester, full());
 

@@ -28,13 +28,13 @@ import '../helpers/toast_host.dart';
 import 'lead_fixtures.dart';
 
 class _FakeLead implements LeadService {
-  _FakeLead(this.currentState);
+  _FakeLead(this.currentState, [this.stateStream = const Stream.empty()]);
 
   @override
   final LeadStateModel? currentState;
 
   @override
-  Stream<LeadStateModel> get stateStream => const Stream.empty();
+  final Stream<LeadStateModel> stateStream;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -75,9 +75,12 @@ Future<({BuildContext context, ProviderContainer container})> _pump(
   return (context: ctx, container: ProviderScope.containerOf(ctx));
 }
 
-List<Override> _overrides(LeadStateModel? state) => [
+List<Override> _overrides(
+  LeadStateModel? state, [
+  Stream<LeadStateModel> later = const Stream.empty(),
+]) => [
   projectSessionProvider('p').overrideWith(
-    (ref) async => _FakeSession(_FakeLead(state)),
+    (ref) async => _FakeSession(_FakeLead(state, later)),
   ),
   // The old failure: no sidebar row for the Lead exists.
   recentSessionsProvider.overrideWithValue(const []),
@@ -226,40 +229,44 @@ void main() {
     expect(find.text(kLeadCouldNotReach), findsOneWidget);
   });
 
-  testWidgets(
-    'openLeadOrLeadsScreen opens the Orchestrators screen on the project machine when no orchestrator is open',
-    (tester) async {
-      const member = ProjectMember(
-        machineId: kLocalMachineKey,
-        entryId: 'p',
-        projectId: 'p',
+  group('openLeadOrLeadsScreen', () {
+    const member = ProjectMember(
+      machineId: kLocalMachineKey,
+      entryId: 'p',
+      projectId: 'p',
+      name: 'antgrid',
+    );
+    final view = ProjectView(
+      group: const ProjectGroup(
+        key: 'name:antgrid',
         name: 'antgrid',
-      );
-      final view = ProjectView(
-        group: const ProjectGroup(
-          key: 'name:antgrid',
-          name: 'antgrid',
-          members: [member],
+        members: [member],
+      ),
+      members: const [member],
+      machines: const [
+        MachineInfo(
+          id: kLocalMachineKey,
+          name: 'here',
+          isLocal: true,
+          online: true,
         ),
-        members: const [member],
-        machines: const [
-          MachineInfo(
-            id: kLocalMachineKey,
-            name: 'here',
-            isLocal: true,
-            online: true,
-          ),
-        ],
-        hasSessionsAnywhere: false,
-        sessions: const [],
-        liveCount: 0,
-        needsYouCount: 0,
-      );
+      ],
+      hasSessionsAnywhere: false,
+      sessions: const [],
+      liveCount: 0,
+      needsYouCount: 0,
+    );
+
+    Future<({BuildContext context, ProviderContainer container})> pumpWith(
+      WidgetTester tester,
+      LeadStateModel? state, [
+      Stream<LeadStateModel> later = const Stream.empty(),
+    ]) async {
       useInMemoryPrefs();
       final stores = (await tester.runAsync(buildTestStoreOverrides))!;
       addTearDown(() => tester.runAsync(stores.close));
-      final h = await _pump(tester, [
-        ..._overrides(null),
+      return _pump(tester, [
+        ..._overrides(state, later),
         ...stores.overrides,
         pickerSourcesProvider.overrideWithValue(const [
           PickerSource(
@@ -270,12 +277,55 @@ void main() {
           ),
         ]),
       ]);
-      await openLeadOrLeadsScreen(h.context, h.container, view, entryId: 'p');
-      expect(h.container.read(machinePickProvider), kLocalMachineKey);
+    }
+
+    for (final (name, state) in [
+      ('no orchestrator answers', null),
+      ('there is no orchestrator', leadStateFixture(hasLead: false)),
+      (
+        'the orchestrator is closed',
+        leadStateFixture(lead: {...leadRunJson(), 'status': 'closed'}),
+      ),
+    ]) {
+      testWidgets('shows the Orchestrators screen when $name', (tester) async {
+        final h = await pumpWith(tester, state);
+        final opened = <String>[];
+        final chat = await openLeadOrLeadsScreen(
+          h.context,
+          h.container,
+          view,
+          entryId: 'p',
+          openSession: _opens(opened),
+        );
+        expect(chat, isFalse);
+        expect(opened, isEmpty);
+        expect(h.container.read(machinePickProvider), kLocalMachineKey);
+        expect(
+          h.container.read(workbenchSurfaceProvider),
+          WorkbenchSurface.leads,
+        );
+      });
+    }
+
+    testWidgets('opens the chat of a project no machine has advertised', (
+      tester,
+    ) async {
+      // A project just warmed has no state yet.
+      final h = await pumpWith(tester, null, Stream.value(leadStateFixture()));
+      final opened = <String>[];
+      final chat = await openLeadOrLeadsScreen(
+        h.context,
+        h.container,
+        view,
+        entryId: 'p',
+        openSession: _opens(opened),
+      );
+      expect(chat, isTrue);
+      expect(opened, ['p/s-lead']);
       expect(
         h.container.read(workbenchSurfaceProvider),
-        WorkbenchSurface.leads,
+        WorkbenchSurface.workspace,
       );
-    },
-  );
+    });
+  });
 }

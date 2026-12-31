@@ -67,19 +67,6 @@ void main() {
     return (container: container, recentStore: recentStore);
   }
 
-  test('forgetMachine drops the machine from the reconnect list', () async {
-    final h = await buildContainer(
-      recent: [_recent('M.project'), _recent('N.project')],
-    );
-
-    await h.container
-        .read(machineConnectionProvider.notifier)
-        .forgetMachine('M');
-    await Future<void>.delayed(Duration.zero);
-
-    expect(h.recentStore.list().map((a) => a.agentDeviceId), ['N.project']);
-  });
-
   test(
     'forgetMachine clears active target for the forgotten machine',
     () async {

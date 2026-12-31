@@ -154,22 +154,6 @@ void main() {
     );
   });
 
-  testWidgets('the modal holds no Ab widget', (tester) async {
-    await open(tester, [
-      _row('a'),
-      _row('b', status: AgentWorkStatus.working, resumable: false),
-    ]);
-    final found = <String>[];
-    void visit(Element element) {
-      final name = element.widget.runtimeType.toString();
-      if (name.startsWith('Ab')) found.add(name);
-      element.visitChildren(visit);
-    }
-
-    tester.element(find.byType(CarbonModal)).visitChildren(visit);
-    expect(found, isEmpty);
-  });
-
   testWidgets('rules between rows span the list', (tester) async {
     await open(tester, [_row('a'), _row('b'), _row('c')]);
     final rules = find.byWidgetPredicate(

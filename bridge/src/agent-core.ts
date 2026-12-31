@@ -1,6 +1,6 @@
 import { memoryMcpCommandForLaunch } from "./agent-host";
 import {
-  isCurrentLead, isLeadRow, leadOwned, LeadRefusal, LEAD_TOOL_SPECS,
+  isCurrentLead, isHandedOver, isLeadRow, leadOwned, LeadRefusal, LEAD_TOOL_SPECS,
   type LeadGuardContext, type LeadServiceHost, type WorkerPermissionInfo,
 } from "./lead/contracts";
 import { leadEnabled } from "./lead/enabled";
@@ -1076,6 +1076,21 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           delete: (id, options) => deleteRow(id, options),
           isRunning: (id) => sessions?.get(id)?.running === true,
           isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
+          isFlipping: (id) => sessions?.isFlipping(id) ?? false,
+          handOverRefusal: (id, folder) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.handOverRefusal(id, folder);
+          },
+          // Not added to expectedStops: these stops happen while the session is
+          // flipping, and a leftover id would swallow a later real exit.
+          handOverToLead: async (id, taskId, folder, record) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            await sessions.handOverToLead(id, taskId, folder, record);
+          },
+          releaseFromLead: async (id, options) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.releaseFromLead(id, options);
+          },
         },
         worktrees: worktreeManager,
         delivery: { busDeliverable: (id) => opts.leadCanDeliver?.(id) ?? false },
@@ -1919,7 +1934,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       const row = sessions?.get(guarded.sessionId);
       if (row && (isLeadRow(row) || leadOwned(row))) {
         const refusal = leadVerbRefusal(
-          row, guarded.verb, guarded.detail, { local: client === "loopback" }, leadGuardContext(),
+          row, guarded.verb, guarded.detail, leadGuardContext(),
         );
         if (refusal) {
           log.warn({ component: "lead", verb: guarded.verb, code: refusal.code }, "lead_row_verb_refused");
@@ -4825,7 +4840,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             let reportTail = "";
             try {
               // An errored turn wrote no report; the last assistant text belongs to an earlier turn.
-              if (info.stopReason !== "error") reportTail = lastAssistantReport((await structured?.getTranscriptSnapshot(sessionId)) ?? []);
+              if (info.stopReason !== "error") {
+                const worker = lead.state().workers.find((w) => w.sessionId === sessionId);
+                reportTail = lastAssistantReport(
+                  (await structured?.getTranscriptSnapshot(sessionId)) ?? [],
+                  worker && isHandedOver(worker) ? worker.startedAt : undefined,
+                );
+              }
             } catch (err) {
               log.warn({ component: "lead", errorName: errorName(err) }, "lead_report_unreadable");
             }
@@ -4844,6 +4865,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             if (msg.type !== "agent:item-delta" && msg.item.kind === "plan" && msg.item.entries) {
               lead.onWorkerPlan(msg.sessionId, msg.item.entries, Date.now());
             }
+          } else if (msg.type !== "agent:item-delta" && msg.item.kind === "compaction" && lead.isCurrentLeadRow(msg.sessionId)) {
+            lead.onLeadCompacted(msg.sessionId);
           }
           return;
         case "agent:permission-request": {
@@ -5019,6 +5042,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // Fail closed: a worker launched without its profile would run under the
         // user's own settings while taking instructions from the lead.
         if (leadOwned(e) && lead?.workerProfile(e.id) === undefined) {
+          if (e.leadHandedOver && lead?.storeUnreadable) {
+            return { code: "LEAD_STORE_UNREADABLE", message: "The orchestrator's data cannot be read, so this session cannot start." };
+          }
           return { code: "LEAD_WORKER_GATED", message: "This agent's limits are not on record, so it cannot start." };
         }
         return null;
@@ -5100,6 +5126,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         if (checkout && checkoutId !== "main") await prepareCheckoutRuntime(checkout);
         return checkout;
       },
+      knownAgentSpec: (checkoutId) => checkoutRuntimes.agentSpec(checkoutId),
       resolveAgentSpec: async (checkoutId) => {
         const known = checkoutRuntimes.agentSpec(checkoutId);
         if (known) return known;
@@ -5120,6 +5147,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const runId = sessions?.hookRunId(opts.sessionId);
         try {
           if (!structured) throw new Error("Chat runtime is unavailable");
+          // The same row can come back without its conversation, as when the user deleted it in the vendor's own store.
+          if (opts.resumeId === undefined && lead?.isCurrentLeadRow(opts.sessionId)) lead.onLeadConversationStarted(opts.sessionId);
           const outcome = await structured.startChat({ ...opts, runId });
           if (outcome === "cancelled") throw new Error("Agent startup cancelled");
         } catch (err) {
@@ -5147,6 +5176,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         return structured?.stopChat(id);
       },
     });
+    // With the Lead off nobody would ever give these back, and they are the user's own sessions.
+    if (!lead) sessions.releaseAllFromLead();
 
     // Policy unit that turns title signals (OSC-2 + injected hook/plugin POSTs)
     // into session names, honoring manual-rename precedence via applyAutoName.
@@ -6187,7 +6218,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       if (entry) {
         // The control-plane delete is a person's act, so it meets the same table
         // the app's delete does; only the lead service's own cleanup skips it.
-        const refusal = leadVerbRefusal(entry, "session:delete", undefined, { local: true }, leadGuardContext());
+        const refusal = leadVerbRefusal(entry, "session:delete", undefined, leadGuardContext());
         if (refusal) throw new LeadRefusal(refusal.code, refusal.message);
       }
       return deleteRow(id, options);
@@ -6195,7 +6226,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     startSession(id: string): boolean {
       // The bus wake path must never start a row the lead manages.
       const entry = sessions?.get(id);
-      if (entry && leadVerbRefusal(entry, "bus:start", undefined, { local: true }, leadGuardContext())) return false;
+      if (entry && leadVerbRefusal(entry, "bus:start", undefined, leadGuardContext())) return false;
       // Swallowed rather than surfaced: the caller (the session-bus wake path)
       // has already answered its own caller before this settles, matching
       // `runAgentUpdate`'s "one dead restart must not sink the rest" — a start

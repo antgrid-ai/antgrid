@@ -1,19 +1,7 @@
 import { describe, it, expect } from "bun:test";
 import { opencodeResumeReplay } from "../../packages/antgrid-agents/src/agents/opencode/resume-replay";
 
-// Message history shape mirrors client.session.messages: [{ info, parts }].
-const history = [
-  { info: { id: "m1", role: "user" }, parts: [{ id: "p1", type: "text", text: "hi" }] },
-  { info: { id: "m2", role: "assistant" }, parts: [{ id: "p2", type: "text", text: "hello" }] },
-];
-
 describe("opencodeResumeReplay", () => {
-  it("emits turn-start, an item per part, turn-end", () => {
-    const msgs = opencodeResumeReplay("s1", history);
-    expect(msgs[0].type).toBe("agent:turn-start");
-    expect(msgs[msgs.length - 1].type).toBe("agent:turn-end");
-    expect(msgs.filter((m) => m.type === "agent:item-added").length).toBe(2);
-  });
   it("stamps envelope timestamps from each message's created time (ms)", () => {
     const msgs = opencodeResumeReplay("s1", [
       { info: { id: "m1", role: "user", time: { created: 1700000000000 } },

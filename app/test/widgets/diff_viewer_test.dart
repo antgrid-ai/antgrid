@@ -460,15 +460,6 @@ void main() {
           onViewFile: onViewFile,
         );
 
-    testWidgets('binary diffs still short-circuit to the empty state', (
-      tester,
-    ) async {
-      await tester.pumpWidget(binaryHost(width: 600));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Binary file changed: logo.png'), findsOneWidget);
-    });
-
     // The regression this guards is the whole reason a changed image was
     // unreachable: the placeholder used to be returned INSTEAD of the header,
     // and the header is where `View file` lives.

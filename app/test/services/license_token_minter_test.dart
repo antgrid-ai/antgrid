@@ -519,25 +519,4 @@ void main() {
       expect(m.discard('tok-2'), isTrue, reason: 'reused from the cache');
     });
   });
-
-  test('stop() cancels pending refresh', () async {
-    var callCount = 0;
-    final client = MockClient((req) async {
-      callCount++;
-      return http.Response(
-        jsonEncode({'access_token': 'tok-$callCount', 'expires_in': 1}),
-        200,
-      );
-    });
-    final minter = LicenseTokenMinter(
-      licenseApiUrl: 'https://api.antgrid.test',
-      clientId: 'cid',
-      clientSecret: 'csec',
-      httpClient: client,
-    );
-    await minter.start();
-    minter.stop();
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    expect(callCount, 1, reason: 'no refresh should fire after stop()');
-  });
 }

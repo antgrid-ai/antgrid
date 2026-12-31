@@ -730,3 +730,30 @@ test("a store with a no-branch task, evidence, a tracker link and a url import s
   expect(load.state.todos.imports).toEqual([{ url: "https://a.test/issues/1", at: 1, planId: "p1" }]);
   expect(load.state.workers[0]!.profile.gitRoots).toBeUndefined();
 });
+
+test("the message behind a live rule for every task is neither evicted nor cut, and one behind an ended rule is", () => {
+  const rule = (id: string, sourceMessageId: string, state: "live" | "undone"): LeadDecision => ({
+    id, text: "Open a pull request", quote: "open a pull request", sourceMessageId, scope: "project", taskId: null, scopeBy: "lead", state, at: 1,
+  });
+  const s = emptyLeadState(PID);
+  s.tasks.push(closedTask("tc"), openTask("to"));
+  s.decisions.push(rule("d1", "live", "live"), rule("d2", "ended", "undone"));
+  ring.userMessage(s, userMsg({ id: "live", taskId: "tc", binding: "lead" }));
+  ring.userMessage(s, userMsg({ id: "ended", taskId: "tc", binding: "lead" }));
+  while (s.userMessages.length < MAX_USER_MESSAGES) ring.userMessage(s, userMsg({ taskId: "to", binding: "explicit" }));
+  for (let i = 0; i < 3; i++) ring.userMessage(s, userMsg({ taskId: "to", binding: "explicit" }));
+  expect(s.userMessages.length).toBe(MAX_USER_MESSAGES);
+  expect(s.userMessages.some((m) => m.id === "live")).toBe(true);
+  expect(s.userMessages.some((m) => m.id === "ended")).toBe(false);
+
+  const b = emptyLeadState(PID);
+  b.tasks.push(closedTask("tc"));
+  b.decisions.push(rule("d1", "live", "live"), rule("d2", "ended", "undone"));
+  const big = "x".repeat(USER_TEXT_MAX);
+  ring.userMessage(b, userMsg({ id: "live", text: big, taskId: "tc", binding: "lead" }));
+  ring.userMessage(b, userMsg({ id: "ended", text: big, taskId: "tc", binding: "lead" }));
+  for (let i = 0; i < Math.ceil(USER_TEXT_BUDGET / USER_TEXT_MAX) + 2; i++) {
+    ring.userMessage(b, userMsg({ text: big, taskId: "tc", binding: "explicit" }));
+  }
+  expect(b.userMessages.map((m) => m.trimmed === true).slice(0, 2)).toEqual([false, true]);
+});

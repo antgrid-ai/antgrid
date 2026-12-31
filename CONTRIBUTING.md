@@ -8,8 +8,7 @@ properly than collect a queue we cannot answer.
 | | |
 |---|---|
 | **Straight to a PR** | `docs/`, `README.md`, `DEVELOPMENT.md`, typos, dead links, tests for existing behaviour |
-| **Issue first** | `bridge/`, `app/`, `packages/`, `evals/`, `scripts/` — we agree the approach, then the PR is welcome |
-| **Closed** | `relay/`, `web/`, `packages/antgrid-wire` — see [Contribution terms](#contribution-terms) |
+| **Issue first** | `bridge/`, `app/`, `relay/`, `web/`, `packages/`, `evals/`, `scripts/` — we agree the approach, then the PR is welcome |
 
 Issue-first is not a formality: the architecture still moves, and several
 contracts are mirrored by hand with no test spanning both sides.
@@ -34,8 +33,8 @@ test run will not tell you that:
   `CHECKOUT_VARIABLE_MESSAGE_TYPES` ↔ `kCheckoutVariableMessageTypes`
   (`app/lib/project/project_message_classification.dart`), and the app's hello
   capability literals in `packages/antgrid_relay_client` ↔
-  `AppReadyMessage.capabilities`. Zod strips an undeclared key rather than
-  rejecting it, so both drift in silence.
+  `AppReadyMessage.capabilities`. A bridge test compares the first pair. Nothing
+  compares the second, and Zod strips an undeclared key rather than rejecting it.
 - **`FRAME_VERSION`** (`packages/antgrid-wire/src/frame.ts`) is mirrored by hand
   in the Dart client.
 - **The command-execution gate is deliberately not redundant.**
@@ -62,9 +61,8 @@ per-workspace scripts.
 
 ## Licence
 
-First-party source and documentation are MPL-2.0 except `relay/` and `web/`,
-which are Elastic-2.0. [LICENSING.md](LICENSING.md) is the map, and states what
-MPL does and does not reach.
+First-party source and documentation are MPL-2.0. [LICENSING.md](LICENSING.md)
+is the map, and states what MPL does and does not reach.
 
 The Antgrid name and artwork are separate from the source licence; a distributed
 modified build must rebrand. See
@@ -77,16 +75,8 @@ You contribute under **the licence applying to the files you touched**, as
 [LICENSING.md](LICENSING.md) maps them, and you confirm you may license it under
 those terms. That is ordinary inbound-equals-outbound, per
 [GitHub ToS §D.6](https://docs.github.com/site-policy/github-terms/github-terms-of-service#6-contributions-under-repository-license).
-It is stated here because GitHub displays one licence for a repository —
-MPL-2.0, from the root `LICENSE.md` — and the nearest scoped licence controls
-instead.
-
-**`relay/`, `web/` and `packages/antgrid-wire` are closed to outside patches.**
-A contribution arriving under the repository's MPL-2.0 notice would land in an
-ELv2 file, and neither licence lets us relicense it; `antgrid-wire` is imported
-by both services, so a contribution there is MPL-2.0 permanently. This is a
-licensing constraint, not a judgement on any change, and it is permanent. An
-issue is worth as much to us for those paths.
+Files under other terms, such as third-party code, keep the licence the map
+gives them.
 
 ## Security
 

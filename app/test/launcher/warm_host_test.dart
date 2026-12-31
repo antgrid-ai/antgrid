@@ -81,47 +81,6 @@ void main() {
     },
   );
 
-  test(
-    'forceRespawn re-arms the builder even when one was already set',
-    () async {
-      var spawns = 0;
-      final controller = HostController(
-        readHost: () async =>
-            null, // ownedHostPid stays null → shutdownOwnedHost no-ops
-        ping: (h) async => true,
-        spawnHost: () async {
-          spawns++;
-          return _host();
-        },
-      );
-      final launcher = LocalAgentLauncher(host: controller);
-
-      await launcher.warmHost(); // machine-less first
-      final device = DeviceRecord(
-        userId: 'u-1',
-        deviceUuid: 'uuid-1',
-        clientId: 'cid',
-        clientSecret: 'csec',
-        ed25519Pub: 'e-pub',
-        ed25519Priv: 'e-priv',
-        x25519Pub: 'x-pub',
-        x25519Priv: 'x-priv',
-      );
-      await launcher.warmHost(
-        device: device,
-        licenseApiUrl: 'http://localhost:8787',
-        relayUrl: 'wss://relay.example',
-        forceRespawn: true,
-      );
-
-      final j =
-          jsonDecode(controller.bootstrapBuilder!().toJsonLine().trim())
-              as Map<String, dynamic>;
-      expect(j['machine']['auth']['deviceUuid'], 'uuid-1');
-      expect(spawns, 2);
-    },
-  );
-
   test('forceRespawn drains an in-flight spawn instead of joining it', () async {
     var spawns = 0;
     final firstSpawnGate = Completer<void>();

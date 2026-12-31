@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/lead/lead_strings.dart';
@@ -14,19 +16,8 @@ void main() {
     expect(leadStateWord(LeadTaskState.done), 'Ready for review');
   });
 
-  test('a group header is its title and count, with no glyph', () {
-    expect(leadGroupHeader(LeadTaskGroup.needsYou, 2), 'Needs you · 2');
-    expect(leadGroupHeader(LeadTaskGroup.ready, 3), 'Ready for review · 3');
-    expect(leadGroupHeader(LeadTaskGroup.research, 3), 'Research · 3');
-    expect(leadGroupHeader(LeadTaskGroup.closed, 1), 'Done and cancelled · 1');
-    expect(leadGroupHeader(LeadTaskGroup.upNext, 2), 'Up next · 2');
-    expect(leadGroupHeader(LeadTaskGroup.suggested, 1), 'Suggested · 1');
-    expect(leadGroupHeader(LeadTaskGroup.dropped, 2), 'Dropped · 2');
-  });
-
   test('leadErrorText maps the codes the app shows', () {
-    expect(leadErrorText('LEAD_ROW_LOCKED'), kLeadStepInOnComputer);
-    expect(leadErrorText('LEAD_REMOTE_PROMPT'), kLeadStepInOnComputer);
+    expect(leadErrorText('LEAD_ROW_LOCKED'), kLeadRowLocked);
     expect(leadErrorText('TASK_BUSY'), kLeadTaskBusy);
     expect(leadErrorText('LEAD_DISABLED'), kLeadDisabled);
     expect(leadErrorText('TASK_FULL'), kLeadTaskFull);
@@ -34,21 +25,24 @@ void main() {
     expect(leadErrorText('SOMETHING_NEW'), kLeadRequestRefused);
   });
 
-  test('state words are the canvas words', () {
-    expect(leadStateWord(LeadTaskState.queued), 'Queued');
-    expect(leadStateWord(LeadTaskState.working), 'Working');
-    expect(leadStateWord(LeadTaskState.needsYou), 'Needs you');
-    expect(leadStateWord(LeadTaskState.inControl), "You're in control");
-    expect(leadStateWord(LeadTaskState.paused), 'Paused');
-    expect(leadStateWord(LeadTaskState.done), 'Ready for review');
-    expect(leadStateWord(LeadTaskState.cancelled), 'Cancelled');
-    expect(leadStateWord(LeadTaskState.draft), '');
-    expect(leadStateWord(LeadTaskState.unknown), 'Working');
+  test('every hand over refusal has its own words', () {
+    final contracts = File('../bridge/src/lead/contracts.ts').readAsStringSync();
+    final codes = [
+      for (final m in RegExp(r'(HAND_OVER_[A-Z_]+):').allMatches(contracts))
+        m.group(1)!,
+    ];
+    expect(codes, isNotEmpty);
+    for (final code in [...codes, 'TOOL_NOT_WORKER_CAPABLE']) {
+      expect(leadErrorText(code), isNot(kLeadRequestRefused), reason: code);
+    }
   });
 
-  test('a new chat does not promise that work waits for a tap', () {
-    expect(kLeadReadyBody, isNot(contains('nothing starts')));
-    expect(kLeadReadyBody, contains('starts the work you ask for'));
+  test('the attached line names the worker mode only when it is known', () {
+    expect(
+      leadHandOverAttached(LeadWorkerMode.auto),
+      contains(kLeadWorkerModeAuto),
+    );
+    expect(leadHandOverAttached(null), isNot(contains(kLeadWorkerModeAuto)));
   });
 
   test('an answered task says so', () {
@@ -58,28 +52,6 @@ void main() {
     expect(leadTaskStateWord(task(1)), 'Answered');
     expect(leadTaskStateWord(task(null)), 'Ready for review');
     expect(leadErrorText('ANSWER_NOT_FOUND'), kLeadAnswerNotFound);
-    expect(kLeadNotifyDone, 'When a task finishes');
-  });
-
-  test('error codes map to fixed text and never echo a message', () {
-    const table = {
-      'UNKNOWN_TASK': "That's no longer there.",
-      'UNKNOWN_GOAL': "That's no longer there.",
-      'UNKNOWN_WORKER': "That's no longer there.",
-      'UNKNOWN_APPROVAL': "That's no longer there.",
-      'UNKNOWN_MESSAGE': "That's no longer there.",
-      'TASK_NOT_DRAFT': 'That task has already started.',
-      'TASK_FINISHED': "That's already finished.",
-      'GOAL_FINISHED': "That's already finished.",
-      'TASK_NOT_ACTIVE': "That task isn't running.",
-      'LEAD_NOT_OPEN': "The orchestrator isn't running.",
-      'LEAD_STORE_UNREADABLE': "The orchestrator's data couldn't be read.",
-      'ANSWER_IS_OPTION_NUMBER': 'Pick that option instead of typing its number.',
-      'BASE_NOT_FOUND': 'That branch no longer exists. Pick another one.',
-      'BASE_REQUIRED': 'Pick the branch this task merges into.',
-    };
-    table.forEach((code, text) => expect(leadErrorText(code), text));
-    expect(leadErrorText('SOMETHING_ELSE'), "The orchestrator couldn't do that.");
   });
 
   test('leadCancelConfirmBody without a base says the commits are not merged', () {
@@ -107,28 +79,6 @@ void main() {
     expect(leadCut('short', 200), 'short');
   });
 
-  test('new error codes map to their copy', () {
-    expect(leadErrorText('UNKNOWN_DECISION'), kLeadDecisionGone);
-    expect(leadErrorText('UNKNOWN_QUESTION'), kLeadGone);
-    expect(leadErrorText('PLAN_NOT_WAITING'), 'That plan changed. Look at the newest one.');
-    expect(leadErrorText('PLAN_QUESTION_OPEN'), 'Answer the question first.');
-    expect(leadErrorText('TODOS_FULL'), 'The to-do list is full. Drop some to-dos first.');
-    expect(leadErrorText('NEEDS_OK'), 'Review the change first.');
-    expect(
-      leadErrorText('DRAFT_CHANGED'),
-      'This changed since you looked. Review it again.',
-    );
-    expect(
-      leadErrorText('BRANCH_EXISTS'),
-      'A branch with that name already exists. Pick it under Change, or ask for another name.',
-    );
-    expect(
-      leadErrorText('BRANCH_NAME_INVALID'),
-      "Git can't use that branch name. Ask for another.",
-    );
-  });
-
-
   test('toggles, counts and summaries read as the canvas does', () {
     expect(leadDecisionsCount(1), '1 decision');
     expect(leadDecisionsCount(2), '2 decisions');
@@ -137,8 +87,6 @@ void main() {
     expect(leadUnavailableTitle(null), 'Orchestrator unavailable');
     expect(leadUnavailableTitle('14:00'), 'Orchestrator unavailable · resets 14:00');
     expect(leadRecommendedLabel('Yes'), 'Yes (recommended)');
-    expect(kLeadLandsOnPrefix, 'Lands on ');
-    expect(kLeadLandsOnLabel, 'Lands on');
   });
 
   test('to-do sub line names only the imported file', () {
@@ -203,20 +151,11 @@ void main() {
     );
   });
 
-  test('Orchestrators screen and switch copy', () {
-    expect(leadErrorText('LEAD_SAME_TOOL'), 'The orchestrator already runs on that tool.');
-    expect(leadErrorText('LEAD_NOT_CAPABLE'), "That tool can't be the orchestrator on this computer.");
-    expect(leadsStartWith('Claude'), 'Start with Claude');
+  test('Orchestrators screen cells drop the part they do not have', () {
     expect(leadsLeadCell('Working', 'Codex'), 'Working · Codex');
     expect(leadsLeadCell('No orchestrator', null), 'No orchestrator');
     expect(leadsTasksCell(3, 0), '3');
     expect(leadsTasksCell(3, 1), '3 · 1 waiting on you');
-    expect(
-      leadSwitchBody('Codex'),
-      'Codex continues in a new chat; this one moves to past chats.',
-    );
-    expect(leadSwitchTitle('Codex'), 'Switch this orchestrator to Codex?');
-    expect(leadSwitchConfirm('Codex'), 'Switch to Codex');
   });
 
   test('leadRowCount says open work, else what to review, and drafts', () {
@@ -237,34 +176,6 @@ void main() {
       leadRowCount(open: 1, toReview: 0, drafts: 0, answered: 2),
       '1 open',
     );
-  });
-
-  test('worker modes read Auto, Default and Full (YOLO) with a help line each', () {
-    expect(
-      [for (final m in LeadWorkerMode.values) leadWorkerModeLabel(m)],
-      ['Auto', 'Default', 'Full (YOLO)'],
-    );
-    for (final m in LeadWorkerMode.values) {
-      expect(leadWorkerModeHelp(m), isNotEmpty);
-    }
-  });
-
-  test('worker mode help promises no Antgrid check', () {
-    for (final m in LeadWorkerMode.values) {
-      final help = leadWorkerModeHelp(m);
-      expect(help, isNot(contains('Antgrid')));
-      expect(help, isNot(contains('publish')));
-    }
-  });
-
-  test('refusals read as plain sentences', () {
-    expect(leadErrorText('LEAD_NOT_OPEN'), kLeadNotRunning);
-    expect(leadErrorText('NOTHING_TO_MERGE'), kLeadRequestRefused);
-  });
-
-  test('the done card names the branch and the pull request link', () {
-    expect(leadDoneOnBranch('feat/x'), 'The work is on feat/x');
-    expect(kLeadOpenPr, 'Open pull request');
   });
 
   test('a panel approval line has no goal label when the request has no goal', () {
@@ -335,17 +246,6 @@ void main() {
     expect(line('Timeout raised to 30s'), 'Timeout raised to 30s');
   });
 
-  test('a ready row says where the work is', () {
-    expect(LeadWorkPlace.values.map(leadReadyRowWhere), [
-      'PR opened',
-      'Merged',
-      kLeadNoChanges,
-      'Answered',
-      'Project folder',
-      'On its branch',
-    ]);
-  });
-
   test('a ready row knows when its result already says where', () {
     expect(leadReadyRowSays('PR #397 open into main', LeadWorkPlace.pullRequest), isTrue);
     expect(leadReadyRowSays('Opened a pull request', LeadWorkPlace.pullRequest), isTrue);
@@ -363,9 +263,6 @@ void main() {
     );
     expect(leadPrLabel('https://github.com/o/r/pull/41'), 'PR #41');
     expect(leadPrLabel('https://example.com/change/9'), 'Open pull request');
-    expect(kLeadAnswerNotFound, isNot(contains('answer')));
-    expect(kLeadAnswersDropped, isNot(contains('answer')));
-    expect(kLeadAnswerEndCut, isNot(contains('answer')));
   });
 
   test('a wait on a task that is gone does not promise it will end', () {
@@ -431,6 +328,29 @@ void main() {
     expect(leadMergedInto(['main']), 'Merged into main');
   });
 
+  test('a session of the user\'s own is never called a deleted copy', () {
+    for (final (flag, state) in [
+      ('handedOver', 'done'),
+      ('takenBack', 'cancelled'),
+    ]) {
+      final record = LeadDoneRecord.fromJson({
+        ...leadDoneRecordJson('x', state: state, branches: const ['fix/a']),
+        flag: true,
+      })!;
+      expect(leadDoneCarryOn(record), leadDoneAsk(record), reason: flag);
+      expect(
+        leadDoneCarryOn(record.withCopiesKept(1)),
+        isNot(leadDoneAsk(record)),
+        reason: flag,
+      );
+      expect(
+        leadDoneCarryOn(record.withCopiesKept(1), copiesKept: 0),
+        leadDoneAsk(record),
+        reason: flag,
+      );
+    }
+  });
+
   test('a done record never says a copy that was kept is gone', () {
     LeadDoneRecord r(int kept, List<String> branches) => LeadDoneRecord.fromJson(
       {
@@ -480,12 +400,6 @@ void main() {
       leadBranchStays(['fix/a'], unmerged: false),
       'The branch fix/a stays as it is.',
     );
-  });
-
-  test('the new-branch note says the branch is made when the agent starts', () {
-    final note = leadPlanNewBranchNote(2, 'feat/x', 'main');
-    expect(note, contains('when its agent starts'));
-    expect(note, isNot(contains('press OK')));
   });
 
   test('merge goals name their target; agent branches name their task', () {

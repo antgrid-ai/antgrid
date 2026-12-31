@@ -106,6 +106,12 @@ test("a renderLeadUser line matches LEAD_USER_PREFIX_RE", () => {
     expect(m?.[1]).toBe(ID);
     expect(out.slice(m![0].length)).toBe("body\nmore");
   }
+  // A session's name is the user's own text and must not end the prefix early.
+  const session = { name: 'Fix ] the\n"login"', sessionId: "s1", tool: "codex", branch: "a]b", uncommitted: 2, state: "idle" };
+  const out = renderLeadUser({ messageId: ID, text: "body\nmore", handOver: session });
+  const m = LEAD_USER_PREFIX_RE.exec(out);
+  expect(m?.[1]).toBe(ID);
+  expect(out.slice(m![0].length)).toBe("body\nmore");
   expect(renderLeadUser({ messageId: ID, text: "/compact" }).startsWith("[")).toBe(true);
   // Controls are reduced; the user's other text is left alone.
   expect(renderLeadUser({ messageId: ID, text: "a\x1b[2Jb" }).endsWith("a[2Jb")).toBe(true);
@@ -169,7 +175,7 @@ test("every event renders without an unfilled brace", () => {
     "Antgrid restarted. Resumed: Claude 1. Withdrawn approvals: none; ask again if still needed. Interrupted: none.",
   );
   expect(LEAD_EVENT.worker_exited({ t: "x", code: 1 })).toBe(
-    'The agent on task "x" stopped unexpectedly (exit 1). Its work is kept in its copy, and restart_worker continues it there. The user was asked.',
+    'The agent on task "x" stopped unexpectedly (exit 1). Its work is kept in its folder, and restart_worker continues it there. The user was asked.',
   );
   for (const gone of ["worker_prompt_held", "approval_auto_answered", "user_answered_directly", "soft_warning_sent"]) expect(names).not.toContain(gone as LeadEventName);
   expect(LEAD_EVENT.message_rebound({ from: "A", t: "" })).toBe('The user moved their message from task "A" to a new task.');
@@ -458,7 +464,7 @@ test("the changed and new events match their text", () => {
   expect(LEAD_EVENT.user_restarted_worker({ t: "T", restarted: 1 })).toBe('The user restarted the agent on task "T". Antgrid sent it no new instruction.');
   expect(LEAD_EVENT.user_restarted_worker({ t: "T", restarted: 0 })).toBe('The user handed the work to a fresh agent on task "T". Antgrid sent it the task\'s open goals and nothing else.');
   expect(LEAD_EVENT.user_returned({ t: "T", headBefore: "a", headAfter: "b", w: "Claude 1", workerId: "w-1" })).toBe(
-    'The user returned control of the agent on task "T". Its branch moved from a to b. Your held messages are being delivered in order. read_agent_history with worker w-1 shows what happened while the user had control, when its copy or what it was told may have changed.',
+    'The user returned control of the agent on task "T". Its branch moved from a to b. Your held messages are being delivered in order. read_agent_history with worker w-1 shows what happened while the user had control, when its files or what it was told may have changed.',
   );
   expect(LEAD_EVENT.task_started({ t: "T", goals: "1. A", base: "main", newBranch: "feat/x" })).toBe(
     'Task "T" started. Its goals: 1. A. Its agent has not started. Its agent works on branch feat/x from main.',
@@ -588,7 +594,7 @@ test("goal_dropped_by_user names the goal and says what its agent knows", () => 
   expect(LEAD_EVENT.goal_dropped_by_user({ ...at, ...last })).toBe(`${line} ${renderNoGoalLeft(last)}`);
   const done = LEAD_EVENT.task_done({ t: "Fix", ...last });
   expect(isTaskDoneLine(done)).toBe(true);
-  expect(done).toContain("Its last unfinished goal was dropped, and its agent was not told. Its copy may hold changes made for that goal. The agent is still in a turn. The to-do list");
+  expect(done).toContain("Its last unfinished goal was dropped, and its agent was not told. Its folder may hold changes made for that goal. The agent is still in a turn. The to-do list");
 });
 
 test("task_done states the to-do list and the ending goals as facts", () => {
@@ -631,7 +637,7 @@ test("event and preamble texts say what the Lead and worker can actually do", ()
 });
 
 test("a project-folder preamble says the folder is the user's, changes nothing and has no merge line", () => {
-  const pre = renderWorkerPreamble({ checkoutPath: "/proj", inProjectFolder: true, evidenceDir: "/tmp/ev" });
+  const pre = renderWorkerPreamble({ checkoutPath: "/proj", place: "read_only_folder", evidenceDir: "/tmp/ev" });
   expect(pre.startsWith("You are working on one part of a task for the user")).toBe(true);
   expect(pre).toContain("the user's own project folder (/proj), not a copy");
   expect(pre).toContain("Change no files, commit nothing, switch no branches, stash nothing");
@@ -650,7 +656,7 @@ test("an agent that builds looks at what the change has to fit first, and stops 
     expect(pre).toContain("change nothing: end your turn, say why and what you suggest. A smaller doubt goes in your report.");
   }
   // An agent in the user's folder builds nothing, and its report is already its opinion.
-  expect(renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true })).not.toContain("Before you build");
+  expect(renderWorkerPreamble({ checkoutPath: "/p", place: "read_only_folder" })).not.toContain("Before you build");
 });
 
 test("every preamble names the evidence folder before the closing lines", () => {
@@ -658,6 +664,20 @@ test("every preamble names the evidence folder before the closing lines", () => 
   expect(pre).toContain("save it in /tmp/ev (the one place outside this folder you may save files), and name its full path in your end-of-turn report");
   expect(pre.split("\n").at(-1)).toContain("Now:");
   expect(renderWorkerPreamble({ checkoutPath: "/w/x", branch: "b", baseBranch: "d" })).not.toContain("evidence");
+});
+
+test("the user's own session is told its own folder and branch, and never that it has a copy, a base or a folder it may not change", () => {
+  const pre = (branch?: string) => renderWorkerPreamble({ checkoutPath: "/mine", place: "handed_over", ...(branch ? { branch } : {}), evidenceDir: "/tmp/ev", baseBranch: "trunk" });
+  for (const fact of ["/mine", "feature/login", "/tmp/ev"]) expect(pre("feature/login")).toContain(fact);
+  for (const text of [pre("feature/login"), pre(), renderLeadInstruction({ taskTitle: "T", text: "x", place: "handed_over" }), renderUserRelay("T", "x", "handed_over")]) {
+    expect(text).not.toMatch(/\bcopy\b|trunk|changing nothing|Change no files|\{\w+\}/);
+  }
+  const facts = { taskTitle: "T", goalTitles: ["G"], workerName: "W", tool: "codex", branch: "feature/login", shortSha: "abc", ahead: 0, behind: 0, baseBranch: "", dirtyCount: 7, reportTail: "ok", outcome: "finished" };
+  const own = renderLeadReport({ ...facts, place: "handed_over" });
+  const shared = renderLeadReport({ ...facts, place: "handed_over", shared: true });
+  for (const r of [own, shared]) for (const fact of ["feature/login", "abc", "7"]) expect(r).toContain(fact);
+  // Only in the project folder can the numbers be somebody else's.
+  expect(shared.length).toBeGreaterThan(own.length);
 });
 
 test("goals marked as needing a file say so, and the quote is labelled by where it came from", () => {
@@ -681,12 +701,12 @@ test("goals marked as needing a file say so, and the quote is labelled by where 
 
 test("relays and the turn report use folder wording for a project worker", () => {
   expect(renderLeadInstruction({ taskTitle: "T", text: "x" })).toContain("in your own copy only");
-  expect(renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder: true })).toContain("in the project folder, changing nothing");
+  expect(renderLeadInstruction({ taskTitle: "T", text: "x", place: "read_only_folder" })).toContain("in the project folder, changing nothing");
   // The user may ask for more than the agent's copy, so the header sets no limit of its own.
   expect(renderUserRelay("T", "x")).toContain("within the rules you were given at the start.");
-  expect(renderUserRelay("T", "x", true)).toContain("in the project folder, changing nothing");
+  expect(renderUserRelay("T", "x", "read_only_folder")).toContain("in the project folder, changing nothing");
   const base = { taskTitle: "T", goalTitles: ["G"], workerName: "W", tool: "codex", branch: "", shortSha: "abc", ahead: 0, behind: 0, baseBranch: "", dirtyCount: 7, reportTail: "ok", outcome: "finished" };
-  const report = renderLeadReport({ ...base, inProjectFolder: true });
+  const report = renderLeadReport({ ...base, place: "read_only_folder" });
   expect(report).toContain("It works in the project folder");
   expect(report).not.toContain("Branch ");
   expect(report).not.toContain("uncommitted files");
@@ -726,14 +746,8 @@ test("an expectation that already ends in punctuation does not get a second full
   expect(renderGoalAdded({ title: "T", quote: "q", expects: "all green!" })).not.toContain("!.");
 });
 
-test("the worker preamble asks for a report that leads with the claim", () => {
-  const pre = renderWorkerPreamble({ checkoutPath: "/w", branch: "b", baseBranch: "d" } as never);
-  expect(pre).toContain("concise report that leads with the claim");
-  expect(pre).toContain("then what you ran and its result");
-});
-
 test("an agent in the user's folder, which commits nothing, is asked for the whole answer in every report", () => {
-  const pre = renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true });
+  const pre = renderWorkerPreamble({ checkoutPath: "/p", place: "read_only_folder" });
   expect(pre).toContain("commit nothing");
   expect(pre).toContain("when you are asked to add or confirm something, give the whole answer again with it");
   expect(pre.split("\n").at(-1)).toStartWith("- End every turn with that report, then what you ran and its result. Put two lines last,");
@@ -743,7 +757,7 @@ test("an agent in the user's folder, which commits nothing, is asked for the who
 test("every instruction the lead relays repeats the report the agent was asked for", () => {
   const copy = renderLeadInstruction({ taskTitle: "T", text: "x" });
   expect(copy).toContain("end with a concise report as you were asked: lead with the claim, then what you ran and its result");
-  const folder = renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder: true });
+  const folder = renderLeadInstruction({ taskTitle: "T", text: "x", place: "read_only_folder" });
   expect(folder).toContain("end with a report as you were asked: the whole answer to the goal it is about, not only what is new, conclusion first, then what you ran and its result");
   expect(folder).not.toContain("concise");
 });

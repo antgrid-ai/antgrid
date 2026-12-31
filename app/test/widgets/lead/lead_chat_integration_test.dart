@@ -817,20 +817,6 @@ void main() {
     await unmountLeadChat(tester);
   });
 
-  testWidgets('Answer it scrolls the pinned approval into view', (tester) async {
-    final rig = await pumpLeadChat(
-      tester,
-      transcript: harnessTranscript(2),
-      state: _story(),
-    );
-    rig.container.read(leadRevealApprovalProvider.notifier).set('a1');
-    await tester.pump();
-    await tester.pump();
-    expect(rig.container.read(leadRevealApprovalProvider), isNull);
-    expect(find.text(kLeadApprovalDefaultQuestion), findsWidgets);
-    await unmountLeadChat(tester);
-  });
-
   testWidgets('Chat about this collapses the card, focuses the real '
       'composer and sends nothing', (tester) async {
     final rig = await pumpLeadChat(

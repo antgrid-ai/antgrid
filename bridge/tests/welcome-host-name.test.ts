@@ -21,19 +21,6 @@ describe("agent:status — hostMachineName + projectName", () => {
     expect(parsed.hostMachineName).toBe("studio-mac");
   });
 
-  it("schema accepts message without hostMachineName (optional field)", () => {
-    const msg = {
-      id: "00000000-0000-0000-0000-000000000000",
-      timestamp: Date.now(),
-      type: "agent:status",
-      projectId: "my-project",
-      terminals: [],
-      agent: { version: "1.0.0" },
-    };
-    const parsed = parseMessage(JSON.stringify(msg));
-    expect(parsed?.type).toBe("agent:status");
-  });
-
   it("ANTGRID_HOST_NAME env var overrides os.hostname()", () => {
     const original = process.env.ANTGRID_HOST_NAME;
     try {

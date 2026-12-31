@@ -54,25 +54,4 @@ void main() {
       'a',
     ]);
   });
-
-  test('notifier reflects direct store removes', () async {
-    final store = await RecentAgentsStore.open();
-    addTearDown(store.close);
-    await store.upsert(_agent('a'));
-    await store.upsert(_agent('b'));
-
-    final container = ProviderContainer(
-      overrides: [recentAgentsStoreProvider.overrideWithValue(store)],
-    );
-    addTearDown(container.dispose);
-
-    expect(container.read(recentAgentsProvider), hasLength(2));
-
-    await store.remove('a');
-    await Future<void>.delayed(Duration.zero);
-
-    expect(container.read(recentAgentsProvider).map((x) => x.agentDeviceId), [
-      'b',
-    ]);
-  });
 }

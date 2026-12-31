@@ -244,6 +244,7 @@ describe("viewer routes", () => {
     const notArmable: Record<string, unknown> = {
       "memory:request": { id: "a", type: "memory:request", request: { op: "status" } },
       "scheduler:request": { id: "a", type: "scheduler:request", method: "scheduler.list" },
+      "custom-instructions:request": { id: "a", type: "custom-instructions:request", request: { op: "get" } },
       "project:list": { id: "a", type: "project:list" },
       "project:resolve": { id: "a", type: "project:resolve", folder: "x" },
       "tools:list": { id: "a", type: "tools:list" },

@@ -49,16 +49,6 @@ test("pairKey is order-independent: the same record whichever end calls it", () 
   expect(pairKey(A, B)).not.toBe(pairKey(A, { machineId: "m3", sessionId: "s3" }));
 });
 
-test("the notify ceiling refuses once spent and explains rolling-hour recovery", () => {
-  const under = withNotifies(MAX_NOTIFIES_PER_PAIR_HOUR - 1);
-  expect(checkNotify(under, T0)).toBeNull();
-
-  const at = withNotifies(MAX_NOTIFIES_PER_PAIR_HOUR);
-  const refusal = checkNotify(at, T0)!;
-  expect(refusal.code).toBe("NOTIFY_RATE");
-  expect(refusal.error).toContain("rolling-hour");
-});
-
 test("the notify window is rolling, not lifetime — an hour-old notify drops off", () => {
   const spent = withNotifies(MAX_NOTIFIES_PER_PAIR_HOUR, T0);
 

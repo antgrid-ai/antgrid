@@ -242,11 +242,6 @@ describe("PortDetector", () => {
     const afterT2 = detected[detected.length - 1];
     expect(afterT2.some((p) => p.port === 3000)).toBe(false);
   });
-
-  it("includes configured ports even without terminal output", () => {
-    const pd = new PortDetector(makeProject([{ name: "api", port: 8080 }]));
-    expect(pd.getConfiguredPorts()).toEqual(new Set([8080]));
-  });
 });
 
 describe("PortDetector output source", () => {

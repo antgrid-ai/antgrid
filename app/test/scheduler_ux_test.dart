@@ -1982,32 +1982,6 @@ void main() {
   );
 
   schedulerTestWidgets(
-    'editor footer says Create schedule for a new schedule and Save changes for an existing one',
-    (tester) async {
-      sizeView(tester);
-      await pumpScreen(tester, containerFor(Host()));
-      await tester.tap(find.text('New schedule'));
-      await tester.pumpAndSettle();
-      final create = find.widgetWithText(CarbonButton, 'Create schedule');
-      expect(create, findsOneWidget);
-      expect(find.widgetWithText(CarbonButton, 'Save changes'), findsNothing);
-      expect(tester.getBottomLeft(create).dy, lessThanOrEqualTo(900));
-      expect(tester.getTopLeft(create).dy, greaterThan(0));
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      if (find.text('Discard draft').evaluate().isNotEmpty) {
-        await tester.tap(find.text('Discard draft'));
-        await tester.pumpAndSettle();
-      }
-      await editSchedule(tester);
-      final save = find.widgetWithText(CarbonButton, 'Save changes');
-      expect(save, findsOneWidget);
-      expect(find.widgetWithText(CarbonButton, 'Create schedule'), findsNothing);
-      expect(tester.getBottomLeft(save).dy, lessThanOrEqualTo(900));
-    },
-  );
-
-  schedulerTestWidgets(
     'phone list counts the runs in the next 24 hours and names the next one',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;

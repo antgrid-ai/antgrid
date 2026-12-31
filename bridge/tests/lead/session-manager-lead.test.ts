@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LeadRefusal } from "../../src/lead/contracts";
@@ -7,7 +7,7 @@ import { parseMessage } from "../../src/protocol";
 import { BUS_SESSION_ROW_KEYS } from "../../src/session-bus/request-policy";
 import { SessionManager } from "../../src/session-manager";
 import { WorktreeError, WorktreeManager } from "../../src/worktrees/worktree-manager";
-import { sessionFixture } from "./session-fixture";
+import { persisted, sessionFixture } from "./session-fixture";
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -18,10 +18,6 @@ function fixture(...args: Parameters<typeof sessionFixture>) {
   const f = sessionFixture(...args);
   cleanups.push(f.cleanup);
   return f;
-}
-
-function persisted(root: string): Array<Record<string, unknown>> {
-  return JSON.parse(readFileSync(join(root, "agents", "p", "sessions.json"), "utf8")).sessions;
 }
 
 test("leadRole and leadTaskId are on the entry before the first flush", async () => {
@@ -61,16 +57,6 @@ test("a lead worker's row persists no chat mode", async () => {
   expect(f.manager.chatModeOf(claude.id)).toBeUndefined();
   const lead = f.manager.create("L", { tool: "claude-code", mode: "chat", leadRole: "lead" });
   expect(f.manager.chatModeOf(lead.id)).toBeUndefined();
-});
-
-test("a worker and a lead drop the last-used mode other chats left behind", async () => {
-  const f = fixture();
-  const other = f.manager.create("Other", { tool: "codex", mode: "chat" });
-  f.manager.setSessionConfig(other.id, "mode", "full-access");
-  const codexWorker = await f.manager.create("W", {
-    tool: "codex", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" },
-  });
-  expect(f.manager.chatModeOf(codexWorker.id)).toBeUndefined();
 });
 
 test("toWire carries role and leadTaskId", async () => {

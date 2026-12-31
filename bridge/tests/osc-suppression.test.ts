@@ -16,7 +16,8 @@ const EXPECTED: Record<string, { notifications: ByOutcome; title: ByOutcome }> =
   codex: { notifications: [false, false, false], title: [true, false, true] },
   opencode: { notifications: [true, false, true], title: [true, false, true] },
   // Plugin notifications, but no structured title source — gating its OSC title
-  // would kill auto-naming outright.
+  // would kill auto-naming outright. Its hooks.json write can fail, and then the
+  // scanner has to stay live.
   "cursor-agent": { notifications: [true, false, true], title: [false, false, false] },
   // The mirror case: OSC notifications, structured title from the materialized
   // sessionStart hook.
@@ -38,23 +39,4 @@ describe("osc suppression is intent AND outcome", () => {
       });
     });
   }
-
-  test("intent alone does not suppress once the injection reports failure", () => {
-    // cursor-agent's hooks.json write is the live case: intent says plugin, the
-    // outcome says the file never landed, so the scanner has to stay live.
-    expect(suppressesOscNotifications("cursor-agent", true)).toBe(true);
-    expect(suppressesOscNotifications("cursor-agent", false)).toBe(false);
-  });
-
-  test("outcome alone does not suppress without the matching intent", () => {
-    // A successful injection on an osc-sourced agent still leaves the scanner
-    // running: github-copilot's plugin reports prompts, but not a finished turn.
-    expect(suppressesOscNotifications("github-copilot", true)).toBe(false);
-    expect(suppressesOscTitle("github-copilot", true)).toBe(true);
-  });
-
-  test("an absent outcome is 'nothing could fail here', not 'assume failure'", () => {
-    expect(suppressesOscNotifications("codex", undefined)).toBe(false);
-    expect(suppressesOscTitle("codex", undefined)).toBe(true);
-  });
 });

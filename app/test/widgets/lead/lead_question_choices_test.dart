@@ -454,14 +454,6 @@ void main() {
     expect(rect('Next').right, 1000);
   });
 
-  testWidgets('without onSend there is no Send button', (tester) async {
-    await _mount(
-      tester,
-      const LeadQuestionChoices(questions: _one, sendLabel: 'Send'),
-    );
-    expect(find.byType(CarbonButton), findsNothing);
-  });
-
   testWidgets('phone tiles and the Send button are at least 44pt', (
     tester,
   ) async {

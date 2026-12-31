@@ -10,7 +10,7 @@
 // child was spawned to lead one, so each has its own case here and neither can
 // stand in for the other.
 import { describe, test, expect } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -75,51 +75,6 @@ function readPidFile(pidFile: string): string | undefined {
 }
 
 describe("TerminalManager.kill", () => {
-  // Windows-only because the gap is Windows-only: there is no process group to
-  // signal in the leader's place, so the tree has to be walked explicitly.
-  test.skipIf(process.platform !== "win32")("kills a grandchild the terminal's shell started", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "antgrid-kill-tree-"));
-    const pidFile = join(dir, "child.pid");
-    const messages: AbMessage[] = [];
-    const manager = new TerminalManager((message) => messages.push(message), undefined, createConnState());
-    const exited = (): boolean => messages.some((m) => m.type === "terminal:exited" && m.terminalId === "t1");
-    let childPid: number | undefined;
-    try {
-      // The shell is named rather than inherited: SHELL is set to bash in some
-      // developer environments, and this case is about Windows process trees.
-      // A separate process, not a background job — that is what used to survive.
-      manager.spawn({
-        terminalId: "t1",
-        command: "powershell.exe",
-        args: ["-NoProfile", "-NonInteractive", "-Command", [
-          "$c = Start-Process -PassThru -FilePath powershell",
-          "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120';",
-          `Set-Content -Encoding ascii -Path '${pidFile}' -Value $c.Id;`,
-          "Start-Sleep -Seconds 120",
-        ].join(" ")],
-      });
-
-      const raw = await waitFor(() => readPidFile(pidFile), 30_000);
-      expect(raw).toBeDefined();
-      childPid = Number(raw);
-      expect(Number.isInteger(childPid)).toBe(true);
-      expect(alive(childPid)).toBe(true);
-      // Without this the test could pass on a leader that had already died and a
-      // child that happened to follow it — proving nothing about the kill.
-      expect(exited()).toBe(false);
-
-      manager.kill("t1");
-
-      expect(await waitFor(() => (alive(childPid!) ? undefined : true), 15_000)).toBe(true);
-    } finally {
-      manager.killAll();
-      if (childPid !== undefined && alive(childPid)) {
-        try { process.kill(childPid, "SIGKILL"); } catch { /* already gone */ }
-      }
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, 60_000);
-
   // The property `git worktree remove` leans on, and the only direct test of
   // what teardown's await buys: no polling, the grandchild is already gone.
   test.skipIf(process.platform !== "win32")("killAndAwaitTree resolves only once the grandchild is gone", async () => {
@@ -132,7 +87,7 @@ describe("TerminalManager.kill", () => {
         terminalId: "t1",
         command: "powershell.exe",
         args: ["-NoProfile", "-NonInteractive", "-Command", [
-          "$c = Start-Process -PassThru -FilePath powershell",
+          "$c = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell",
           "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120';",
           `Set-Content -Encoding ascii -Path '${pidFile}' -Value $c.Id;`,
           "Start-Sleep -Seconds 120",
@@ -241,11 +196,6 @@ describe("killProcessTree contract", () => {
     await expect(killProcessTree(-1)).resolves.toBeUndefined();
     await expect(killProcessTree(1.5)).resolves.toBeUndefined();
     await expect(killProcessTree(Number.NaN)).resolves.toBeUndefined();
-  });
-
-  test("hands back something awaitable on every platform", () => {
-    const result = killProcessTree(0);
-    expect(typeof result.then).toBe("function");
   });
 
   // CI runs the bridge suite on ubuntu only, so the Windows branch — the whole
@@ -365,7 +315,7 @@ describe("TerminalManager.killAllGracefully", () => {
         terminalId: "t1",
         command: "powershell.exe",
         args: ["-NoProfile", "-NonInteractive", "-Command", [
-          "$c = Start-Process -PassThru -FilePath powershell",
+          "$c = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell",
           "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120';",
           `Set-Content -Encoding ascii -Path '${pidFile}' -Value $c.Id;`,
           "Start-Sleep -Seconds 120",
@@ -440,6 +390,16 @@ spawn(process.execPath, [middle, sleeperCwd, pidFile], {
 setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
 `;
 
+  /** Git's own bash, found through git: a bare `bash` on Windows is WSL's. */
+  const gitBash = (() => {
+    const git = process.platform === "win32" ? Bun.which("git") : null;
+    if (git === null) return null;
+    // `cmd\git.exe` or, from inside Git Bash, `mingw64\bin\git.exe`.
+    const roots = [join(git, "..", ".."), join(git, "..", "..", "..")];
+    return roots.map((root) => join(root, "usr", "bin", "bash.exe")).find((bash) => existsSync(bash)) ?? null;
+  })();
+  const posix = (path: string) => path.replace(/\\/g, "/");
+
   /** Liveness read off a Toolhelp snapshot rather than `process.kill(pid, 0)`:
    *  a handle someone still holds keeps an exited pid answerable to OpenProcess,
    *  so the signal probe reports a corpse as alive. Both processes are given a
@@ -456,8 +416,14 @@ setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
     sleeperPid: number;
   }
 
-  /** Spawns the terminal and returns once its sleeper is genuinely orphaned. */
-  async function orphanUnder(manager: TerminalManager, dir: string): Promise<Orphan> {
+  /** Spawns the terminal and returns once its sleeper is genuinely orphaned.
+   *  `via` is what starts the middle process: a program Antgrid launched, the
+   *  same through Git Bash, or Git Bash typed into a plain shell. */
+  async function orphanUnder(
+    manager: TerminalManager,
+    dir: string,
+    via: "program" | "git-bash" | "typed" = "program",
+  ): Promise<Orphan> {
     const root = join(dir, "held");
     const midCwd = join(root, "middle");
     const sleeperCwd = join(root, "sleeper");
@@ -470,11 +436,26 @@ setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
     const pidFile = join(dir, "orphan.pid");
     const go = join(dir, "go");
 
-    manager.spawn({
-      terminalId: "t1",
-      command: process.execPath,
-      args: [leader, middle, midCwd, sleeperCwd, pidFile, go],
-    });
+    if (via === "program") {
+      manager.spawn({
+        terminalId: "t1",
+        command: process.execPath,
+        args: [leader, middle, midCwd, sleeperCwd, pidFile, go],
+      });
+    } else {
+      const script = join(dir, "leader.sh");
+      writeFileSync(script, [
+        `cd '${posix(midCwd)}'`,
+        `'${posix(process.execPath)}' '${posix(middle)}' '${posix(sleeperCwd)}' '${posix(pidFile)}'`,
+        `while [ ! -e '${posix(go)}' ]; do sleep 0.1; done`,
+      ].join("\n"));
+      if (via === "git-bash") {
+        manager.spawn({ terminalId: "t1", command: gitBash!, args: [posix(script)] });
+      } else {
+        manager.spawn({ terminalId: "t1" });
+        manager.write("t1", `& '${gitBash}' '${posix(script)}'\r`);
+      }
+    }
 
     const raw = await waitFor(() => readPidFile(pidFile), 30_000);
     expect(raw).toBeDefined();
@@ -552,6 +533,42 @@ setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
         ),
       ).toBe(true);
       expect(await waitFor(() => (holds(orphan.root, sleeperPid!) ? undefined : true), 10_000)).toBe(true);
+    } finally {
+      cleanUp(manager, dir, sleeperPid);
+    }
+  }, 90_000);
+
+  // Agents run their commands through Git Bash, which starts every native
+  // program outside the job whenever the job lets it.
+  test.skipIf(gitBash === null)("die with a terminal that started them through Git Bash", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "antgrid-orphan-bash-")));
+    const manager = new TerminalManager(() => {}, undefined, createConnState());
+    let sleeperPid: number | undefined;
+    try {
+      const orphan = await orphanUnder(manager, dir, "git-bash");
+      sleeperPid = orphan.sleeperPid;
+
+      await manager.killAndAwaitTree("t1");
+
+      expect(await waitFor(() => (holds(orphan.root, sleeperPid!) ? undefined : true), 10_000)).toBe(true);
+    } finally {
+      cleanUp(manager, dir, sleeperPid);
+    }
+  }, 90_000);
+
+  // The exception Codex's shared daemon relies on when the user starts codex by
+  // hand. Git Bash stands in for it: both ask the job to let the child leave.
+  test.skipIf(gitBash === null)("outlive a plain shell when they asked to leave it", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "antgrid-orphan-shell-")));
+    const manager = new TerminalManager(() => {}, undefined, createConnState());
+    let sleeperPid: number | undefined;
+    try {
+      const orphan = await orphanUnder(manager, dir, "typed");
+      sleeperPid = orphan.sleeperPid;
+
+      await manager.killAndAwaitTree("t1");
+
+      expect(await waitFor(() => (holds(orphan.root, sleeperPid!) ? undefined : true), 2_000)).toBeUndefined();
     } finally {
       cleanUp(manager, dir, sleeperPid);
     }

@@ -278,8 +278,8 @@ export class Win32Job {
    * job. Returns whether the process is now a member; false for a pid that has
    * already exited, which is ordinary rather than an error.
    *
-   * Direct `CreateProcess` descendants inherit the job unless they explicitly
-   * request `CREATE_BREAKAWAY_FROM_JOB` for a shared background service.
+   * Direct `CreateProcess` descendants inherit the job; only one created with
+   * `allowBreakaway` lets them leave it (see {@link createKillOnCloseJob}).
    * A child launched through `ShellExecute` (a `Start-Process -WindowStyle Hidden`, say) is
    * created by another process entirely and joins that one's job, not ours — so
    * this reaches most of a PTY's tree, never provably all of it.
@@ -354,8 +354,16 @@ export class Win32Job {
  * A job whose limit could not be set is worse than no job at all — its members
  * would be confined with nothing ever reaping them — so a failed
  * `SetInformationJobObject` closes the handle and answers `null`.
+ *
+ * `allowBreakaway` lets a descendant leave the job by asking to, which Codex's
+ * shared daemon needs to outlive the shell it was started from. It is not
+ * limited to programs that mean to stay behind: Git Bash checks the job and,
+ * where it may, starts EVERY native program outside it, so nothing under a
+ * Git Bash is reaped once its parent is gone.
  */
-export function createKillOnCloseJob(): Win32Job | null {
+export function createKillOnCloseJob(
+  { allowBreakaway = false }: { allowBreakaway?: boolean } = {},
+): Win32Job | null {
   const a = loadApi();
   if (a === null) return null;
   try {
@@ -367,9 +375,7 @@ export function createKillOnCloseJob(): Win32Job | null {
     const info = new Uint8Array(JOB_EXTENDED_LIMIT_INFORMATION_SIZE);
     new DataView(info.buffer).setUint32(
       JOB_LIMIT_FLAGS_OFFSET,
-      // Codex starts its shared daemon with CREATE_BREAKAWAY_FROM_JOB so it
-      // survives the terminal. Ordinary descendants still join this job.
-      JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+      JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | (allowBreakaway ? JOB_OBJECT_LIMIT_BREAKAWAY_OK : 0),
       true,
     );
     const ok = a.kernel32.SetInformationJobObject(

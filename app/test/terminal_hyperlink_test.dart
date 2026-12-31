@@ -236,32 +236,6 @@ void main() {
       expect(line['error'], contains('launcher exploded'));
     });
 
-    // No platform override anywhere in this group any more: what decides is
-    // whether the caller says it had the destination on screen, and a caller
-    // that says nothing is a caller that showed nothing.
-    testWidgets(
-      'asks when nothing disclosed the target, and cancelling launches nothing',
-      (tester) async {
-        final context = await pumpHost(tester);
-        var launched = 0;
-        var asked = 0;
-
-        await openTerminalHyperlink(
-          context,
-          'https://example.com/a',
-          open: (_, _) async => launched++,
-          confirm: (_, _) async {
-            asked++;
-            return false;
-          },
-        );
-        await tester.pump();
-
-        expect(asked, 1);
-        expect(launched, 0);
-      },
-    );
-
     // The sheet's whole job is naming the destination, so it has to be handed
     // the URI that will actually be launched -- not the raw terminal string,
     // which can differ from it.
@@ -362,7 +336,7 @@ void main() {
     // and it covers the Shift chord and a link scrolled out from under a
     // resting pointer, which the platform test missed for the same reason.
     testWidgets(
-      'asks on desktop when nothing was on screen',
+      'asks when nothing was on screen, and cancelling launches nothing',
       (tester) async {
         final context = await pumpHost(tester);
         var launched = 0;
@@ -382,7 +356,7 @@ void main() {
         expect(asked, 1);
         expect(launched, 0);
       },
-      variant: TargetPlatformVariant.desktop(),
+      variant: TargetPlatformVariant.all(),
     );
   });
 

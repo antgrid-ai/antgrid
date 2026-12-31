@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { Prisma } from "../generated/prisma/client.js";
 import { lockAuthAccount } from "../auth/transaction.js";
 import type { DB } from "../db/index.js";

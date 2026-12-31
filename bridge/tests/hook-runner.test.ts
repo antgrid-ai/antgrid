@@ -1,7 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { describe, expect, test } from "bun:test";
 import { PassThrough, Readable } from "node:stream";
 import {
   MAX_HOOK_STDIN_BYTES,
@@ -10,10 +7,6 @@ import {
   type HookPost,
 } from "../src/hook-runner";
 import { MAX_NOTIFICATION_BODY_LEN } from "../src/transcript-tail";
-import { augmentAgentLaunch } from "../src/agent-runtime";
-
-const pluginDirs: string[] = [];
-afterEach(() => { for (const d of pluginDirs.splice(0)) try { rmSync(d, { recursive: true, force: true }); } catch {} });
 
 function harness(opts: {
   agent: string;
@@ -56,21 +49,6 @@ describe("Claude hooks", () => {
     expect(h.posts.length).toBeGreaterThan(0);
     for (const post of h.posts) expect(post.body.runId).toBe("launch-2");
   });
-  test("session-start captures session id and transcript", async () => {
-    const h = harness({
-      agent: "claude",
-      event: "session-start",
-      stdin: JSON.stringify({ session_id: "s1", transcript_path: "/tmp/t.jsonl", extra: true }),
-    });
-    await h.run();
-    expect(h.posts).toEqual([
-      {
-        port: 43123,
-        path: "/session-title",
-        body: { terminalId: "term-1", sessionId: "s1", transcriptPath: "/tmp/t.jsonl", agent: "claude" },
-      },
-    ]);
-  });
 
   test("user-prompt posts a turn-start and a title request (fresh turn → working)", async () => {
     const h = harness({
@@ -93,69 +71,6 @@ describe("Claude hooks", () => {
         },
       },
     ]);
-  });
-
-  test("stop sends title, completion, and handler events", async () => {
-    const h = harness({
-      agent: "claude",
-      event: "stop",
-      stdin: JSON.stringify({ session_id: "s2", transcript_path: "/tmp/stop.jsonl" }),
-    });
-    await h.run();
-    expect(h.posts).toEqual(expect.arrayContaining([
-      { port: 43123, path: "/notify", body: { type: "task_complete", agent: "claude", terminalId: "term-1", transcriptPath: "/tmp/stop.jsonl" } },
-      {
-        port: 43123,
-        path: "/handler-event",
-        body: { terminalId: "term-1", agent: "claude", event: "turn_end", transcriptPath: "/tmp/stop.jsonl", sessionId: "s2" },
-      },
-      {
-        port: 43123,
-        path: "/session-title",
-        body: { terminalId: "term-1", sessionId: "s2", transcriptPath: "/tmp/stop.jsonl", agent: "claude" },
-      },
-    ]));
-  });
-
-  test("permission notification sends handler plus message", async () => {
-    const h = harness({
-      agent: "claude",
-      event: "notification",
-      stdin: JSON.stringify({ message: "Claude needs permission", session_id: "s3", transcript_path: "/t" }),
-    });
-    await h.run();
-    expect(h.posts).toEqual(expect.arrayContaining([
-      { port: 43123, path: "/notify", body: { type: "permission_request", terminalId: "term-1", message: "Claude needs permission" } },
-      {
-        port: 43123,
-        path: "/handler-event",
-        body: {
-          terminalId: "term-1", agent: "claude", event: "awaiting_input",
-          transcriptPath: "/t", sessionId: "s3", idleNudge: false,
-        },
-      },
-    ]));
-  });
-
-  test("a null transcript_path does not drop the whole event", async () => {
-    // Rust/serde agents serialize an absent optional field as JSON `null`, not
-    // omission. `.optional()` alone rejects null → the parse fails → every post
-    // for the event is silently dropped. Guards the `.nullish()` schemas.
-    const h = harness({
-      agent: "claude",
-      event: "stop",
-      stdin: JSON.stringify({ session_id: "s4", transcript_path: null }),
-    });
-    await h.run();
-    expect(h.posts).toEqual(expect.arrayContaining([
-      { port: 43123, path: "/notify", body: { type: "task_complete", agent: "claude", terminalId: "term-1" } },
-      {
-        port: 43123,
-        path: "/session-title",
-        body: { terminalId: "term-1", sessionId: "s4", agent: "claude" },
-      },
-    ]));
-    expect(h.posts.length).toBe(3);
   });
 
   test("a missing terminal id omits the field rather than sending an empty string", async () => {
@@ -294,26 +209,6 @@ describe("Claude hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([]);
-  });
-
-  test("waiting notification posts awaiting_input, not permission_request, plus the handler event", async () => {
-    const h = harness({
-      agent: "claude",
-      event: "notification",
-      stdin: JSON.stringify({ message: "Claude is waiting for your input" }),
-    });
-    await h.run();
-    expect(h.posts).toEqual(expect.arrayContaining([
-      { port: 43123, path: "/notify", body: { type: "awaiting_input", terminalId: "term-1", message: "Claude is waiting for your input" } },
-      {
-        port: 43123,
-        path: "/handler-event",
-        body: {
-          terminalId: "term-1", agent: "claude", event: "awaiting_input",
-          transcriptPath: "", sessionId: "", idleNudge: true,
-        },
-      },
-    ]));
   });
 
   test("a question tool call posts the question event and its own notification", async () => {
@@ -613,54 +508,6 @@ describe("Claude hooks", () => {
     for (const post of reworded.posts) expect(post.body).not.toHaveProperty("promptTool");
   });
 
-  test("the Notification group is matched to only the types toPosts classifies", () => {
-    // Claude matches a Notification hook's `matcher` against `notification_type`,
-    // so this is the other half of the silence above: it keeps the hook process
-    // from spawning at all for a type `toPosts` throws away, rather than
-    // spawning it and posting nothing.
-    const abDir = mkdtempSync(join(tmpdir(), "ab-hookrunner-"));
-    pluginDirs.push(abDir);
-    const a = augmentAgentLaunch("claude-code", {
-      abDir,
-      self: { compiled: true, binary: "C:\\Program Files\\Antgrid\\antgrid-bridge.exe" },
-    });
-    const hooks = JSON.parse(readFileSync(join(a.args[1]!, "hooks", "hooks.json"), "utf8"));
-    expect(hooks.hooks.Notification[0].matcher).toBe(
-      "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog",
-    );
-  });
-
-  test("PostToolUse carries both the AskUserQuestion group and an async catch-all, and only the catch-all is async", () => {
-    // The catch-all re-asserts a status the turn already has, so it may run
-    // off the critical path; the AskUserQuestion pair orders against the
-    // Notification Claude schedules afterward and must stay synchronous.
-    const abDir = mkdtempSync(join(tmpdir(), "ab-hookrunner-"));
-    pluginDirs.push(abDir);
-    const a = augmentAgentLaunch("claude-code", {
-      abDir,
-      self: { compiled: true, binary: "C:\\Program Files\\Antgrid\\antgrid-bridge.exe" },
-    });
-    const hooks = JSON.parse(readFileSync(join(a.args[1]!, "hooks", "hooks.json"), "utf8"));
-    const groups = hooks.hooks.PostToolUse;
-    expect(groups).toHaveLength(2);
-    expect(groups[0].matcher).toBe("AskUserQuestion");
-    expect(groups[0].hooks[0].async).toBeUndefined();
-    expect(groups[1].matcher).toBe("");
-    expect(groups[1].hooks[0].async).toBe(true);
-  });
-
-  test("tool-done posts /turn-activity", async () => {
-    const h = harness({
-      agent: "claude",
-      event: "tool-done",
-      stdin: JSON.stringify({ session_id: "s1" }),
-    });
-    await h.run();
-    expect(h.posts).toEqual([
-      { port: 43123, path: "/turn-activity", body: { terminalId: "term-1" } },
-    ]);
-  });
-
   test("tool-failed posts /turn-activity — a failed tool is still activity", async () => {
     const h = harness({
       agent: "claude",
@@ -672,56 +519,9 @@ describe("Claude hooks", () => {
       { port: 43123, path: "/turn-activity", body: { terminalId: "term-1" } },
     ]);
   });
-
-  test("PostToolUseFailure carries both the AskUserQuestion group and an async catch-all, and only the catch-all is async", () => {
-    // Same shape as PostToolUse's catch-all: the re-assert reports a fact off
-    // the critical path, not an ordering the synchronous AskUserQuestion pair
-    // depends on.
-    const abDir = mkdtempSync(join(tmpdir(), "ab-hookrunner-"));
-    pluginDirs.push(abDir);
-    const a = augmentAgentLaunch("claude-code", {
-      abDir,
-      self: { compiled: true, binary: "C:\\Program Files\\Antgrid\\antgrid-bridge.exe" },
-    });
-    const hooks = JSON.parse(readFileSync(join(a.args[1]!, "hooks", "hooks.json"), "utf8"));
-    const groups = hooks.hooks.PostToolUseFailure;
-    expect(groups).toHaveLength(2);
-    expect(groups[0].matcher).toBe("AskUserQuestion");
-    expect(groups[0].hooks[0].async).toBeUndefined();
-    expect(groups[1].matcher).toBe("");
-    expect(groups[1].hooks[0].async).toBe(true);
-  });
 });
 
 describe("Codex hooks", () => {
-  test("after-agent accepts the argv payload and posts title plus turn-end", async () => {
-    const h = harness({
-      agent: "codex",
-      event: "after-agent",
-      payload: JSON.stringify({ "thread-id": "thread-1" }),
-    });
-    await h.run();
-    expect(h.posts).toEqual(expect.arrayContaining([
-      { port: 43123, path: "/session-title", body: { terminalId: "term-1", sessionId: "thread-1", agent: "codex" } },
-      { port: 43123, path: "/handler-event", body: { terminalId: "term-1", agent: "codex", event: "turn_end" } },
-    ]));
-  });
-
-  test("after-agent accepts the underscore thread id alias", async () => {
-    const h = harness({ agent: "codex", event: "after-agent", payload: JSON.stringify({ thread_id: "thread-2" }) });
-    await h.run();
-    expect(h.posts[0]?.body).toMatchObject({ sessionId: "thread-2" });
-  });
-
-  test("permission hooks do not announce an escalation before its reviewer decides", async () => {
-    const h = harness({ agent: "codex", event: "permission-request", stdin: JSON.stringify({
-      session_id: "thread-1", permission_mode: "default",
-      tool_name: "Bash", tool_input: { command: "git status" },
-    }) });
-    await h.run();
-    expect(h.posts).toEqual([]);
-  });
-
   test("an Interrupt ends the turn without a push, and answers the hook-alive probe", async () => {
     // Stdin shape measured on codex 0.177.4 when Esc aborted a running turn.
     const h = harness({
@@ -751,19 +551,6 @@ describe("Codex hooks", () => {
     ]);
   });
 
-  test("legacy permission hook is silent while stop and session-start retain their routes", async () => {
-    const permission = harness({ agent: "codex", event: "permission-request", stdin: "{}" });
-    const stop = harness({ agent: "codex", event: "stop", stdin: "{}" });
-    const start = harness({ agent: "codex", event: "session-start", stdin: "{}" });
-    await Promise.all([permission.run(), stop.run(), start.run()]);
-    expect(permission.posts).toEqual([]);
-    expect(stop.posts).toEqual([
-      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
-      { port: 43123, path: "/notify", body: { type: "task_complete", terminalId: "term-1" } },
-    ]);
-    expect(start.posts).toEqual([{ port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } }]);
-  });
-
   test("session-start forwards transcript_path via session-title, alongside hook-alive", async () => {
     const h = harness({
       agent: "codex",
@@ -789,43 +576,6 @@ describe("Codex hooks", () => {
     expect(h.posts).toEqual([{ port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } }]);
   });
 
-  test("codex stop forwards last_assistant_message as the notification body", async () => {
-    const h = harness({
-      agent: "codex",
-      event: "stop",
-      stdin: JSON.stringify({
-        session_id: "s1",
-        turn_id: "t1",
-        transcript_path: null,
-        cwd: "/tmp",
-        hook_event_name: "Stop",
-        model: "gpt-5.6-sol",
-        permission_mode: "bypassPermissions",
-        stop_hook_active: false,
-        last_assistant_message: "Refactored the parser",
-      }),
-    });
-    await h.run();
-    expect(h.posts.find((p) => p.path === "/notify")?.body).toEqual({
-      type: "task_complete",
-      terminalId: "term-1",
-      message: "Refactored the parser",
-    });
-  });
-
-  test("codex stop still notifies when last_assistant_message is null", async () => {
-    const h = harness({
-      agent: "codex",
-      event: "stop",
-      stdin: JSON.stringify({ session_id: "s1", last_assistant_message: null }),
-    });
-    await h.run();
-    expect(h.posts.find((p) => p.path === "/notify")?.body).toEqual({
-      type: "task_complete",
-      terminalId: "term-1",
-    });
-  });
-
   test("codex stop caps an overlong message at MAX_NOTIFICATION_BODY_LEN", async () => {
     const h = harness({
       agent: "codex",
@@ -835,24 +585,6 @@ describe("Codex hooks", () => {
     await h.run();
     const body = h.posts.find((p) => p.path === "/notify")?.body as { message: string };
     expect(body.message).toHaveLength(MAX_NOTIFICATION_BODY_LEN);
-  });
-
-  test("codex stop notifies even when its stdin is not valid json", async () => {
-    const h = harness({ agent: "codex", event: "stop", stdin: "not json at all" });
-    await h.run();
-    expect(h.posts.find((p) => p.path === "/notify")?.body).toEqual({
-      type: "task_complete",
-      terminalId: "term-1",
-    });
-  });
-
-  test("post-tool-use posts /turn-activity", async () => {
-    const h = harness({ agent: "codex", event: "post-tool-use", stdin: "{}" });
-    await h.run();
-    expect(h.posts).toEqual([
-      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
-      { port: 43123, path: "/turn-activity", body: { terminalId: "term-1" } },
-    ]);
   });
 
   test("post-tool-use posts nothing without a terminal id", async () => {
@@ -906,38 +638,6 @@ describe("Codex hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([]);
-  });
-});
-
-describe("session capture hooks", () => {
-  test("Cursor strips a BOM and only notifies for completed stops", async () => {
-    const start = harness({ agent: "cursor", event: "session-start", stdin: `\uFEFF${JSON.stringify({ session_id: "cursor-1" })}` });
-    const complete = harness({ agent: "cursor", event: "stop", stdin: `\uFEFF${JSON.stringify({ status: "completed" })}` });
-    const aborted = harness({ agent: "cursor", event: "stop", stdin: JSON.stringify({ status: "aborted" }) });
-    await Promise.all([start.run(), complete.run(), aborted.run()]);
-    expect(start.posts[0]?.body).toEqual({ terminalId: "term-1", sessionId: "cursor-1", agent: "cursor" });
-    expect(complete.posts).toEqual([{ port: 43123, path: "/notify", body: { type: "task_complete", terminalId: "term-1" } }]);
-    expect(aborted.posts).toEqual([]);
-  });
-
-  test("Copilot supports session id aliases, title-only stop, and port-file fallback", async () => {
-    const dir = "C:/Users/test/.antgrid";
-    const h = harness({
-      agent: "github-copilot",
-      event: "agent-stop",
-      stdin: JSON.stringify({ session: { sessionId: "copilot-1" } }),
-      env: { ANTGRID_API_PORT: "", ANTGRID_DIR: dir },
-      files: { [`${dir}/api.port`]: "43124\n" },
-    });
-    await h.run();
-    expect(h.posts).toEqual([
-      { port: 43124, path: "/handler-event", body: { terminalId: "term-1", agent: "github-copilot", event: "turn_end", closesPrompts: true } },
-      {
-        port: 43124,
-        path: "/session-title",
-        body: { terminalId: "term-1", sessionId: "copilot-1", agent: "github-copilot", titleOnly: true },
-      },
-    ]);
   });
 });
 

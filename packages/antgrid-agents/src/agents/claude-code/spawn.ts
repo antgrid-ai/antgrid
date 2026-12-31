@@ -137,6 +137,11 @@ const placeholders = (vars: readonly string[]) => Object.fromEntries(vars.map((v
 // The Memory server identifies its caller by run id; the Lead's own server does not use one.
 const LEAD_MEMORY_ENV_VARS = ["ANTGRID_API_PORT", "ANTGRID_TERMINAL_ID", "ANTGRID_RUN_ID"] as const;
 
+// These files tell an agent how to write code in the repository. The Lead writes none, and its workers
+// read them in their own copy. Excluding them by path keeps Claude's auto memory, which
+// CLAUDE_CODE_DISABLE_CLAUDE_MDS would drop as well.
+export const LEAD_CLAUDE_MD_EXCLUDES = ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.claude/rules/**"] as const;
+
 export function leadOptions(lead: DriverLeadProfile, platform: NodeJS.Platform = process.platform) {
   const memory = lead.memory;
   return {
@@ -171,9 +176,11 @@ export function leadOptions(lead: DriverLeadProfile, platform: NodeJS.Platform =
     // Claude falls back to its own default mode when auto is unavailable (model, plan, provider or disableAutoMode):
     // every call off the allow list then reaches canUseTool as a card. The init check accepts only those two modes.
     permissionMode: "auto" as const,
-    // The SDK's default sends servers over stdin and refuses to start on a Claude Code older than 2.1.326.
-    // On argv they work with any version, and `env` above holds only placeholders, never a secret.
+    // Sent over stdin, servers and settings need a recent Claude Code (2.1.326 and 2.1.327) or it will not start.
+    // On argv they work with any version, and neither holds a secret: `env` above is only placeholders.
     mcpServersDelivery: "argv" as const,
+    settingsDelivery: "argv" as const,
+    settings: { claudeMdExcludes: [...LEAD_CLAUDE_MD_EXCLUDES] },
     systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: lead.instructions },
   };
 }

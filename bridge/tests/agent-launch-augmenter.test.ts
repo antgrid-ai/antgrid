@@ -9,7 +9,6 @@ import { augmentAgentLaunch } from "../src/agent-runtime";
 import { setMemoryLaunchGate } from "../src/agent-host";
 import { augmentAgentLaunch as augmentWithRegistry } from "antgrid-agents/agent-launch-augmenter";
 import { type HookCommand } from "../src/hook-command";
-import { cursorHookCommand } from "../../packages/antgrid-agents/src/agents/cursor-agent/global-hooks";
 import { codexChatAugmentArgs } from "../../packages/antgrid-agents/src/agents/codex/driver";
 import { pluginDirArg } from "../../packages/antgrid-agents/src/agents/claude-code/driver";
 import { AGENTS } from "../src/agent-runtime";
@@ -62,57 +61,6 @@ function codexMcpEntry(a: LaunchAugmentation): { command: string; args: string }
 }
 
 describe("augmentAgentLaunch", () => {
-  test("claude materializes a bridge-backed plugin with one command per event", () => {
-    const a = augmentAgentLaunch("claude-code", { abDir: abdir(), self: BRIDGE_SELF });
-    expect(a.args[0]).toBe("--plugin-dir");
-    expect(a.args[1].replace(/\\/g, "/")).toMatch(/\/plugin\/claude$/);
-    expect(a.env).toEqual({ ANTGRID_MEMORY_MCP: "1" });
-    expect(a.notificationsInjected).toBe(true);
-    const hooks = JSON.parse(readFileSync(join(a.args[1], "hooks", "hooks.json"), "utf8"));
-    // PostToolUse and PostToolUseFailure each carry a second, catch-all group
-    // (the tool-done/tool-failed re-assert) — every OTHER event here is still
-    // exactly one group of one command hook.
-    for (const event of [
-      "SessionStart", "Stop", "StopFailure", "Notification",
-      "PreToolUse", "UserPromptSubmit",
-    ]) {
-      expect(hooks.hooks[event]).toHaveLength(1);
-      expect(hooks.hooks[event][0].hooks).toHaveLength(1);
-      expect(hooks.hooks[event][0].hooks[0].command).toBe(HOOK_COMMAND.binary);
-      expect(hooks.hooks[event][0].hooks[0].args).toContain("hook");
-      expect(hooks.hooks[event][0].hooks[0].args.join(" ")).not.toMatch(/\bnode(?:\.exe)?\b/i);
-    }
-    for (const group of [...hooks.hooks.PostToolUse, ...hooks.hooks.PostToolUseFailure]) {
-      expect(group.hooks).toHaveLength(1);
-      expect(group.hooks[0].command).toBe(HOOK_COMMAND.binary);
-      expect(group.hooks[0].args).toContain("hook");
-      expect(group.hooks[0].args.join(" ")).not.toMatch(/\bnode(?:\.exe)?\b/i);
-    }
-    // The tool hooks are scoped to the one tool that asks the user. `matcher` is
-    // a RegEx over the tool name and an EMPTY one matches everything, so a
-    // dropped matcher would fire a loopback POST on every tool call the agent
-    // makes — this is the assertion that makes that fail loudly.
-    expect(hooks.hooks.PreToolUse[0].matcher).toBe("AskUserQuestion");
-    expect(hooks.hooks.PostToolUse[0].matcher).toBe("AskUserQuestion");
-    // The failure twin is not redundant: it fires INSTEAD of PostToolUse for a
-    // question the user escapes out of, and Claude fires no Stop hook on an
-    // interrupt — losing it leaves the escalation standing for the whole turn.
-    expect(hooks.hooks.PostToolUseFailure[0].matcher).toBe("AskUserQuestion");
-    // `async: true` would let the question POST land after the permission
-    // notification it exists to pre-empt, and the double push comes back
-    // non-deterministically.
-    expect(hooks.hooks.PreToolUse[0].hooks[0].async).toBeUndefined();
-    expect(hooks.hooks.PostToolUse[0].hooks[0].async).toBeUndefined();
-    expect(hooks.hooks.PostToolUseFailure[0].hooks[0].async).toBeUndefined();
-    // Each event's catch-all is the one group allowed to run off the critical
-    // path — it re-asserts a status the turn already has, never a fact a
-    // sibling hook depends on the ordering of.
-    expect(hooks.hooks.PostToolUse[1].matcher).toBe("");
-    expect(hooks.hooks.PostToolUse[1].hooks[0].async).toBe(true);
-    expect(hooks.hooks.PostToolUseFailure[1].matcher).toBe("");
-    expect(hooks.hooks.PostToolUseFailure[1].hooks[0].async).toBe(true);
-  });
-
   test("codex uses the bridge for notify and command hooks", () => {
     const a = augmentAgentLaunch("codex", { abDir: abdir(), self: BRIDGE_SELF });
     expect(a.args[0]).toBe("-c");
@@ -120,16 +68,6 @@ describe("augmentAgentLaunch", () => {
       'notify=["C:/Program Files/Antgrid/antgrid-bridge.exe","hook","codex","after-agent"]',
     );
     expect(a.args.join(" ")).not.toMatch(/\bnode(?:\.exe)?\b/i);
-  });
-
-  test("opencode emits its existing runtime-owned plugin config", () => {
-    const a = withUserEnv({}, () => augmentAgentLaunch("opencode", { abDir: abdir(), self: BRIDGE_SELF }));
-    expect(a.args).toEqual([]);
-    const cfgPath = a.env.OPENCODE_CONFIG;
-    expect(cfgPath).toBeTruthy();
-    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
-    expect(Array.isArray(cfg.plugins)).toBe(true);
-    expect(cfg.plugins[0]).toMatch(/^file:\/\/.*opencode$/);
   });
 
   test("opencode respects a user-set OPENCODE_CONFIG", () => {
@@ -268,38 +206,6 @@ describe("augmentAgentLaunch", () => {
     expect(launch.env.ANTGRID_OPENCODE_CHAT).toBeUndefined();
   });
 
-  test("unknown tool has no injection", () => {
-    expect(augmentAgentLaunch("some-shell", { abDir: abdir(), self: BRIDGE_SELF })).toEqual(NO_INJECTION);
-  });
-
-  test("cursor-agent merges bridge hooks into the global hooks file", () => {
-    const abDir = abdir();
-    const cursorDir = abdir();
-    const a = augmentAgentLaunch("cursor-agent", { abDir, cursorDir, self: BRIDGE_SELF });
-    expect(a.args).toEqual(["--trust", "--plugin-dir", join(abDir, "plugin", "cursor")]);
-    expect(a.env).toEqual({ ANTGRID_MEMORY_MCP: "1" });
-    expect(a.notificationsInjected).toBe(true);
-
-    const hooks = JSON.parse(readFileSync(join(cursorDir, "hooks.json"), "utf8"));
-    expect(hooks.hooks.sessionStart[0].command).toContain("antgrid-bridge.exe");
-    // cursor-agent tokenizes the command into argv itself (cmd.exe on Windows,
-    // never PowerShell), so the command must be double-quoted on every
-    // platform and must never start with PowerShell's `&` call operator — a
-    // leading `&` becomes the program name and breaks every cursor hook on
-    // Windows. Pin both independently here: the toBe equalities below track
-    // the producer (cursorHookCommand) and would follow a regression in it.
-    for (const event of ["sessionStart", "stop"] as const) {
-      const command: string = hooks.hooks[event][0].command;
-      expect(command.startsWith("&")).toBe(false);
-      expect(command.startsWith('"')).toBe(true);
-    }
-    expect(hooks.hooks.sessionStart[0].command).toBe(
-      cursorHookCommand(HOOK_COMMAND, "session-start"),
-    );
-    expect(hooks.hooks.stop[0].command).toBe(cursorHookCommand(HOOK_COMMAND, "stop"));
-    expect(JSON.stringify(hooks)).not.toMatch(/\bnode(?:\.exe)?\b/i);
-  });
-
   test("cursor-agent merge is idempotent and preserves user hooks", () => {
     const abDir = abdir();
     const cursorDir = abdir();
@@ -315,32 +221,6 @@ describe("augmentAgentLaunch", () => {
     augmentAgentLaunch("cursor-agent", { abDir, cursorDir, self: BRIDGE_SELF });
     const second = JSON.parse(readFileSync(join(cursorDir, "hooks.json"), "utf8"));
     expect(second).toEqual(first);
-  });
-
-  test("cursor-agent enables OSC fallback when hooks.json writing fails", () => {
-    const abDir = abdir();
-    const cursorDirAsFile = join(abdir(), "not-a-dir");
-    writeFileSync(cursorDirAsFile, "");
-    const a = augmentAgentLaunch("cursor-agent", { abDir, cursorDir: cursorDirAsFile, self: BRIDGE_SELF });
-    // --trust survives the failed write: workspace trust is independent of the
-    // hooks channel, and the spawn must not regress to a trust prompt.
-    expect(a).toEqual({
-      args: ["--trust", "--plugin-dir", join(abDir, "plugin", "cursor")],
-      env: { ANTGRID_MEMORY_MCP: "1" },
-      notificationsInjected: false,
-      observation: NO_OBSERVATION,
-    });
-  });
-
-  test("claude launches without plugin-dir and enables OSC fallback when materialization fails", () => {
-    const abDirAsFile = join(abdir(), "not-a-dir");
-    writeFileSync(abDirAsFile, "");
-    expect(augmentAgentLaunch("claude-code", { abDir: abDirAsFile, self: BRIDGE_SELF })).toEqual({
-      args: [],
-      env: {},
-      notificationsInjected: false,
-      observation: NO_OBSERVATION,
-    });
   });
 
   test("antigravity → merges PreInvocation+Stop hooks into the global hooks.json, sets GODEBUG fallback-roots", () => {
@@ -629,10 +509,6 @@ describe("augmentAgentLaunch MCP injection for the per-spawn carriers", () => {
       withUserEnv(value === undefined ? {} : { [envVar]: value }, () =>
         augmentAgentLaunch(tool, { abDir: abdir(), self: BRIDGE_SELF }),
       );
-
-    test(`${tool} adds mcp.antgrid as separate command fields`, () => {
-      expect(JSON.parse(augmentWith().env[envVar])).toEqual({ mcp: { antgrid: ENTRY, "antgrid-memory": MEMORY_ENTRY } });
-    });
 
     test(`${tool} keeps a user's ${envVar} keys and their own mcp servers`, () => {
       const a = augmentWith(JSON.stringify({

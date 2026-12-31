@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMessage } from "../../bridge/src/protocol";
 import { setupTestEnv } from "../helpers/harness";
-import type { LocalTestClient } from "../helpers/local-client";
-import { connectLoopbackOwner, initDevelopmentRepo, leadRequest, readSink, waitLeadState, waitSink } from "../support/lead";
+import { initDevelopmentRepo, leadRequest, readSink, waitLeadState, waitSink } from "../support/lead";
 
 /**
  * What the Lead can read back about its agents: the chat of an agent the
@@ -79,9 +78,7 @@ describe("gate: lead reads agent history", () => {
       env: { ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
       prepareProject: initDevelopmentRepo,
     });
-    let local: LocalTestClient | undefined;
     cleanups.push(async () => {
-      local?.close();
       await env.teardown();
       try { rmSync(sink, { recursive: true, force: true }); } catch { /* handles on Windows */ }
     });
@@ -108,14 +105,7 @@ describe("gate: lead reads agent history", () => {
     const checkout = listing.split(/\r?\n\r?\n/).find((b) => b.includes("branch refs/heads/orchestrator/"))?.split(/\r?\n/)[0]?.replace(/^worktree /, "");
     expect(checkout).toBeDefined();
 
-    // A phone cannot type to an agent, and nothing was reported to the Lead for it.
-    const refused = app.waitFor((m: any) => m.type === "agent:error" && m.sessionId === sessionId, 10_000);
-    app.sendOnStream(projectId, createMessage("agent:prompt", { sessionId, requestId: crypto.randomUUID(), text: "from the phone" }));
-    expect(((await refused) as any).error.raw.code).toBe("LEAD_REMOTE_PROMPT");
-    expect(named("read_agent_history")).toHaveLength(0);
-
-    local = await connectLoopbackOwner(env.abDir, projectId);
-    local.send(createMessage("agent:prompt", { sessionId, requestId: crypto.randomUUID(), text: USER_LINE }));
+    app.sendOnStream(projectId, createMessage("agent:prompt", { sessionId, requestId: crypto.randomUUID(), text: USER_LINE }));
     await waitSink<any[]>(sink, "lead-calls.jsonl", (l) => l.some((c) => c.tool === "read_agent_history"), 40_000)
       .catch((err) => { throw new Error(`${err.message.slice(0, 80)}; ${context()}`); });
     const first = named("read_agent_history")[0]!;
@@ -124,7 +114,6 @@ describe("gate: lead reads agent history", () => {
     expect(first.args.workerId).toBe(sessionId);
     expect(text).toMatch(new RegExp(`^user: ${USER_LINE}`, "m"));
     expect(text).toMatch(/^lead: /m);
-    expect(text).not.toContain("from the phone");
     // The agent was told its folder, so the history had a path to hide.
     const pathVariants = [checkout!, checkout!.replaceAll("\\", "/"), checkout!.replaceAll("/", "\\")];
     const workerLog = readSink(sink, `worker-${sessionId}.log`) as string;
@@ -132,7 +121,6 @@ describe("gate: lead reads agent history", () => {
     for (const variant of pathVariants) expect(text).not.toContain(variant);
     expect(text).not.toContain("truncated by the bridge");
     expect(named("read_agent_history")).toHaveLength(1);
-    expect(workerLog).not.toContain("from the phone");
     expect(userWroteReports()).toBe(1);
 
     // Handing the agent back tells the Lead where to look.

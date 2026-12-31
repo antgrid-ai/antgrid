@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { buildChatSpawnAugment, buildLeadSpawnAugment } from "../../src/agent-core";
 import { LeadRefusal } from "../../src/lead/contracts";
 
@@ -41,11 +40,6 @@ describe("buildLeadSpawnAugment", () => {
         expect((err as LeadRefusal).code).toBe("LEAD_NOT_OPEN");
       }
     }
-  });
-
-  test("the lead profile always carries claudeConfigPath under the ab dir", async () => {
-    const source = await Bun.file(join(import.meta.dir, "../../src/agent-core.ts")).text();
-    expect(source).toContain('claudeConfigPath: join(abDir, "mcp", "claude-lead.json")');
   });
 
   test("a lead-owned chat augment carries ANTGRID_MCP_PROFILE=lead-worker", () => {

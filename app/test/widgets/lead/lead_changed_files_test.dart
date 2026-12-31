@@ -613,38 +613,6 @@ void main() {
     expect(find.text(leadFileOf(2, 2)), findsOneWidget);
   });
 
-  testWidgets('a file row keeps its words readable on every fill', (
-    tester,
-  ) async {
-    await _pump(tester, _Bridge());
-    final c = CarbonTheme.of(tester.element(_row('c'))).colors;
-    final seen = <Color>{};
-    for (final id in ['b', 'c', 'd']) {
-      for (final text in tester.widgetList<RichText>(
-        find.descendant(
-          of: _row(id),
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is RichText &&
-                RegExp('tests|Renamed|Binary').hasMatch(w.text.toPlainText()),
-          ),
-        ),
-      )) {
-        text.text.visitChildren((span) {
-          if (span.style?.color case final color?) seen.add(color);
-          return true;
-        });
-      }
-    }
-    expect(seen, contains(c.textSecondary));
-    for (final ink in seen) {
-      for (final fill in [c.layerHover01, c.layerActive01]) {
-        final l = [ink.computeLuminance(), fill.computeLuminance()]..sort();
-        expect((l[1] + .05) / (l[0] + .05), greaterThanOrEqualTo(4.5));
-      }
-    }
-  });
-
   testWidgets('a diff loads, fails and is asked for again', (tester) async {
     final bridge = _Bridge()
       ..holdDiff = Completer<void>()

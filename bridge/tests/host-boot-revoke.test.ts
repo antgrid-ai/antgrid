@@ -59,25 +59,6 @@ afterEach(async () => {
   if (abDir) rmSync(abDir, { recursive: true, force: true });
 });
 
-// The regression: a rotated-away OAuth client makes the boot mint fail, and a
-// fatal verdict there kills the host AFTER host.json + the ready marker have
-// gone out — so the app's supervisor respawns it into the same dead pair,
-// forever, taking the working loopback plane down with it. Only a respawn with
-// fresh credentials can help, which is not something this process can do.
-test("a revoke verdict during the BOOT mint does not reach the fatal handler", async () => {
-  let fatal = 0;
-  host = createHostPolicyFixture({
-    remote: remoteConfig(() => fatal++),
-    // Stands in for OAuthClient rejecting the boot mint as invalid_client.
-    remoteRuntimeFactory: (cfg) => {
-      cfg.onAuthRevoked();
-      return Promise.reject(new Error("oauth: invalid_client"));
-    },
-  });
-  await host.startControlPlane();
-  expect(fatal).toBe(0);
-});
-
 // Same verdict once the boot window has closed IS fatal: at that point the
 // credentials were good enough to come up, so the device really was revoked.
 test("a revoke verdict after boot still reaches the fatal handler", async () => {

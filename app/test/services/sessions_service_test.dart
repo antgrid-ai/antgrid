@@ -883,16 +883,6 @@ void main() {
       return ids;
     }
 
-    test('replays the last declared focus', () async {
-      expect(
-        await focusIdsAfter((svc) {
-          svc.focus('sess-1');
-          svc.resyncFocus();
-        }),
-        ['sess-1', 'sess-1'],
-      );
-    });
-
     test('replays the CURRENT focus, not the first one', () async {
       // A reconnect owes the bridge what is on screen now, not the session the
       // user opened when the project was first warmed.

@@ -721,6 +721,9 @@ const AgentDescriptorSchema = z.object({
   // Always emitted by a bridge that knows the Lead; false for every tool while the Lead is off.
   leadCapable: z.boolean(),
   leadUnavailable: z.enum(["not_yet", "no_read_only"]).optional(),
+  // This bridge honours `handOverSessionId` on a message to the Lead. One that does not drops the field and sends the
+  // message without the session, so the app offers no hand over unless this is true.
+  leadHandOver: z.boolean().optional(),
 });
 export type AgentDescriptor = z.infer<typeof AgentDescriptorSchema>;
 
@@ -1303,6 +1306,7 @@ const SessionEntrySchema = z.object({
   // value is on the persisted entry (session-manager.ts).
   role: z.enum(["lead", "unreadable"]).optional(),
   leadTaskId: z.string().min(1).max(64).optional(),
+  leadHandedOver: z.literal(true).optional(),
 });
 
 const SessionListMessage = BaseMessage.extend({
@@ -1839,7 +1843,7 @@ const SessionBusBaseWire = {
 /** The body both verbs carry, since everything after the send decision is
  *  identical for the two. No `seq`: ordering is not promised. Delivery between
  *  machines is at-least-once, with the receiver deduplicating on the message id;
- *  the contract and what each delivery rung attests to are in bridge/AGENTS.md. */
+ *  the contract and what each delivery rung attests to are in bridge/src/session-bus/AGENTS.md. */
 export const SessionBusMessageWire = z.object({
   ...SessionBusBaseWire,
   threadId: z.string().min(1).max(200).nullable(),
@@ -2480,22 +2484,27 @@ export const PREVIEW_CHANNEL_MESSAGE_TYPES = new Set<string>([
   "terminal:history:page",
 ]);
 
+/** A lookup, not `Extract<AbMessage, { type: T }>`: an Extract over a generic T
+ *  is compared against every member of the union at each `createMessage` call,
+ *  which made type-checking this package take minutes instead of seconds. */
+type AbMessageByType = { [M in AbMessage as M["type"]]: M };
+
 type MessagePayload<T extends AbMessage["type"]> = Omit<
-  Extract<AbMessage, { type: T }>,
+  AbMessageByType[T],
   "id" | "timestamp" | "type" | "checkoutId"
-> & Partial<Pick<Extract<AbMessage, { type: T }>, Extract<keyof Extract<AbMessage, { type: T }>, "checkoutId">>>;
+> & Partial<Pick<AbMessageByType[T], Extract<keyof AbMessageByType[T], "checkoutId">>>;
 
 export function createMessage<T extends AbMessage["type"]>(
   type: T,
   payload: MessagePayload<T>,
-): Extract<AbMessage, { type: T }> {
+): AbMessageByType[T] {
   return {
     id: crypto.randomUUID(),
     timestamp: Date.now(),
     type,
     ...(CHECKOUT_VARIABLE_MESSAGE_TYPES.has(type) && !("checkoutId" in payload) ? { checkoutId: "main" } : {}),
     ...payload,
-  } as Extract<AbMessage, { type: T }>;
+  } as AbMessageByType[T];
 }
 
 /** A `notification:push` the AGENT reported about itself (see `origin` on

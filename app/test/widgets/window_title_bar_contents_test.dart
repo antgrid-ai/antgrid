@@ -189,24 +189,6 @@ void main() {
     });
   }
 
-  // There used to be a separate, narrower icon-only tier (kTitleBarTierIconOnly
-  // = 700px) that hid the chip below it. That tier is gone now that
-  // app_shell.dart never mounts this bar below kMediumBreakpoint (840px) in
-  // the first place — comfortably above the old 700px floor — so the
-  // trailing cluster is unconditional. This guards against a regression at
-  // the bar's own narrowest realistic width.
-  testWidgets('at the bar\'s minimum mount width the chip is present', (
-    tester,
-  ) async {
-    try {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      await pumpAt(tester, kMediumBreakpoint);
-      expect(find.byKey(WindowTitleBarContents.chipSlotKey), findsOneWidget);
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
-
   // The session's name lives in the agent bar and NOWHERE else — rendering it
   // here too made a project id flash in this row before the name settled one
   // row down. Asserted with no agent bar mounted, the state that used to show

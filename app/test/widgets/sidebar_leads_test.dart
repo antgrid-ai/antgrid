@@ -481,17 +481,6 @@ void main() {
     expect(find.text('2 open · 1 draft'), findsOneWidget);
   });
 
-  testWidgets('an orchestrator with only a draft reads as a draft, not Done', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      summary: _summary(tasks: 0, unfinished: 0, drafts: 1),
-    );
-    expect(find.text('1 draft'), findsOneWidget);
-    expect(find.textContaining('Done'), findsNothing);
-  });
-
   testWidgets('the ORCHESTRATORS section hides in project grouping', (tester) async {
     await pump(tester, mode: SidebarGroupBy.project);
     expect(find.text('Orchestrators'), findsNothing);

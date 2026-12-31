@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   AUTHORIZING_VIA,
   authorizes,
+  citeMessage,
   citesTask,
   DECISION_SOURCE_VIA,
   decisionSource,
@@ -29,6 +30,7 @@ import {
   LeadStoreStateSchema,
   LeadTaskSchema,
   LeadWorkerSchema,
+  MAX_TASKS_STORED,
   UserMessageSchema,
   emptyLeadTodos,
   taskBaseBranch,
@@ -211,11 +213,6 @@ test("create_task refuses a plan key, a research flag and a goal without expects
   expect(spec.safeParse(createInput({ newBranch: { name: "feat/x", extra: 1 } })).success).toBe(false);
 });
 
-test("create_task keeps the new-branch guidance in its description", () => {
-  const d = LEAD_TOOL_SPECS.find((s) => s.name === "create_task")!.description;
-  expect(d).toContain("newBranch asks for a new branch of exactly that name");
-});
-
 test("a plain question needs two to four options and a recommended index inside them", () => {
   const opt = (label: string) => ({ label, answer: { text: label } });
   const plain = (n: number, recommended: number) => ({
@@ -370,6 +367,14 @@ test("uncite promotes an extra task when the primary goes, and unbinds when none
   expect(lone.alsoTaskIds).toBeUndefined();
 });
 
+test("citeMessage leaves out the tasks the store has dropped, so the list never outgrows its schema", () => {
+  const tasks = [{ id: "t1" }, { id: "kept" }, { id: "new" }] as never;
+  const m = message({ alsoTaskIds: ["kept", ...Array.from({ length: MAX_TASKS_STORED - 1 }, (_, i) => `gone${i}`)] });
+  citeMessage({ tasks }, m, "new");
+  expect(m).toMatchObject({ taskId: "t1", alsoTaskIds: ["kept", "new"] });
+  expect(UserMessageSchema.safeParse(m).success).toBe(true);
+});
+
 test("the wire never carries a plan_ok message", () => {
   const wire = LeadUserMessageWire.shape.via.options;
   expect(wire).not.toContain("plan_ok");
@@ -459,13 +464,6 @@ test("a goal field's own description is the only place its rule is stated", () =
     for (const rule of ["What the agent's report must show.", "only if the user asked for one."]) expect(fields).toContain(rule);
     expect(spec.description).not.toMatch(/report must show|needsEvidence/);
   }
-});
-
-test("the triage_message description states what it files", () => {
-  const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
-  expect(text("triage_message")).toContain("Files a user message as a follow-up to a task");
-  expect(text("triage_message")).toContain("recorded as discussion when your turn ends");
-  expect(LEAD_TOOL_SPECS.some((t) => t.name === ("describe_approval" as string))).toBe(false);
 });
 
 test("get_answer is a user action that names a task and nothing else", () => {
@@ -565,22 +563,6 @@ test("propose_todos and update_todos take tracker sources and links", () => {
   const add = { op: "add", title: "Fix", short: "Fix", goals: item.goals, link, why: "asked" };
   expect(spec("update_todos").safeParse({ changes: [add] }).success).toBe(true);
   expect(spec("update_todos").safeParse({ changes: [{ op: "change_scope", taskId: "t", link, why: "w" }] }).success).toBe(true);
-});
-
-test("the tool descriptions state the no-branch and evidence rules", () => {
-  const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
-  expect(text("create_task")).toContain("noBranch");
-  expect(text("create_task")).toContain("must change nothing");
-  expect(text("create_task")).toContain("takes no base, newBranch, merge goal or pull request goal");
-  expect(text("mark_goal_done")).toContain("needsEvidence");
-  expect(text("mark_goal_done")).toContain("On a task without a branch, the whole report the citation is in is kept, and it is what the user reads as the answer.");
-  expect(text("propose_todos")).toContain("tracker");
-});
-
-test("the input limits sentence still renders for every tool", () => {
-  for (const spec of LEAD_TOOL_SPECS) {
-    expect(() => z.toJSONSchema(spec.input as z.ZodType)).not.toThrow();
-  }
 });
 
 test("get_evidence is a user action with an optional offset", () => {

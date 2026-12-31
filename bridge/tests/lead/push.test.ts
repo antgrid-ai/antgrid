@@ -7,7 +7,7 @@ import type { ComposedPush } from "../../src/push/compose";
 import { LeadPushPlanner } from "../../src/lead/push";
 import { buildLeadStateWire } from "../../src/lead/wire";
 import type { LeadService } from "../../src/lead/service";
-import { makeRig, restartedService, stopEverything, until, working, type Rig } from "./support";
+import { handOverPort, makeRig, restartedService, stopEverything, until, working, type Rig } from "./support";
 
 let realRig: Rig | undefined;
 const extras: LeadService[] = [];
@@ -500,6 +500,7 @@ describe("lead push planner over a real service", () => {
         start: (i) => { if (i === workerId) throw new Error("will not start"); rig2.rows.get(i)!.running = true; },
         stop: () => {}, archive: () => {}, delete: () => true,
         isRunning: (i) => rig2.rows.get(i)?.running === true, isLiveRun: () => false,
+        ...handOverPort(rig2, []),
       },
     }, extras);
     planner = new LeadPushPlanner({ api: a.svc, projectLabel: () => "p", send: (c) => sent.push(c) });

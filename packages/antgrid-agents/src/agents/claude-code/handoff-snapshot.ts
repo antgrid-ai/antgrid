@@ -1,5 +1,4 @@
 import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import {
   ByteBudget,
@@ -10,16 +9,9 @@ import {
   type HandoffSnapshotFn,
   type HandoffSnapshotOpts,
 } from "../handoff";
-import { claudeProjectSlug } from "./transcript-read";
+import { claudeProjectSlug, resolveClaudeProjectsRoot } from "./transcript-read";
 
 const CHUNK_BYTES = 256 * 1024;
-
-/** CLAUDE_CONFIG_DIR relocates the whole store; ignoring it would miss every session of a user who set it. */
-export function resolveClaudeProjectsRoot(seam: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
-  if (seam) return seam;
-  const configDir = env.CLAUDE_CONFIG_DIR;
-  return configDir ? join(configDir, "projects") : join(homedir(), ".claude", "projects");
-}
 
 async function isRegularFile(path: string): Promise<boolean> {
   try {

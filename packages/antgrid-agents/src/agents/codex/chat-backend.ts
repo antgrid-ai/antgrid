@@ -401,6 +401,8 @@ export class CodexDriver extends ChatSession {
         "features.in_app_browser": false,
         "features.computer_use": false,
         "features.image_generation": false,
+        // Leaves out the repository's AGENTS.md. Codex has no off switch for ~/.codex/AGENTS.md.
+        "project_doc_max_bytes": 0,
         ...(disableBus ? { [`mcp_servers.${BUS_MCP_SERVER}.enabled`]: false } : {}),
       },
     };

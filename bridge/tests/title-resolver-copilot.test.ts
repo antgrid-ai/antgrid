@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   resolveCopilotSessionTitle,
-  copilotSessionExistsSync,
 } from "../../packages/antgrid-agents/src/agents/github-copilot/title";
 import { resolveStructuredTitle } from "../../packages/antgrid-agents/src/agents/title-dispatch";
 
@@ -42,17 +41,6 @@ function seed(
 }
 
 describe("resolveCopilotSessionTitle", () => {
-  test("ignores Copilot's own summary and reports the first user turn", async () => {
-    const home = tmp();
-    seed(home, [{ id: "sess-1", summary: "Fix the parser" }], [
-      { session_id: "sess-1", turn_index: 0, user_message: "the parser drops semicolons" },
-    ]);
-    // We name sessions ourselves, so Copilot's summary is not a title source —
-    // depending on it meant a session got a name only once Copilot wrote one.
-    expect(await resolveCopilotSessionTitle("sess-1", home))
-      .toEqual({ title: "the parser drops semicolons", kind: "first-message" });
-  });
-
   test("reports the first-turn user_message", async () => {
     const home = tmp();
     seed(home, [{ id: "sess-2", summary: null }], [
@@ -135,20 +123,9 @@ describe("resolveCopilotSessionTitle", () => {
   });
 });
 
-describe("copilotSessionExistsSync", () => {
-  test("true for an existing id, false for a missing id", () => {
-    const home = tmp();
-    seed(home, [{ id: "real", summary: null }]);
-    expect(copilotSessionExistsSync("real", home)).toBe(true);
-    expect(copilotSessionExistsSync("ghost", home)).toBe(false);
-  });
-
-  test("null when the db is missing", () => {
-    expect(copilotSessionExistsSync("x", join(tmp(), "no-such"))).toBeNull();
-  });
-});
-
 describe("resolveStructuredTitle -> github-copilot", () => {
+  // We name sessions ourselves, so Copilot's own summary is not a title source:
+  // depending on it meant a session got a name only once Copilot wrote one.
   test("routes to the copilot reader via copilotHome", async () => {
     const home = tmp();
     seed(home, [{ id: "sess-9", summary: "Routed title" }], [

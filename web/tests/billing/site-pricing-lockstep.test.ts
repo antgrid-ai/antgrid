@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { startTestPg, type PgHandle } from "../helpers/pg.js";
 import { siteFile, siteHasFile } from "../helpers/site-checkout.js";

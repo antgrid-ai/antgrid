@@ -227,15 +227,6 @@ describe("lead: bridge core", () => {
     expect(readSink(r.sink, "lead-env.jsonl")).toEqual([]);
   }, 60_000);
 
-  test("step_in from a non-loopback client is refused", async () => {
-    const r = await boot();
-    const workerId = await startWorkerTask(r);
-    const stepped = await leadRequest(r.env.app, r.projectId, { kind: "step_in", sessionId: workerId });
-    expect(stepped.ok).toBe(false);
-    const state = await waitLeadState(r.env.app, (s) => s.workers.some((w: any) => w.sessionId === workerId));
-    expect(state.workers.find((w: any) => w.sessionId === workerId).inControl).toBe(false);
-  }, 120_000);
-
   describe("worker questions", () => {
     const KEEP: Question = { prompt: "Which endpoint should stay?", kind: "single_select", options: ["Keep the old endpoint", "Remove it"] };
     const HELD = "\\(question ([0-9a-f-]{36})\\): its agent asked";

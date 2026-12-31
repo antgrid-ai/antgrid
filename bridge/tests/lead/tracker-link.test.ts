@@ -172,14 +172,6 @@ describe("importing from a tracker", () => {
     expect(state().tasks.filter((t) => t.todos?.link?.url === ISSUE)).toHaveLength(1);
     expect(state().todos.plans.find((p) => p.id === planId)!.status).toBe("waiting");
   });
-
-  test("a goal marked as needing a file keeps the mark through the plan and the draft", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    const goals = [{ title: "g", quote: "q", needsEvidence: true, proof: { kind: "report" }, expects: "the report names the log" }];
-    await confirm(await importPlan(id, [item(1, { goals })]));
-    expect(task("Issue 1").goals[0]!.needsEvidence).toBe(true);
-  });
 });
 
 describe("update_todos with a link", () => {

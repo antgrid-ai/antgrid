@@ -17,6 +17,7 @@ export function draftDigest(t: LeadTask): string {
     base: t.base ?? null,
     newBranch: t.newBranch ?? null,
     noBranch: t.noBranch === true,
+    handOver: t.handOver?.sessionId ?? null,
     link: t.todos?.link?.url ?? null,
     after: t.afterTaskIds ?? [],
     pending: t.todos?.pending ?? null,

@@ -47,9 +47,11 @@ import {
   USER_MESSAGE_PREVIEW_MAX,
   USER_TEXT_BUDGET,
   authorizes,
+  backsProjectDecision,
   citesTask,
   emptyLeadTodos,
   keepRecentImports,
+  workerPlace,
   type TodosChangeSet,
   type TodosPlan,
   type HistoryEvent,
@@ -350,6 +352,8 @@ function enforceUserTextBudget(state: LeadStoreState): void {
     // Unbound text is still waiting for its task; an authorizing message of an
     // open task is the user's own word for what the Lead may do.
     if (m.trimmed || m.binding === null) continue;
+    // The Lead quotes a rule for every task again in each new one, however old the message is.
+    if (backsProjectDecision(state, m.id)) continue;
     // A plan_ok is the user's own word for its item's goals.
     if ((authorizes(m) || m.via === "plan_ok") && messageIsOnOpenTask(state, m)) continue;
     const before = m.text.length;
@@ -413,9 +417,9 @@ export const ring = {
     makeRoom(
       state.userMessages,
       MAX_USER_MESSAGES,
-      (x) => messageIsOnTask(x) && !messageIsOnOpenTask(state, x),
-      (x) => !messageIsOnTask(x) && x.via !== "plan_ok",
-      (x) => !(x.via === "plan_ok" && messageIsOnOpenTask(state, x)),
+      (x) => messageIsOnTask(x) && !messageIsOnOpenTask(state, x) && !backsProjectDecision(state, x.id),
+      (x) => !messageIsOnTask(x) && x.via !== "plan_ok" && !backsProjectDecision(state, x.id),
+      (x) => !(x.via === "plan_ok" && messageIsOnOpenTask(state, x)) && !backsProjectDecision(state, x.id),
     );
     state.userMessages.push(m);
     enforceUserTextBudget(state);
@@ -459,7 +463,7 @@ const workersFull = (): LeadRefusal =>
 /** The row to drop first: gone before stopped, closed tasks before open ones; -1 when every row is needed. */
 function expendableWorker(state: LeadStoreState): number {
   const gone = (x: LeadWorker): boolean => x.gone === true;
-  const spare = (x: LeadWorker): boolean => !x.wantRunning && !ownsCopy(x);
+  const spare = (x: LeadWorker): boolean => !x.wantRunning && !mustKeep(x);
   const closed = (x: LeadWorker): boolean => !taskIsOpen(state, x.taskId);
   for (const pick of [(x: LeadWorker) => gone(x) && closed(x), gone, (x: LeadWorker) => spare(x) && closed(x), spare]) {
     const idx = state.workers.findIndex(pick);
@@ -468,10 +472,13 @@ function expendableWorker(state: LeadStoreState): number {
   return -1;
 }
 
-/** False for a row in the user's own folder, which is never the bridge's to remove. */
+/** False for a row in the user's own folder and for the user's own session, which are never the bridge's to remove. */
 export function ownsCopy(w: LeadWorker): boolean {
-  return w.gone !== true && w.checkoutKind !== "project";
+  return w.gone !== true && workerPlace(w) === "copy";
 }
+
+/** Without its row nothing would ever remove its copy, or give the user's session back. */
+const mustKeep = (w: LeadWorker): boolean => w.gone !== true && workerPlace(w) !== "read_only_folder";
 
 /** Closed tasks that can leave the store, oldest first. */
 function prunableTasks(state: LeadStoreState, keep: Iterable<string> = []): LeadTask[] {
@@ -482,8 +489,8 @@ function prunableTasks(state: LeadStoreState, keep: Iterable<string> = []): Lead
     for (const id of t.afterTaskIds) needed.add(id);
     if (t.waitingOnTaskId !== undefined) needed.add(t.waitingOnTaskId);
   }
-  // Its worker rows go with a task, and without them nothing would ever remove the copy.
-  for (const w of state.workers) if (ownsCopy(w)) needed.add(w.taskId);
+  // Its worker rows go with a task.
+  for (const w of state.workers) if (mustKeep(w)) needed.add(w.taskId);
   return state.tasks
     .filter((t) => t.closedAt !== undefined && !needed.has(t.id))
     .sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));

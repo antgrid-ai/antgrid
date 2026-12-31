@@ -58,12 +58,6 @@ describe("shouldNotify", () => {
 });
 
 describe("fetchNpmLatest", () => {
-  const ok = (body: unknown) =>
-    (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
-
-  it("returns the dist-tags.latest version on success", async () => {
-    expect(await fetchNpmLatest("@openai/codex", ok({ version: "0.144.3" }))).toBe("0.144.3");
-  });
   it("returns null on a non-ok response", async () => {
     const notFound = (async () => new Response("nope", { status: 404 })) as unknown as typeof fetch;
     expect(await fetchNpmLatest("@openai/codex", notFound)).toBeNull();

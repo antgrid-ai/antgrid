@@ -486,8 +486,13 @@ class SessionEntry {
   /// still counts as a Lead row and stays out of the session list.
   final String? role;
 
-  /// The task of the Lead that made this session. Never cleared by the bridge.
+  /// The Lead task this session works for. Cleared only when a handed-over
+  /// session is given back.
   final String? leadTaskId;
+
+  /// The user's own session while the Lead has it; unlike a session the Lead
+  /// made, it stays listed.
+  final bool leadHandedOver;
 
   /// Present but unreadable values map to [kUnreadableLeadMarker], never to
   /// null: a damaged field must keep the row contained as a Lead row, the way
@@ -534,6 +539,7 @@ class SessionEntry {
     this.setup,
     this.role,
     this.leadTaskId,
+    this.leadHandedOver = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -571,6 +577,7 @@ class SessionEntry {
     // and lead-made workers out of the session list.
     if (role != null) 'role': role,
     if (leadTaskId != null) 'leadTaskId': leadTaskId,
+    if (leadHandedOver) 'leadHandedOver': true,
   };
 
   factory SessionEntry.fromJson(Map<String, dynamic> j) => SessionEntry(
@@ -618,6 +625,7 @@ class SessionEntry {
     },
     role: _leadMarker(j['role']),
     leadTaskId: _leadMarker(j['leadTaskId'], maxLength: 64),
+    leadHandedOver: j['leadHandedOver'] == true,
   );
 
   /// Parse a JSON array of session maps, skipping any non-map element. Shared by
@@ -678,6 +686,7 @@ class SessionEntry {
     // Bridge-owned: only a session update changes them, so no parameter.
     role: role,
     leadTaskId: leadTaskId,
+    leadHandedOver: leadHandedOver,
   );
 
   @override
@@ -713,7 +722,8 @@ class SessionEntry {
           other.workspaceMemberCount == workspaceMemberCount &&
           other.setup == setup &&
           other.role == role &&
-          other.leadTaskId == leadTaskId;
+          other.leadTaskId == leadTaskId &&
+          other.leadHandedOver == leadHandedOver;
 
   @override
   // hashAll, not hash: the field list is past Object.hash's 20-argument ceiling.
@@ -748,5 +758,6 @@ class SessionEntry {
     setup,
     role,
     leadTaskId,
+    leadHandedOver,
   ]);
 }

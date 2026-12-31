@@ -159,13 +159,6 @@ void main() {
     expect(find.text('Permission mode'), findsNothing);
   });
 
-  schedulerTestWidgets('the picker is hidden without capabilities', (
-    tester,
-  ) async {
-    await openEditor(tester, chatHost(listed: false));
-    expect(find.text('Permission mode'), findsNothing);
-  });
-
   schedulerTestWidgets('choosing a mode sends it on create', (tester) async {
     final host = Host()..chatModesListed = true;
     await startChatCreate(tester, host);
@@ -183,18 +176,6 @@ void main() {
     await fillAndSave(tester);
     expect(created(host).containsKey('chatMode'), isFalse);
   });
-
-  schedulerTestWidgets(
-    'choosing Agent default on an existing schedule sends null',
-    (tester) async {
-      final host = chatHost(chatMode: 'auto');
-      await openEditor(tester, host);
-      await pick(tester, 'Agent default');
-      await save(tester);
-      expect(patchOf(host).containsKey('chatMode'), isTrue);
-      expect(patchOf(host)['chatMode'], isNull);
-    },
-  );
 
   schedulerTestWidgets('choosing the listed Default sends its id', (
     tester,

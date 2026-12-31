@@ -30,8 +30,6 @@ Future<void> _pump(
   bool phone = false,
   bool detailLoaded = true,
   bool detailError = false,
-  void Function(String)? onStepIn,
-  bool stepIn = true,
   List<Map<String, Object?>>? sent,
   LeadOutcome Function(Map<String, Object?>)? reply,
   List<Map<String, Object?>>? workers,
@@ -96,7 +94,6 @@ Future<void> _pump(
                   taskId: 't1',
                   onBack: onBack ?? () {},
                   onAnswer: (_) {},
-                  onStepIn: stepIn ? (onStepIn ?? (_) {}) : null,
                 ),
               ),
             ),
@@ -229,7 +226,6 @@ void main() {
     final sent = <Map<String, Object?>>[];
     await _pump(
       tester,
-      stepIn: false,
       sent: sent,
       workers: [leadWorkerJson(inControl: true)],
     );
@@ -272,8 +268,6 @@ void main() {
         await _pump(tester, phone: phone, needsYou: [question()]);
         expect(find.text('Waiting for your answer'), findsOneWidget);
         expect(find.text('Working'), findsNothing);
-        expect(find.text('Step in on your computer.'), findsNothing);
-        expect(find.text('Step in'), phone ? findsNothing : findsOneWidget);
         await _pump(
           tester,
           phone: phone,
@@ -281,9 +275,6 @@ void main() {
         );
         expect(find.text('Working'), findsNothing);
         expect(find.text('Waiting for your answer'), findsNothing);
-        if (phone) {
-          expect(find.text('Step in on your computer.'), findsOneWidget);
-        }
       },
     );
   }
@@ -309,20 +300,6 @@ void main() {
     // The dot stands between the line and the link.
     expect(find.text('on feat/rate ·'), findsOneWidget);
     expect(find.text('PR #7'), findsOneWidget);
-  });
-
-  testWidgets('no Step in without a handler', (tester) async {
-    await _pump(tester, stepIn: false);
-    expect(find.text('Step in'), findsNothing);
-  });
-
-  testWidgets('Step in shows with a handler on desktop', (tester) async {
-    String? got;
-    await _pump(tester, onStepIn: (s) => got = s);
-    final stepIn = tester.widget<CarbonLink>(find.widgetWithText(CarbonLink, 'Step in'));
-    expect((stepIn.icon! as CarbonIcon).icon, CarbonIcons.arrowRight);
-    await tester.tap(find.text('Step in'));
-    expect(got, 'w1');
   });
 
   testWidgets('phone page controls are at least 44 tall', (tester) async {
@@ -408,7 +385,6 @@ void main() {
         }),
       );
       expect(find.text(heldLine), findsOneWidget);
-      expect(find.text('Step in on your computer.'), findsNothing);
       final take = link('Answer it yourself');
       expect(take, findsOneWidget);
       if (phone) {
@@ -454,12 +430,6 @@ void main() {
     );
     expect(find.text(heldLine), findsOneWidget);
     expect(link('Answer it yourself'), findsOneWidget);
-  });
-
-  testWidgets('without a held question the goal says Working', (tester) async {
-    await _pump(tester);
-    expect(find.text(heldLine), findsNothing);
-    expect(link('Answer it yourself'), findsNothing);
   });
 
   testWidgets('a held question is not offered while the owner holds the agent', (
@@ -1183,12 +1153,6 @@ void main() {
       expect(sent.where((a) => a['kind'] == 'close_task'), isEmpty);
     });
 
-    testWidgets('a cancelled task asks for the close preview', (tester) async {
-      final sent = <Map<String, Object?>>[];
-      await pumpFinished(tester, 'cancelled', sent: sent);
-      expect(sent, anyElement(equals({'kind': 'close_preview', 'taskId': 't1'})));
-    });
-
     testWidgets('the preview line says what goes and what stays', (
       tester,
     ) async {
@@ -1235,14 +1199,6 @@ void main() {
         find.textContaining('Its copy is removed automatically after today.'),
         findsOneWidget,
       );
-    });
-
-    testWidgets('without closesAt nothing says it closes by itself', (
-      tester,
-    ) async {
-      await pumpFinished(tester, 'done', reply: closing);
-      await tester.pump();
-      expect(find.textContaining('automatically'), findsNothing);
     });
   });
 

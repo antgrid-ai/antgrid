@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
 import { createAuth } from "../../src/auth/better-auth.js";
 import { acceptAllMailDomains } from "../../src/auth/mail-domain.js";

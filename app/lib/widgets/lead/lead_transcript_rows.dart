@@ -13,7 +13,7 @@ import '../../lead/lead_transcript_overlay.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
-import '../../lead/open_lead.dart' show leadEntryIsLocal, openLeadChat;
+import '../../lead/open_lead.dart' show openLeadChat;
 import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
@@ -25,9 +25,11 @@ import '../../providers/project_index.dart' show projectGroupsProvider;
 import '../../providers/sessions.dart' show freshSessionsStateProvider;
 import '../../providers/pending_lead_task.dart';
 import '../../services/app_settings_service.dart';
+import '../../util/detached.dart';
 import '../agent_transcript_view.dart';
 import '../transcript/composer_override.dart';
 import '../transcript/transcript_rows.dart';
+import 'custom_instructions_editor.dart';
 import 'lead_todo_changes_card.dart';
 import 'lead_chat_rows.dart';
 import 'lead_close_dialog.dart' show showLeadCloseFlow;
@@ -59,6 +61,7 @@ void registerLeadTranscript() {
   );
   registerTranscriptRowBuilder(kLeadRowLeadAnswered, _leadAnsweredRow);
   registerTranscriptRowBuilder(kLeadRowAnswerTo, _answerToRow);
+  registerTranscriptRowBuilder(kLeadRowHandOver, _handOverRow);
   registerTranscriptRowBuilder(kLeadRowDecision, _decisionRow);
   registerTranscriptRowBuilder(kLeadRowPlan, _planRow);
   registerTranscriptRowBuilder(kLeadRowTodosChanges, _todosChangesRow);
@@ -69,6 +72,7 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowStartedFresh, _startedFreshRow);
   registerTranscriptRowBuilder(kLeadRowStopped, _stoppedRow);
   registerTranscriptRowBuilder(kLeadRowCompacting, _compactingRow);
+  registerTranscriptRowBuilder(kLeadRowInstructions, _instructionsRow);
   registerTranscriptReplyMenu(
     kLeadReplyMenu,
     (target) =>
@@ -80,7 +84,7 @@ void registerLeadTranscript() {
     if (mode == LeadChatMode.current) return LeadComposerOverride(ref, sessionId);
     if (mode != LeadChatMode.none) return null;
     final w = _leadWorker(ref, sessionId);
-    if (w == null || !leadEntryIsLocal(ref, w.entryId)) return null;
+    if (w == null) return null;
     final worker = ref
         .watch(leadStateProvider(w.entryId))
         .value
@@ -88,7 +92,8 @@ void registerLeadTranscript() {
     final id = worker?.tool ?? w.session.tool ?? '';
     return LeadWorkerComposerOverride(
       tool: ref.watch(agentCatalogProvider)[id]?.label ?? id,
-      inProjectFolder: worker?.checkoutKind == 'project',
+      inProjectFolder: worker?.inProjectFolder ?? false,
+      handedOver: worker?.handedOver ?? false,
     );
   });
 }
@@ -153,7 +158,12 @@ Widget _leadAnsweredRow(BuildContext context, String sessionId, Object payload) 
 
 Widget _answerToRow(BuildContext context, String sessionId, Object payload) {
   final p = payload as ({String question});
-  return _band(LeadAnswerCaption(question: p.question));
+  return _band(LeadMessageCaption(leadAnswerTo(p.question)));
+}
+
+Widget _handOverRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({String name});
+  return _band(LeadMessageCaption(leadHandOverNote(p.name)));
 }
 
 Widget _decisionRow(BuildContext context, String sessionId, Object payload) {
@@ -240,6 +250,43 @@ Widget _compactingRow(BuildContext context, String sessionId, Object payload) {
       style: t.typography.body.copyWith(color: t.colors.textSecondary),
     ),
   );
+}
+
+Widget _instructionsRow(
+  BuildContext context,
+  String sessionId,
+  Object payload,
+) => _band(_InstructionsLine(given: payload as LeadInstructionsGiven));
+
+/// Where the orchestrator was given the user's custom instructions. The copy
+/// itself is not shown: the text is the user's own, and View opens it.
+class _InstructionsLine extends ConsumerWidget {
+  const _InstructionsLine({required this.given});
+
+  final LeadInstructionsGiven given;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final target = given == LeadInstructionsGiven.cleared
+        ? null
+        : ref.watch(focusedInstructionsTargetProvider);
+    return LeadLinkCaption(
+      text: switch (given) {
+        LeadInstructionsGiven.read => kCustomInstructionsGiven,
+        LeadInstructionsGiven.changed => kCustomInstructionsGivenChanged,
+        LeadInstructionsGiven.cleared => kCustomInstructionsNowEmpty,
+      },
+      linkLabel: kCustomInstructionsView,
+      linkSemanticLabel: kCustomInstructionsViewAria,
+      onPressed: target == null
+          ? null
+          : () => detached(
+              'LeadTranscript',
+              'open custom instructions failed',
+              () => openCustomInstructions(context, target: target),
+            ),
+    );
+  }
 }
 
 /// Per session: the last merged rows and the same rows led by the ready card,
@@ -377,9 +424,6 @@ TranscriptSessionExtras? _extras(
     if (w == null) return null;
     return TranscriptSessionExtras(
       beforeComposer: LeadSessionStrip(entryId: w.entryId, session: w.session),
-      composer: leadEntryIsLocal(ref, w.entryId)
-          ? null
-          : const _OnYourComputerLine(),
     );
   }
   final raw = ref.watch(
@@ -581,22 +625,6 @@ class _PhoneNeedsYouBarState extends ConsumerState<_PhoneNeedsYouBar> {
   }
 }
 
-class _OnYourComputerLine extends StatelessWidget {
-  const _OnYourComputerLine();
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-      child: Text(
-        kLeadStepInOnComputer,
-        style: t.typography.body.copyWith(color: t.colors.textSecondary),
-      ),
-    );
-  }
-}
-
 /// Stands in for a past Lead chat's composer. The sidebar keeps a closed
 /// Lead's row while it has tasks, and that row opens this chat, so the way
 /// back to a running Lead has to be here.
@@ -697,6 +725,7 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });
+    keepLeadDecisionInstructions(ref);
     return LeadViewLease(
       child: _LeadDrafts(
         drafts: ref.watch(leadDraftsProvider).answersFor(widget.sessionId),

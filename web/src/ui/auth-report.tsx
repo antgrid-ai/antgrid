@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { ActionLink, Button, InlineNotification, Metric, MetricsPanel, PageHead, Section, Select, TextField, WideTable } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";
 import { Origin, Timestamp } from "./operator-values.js";

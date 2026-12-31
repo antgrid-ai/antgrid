@@ -83,8 +83,8 @@ class FirstRunState {
 }
 
 /// SharedPreferences-backed persistence for first-run chrome (setup checklist
-/// + remote-access nudge dismissals). Modeled on `DrawerCollapsedStore`:
-/// opened eagerly in `main()`, injected via a throwing provider override.
+/// + remote-access nudge dismissals), opened eagerly in `main()` and injected
+/// via a throwing provider override.
 class FirstRunStore {
   static final _key = scopedStorageKey('antgrid.first_run.v1');
   final SharedPreferencesWithCache _prefs;

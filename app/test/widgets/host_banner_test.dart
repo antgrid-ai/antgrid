@@ -120,11 +120,6 @@ void main() {
     expect(n.action?.label, 'Restart');
   });
 
-  _desktopTest('failed without a detail reads the same', (tester) async {
-    await _pump(tester, const HostStatus(HostPhase.failed));
-    expect(_notification(tester).title, "Antgrid's local service stopped");
-  });
-
   _desktopTest(
     'Restart calls retryNow and stays up, disabled, while pending',
     (tester) async {

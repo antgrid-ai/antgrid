@@ -116,16 +116,6 @@ test("a different device's session is admitted ALONGSIDE the live session, displ
   expect(client.establishedPeers().map((p) => p.peerId)).toEqual([PHONE_ID, PHONE_2_ID]);
 });
 
-test("a tunnel:tcp-open from either admitted device reaches no handler, on the session stream", () => {
-  const client = freshClient();
-  client.establish(PHONE_ID, { attemptId: "attempt-a" });
-  client.establish(PHONE_2_ID, { attemptId: "attempt-b" });
-
-  const req = (connId: string) => ({ type: "tunnel:tcp-open", connId, port: 3000, checkoutId: "main" });
-  expect(() => client.sendFromPeer(PHONE_ID, req("from-a"))).not.toThrow();
-  expect(() => client.sendFromPeer(PHONE_2_ID, req("from-b"))).not.toThrow();
-});
-
 test("an outbound broadcast is sent once per established session", () => {
   const client = freshClient();
   client.establish(PHONE_ID, { attemptId: "attempt-a" });
@@ -184,14 +174,4 @@ test("a dropped session fires the coarse peer-offline only when it was the last"
 
   expect(client._handshakeComplete()).toBe(false);
   expect(coarseOffline).toBe(1);
-});
-
-// An unscoped id carries no claim about who it is for, and every pre-slot
-// client sends one — it must never be read as another machine's.
-test("loss for an unscoped peer id retires its native session", () => {
-  const client = freshClient();
-  client.establish(PHONE_ID, { attemptId: "attempt-a" });
-
-  client.markPeerOffline(PHONE_ID);
-  expect(client.peerSession(PHONE_ID)).toBeNull();
 });

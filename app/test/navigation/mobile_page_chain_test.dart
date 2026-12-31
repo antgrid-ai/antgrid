@@ -12,7 +12,6 @@ import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/widgets/agent_panel.dart';
 import 'package:antgrid/widgets/mobile_bottom_nav.dart';
 import 'package:antgrid/widgets/projects_drawer.dart';
-import 'package:antgrid/widgets/workspace_tab_bar.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -85,21 +84,6 @@ void main() {
       expect(c.read(agentSurfaceVisibleProvider), isTrue);
       // No workspace tab is on screen, so no content back handler may fire.
       expect(c.read(visibleWorkspaceViewProvider), isNull);
-    });
-  });
-
-  // The headline behaviour: a swipe from the MIDDLE of the agent page, nowhere
-  // near an edge, reveals the drawer.
-  testWidgets('a mid-screen rightward swipe reveals the drawer', (
-    tester,
-  ) async {
-    await onAndroid(() async {
-      await pumpMobile(tester);
-      expect(find.byType(ProjectsDrawer), findsNothing);
-
-      await swipeRight(tester);
-
-      expect(find.byType(ProjectsDrawer), findsOneWidget);
     });
   });
 
@@ -253,23 +237,6 @@ void main() {
     });
   });
 
-  testWidgets('the agent header menu button opens the drawer too', (
-    tester,
-  ) async {
-    await onAndroid(() async {
-      final c = await pumpMobile(tester);
-      expect(find.byType(AgentPanel), findsOneWidget);
-
-      // Published by the shell, consumed by AgentPanel's header — there is no
-      // ScaffoldState behind the drawer any more.
-      expect(c.read(openDrawerProvider), isNotNull);
-      c.read(openDrawerProvider)!();
-      await settleShell(tester);
-
-      expect(find.byType(ProjectsDrawer), findsOneWidget);
-    });
-  });
-
   // The header hamburger is a TOGGLE, not a one-way reveal: a second tap
   // while the drawer is already open must close it again, not sit there
   // doing nothing until a swipe or the back gesture closes it instead.
@@ -418,19 +385,6 @@ void main() {
       await settleShell(tester);
 
       expect(exits, 1);
-    });
-  });
-
-  // A workspace tab switch must still publish, or the tab-scoped back handlers
-  // (file viewer, diff, pushed terminal) all go inert.
-  testWidgets('the workspace page still publishes its selected tab', (
-    tester,
-  ) async {
-    await onAndroid(() async {
-      final c = await pumpMobile(tester);
-
-      await swipeLeft(tester);
-      expect(c.read(visibleWorkspaceViewProvider), isA<WorkspaceView>());
     });
   });
 }

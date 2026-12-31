@@ -700,6 +700,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       if (opening &&
           !startSuppressed &&
           !session.running &&
+          !session.leadOwned &&
           !sessionStartQueued(session.setup) &&
           !ref.read(sessionStartHoldProvider).contains(session.id)) {
         await _startBestEffort(svc, session.id);

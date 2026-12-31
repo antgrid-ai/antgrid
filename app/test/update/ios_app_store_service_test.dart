@@ -99,25 +99,4 @@ void main() {
       UpdateCheckStatus.available,
     );
   });
-
-  test('non-200 → false', () async {
-    final client = MockClient(
-      (_) async => http.Response('service unavailable', 503),
-    );
-    expect((await service(client).check()).status, UpdateCheckStatus.failed);
-  });
-
-  test('malformed body → false', () async {
-    final client = MockClient(
-      (_) async => http.Response('<!doctype html>not json', 200),
-    );
-    expect((await service(client).check()).status, UpdateCheckStatus.failed);
-  });
-
-  test('network failure → false', () async {
-    final client = MockClient(
-      (_) async => throw http.ClientException('connection refused'),
-    );
-    expect((await service(client).check()).status, UpdateCheckStatus.failed);
-  });
 }

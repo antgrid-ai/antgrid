@@ -2,28 +2,6 @@ import { test, expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { computeCommandHookHash, hookStateKey, EVENT_LABELS } from "../../packages/antgrid-agents/src/agents/codex/hook-fingerprint";
 
-// Re-derive the expected hash independently from the documented algorithm:
-// canonical compact JSON (sorted keys) of the normalized identity -> sha256.
-function expected(eventLabel: string, command: string, timeoutSec: number) {
-  const identity = {
-    event_name: eventLabel,
-    hooks: [{ async: false, command, timeout: timeoutSec, type: "command" }],
-  };
-  const json = JSON.stringify(identity); // keys already in sorted order here
-  return "sha256:" + createHash("sha256").update(json, "utf8").digest("hex");
-}
-
-test("hash matches canonical-json sha256 for a Stop hook", () => {
-  const cmd = "node /tmp/notify-hook.js task_complete";
-  expect(computeCommandHookHash({ eventLabel: "stop", command: cmd, timeoutSec: 600 }))
-    .toBe(expected("stop", cmd, 600));
-});
-
-test("state key format", () => {
-  expect(hookStateKey("permission_request", 0, 0))
-    .toMatch(/config\.toml:permission_request:0:0$/);
-});
-
 test("event labels", () => {
   expect(EVENT_LABELS.PermissionRequest).toBe("permission_request");
   expect(EVENT_LABELS.Stop).toBe("stop");

@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 /** An Apple id token as the token endpoint returns it. Unsigned: the code under
  *  test decodes these without verifying (they arrive over TLS from Apple). */
 export function appleIdToken(claims: { sub: string; aud: string }): string {

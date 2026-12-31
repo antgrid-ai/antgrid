@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { AREA_MAX, CHANGED_BECAUSE_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, MAX_GOALS_PER_TASK, NOW_TEXT_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_LABEL_MAX, QUESTION_OPTION_ID_MAX, QUESTION_OPTIONS_MAX, QUESTION_PROMPT_MAX, TASK_WIRE_TARGET_BYTES, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
 import { buildLeadStateWire } from "../../src/lead/wire";
-import { goal, message, needsYou, store, task } from "./wire-fixtures";
+import { failedHandOver, goal, message, needsYou, store, task } from "./wire-fixtures";
 
 const GOALS_AT_CAP = MAX_GOALS_PER_TASK;
 
@@ -28,6 +28,7 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         evidence: Array.from({ length: 5 }, (_, e) => ({ id: `abcdef0${e}`, name: "n".repeat(200), cited: "c".repeat(1000), bytes: 1, mediaType: "m".repeat(100), at: 1 })),
       })),
       noBranch: true,
+      handOver: failedHandOver({ name: "N".repeat(60), tool: "t".repeat(64), failed: { code: "C".repeat(64), message: "M".repeat(300) }, instruction: "I".repeat(4000) }),
       todos: { source: "user", handPlaced: false, changes: [], link: { url: `https://example.test/${"l".repeat(450)}`, label: "L".repeat(120) } },
       now: { text: "N".repeat(NOW_TEXT_MAX), at: 1, by: "worker" },
       doneSummary: "D".repeat(120),
@@ -389,4 +390,15 @@ test("a frame over the limit drops the goals of finished tasks before those of r
   const shed = shedIn(frame(count));
   expect(shed.length).toBeGreaterThan(0);
   expect(new Set(shed)).toEqual(new Set(["done"]));
+});
+
+test("a message cited by every task gives up its older task ids before any task gives up its goals", () => {
+  const tasks = fullTasks();
+  const cited = Array.from({ length: 299 }, (_, i) => uuid("66666666", i));
+  const messages = Array.from({ length: 3 }, (_, i) => message({ id: uuid("11111111", i), taskId: tasks[0]!.id, binding: "lead", text: "always", alsoTaskIds: cited } as never));
+  const plain = build(store({ tasks }));
+  const w = build(store({ tasks, userMessages: messages }));
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.tasks.map((t) => (t as { goals: unknown[] }).goals.length)).toEqual(plain.tasks.map((t) => (t as { goals: unknown[] }).goals.length));
+  expect(w.userMessages[0]!.alsoTaskIds).toEqual(cited.slice(-5));
 });

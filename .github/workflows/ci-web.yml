@@ -60,7 +60,7 @@ jobs:
           path: .antgrid-site
           sparse-checkout: |
             /src/data/pricing.ts
-            /src/styles/global.css
+            /package.json
           sparse-checkout-cone-mode: false
 
       - uses: oven-sh/setup-bun@v2

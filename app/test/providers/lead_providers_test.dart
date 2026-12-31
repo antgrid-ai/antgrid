@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:antgrid/models/agent_descriptor.dart';
-import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/lead.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -136,15 +135,5 @@ void main() {
     expect(leadSupportedOn(support, 'unknown'), isFalse);
     n.clearMachine('m1');
     expect(leadSupportedOn(c.read(machineLeadSupportProvider), 'm1'), isFalse);
-  });
-
-  test('clearRemote keeps the local machine', () {
-    final c = ProviderContainer();
-    addTearDown(c.dispose);
-    final n = c.read(machineAgentDescriptorsProvider.notifier);
-    n.setMachine(kLocalMachineKey, [_tool('claude', leadCapable: true)]);
-    n.setMachine('m1', [_tool('claude', leadCapable: true)]);
-    n.clearRemote();
-    expect(c.read(machineAgentDescriptorsProvider).keys, [kLocalMachineKey]);
   });
 }

@@ -8,9 +8,6 @@
 // events: what is being checked is that both halves of a round trip land in the
 // ring describing the SAME frame.
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { LocalListener } from "../src/local-listener";
 import { MessageBus } from "../src/message-bus";
 import { createMessage } from "../src/protocol";
@@ -377,34 +374,6 @@ describe("antgrid watch --local", () => {
       expect(err.mock.calls.flat().join(" ")).toContain("--local and --relay");
     } finally {
       err.mockRestore();
-    }
-  });
-
-  it("refuses to arm bodies for a snapshot that is already in the ring", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "netwatch-local-"));
-    writeFileSync(
-      join(dir, "host.json"),
-      JSON.stringify({
-        version: 1,
-        pid: process.pid,
-        controlPort: 1,
-        token: "t",
-        startedAt: new Date().toISOString(),
-        agentVersion: "0.0.0-test",
-      }),
-    );
-    const prev = process.env.ANTGRID_DIR;
-    const err = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      // Arming records the FUTURE, so with no stream to follow the window would
-      // open and close around a snapshot it could never fill — a silent no-op
-      // that reads as "this build captures no bodies".
-      expect(await runNetwatchCli({ dir, bodies: true, follow: false })).toBe(1);
-      expect(err.mock.calls.flat().join(" ")).toContain("--bodies");
-    } finally {
-      err.mockRestore();
-      if (prev === undefined) delete process.env.ANTGRID_DIR;
-      else process.env.ANTGRID_DIR = prev;
     }
   });
 

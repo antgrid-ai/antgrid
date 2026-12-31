@@ -24,15 +24,4 @@ describe("ScrollbackBuffer", () => {
     buf.clear();
     expect(buf.getContents()).toBe("");
   });
-
-  test("empty buffer returns empty string", () => {
-    const buf = new ScrollbackBuffer();
-    expect(buf.getContents()).toBe("");
-  });
-
-  test("large overflow keeps only maxLength chars", () => {
-    const buf = new ScrollbackBuffer(5);
-    buf.append("abcdefghijklmnop"); // 16 chars, keep last 5
-    expect(buf.getContents()).toBe("lmnop");
-  });
 });

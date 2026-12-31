@@ -311,7 +311,7 @@ export class PeerStreamAcceptor {
 
 // ---------------------------------------------------------------------------
 // Generic admission for every project-scoped kind (terminal, tunnel-tcp,
-// upload, rpc). See `bridge/AGENTS.md`'s project-streams.ts entry for
+// upload, rpc). See the project-streams.ts entry in `docs/bridge-internals.md` for
 // what a "project's binding" means; this is the consumer side of it.
 // ---------------------------------------------------------------------------
 
@@ -402,12 +402,13 @@ export function openScopedWriter(
  *
  * `handlerFor`'s admission order (every step before any read from the
  * stream): the per-peer cap; the kind's own open-frame validation; the safe-id
- * and catalog checks (root AGENTS.md's "seenProjects + isSafeProjectId are the
- * only bound" invariant); the project's binding (`NOT_READY` while it has no
- * live entry — a lookup only, never opening or promoting a core); an open
- * project stream for this peer (the single per-peer admission point for a
- * projectId); the project's own per-sender gate; a duplicate (peerId, kind,
- * id); the kind's own availability check (its server disabled/absent).
+ * and catalog checks (the only limit on which project a phone may name; see
+ * the remote command gate in the root AGENTS.md); the project's binding
+ * (`NOT_READY` while it has no live entry — a lookup only, never opening or
+ * promoting a core); an open project stream for this peer (the single per-peer
+ * admission point for a projectId); the project's own per-sender gate; a
+ * duplicate (peerId, kind, id); the kind's own availability check (its server
+ * disabled/absent).
  */
 export abstract class ScopedStreamRegistry<
   O extends Extract<StreamOpen, { kind: ScopedStreamSpec["kinds"][number] }>,

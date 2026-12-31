@@ -30,11 +30,9 @@ import 'providers/analytics.dart';
 import 'providers/app_toaster.dart';
 import 'providers/auth.dart';
 import 'providers/cached_sessions.dart';
-import 'providers/collapsed_drawer.dart';
 import 'providers/session_workspace_state.dart';
 import 'providers/demo_mode.dart';
 import 'providers/device_revocation.dart';
-import 'providers/drawer_order.dart';
 import 'providers/first_run.dart';
 import 'providers/host_status.dart';
 import 'providers/local_host_warmup.dart';
@@ -64,9 +62,7 @@ import 'services/push_background_handler.dart';
 import 'services/push_identity.dart';
 import 'providers/update_available.dart';
 import 'storage/cached_sessions_store.dart';
-import 'storage/drawer_collapsed_store.dart';
 import 'storage/session_layout_store.dart';
-import 'storage/drawer_order_store.dart';
 import 'storage/first_run_store.dart';
 import 'storage/machine_scope_store.dart';
 import 'storage/pending_forgets_store.dart';
@@ -175,27 +171,21 @@ Future<void> main() async {
   final (
     projectStore,
     recentAgentsStore,
-    drawerOrderStore,
-    drawerCollapsedStore,
     sessionLayoutStore,
     cachedSessionsStore,
     firstRunStore,
     prefs,
     updateHandoffStore,
+    pendingForgetsStore,
+    machineScopeStore,
   ) = await (
     ProjectStore.open(),
     RecentAgentsStore.open(),
-    DrawerOrderStore.open(),
-    DrawerCollapsedStore.open(),
     SessionLayoutStore.open(),
     CachedSessionsStore.open(),
     FirstRunStore.open(),
     openAppSettingsPrefs(),
     UpdateHandoffStore.open(),
-  ).wait;
-  // Opened separately from the record above, which is already at the arity
-  // `Future.wait` on records supports.
-  final (pendingForgetsStore, machineScopeStore) = await (
     PendingForgetsStore.open(),
     MachineScopeStore.open(),
   ).wait;
@@ -244,8 +234,6 @@ Future<void> main() async {
       pendingForgetsStoreProvider.overrideWithValue(pendingForgetsStore),
       machineScopeStoreProvider.overrideWithValue(machineScopeStore),
       recentAgentsStoreProvider.overrideWithValue(recentAgentsStore),
-      drawerOrderStoreProvider.overrideWithValue(drawerOrderStore),
-      drawerCollapsedStoreProvider.overrideWithValue(drawerCollapsedStore),
       sessionLayoutStoreProvider.overrideWithValue(sessionLayoutStore),
       cachedSessionsStoreProvider.overrideWithValue(cachedSessionsStore),
       firstRunStoreProvider.overrideWithValue(firstRunStore),

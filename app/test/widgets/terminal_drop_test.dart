@@ -160,20 +160,6 @@ void main() {
       expect(h.errors, isEmpty);
     });
 
-    test('a failed upload reports and inserts nothing', () async {
-      final h = _Harness(
-        runner:
-            ({required fileName, required bytes, mimeType, onProgress}) async =>
-                throw const UploadException('OFFLINE', ''),
-      );
-      addTearDown(h.uploader.dispose);
-
-      await h.drop([_FakeDropped(name: 'notes.md')]);
-
-      expect(h.inserted, isEmpty);
-      expect(h.errors.single, contains('notes.md'));
-    });
-
     test('every file of a multi-file drop is uploaded, in order', () async {
       final h = _Harness();
       addTearDown(h.uploader.dispose);

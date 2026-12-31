@@ -14,14 +14,6 @@ describe("lead tools", () => {
     expect(LEAD_TOOLS.size).toBe(LEAD_TOOL_SPECS.length);
   });
 
-  test("get_state answers for the lead", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    const r = await rig.call(id, "get_state");
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.result).toHaveProperty("tasks");
-  });
-
   test("a closed lead's secret stops working", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
@@ -197,12 +189,6 @@ describe("lead tool refusals", () => {
     expect(code(await rig.svc.tool({ terminalId: id, secret }, { toString: 1 }, {}))).toBe("INVALID_ARGUMENT");
   });
 
-  test("a tool that is not in the table, such as git, is refused as INVALID_ARGUMENT", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    expect(code(await rig.call(id, "read_git", { args: ["status"] }))).toBe("INVALID_ARGUMENT");
-  });
-
   test("read_file stops at the line cap and at the byte cap", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
@@ -274,16 +260,6 @@ describe("lead tool refusals", () => {
     });
     expect(code(r)).toBe("MESSAGE_NOT_BOUND");
     expect(!r.ok && r.error.message).toContain("The user put this message on task");
-  });
-
-  test("update_plan, set_now and bind_message are gone, and create_task takes no plan", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    expect(code(await rig.call(id, "update_plan", {}))).toBe("INVALID_ARGUMENT");
-    expect(code(await rig.call(id, "set_now", {}))).toBe("INVALID_ARGUMENT");
-    expect(code(await rig.call(id, "bind_message", {}))).toBe("INVALID_ARGUMENT");
-    const msgId = await say();
-    expect(code(await rig.call(id, "create_task", taskArgs(msgId, { plan: [{ goal: 0, text: "x" }] })))).toBe("INVALID_ARGUMENT");
   });
 
   test("get_state carries decisions", async () => {

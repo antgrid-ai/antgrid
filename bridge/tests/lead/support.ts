@@ -3,7 +3,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LeadService, type LeadCtx, type LeadServiceDeps, type LeadSessionRow, type LeadSessionsPort } from "../../src/lead/service";
-import type { LeadClientInfo, LeadToolResult } from "../../src/lead/contracts";
+import { LeadRefusal, LeadWorkerSchema, type LeadClientInfo, type LeadErrorCode, type LeadStoreState, type LeadToolResult } from "../../src/lead/contracts";
+import { profileFor } from "../../src/lead/commands/workers";
 import type { QueuedLine } from "../../src/session-bus/delivery-queue";
 
 export const LOCAL: LeadClientInfo = { clientId: "desktop", local: true } as LeadClientInfo;
@@ -13,9 +14,6 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** Removed as a whole when the run ends, so a folder Windows would not release is not left behind. */
-const scratch = () => process.env.ANTGRID_TEST_SUITE_DIR ?? tmpdir();
-
 const templates = new Map<string, string>();
 
 /** A fresh repository copied from one built once per `key`: each git process costs
@@ -23,11 +21,11 @@ const templates = new Map<string, string>();
 export function copyOfRepo(key: string, prefix: string, build: (dir: string) => void): string {
   let template = templates.get(key);
   if (template === undefined) {
-    template = mkdtempSync(join(scratch(), "repo-template-"));
+    template = mkdtempSync(join(tmpdir(), "repo-template-"));
     build(template);
     templates.set(key, template);
   }
-  const dir = mkdtempSync(join(scratch(), prefix));
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   cpSync(template, dir, { recursive: true, preserveTimestamps: true });
   return dir;
 }
@@ -43,11 +41,25 @@ export function makeRepo(branch = "development"): string {
   });
 }
 
+/** Where a fake hand over or release has got to; a hook at a point may throw, or park there. */
+export type HandOverPoint = "stopping" | "stopped" | "recorded" | "marked" | "started" | "unmarked" | "released";
+
+export interface HandOverControls {
+  flipping: Set<string>;
+  refusals: Map<string, LeadRefusal>;
+  /** Sessions whose process outlives every stop. */
+  stopTimesOut: Set<string>;
+  at?: (point: HandOverPoint, id: string) => void | Promise<void>;
+}
+
 export interface Rig {
   svc: LeadService;
   repo: string;
   abDir: string;
-  rows: Map<string, LeadSessionRow & { running?: boolean; checkoutPath?: string; forkedFrom?: string }>;
+  rows: Map<string, LeadSessionRow & { running?: boolean; checkoutPath?: string; forkedFrom?: string; mode?: "chat" | "terminal"; agentSessionId?: string }>;
+  /** What was done to sessions and copies, in order, by this service and any restarted over the same files: `stop:<id>`, `worktrees.remove:<checkoutId>`. */
+  calls: string[];
+  handOver: HandOverControls;
   injected: QueuedLine[];
   started: string[];
   stopped: string[];
@@ -63,9 +75,97 @@ export interface Rig {
   cleanup(): void;
 }
 
+/** The hand over half of the sessions port, over the same rows as the rest of a rig. */
+export function handOverPort(
+  r: Pick<Rig, "rows" | "calls" | "handOver">,
+  started: string[],
+  stopped: string[] = [],
+): Pick<LeadSessionsPort, "isFlipping" | "handOverRefusal" | "handOverToLead" | "releaseFromLead"> {
+  const { rows, calls, handOver } = r;
+  const refusal = (id: string): LeadRefusal | null => {
+    const row = rows.get(id);
+    if (!row || row.archived) return new LeadRefusal("HAND_OVER_NO_SESSION", "no session");
+    if (row.role === "lead" || row.leadTaskId) return new LeadRefusal("HAND_OVER_TAKEN", "taken");
+    return handOver.refusals.get(id) ?? null;
+  };
+  const refuse = (code: LeadErrorCode, message: string): never => {
+    throw new LeadRefusal(code, message);
+  };
+  const stop = async (id: string): Promise<boolean> => {
+    await handOver.at?.("stopping", id);
+    calls.push(`stop:${id}`);
+    stopped.push(id);
+    if (handOver.stopTimesOut.has(id)) return false;
+    rows.get(id)!.running = false;
+    await handOver.at?.("stopped", id);
+    return true;
+  };
+  const start = (id: string): void => {
+    calls.push(`start:${id}`);
+    started.push(id);
+    rows.get(id)!.running = true;
+  };
+  const flipping = async <T>(id: string, work: () => Promise<T>): Promise<T> => {
+    handOver.flipping.add(id);
+    try {
+      return await work();
+    } finally {
+      handOver.flipping.delete(id);
+    }
+  };
+  return {
+    isFlipping: (id) => handOver.flipping.has(id),
+    handOverRefusal: refusal,
+    handOverToLead: async (id, taskId, _folder, record) => {
+      calls.push(`handOver:${id}`);
+      if (handOver.flipping.has(id)) refuse("HAND_OVER_SESSION_BUSY", "flipping");
+      const check = (): void => {
+        const no = refusal(id);
+        if (no) throw no;
+      };
+      check();
+      await flipping(id, async () => {
+        if (!(await stop(id))) refuse("HAND_OVER_FAILED", "the stop never finished");
+        check();
+        await record();
+        await handOver.at?.("recorded", id);
+        check();
+        const row = rows.get(id)!;
+        Object.assign(row, { mode: "chat", leadTaskId: taskId, leadHandedOver: true });
+        try {
+          await handOver.at?.("marked", id);
+          if (row.leadTaskId !== taskId) refuse("HAND_OVER_FAILED", "released meanwhile");
+          start(id);
+          await handOver.at?.("started", id);
+        } catch (err) {
+          if (row.leadTaskId === taskId) {
+            row.running = false;
+            delete row.leadTaskId;
+            delete row.leadHandedOver;
+          }
+          refuse("HAND_OVER_FAILED", String(err));
+        }
+      });
+    },
+    releaseFromLead: async (id, { restart }) => {
+      calls.push(`release:${id}`);
+      const row = rows.get(id);
+      if (!row?.leadHandedOver) return;
+      await flipping(id, async () => {
+        const done = await stop(id);
+        delete row.leadTaskId;
+        delete row.leadHandedOver;
+        await handOver.at?.("unmarked", id);
+        if (restart && done && !row.archived) start(id);
+        await handOver.at?.("released", id);
+      });
+    },
+  };
+}
+
 export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {}): Rig {
   const repo = over.repo ?? makeRepo();
-  const abDir = mkdtempSync(join(scratch(), "antgrid-lead-ab-"));
+  const abDir = mkdtempSync(join(tmpdir(), "antgrid-lead-ab-"));
   const rows: Rig["rows"] = new Map();
   const injected: QueuedLine[] = [];
   const started: string[] = [];
@@ -74,6 +174,8 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
   const removed: string[] = [];
   const records: Rig["records"] = new Map();
   let n = 0;
+  const calls: string[] = [];
+  const handOver: HandOverControls = { flipping: new Set(), refusals: new Map(), stopTimesOut: new Set() };
   const rig = { deliverable: "all" } as Rig;
   const sessions: LeadSessionsPort = {
     get: (id) => rows.get(id),
@@ -111,22 +213,29 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
     },
     start: (id) => {
       rig.onStart?.(id);
+      calls.push(`start:${id}`);
       started.push(id);
       const r = rows.get(id);
       if (r) r.running = true;
     },
     stop: (id) => {
+      calls.push(`stop:${id}`);
       stopped.push(id);
       const r = rows.get(id);
-      if (r) r.running = false;
+      if (r && !handOver.stopTimesOut.has(id)) r.running = false;
     },
     archive: (id) => {
+      calls.push(`archive:${id}`);
       const r = rows.get(id);
       if (r) r.archived = true;
     },
-    delete: (id) => rows.delete(id),
+    delete: (id) => {
+      calls.push(`delete:${id}`);
+      return rows.delete(id);
+    },
     isRunning: (id) => rows.get(id)?.running === true,
     isLiveRun: (id) => rows.get(id)?.running === true,
+    ...handOverPort({ rows, calls, handOver }, started, stopped),
   };
   const svc = new LeadService({
     projectId: "p",
@@ -136,6 +245,7 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
     worktrees: {
       recordFor: async (_p, id) => records.get(id),
       remove: async ({ checkoutId }) => {
+        calls.push(`worktrees.remove:${checkoutId}`);
         removed.push(checkoutId);
         records.delete(checkoutId);
       },
@@ -153,7 +263,7 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
     ...over,
   });
   Object.assign(rig, {
-    svc, repo, abDir, rows, sessions, injected, started, stopped, errors, removed, records,
+    svc, repo, abDir, rows, calls, handOver, sessions, injected, started, stopped, errors, removed, records,
     secretFor: (leadId: string) => svc.toolSecret(leadId)?.secret ?? svc.mintToolSecret(leadId, "run1"),
     call: (leadId: string, name: string, args: unknown = {}) =>
       svc.tool({ terminalId: leadId, secret: svc.toolSecret(leadId)?.secret }, name, args),
@@ -224,12 +334,15 @@ export function restartedService(r: Rig, over: Partial<LeadServiceDeps> = {}, tr
       get: (i) => r.rows.get(i), list: () => [...r.rows.values()], create: () => { throw new Error("no"); },
       forkLead: () => { throw new Error("no"); },
       start: (i) => { out.started.push(i); const row = r.rows.get(i); if (row) row.running = true; },
-      stop: () => {}, archive: () => {}, delete: () => true,
+      stop: (i) => { r.calls.push(`stop:${i}`); },
+      archive: (i) => { r.calls.push(`archive:${i}`); },
+      delete: (i) => { r.calls.push(`delete:${i}`); return true; },
       isRunning: (i) => r.rows.get(i)?.running === true, isLiveRun: (i) => r.rows.get(i)?.running === true,
+      ...handOverPort(r, out.started),
     },
     worktrees: {
       recordFor: async (_p, c) => { out.order.push(`recordFor:${c}`); return r.records.get(c); },
-      remove: async () => {},
+      remove: async ({ checkoutId }) => { r.calls.push(`worktrees.remove:${checkoutId}`); },
     },
     delivery: { busDeliverable: () => true },
     inject: (line) => { out.injected.push(line); return "submitted" as never; },
@@ -266,6 +379,74 @@ export async function addProjectWorker(r: Rig, taskId: string, opts: { sessionId
       startedAt: 1, wantRunning: running, profile: { checkoutPath: r.repo },
     } as never);
   });
+}
+
+export const ctxOf = (svc: LeadService): LeadCtx => (svc as unknown as { ctx: LeadCtx }).ctx;
+
+/** Where a session of the user's runs: the project folder, or an isolated copy they made. */
+export type SessionPlace = "folder" | "copy";
+
+export interface UserSession {
+  id: string;
+  name: string;
+  tool: string;
+  place: SessionPlace;
+  folder: string;
+  checkoutId: string;
+  branch: string;
+  commit: string;
+  /** A file the user has not committed. */
+  dirty: { path: string; text: string };
+}
+
+/** A session the user started, with a commit and an uncommitted file of theirs in its folder. */
+export function userSession(r: Rig, o: { place: SessionPlace; running?: boolean; tool?: string }): UserSession {
+  const { place, running = true, tool = "claude-code" } = o;
+  const n = [...r.rows.keys()].filter((k) => k.startsWith("u")).length + 1;
+  const id = `u${n}`;
+  const checkoutId = place === "copy" ? `uc${n}` : "main";
+  let folder = r.repo;
+  if (place === "copy") {
+    folder = join(r.abDir, "wt", checkoutId);
+    mkdirSync(folder, { recursive: true });
+    git(r.repo, "worktree", "add", "-q", "-b", `mine/work-${n}`, folder, "HEAD");
+    // Made by the user, so no task owns it.
+    r.records.set(checkoutId, { path: folder, branch: `mine/work-${n}` });
+  }
+  writeFileSync(join(folder, `mine-${n}.txt`), `mine ${n}\n`);
+  // Only its own file: another session in this folder may have left one uncommitted.
+  git(folder, "add", `mine-${n}.txt`);
+  git(folder, "commit", "-q", "-m", `my work ${n}`);
+  const commit = git(folder, "rev-parse", "HEAD");
+  const dirty = { path: join(folder, `unsaved-${n}.txt`), text: `not committed ${n}\n` };
+  writeFileSync(dirty.path, dirty.text);
+  const name = `My session ${n}`;
+  r.rows.set(id, { id, name, tool, checkoutId, mode: "terminal", agentSessionId: `conversation-${id}`, running });
+  return { id, name, tool, place, folder, checkoutId, branch: git(folder, "symbolic-ref", "--short", "HEAD"), commit, dirty };
+}
+
+/** A session of the user's that the Lead is running on a started task, written straight into the store and the row. */
+export async function handedOver(r: Rig, where: SessionPlace | UserSession): Promise<{ lead: string; taskId: string; s: UserSession }> {
+  const s = typeof where === "string" ? userSession(r, { place: where }) : where;
+  const ctx = ctxOf(r.svc);
+  const lead = r.svc.state().lead?.sessionId ?? (await openLeadRow(r));
+  const { taskId, msgId } = await draftTask(r, lead, r.svc.state().tasks.length + 1);
+  await r.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+  const profile = await profileFor(ctx, s.folder, s.place === "copy" ? s.branch : null, s.checkoutId);
+  await ctx.mutate((d: LeadStoreState) => {
+    const at = ctx.now();
+    d.userMessages.find((m) => m.id === msgId)!.handOver = { sessionId: s.id, name: s.name };
+    const t = d.tasks.find((x) => x.id === taskId)!;
+    t.handOver = { sessionId: s.id, name: s.name, tool: s.tool, step: "running", since: at };
+    delete t.base;
+    for (const g of t.goals) g.state = "active";
+    d.workers.push(LeadWorkerSchema.parse({
+      sessionId: s.id, taskId, tool: s.tool, name: s.name, branch: s.branch, handedOver: true,
+      checkoutKind: s.place === "copy" ? "managed-worktree" : "project", startedAt: at, wantRunning: true, profile,
+    }));
+  });
+  Object.assign(r.rows.get(s.id)!, { mode: "chat", leadTaskId: taskId, leadHandedOver: true, running: true });
+  return { lead, taskId, s };
 }
 
 /** An open Lead with one started task: a report goal, a merge goal, and one worker. */

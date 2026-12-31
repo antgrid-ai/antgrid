@@ -13,6 +13,7 @@ import {
 import {
   assertSessionUuid, materializeHandoff, readPredecessorTask, removeHandoff, stageHandoff, stageLegacyText, stagingDir, sweepHandoffs,
 } from "../src/handoff/handoff-dir";
+import { CUSTOM_INSTRUCTIONS_CLEARED, renderCustomInstructions } from "../src/lead/templates";
 
 const ID = "11111111-2222-4333-8444-555555555555";
 const OTHER = "99999999-2222-4333-8444-555555555555";
@@ -154,6 +155,39 @@ describe("stageHandoff excerpt", () => {
     expect(excerpt).toContain("port the parser to rust");
     expect(excerpt).toContain("Starting with the lexer.");
     expect(manifest.warnings).toEqual([]);
+  });
+
+  it("shows the request without the custom instructions the bridge sent in front of it", async () => {
+    const store = tmp();
+    const manifest = await stage(store, writingSnapshot, "scroll", ID, undefined, {
+      events: async (_dir, _manifest, sink) => {
+        sink(user(`${renderCustomInstructions("Ask me first.")}\n\nport the parser to rust`, "fixture.jsonl:1"));
+        sink({ kind: "assistant", text: "Starting with the lexer.", at: "fixture.jsonl:2" });
+      },
+    });
+    const excerpt = readFileSync(join(stagingDir(store, ID), "excerpt.md"), "utf8");
+    expect(excerpt).toContain("port the parser to rust");
+    expect(excerpt).not.toContain("Ask me first.");
+    expect(manifest.originalTask?.text).toBe("port the parser to rust");
+  });
+
+  it("leaves them out of a report and an event too, and never cuts a user's own words", async () => {
+    const store = tmp();
+    const block = renderCustomInstructions("Ask me first.");
+    await stage(store, writingSnapshot, "scroll", ID, undefined, {
+      events: async (_dir, _manifest, sink) => {
+        sink(user(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\nport the parser to rust`, "fixture.jsonl:1"));
+        sink(user(`${block}\n\nAntgrid report for task "Parser", goal(s) G1. Lexer done.`, "fixture.jsonl:2"));
+        sink(user(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\nAntgrid events for this project: Parser is done.`, "fixture.jsonl:3"));
+        sink(user(`what is this?\n\n${renderCustomInstructions("Pasted text.")}`, "fixture.jsonl:4"));
+      },
+    });
+    const excerpt = readFileSync(join(stagingDir(store, ID), "excerpt.md"), "utf8");
+    expect(excerpt).toContain("Lexer done.");
+    expect(excerpt).toContain("Parser is done.");
+    expect(excerpt).not.toContain("Ask me first.");
+    expect(excerpt).not.toContain(CUSTOM_INSTRUCTIONS_CLEARED);
+    expect(excerpt).toContain("Pasted text.");
   });
 
   it("falls back to the scrollback excerpt when the parser throws", async () => {

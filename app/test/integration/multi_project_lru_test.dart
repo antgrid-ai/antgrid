@@ -1,8 +1,7 @@
 // Widget-level multi-project LRU integration coverage. The pure policy is
-// covered by `test/project/lru_policy_test.dart` and the registry mechanism
-// by `test/project/registry_lru_test.dart`; this test wires the two through
-// the real Riverpod providers (with a stubbed session factory) to confirm
-// they behave correctly end-to-end at the provider boundary.
+// covered by `test/project/lru_policy_test.dart`; this test wires it and the
+// registry through the real Riverpod providers (with a stubbed session
+// factory) to confirm they behave correctly at the provider boundary.
 //
 // Note: we track evictions via the registry's `onEvict` callback rather than
 // the session's `onClose`, because the `projectSessionProvider` family is

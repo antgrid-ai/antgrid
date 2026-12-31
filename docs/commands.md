@@ -48,6 +48,12 @@ npm run sym -- <Symbol>      # locate a symbol across ALL workspaces, defs split
                              # flags: --defs  --ts | --dart | --all  --json
 ```
 
+## Duplicate-code check
+
+`npm run dup-check -- <path>` limits the check to one directory (`dup-check:tests` for tests). The
+threshold is a percentage of what was scanned, so a narrow run can fail where the full one passes:
+read the list of clones there, not the exit code.
+
 ## Bridge CLI
 
 ```bash

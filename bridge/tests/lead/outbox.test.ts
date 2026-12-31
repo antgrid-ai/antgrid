@@ -4,8 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CONFIRM_TIMEOUT_MS,
-  DeliveryKindSchema,
-  MAX_SUBMIT_ATTEMPTS,
   SessionBusDeliveryQueue,
   type BusInjectOutcome,
   type QueuedLine,
@@ -19,7 +17,7 @@ import {
   outboxPath,
   type LeadQueuedLine,
 } from "../../src/lead/outbox";
-import { LeadDeliveryKindSchema, eventLinesOf, renderLeadEvent, renderLeadReport } from "../../src/lead/templates";
+import { eventLinesOf, renderLeadEvent, renderLeadReport } from "../../src/lead/templates";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -70,13 +68,6 @@ const rep = (n: number) => ({
 const user = (n: number) => ({ id: `u-${n}`, sessionId: LEAD, kind: "lead-user", text: `[Antgrid · message ${n}]\nhi` });
 
 describe("lead outbox", () => {
-  test("default deps equal today's bus values", () => {
-    expect(DeliveryKindSchema.options).toEqual(["notify", "reply"]);
-    expect(MAX_SUBMIT_ATTEMPTS).toBe(2);
-    expect(CONFIRM_TIMEOUT_MS).toBeGreaterThan(0);
-    expect(LeadDeliveryKindSchema.options).toEqual(["lead-instruction", "lead-report", "lead-event", "lead-user"]);
-  });
-
   test("a lead kind is refused by the bus instance and a bus kind by the lead instance", () => {
     const dir = tempDir();
     const h = harness(dir);

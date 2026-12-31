@@ -26,6 +26,14 @@ export function task(over: Record<string, unknown> = {}): LeadTask {
   });
 }
 
+/** A session of the user's whose restart failed, with everything only the bridge may keep. */
+export function failedHandOver(over: Record<string, unknown> = {}) {
+  return {
+    sessionId: "u1", name: "Login fix", tool: "claude-code", step: "planned", since: 4,
+    failed: { code: "HAND_OVER_FAILED", message: "It did not start." }, branch: "BRANCH-BODY", instruction: "INSTRUCTION-BODY", cancelled: true, ...over,
+  };
+}
+
 export function approval(over: Record<string, unknown> = {}): LeadApproval {
   return LeadApprovalSchema.parse({
     id: uid(), taskId: "t", kind: "worker_prompt", command: "make lint", hard: false,

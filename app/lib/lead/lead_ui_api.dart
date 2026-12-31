@@ -8,11 +8,13 @@ import '../models/agent_descriptor.dart';
 import '../models/lead_open_cards.dart'
     show leadApprovalPinned, leadNeedsYouPinned;
 import '../models/lead_state.dart';
+import '../models/memory.dart' show MemoryTarget;
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/session_target.dart';
 import '../models/workspace_view.dart';
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
+import '../project/project_session.dart';
 import '../project/project_session_registry.dart' show projectSessionProvider;
 import '../providers/agent_transport.dart';
 import '../providers/lead.dart';
@@ -55,10 +57,18 @@ bool leadTaskFinished(LeadTaskModel t) =>
 bool leadTaskActive(LeadTaskModel t) =>
     t.state != LeadTaskState.draft && !leadTaskFinished(t);
 
+/// Whether the session this task continued is the user's again. Nobody is left
+/// to run it then, and the bridge refuses to resume or reopen it.
+bool leadTaskReleased(LeadTaskModel t) =>
+    t.handOver?.step == LeadHandOverStep.released;
+
 /// A task a message can be aimed at. A finished one still takes a change, a
-/// merge or a pull request until it is marked done.
+/// merge or a pull request until it is marked done, unless its session was
+/// given back.
 bool leadTaskTakesMessages(LeadTaskModel t) =>
-    t.state != LeadTaskState.draft && t.state != LeadTaskState.cancelled;
+    t.state != LeadTaskState.draft &&
+    t.state != LeadTaskState.cancelled &&
+    !(t.state == LeadTaskState.done && leadTaskReleased(t));
 
 /// The tasks a message can be aimed at: open ones in the bridge's order, then
 /// the finished ones.
@@ -66,7 +76,7 @@ List<LeadTaskModel> leadMessageTargets(LeadStateModel s) => [
   for (final t in s.tasks)
     if (leadTaskActive(t)) t,
   for (final t in s.tasks)
-    if (t.state == LeadTaskState.done) t,
+    if (t.state == LeadTaskState.done && leadTaskTakesMessages(t)) t,
 ];
 
 /// Whether any task got past its draft: until one has, the workers' settings
@@ -120,7 +130,10 @@ typedef LeadRequestFn = Future<LeadOutcome> Function(Map<String, Object?> action
 /// session is still resolving.
 final leadRequestFnProvider = Provider<LeadRequestFn?>((ref) {
   final session = focusedSessionOrNull(ref);
-  if (session == null) return null;
+  return session == null ? null : _requestOn(session);
+});
+
+LeadRequestFn _requestOn(ProjectSession session) {
   final service = session.leadService;
   return (action) async {
     if (session.isClosed) return const LeadUnreachable();
@@ -139,7 +152,7 @@ final leadRequestFnProvider = Provider<LeadRequestFn?>((ref) {
       return const LeadUnreachable();
     }
   };
-});
+}
 
 /// The machine key the Lead support map is written under for the focused
 /// project: [kLocalMachineKey] for a local project, else the machine uuid.
@@ -149,6 +162,14 @@ String? _focusedMachineKey(SessionTarget? target) => switch (target) {
   RemoteProject(:final machineUuid) => machineUuid,
   RemoteTarget(:final agentDeviceId) => baseDeviceUuid(agentDeviceId),
 };
+
+/// The machine whose custom instructions the focused project's orchestrator
+/// reads; null when no project is focused.
+final focusedInstructionsTargetProvider = Provider<MemoryTarget?>((ref) {
+  final key = _focusedMachineKey(ref.watch(selectedTargetProvider));
+  if (key == null) return null;
+  return MemoryTarget.machine(machineId: key == kLocalMachineKey ? null : key);
+});
 
 /// Whether the focused project's machine can run a Lead; the one app-side gate.
 final focusedLeadSupportedProvider = Provider<bool>((ref) {
@@ -282,6 +303,23 @@ class LeadActions {
     ref.read(leadRequestFnProvider),
   );
 
+  /// For an action on any project's row, which need not be the focused one.
+  static Future<LeadActions> forEntry(
+    ProviderContainer container,
+    AppToaster? toaster,
+    String entryId,
+  ) async {
+    if (entryId == container.read(selectedRegistrationIdProvider)) {
+      final focused = container.read(leadRequestFnProvider);
+      if (focused != null) return LeadActions._(toaster, focused);
+    }
+    final session = await warmServiceFor(container, entryId, (s) => s);
+    return LeadActions._(
+      toaster,
+      session == null ? null : _requestOn(session),
+    );
+  }
+
   final AppToaster? _toaster;
   final LeadRequestFn? _request;
 
@@ -337,10 +375,16 @@ class LeadActions {
   Future<List<LeadKeptCopy>?> keptCopies(String taskId) =>
       _readKeptCopies(_request, taskId);
 
-  Future<LeadOutcome> say(String text, {String? targetTaskId}) => send({
+  /// The bridge refuses [handOverSessionId] together with a [targetTaskId].
+  Future<LeadOutcome> say(
+    String text, {
+    String? targetTaskId,
+    String? handOverSessionId,
+  }) => send({
     'kind': LeadActionKind.say,
     'text': text,
     'targetTaskId': ?targetTaskId,
+    'handOverSessionId': ?handOverSessionId,
   });
 
   Future<LeadOutcome> rebindMessage(String userMessageId, String? taskId) =>
@@ -517,6 +561,17 @@ class LeadActions {
 
   Future<LeadOutcome> returnToLead(String sessionId) =>
       send({'kind': LeadActionKind.returnToLead, 'sessionId': sessionId});
+
+  /// Gives a handed-over session back to the user.
+  Future<LeadOutcome> takeBack(String sessionId) =>
+      send({'kind': LeadActionKind.takeBack, 'sessionId': sessionId});
+
+  /// Skips the wait for the open turn, and tries again after a failure.
+  Future<LeadOutcome> handOverNow(String taskId) =>
+      send({'kind': LeadActionKind.handOverNow, 'taskId': taskId});
+
+  Future<LeadOutcome> cancelHandOver(String taskId) =>
+      send({'kind': LeadActionKind.cancelHandOver, 'taskId': taskId});
 
   Future<LeadOutcome> resetStore() =>
       send({'kind': LeadActionKind.resetStore});
@@ -862,7 +917,9 @@ String? leadCloseAskBranchLine(
 /// answers, that is the more serious of the two.
 String leadCloseLabel(LeadTaskModel task, LeadClosePreviewView? preview) {
   if (task.state != LeadTaskState.cancelled) return kLeadMarkDone;
-  final removes = preview == null ? !task.noBranch : preview.removable > 0;
+  final removes = preview == null
+      ? !task.noBranch && task.handOver == null
+      : preview.removable > 0;
   return removes ? kLeadRemoveCopy : kLeadRemoveFromList;
 }
 

@@ -8,9 +8,13 @@ import {
   GET_STATE_RESULT_CHARS,
   LeadRefusal,
   hasAnswer,
+  isHandedOver,
+  sharesProjectFolder,
+  workerPlace,
   type LeadDoneRecord,
   type LeadAnswer,
   type LeadAnswers,
+  type LeadHandOver,
   type LeadStoreState,
   type LeadTask,
   type LeadWorker,
@@ -21,11 +25,13 @@ import { autoCloseDueAt } from "../cleanup-rules";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions } from "../decisions";
 import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
 import { openUserWaits } from "../lead-advert";
+import { readCustomInstructions } from "../../custom-instructions";
 import type { LeadCtx } from "../service";
 import { lastReportAt, queuedCause, slotUsage } from "../slots";
 import { stopAt } from "../stops";
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, openTodoItems, positionOf } from "../todo-order";
-import { inProjectFolder, isUntriaged, type Result } from "./tasks";
+import { handOverWaitsFor } from "./hand-over";
+import { currentBranch, isUntriaged, type Result } from "./tasks";
 
 const DIRTY_FILES_MAX = 50;
 /** Stands for changed files git could not list; never a count of one. */
@@ -75,16 +81,18 @@ async function workerFacts(ctx: LeadCtx, task: LeadTask, w: LeadWorker): Promise
     wantRunning: w.wantRunning,
     inControl: w.inControl !== undefined,
   };
-  if (inProjectFolder(w)) {
+  if (workerPlace(w) === "read_only_folder") {
     // The folder is the user's: its commits and changes are not this worker's, so they say nothing about it.
     return { workerId: w.sessionId, tool: w.tool, branch: null, folder: "works in the project folder, no branch", ...lastReport, ...session };
   }
   const base = task.base?.branch;
+  const handedOver = isHandedOver(w);
   const cwd = w.profile.checkoutPath;
-  const [head, counts, status] = await Promise.all([
+  const [head, counts, status, liveBranch] = await Promise.all([
     ctx.git(cwd, ["rev-parse", "HEAD"]),
     base ? ctx.git(cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(undefined),
     ctx.git(cwd, ["status", "--porcelain=v1", "-uall"]),
+    handedOver ? currentBranch(ctx, cwd) : Promise.resolve(w.branch),
   ]);
   let behind = 0;
   let ahead = 0;
@@ -97,16 +105,24 @@ async function workerFacts(ctx: LeadCtx, task: LeadTask, w: LeadWorker): Promise
   return {
     workerId: w.sessionId,
     tool: w.tool,
-    branch: w.branch,
+    branch: liveBranch,
+    ...(handedOver ? { handedOver: true, folder: `the user's own session, in ${sharesProjectFolder(w) ? "their project folder, so what follows may include other work" : "its own copy"}` } : {}),
     headSha: head.exitCode === 0 ? head.stdout.trim() : null,
-    aheadOfBase: ahead,
-    behindBase: behind,
+    // A session of the user's was cut from no base the task knows.
+    ...(handedOver ? {} : { aheadOfBase: ahead, behindBase: behind }),
     dirtyFiles: changed.slice(0, DIRTY_FILES_MAX),
     ...(changed.length > DIRTY_FILES_MAX ? { moreDirtyFiles: changed.length - DIRTY_FILES_MAX } : {}),
     ...lastReport,
     ...session,
   };
 }
+
+const handOverView = (ctx: LeadCtx, h: LeadHandOver): Row => ({
+  sessionId: h.sessionId,
+  step: h.step,
+  ...(h.step === "waiting" ? { waitingFor: handOverWaitsFor(ctx, h) } : {}),
+  ...(h.failed ? { failed: h.failed } : {}),
+});
 
 async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType<typeof openUserWaits>, task: LeadTask) {
   const workers = await Promise.all(
@@ -144,6 +160,7 @@ async function taskRecord(ctx: LeadCtx, state: LeadStoreState, waits: ReturnType
     ...(stopped ? { atStop: { goalId: stopped.id, kind: stopped.stop!.kind } } : {}),
     ...(hasAnswer(task) ? { answerKept: true } : {}),
     ...(task.noBranch ? { noBranch: true, folder: "works in the user's project folder, no branch, changes nothing" } : {}),
+    ...(task.handOver ? { handOver: handOverView(ctx, task.handOver) } : {}),
     ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
     stall: { noProgressTurnEnds: task.stall.noProgressTurnEnds },
@@ -191,6 +208,7 @@ function decisionView(d: LeadStoreState["decisions"][number]) {
     id: d.id,
     text: d.text,
     quote: d.quote,
+    userMessageId: d.sourceMessageId,
     ...(d.why ? { why: d.why.quote } : {}),
     scopeBy: d.scopeBy,
     at: d.at,
@@ -247,7 +265,7 @@ const countDirtyFiles = (workers: Row[]): number => {
   return n;
 };
 
-const bareDecision = (d: Row): Row => ({ id: d.id, text: d.text });
+const bareDecision = (d: Row): Row => ({ id: d.id, text: d.text, userMessageId: d.userMessageId });
 
 /** Replaces entries from the end until the whole result fits; returns how many changed. */
 function shrinkFromEnd<T>(list: T[], to: (item: T) => T, result: unknown, limit = LIMIT): number {
@@ -429,8 +447,13 @@ async function overview(ctx: LeadCtx): Promise<Result> {
     recentlyDismissed,
     items: allItems,
   };
+  const read = readCustomInstructions(ctx.deps.abDir);
+  const instructions = read.ok && read.text !== "" ? read : undefined;
+  if (instructions) ctx.customInstructionsShown(instructions.revision);
   const body = {
     nowMs: ctx.now(),
+    // Never cut below: after a handover or a compaction this can be the only copy the Lead has.
+    ...(instructions ? { customInstructions: instructions.text } : {}),
     slots: {
       used: usage.used,
       limit: usage.limit,
@@ -758,6 +781,7 @@ function messageView(m: UserMessage): Row {
     text: m.text,
     ...(m.alsoTaskIds && m.alsoTaskIds.length > 0 ? { alsoTaskIds: m.alsoTaskIds } : {}),
     ...(m.trimmed ? { trimmed: true } : {}),
+    ...(m.handOver ? { handOver: m.handOver } : {}),
   };
 }
 

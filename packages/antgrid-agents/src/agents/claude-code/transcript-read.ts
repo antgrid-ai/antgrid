@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 // Claude Code persists each session's transcript as a JSONL file at
-// ~/.claude/projects/<cwd-slug>/<session-id>.jsonl. The Agent SDK exposes no
+// <projects root>/<cwd-slug>/<session-id>.jsonl. The Agent SDK exposes no
 // transcript-read API (probe-verified), so the driver reads this file directly
 // to backfill history on a cold resume — the on-disk entries are already in
 // claudeResumeReplay's expected shape ({ type, message, uuid }). See
@@ -16,14 +16,27 @@ export function claudeProjectSlug(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
+/** Claude Code cuts a longer slug here and appends a hash of the path. */
+export const CLAUDE_SLUG_MAX = 200;
+
+/** Whether a folder of the projects root is the one Claude Code keeps for `slug`. Without case, because one Windows
+ *  directory can be spelled in several. */
+export function isClaudeProjectFolder(folder: string, slug: string): boolean {
+  const cut = (s: string): string => (slug.length > CLAUDE_SLUG_MAX ? s.slice(0, CLAUDE_SLUG_MAX) : s).toLowerCase();
+  return cut(folder) === cut(slug);
+}
+
 // Bound on replayed entries, mirroring the driver's in-memory HISTORY_MAX_ENTRIES
 // so a long-lived session's backfill can't grow unbounded. Keeps the most recent.
 const MAX_ENTRIES = 500;
 
-function projectsRoot(): string {
+/** CLAUDE_CONFIG_DIR relocates the whole store; ignoring it would miss every session of a user who set it. */
+export function resolveClaudeProjectsRoot(seam: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
+  if (seam) return seam;
+  const configDir = env.CLAUDE_CONFIG_DIR;
   // homedir() resolves to USERPROFILE on Windows, matching buildClaudeEnv's
-  // HOME override — so this points at the same ~/.claude the SDK writes to.
-  return join(homedir(), ".claude", "projects");
+  // HOME override, so this points at the same ~/.claude the SDK writes to.
+  return configDir ? join(configDir, "projects") : join(homedir(), ".claude", "projects");
 }
 
 async function tryRead(path: string): Promise<string | null> {
@@ -126,7 +139,7 @@ function parseTranscript(raw: string): any[] {
 export async function readClaudeTranscript(
   cwd: string,
   sessionId: string,
-  root: string = projectsRoot(),
+  root: string = resolveClaudeProjectsRoot(undefined),
 ): Promise<any[]> {
   const primary = join(root, claudeProjectSlug(cwd), `${sessionId}.jsonl`);
   let raw = await tryRead(primary);

@@ -58,11 +58,6 @@ void main() {
       }
     });
 
-    test('snapshot replies are heavy', () {
-      expect(classifyAbMessageByType('file:tree:children'), MessageTier.heavy);
-      expect(classifyAbMessageByType('preview:snapshot'), MessageTier.heavy);
-    });
-
     test('agent:request-retracted classifies as status', () {
       expect(
         classifyAbMessageByType('agent:request-retracted'),

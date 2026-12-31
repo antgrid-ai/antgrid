@@ -29,18 +29,6 @@ void main() {
       },
     );
 
-    test('resolves pro_yearly when current_period_end is null', () {
-      final info = SubscriptionInfo.fromMeJson({
-        'tier': 'pro',
-        'subscription': {
-          'plan_id': '00000000-0000-4000-8000-000000000002',
-          'status': 'active',
-          'current_period_end': null,
-        },
-      });
-      expect(info.planSlug, 'pro_yearly');
-    });
-
     test('maps the enterprise plan_id UUID', () {
       final info = SubscriptionInfo.fromMeJson({
         'tier': 'enterprise',

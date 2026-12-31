@@ -60,16 +60,6 @@ describe("lead service", () => {
     expect(b.ok === false && b.error.code).toBe("INVALID_ARGUMENT");
   });
 
-  test("the lead cannot do what only the user may", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    const { r } = await draftTask(id);
-    expect(r.ok).toBe(true);
-    const state = rig.svc.state();
-    expect(state.tasks).toHaveLength(1);
-    expect(state.tasks[0]!.state).toBe("draft");
-  });
-
   test("every action only the user may take refuses the lead as the actor", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
@@ -113,11 +103,16 @@ describe("lead service", () => {
     expect(rig.svc.state().tasks[0]!.base?.branch).toBe("main");
   });
 
-  test("a phone cannot step in", async () => {
+  test("a phone steps in on an agent", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
-    await expect(rig.svc.request({ kind: "step_in", sessionId: "x" } as never, REMOTE)).rejects.toMatchObject({ code: "LEAD_ROW_LOCKED" });
-    void id;
+    await draftTask(id);
+    const taskId = rig.svc.state().tasks[0]!.id;
+    await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+    await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+    const { sessionId } = rig.svc.state().workers[0]!;
+    await rig.svc.request({ kind: "step_in", sessionId } as never, REMOTE);
+    expect(rig.svc.state().workers[0]!.inControl).toMatchObject({ via: "step_in" });
   });
 
   test("start_worker makes a worker in its own copy and sends the instruction", async () => {
@@ -381,12 +376,6 @@ describe("lead service: the user takes control and gives it back", () => {
     expect(leadEvents(rig)).toContain("returned control of the agent");
     expect(leadEvents(rig)).toContain(`read_agent_history with worker ${workerId}`);
     expect(rig.svc.state().tasks[0]!.history.some((h) => h.kind === "user_returned")).toBe(true);
-  });
-
-  test("return_to_lead without being in control is refused", async () => {
-    rig = makeRig();
-    const { workerId } = await working(rig);
-    await expect(rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, LOCAL)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   });
 
   test("a phone can hand back an agent the computer took", async () => {

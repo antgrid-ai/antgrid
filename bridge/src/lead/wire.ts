@@ -17,6 +17,8 @@ import {
   type LeadApproval,
   type LeadApprovalWire,
   type LeadDraftWire,
+  type LeadHandOver,
+  type LeadHandOverWire,
   type LeadNeedsYou,
   type LeadStateWire,
   type LeadStoreState,
@@ -49,6 +51,8 @@ const WIRE_LEFT_OUT_MAX = 20;
 const WIRE_CHANGE_SETS_MAX = 5;
 const WIRE_DROPPED_MAX = 20;
 const WIRE_PLAN_TITLES_MAX = 30;
+/** The task ids a message keeps when the frame is too big. */
+const ALSO_TASKS_KEPT = 5;
 
 /** The first words of a message, for the task card's anchor line. The app adds the ellipsis. */
 export function firstWords(text: string): string {
@@ -87,6 +91,12 @@ function wireState(task: LeadTask, needsYouIds: readonly string[], workers: read
   return "working";
 }
 
+function handOverWire(h: LeadHandOver | undefined): { handOver?: LeadHandOverWire } {
+  if (!h) return {};
+  const { tool: _t, branch: _b, instruction: _i, cancelled: _c, failed, ...handOver } = h;
+  return { handOver: { ...handOver, ...(failed ? { failed: { code: failed.code } } : {}) } };
+}
+
 function startedTaskWire(
   task: LeadTask,
   state: LeadStoreState,
@@ -123,6 +133,7 @@ function startedTaskWire(
       ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
     ...(task.noBranch ? { noBranch: true as const } : {}),
+    ...handOverWire(task.handOver),
     ...(task.answeredAt !== undefined ? { reportAt: task.answeredAt } : {}),
     ...(hasAnswer(task) ? { answeredAt: task.answeredAt } : {}),
     ...(task.changes ? { changes: task.changes } : {}),
@@ -251,6 +262,9 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
     }
   }
 
+  // A rule cited by every task would otherwise cost the tasks their goals.
+  if (over(f)) f = { ...f, userMessages: f.userMessages.map((m) => ((m.alsoTaskIds?.length ?? 0) > ALSO_TASKS_KEPT ? { ...m, alsoTaskIds: m.alsoTaskIds!.slice(-ALSO_TASKS_KEPT) } : m)) };
+
   if (!over(f)) return f;
   let size = byteSize(f);
   const tasks = [...f.tasks];
@@ -315,10 +329,10 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
 }
 
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
-  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, todos, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, handOver, todos, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
   const meta = todos ? (({ changes: _c, pending: _p, ...kept }) => kept)(todos) : undefined;
-  return { ...rest, ...(meta ? { todos: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
+  return { ...rest, ...handOverWire(handOver), ...(meta ? { todos: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
 }
 
 function approvalWire(a: LeadApproval): LeadApprovalWire {
@@ -366,6 +380,7 @@ function workerWire(w: LeadWorker, running: boolean, exited: LeadNeedsYou | unde
     tool: w.tool,
     branch: w.branch,
     checkoutKind: w.checkoutKind,
+    ...(w.handedOver ? { handedOver: true as const } : {}),
     running,
     wantRunning: w.wantRunning,
     inControl: w.inControl !== undefined,
@@ -387,6 +402,7 @@ function userMessageWire(m: UserMessage): LeadUserMessageWire {
     ...(m.triage ? { triage: m.triage } : {}),
     ...(m.alsoTaskIds && m.alsoTaskIds.length > 0 ? { alsoTaskIds: m.alsoTaskIds } : {}),
     ...(m.answerTo ? { answerTo: m.answerTo } : {}),
+    ...(m.handOver ? { handOver: { sessionId: m.handOver.sessionId, name: m.handOver.name } } : {}),
   };
 }
 
@@ -661,6 +677,6 @@ export function buildLeadStateWire(input: {
 export function buildLeadTaskDetail(state: LeadStoreState, taskId: string): LeadTaskDetail {
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}. Call get_state to see the current ids.`);
-  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, ...rest } = task;
-  return rest;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, handOver, ...rest } = task;
+  return { ...rest, ...handOverWire(handOver) };
 }

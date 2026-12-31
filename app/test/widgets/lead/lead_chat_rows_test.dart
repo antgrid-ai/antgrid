@@ -273,26 +273,6 @@ void main() {
       expect(container.read(pendingWorkspaceViewProvider)?.value, WorkspaceView.tasks);
     });
 
-    testWidgets('a message that started several tasks counts them all', (
-      tester,
-    ) async {
-      await _mount(
-        tester,
-        _line(
-          _withMessage(
-            leadUserMessageJson(
-              'um1',
-              taskId: 't1',
-              binding: 'lead',
-              alsoTaskIds: ['t3'],
-              triage: leadTriageJson(outcome: 'new_ask', taskIds: ['t3']),
-            ),
-          ),
-        ),
-      );
-      expect(find.text(leadTriageNewTasks(2)), findsOneWidget);
-    });
-
     test('an older to-do a new ask only names is not a new task', () {
       LeadTriageContent? content({String? taskId, String firstMessage = 'um0'}) =>
           _content(
@@ -503,7 +483,7 @@ void main() {
   });
 
   testWidgets('the answer caption quotes the question', (tester) async {
-    await _mount(tester, const LeadAnswerCaption(question: 'Which one?'));
+    await _mount(tester, LeadMessageCaption(leadAnswerTo('Which one?')));
     expect(find.text(leadAnswerTo('Which one?')), findsOneWidget);
   });
 
@@ -541,16 +521,6 @@ void main() {
     await tester.tap(find.text(kLeadCancelTask));
     await tester.pump();
     expect(sent.single['choice'], 'cancel_task');
-  });
-
-  testWidgets('cancel confirm without a base reads the unmerged body', (
-    tester,
-  ) async {
-    await _mount(
-      tester,
-      LeadCancelConfirmCard(needsYou: ny(), task: task()),
-    );
-    expect(find.textContaining("aren't merged"), findsOneWidget);
   });
 
   testWidgets('cancel confirm names the base the detail carries', (
@@ -629,18 +599,6 @@ void main() {
       );
       expect(find.text(kLeadStartedFresh), findsOneWidget);
       expect(find.text(kLeadPreviousChat), findsOneWidget);
-    });
-
-    testWidgets('a fresh start has no link while the previous chat is unknown', (
-      tester,
-    ) async {
-      await _mount(
-        tester,
-        const LeadStartedFreshCaption(),
-        overrides: forkedFrom(null),
-      );
-      expect(find.text(kLeadStartedFresh), findsOneWidget);
-      expect(find.text(kLeadPreviousChat), findsNothing);
     });
   });
 }

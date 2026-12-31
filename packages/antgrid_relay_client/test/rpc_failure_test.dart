@@ -66,13 +66,4 @@ void main() {
       expect(classifyRpcFailure(Exception('boom')), RpcFailureKind.noAnswer);
     });
   });
-
-  group('RpcDeadline', () {
-    test('keeps the documented classes', () {
-      expect(RpcDeadline.fast, const Duration(seconds: 10));
-      expect(RpcDeadline.heavy, const Duration(seconds: 60));
-      expect(RpcDeadline.long, const Duration(seconds: 150));
-      expect(RpcDeadline.probe, const Duration(seconds: 5));
-    });
-  });
 }

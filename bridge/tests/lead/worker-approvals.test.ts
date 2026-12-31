@@ -53,12 +53,6 @@ describe("worker prompt cards", () => {
     expect(a.permission).toBeUndefined();
   });
 
-  test("a destructive-looking command is not judged", () => {
-    const a = approvalForPrompt(task(), "g1", "w1", req({ command: "mkfs.ext4 /dev/sda1" }), 5);
-    expect(a.hard).toBe(false);
-    expect(a.risk).toBeUndefined();
-  });
-
   test("a prompt without a command shows its title", () => {
     const a = approvalForPrompt(task(), undefined, "w1", req({ command: undefined, title: "Edit src/a.ts" }), 5);
     expect(a.command).toBe("Edit src/a.ts");

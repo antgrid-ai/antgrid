@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { claudeResumeReplay } from "../../packages/antgrid-agents/src/agents/claude-code/resume-replay";
 import { claudeProjectSlug, readClaudeTranscript } from "../../packages/antgrid-agents/src/agents/claude-code/transcript-read";
 
@@ -32,6 +32,20 @@ describe("readClaudeTranscript", () => {
 
   it("returns [] when the file does not exist", async () => {
     expect(await readClaudeTranscript(cwd, "missing", root)).toEqual([]);
+  });
+
+  it("reads the store CLAUDE_CONFIG_DIR points at when no root is given", async () => {
+    root = join(root, "projects");
+    seed("s1", [{ type: "user", message: { role: "user", content: "hi" }, uuid: "u1" }]);
+    const before = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = dirname(root);
+    try {
+      expect(await readClaudeTranscript(cwd, "s1")).toHaveLength(1);
+    } finally {
+      root = dirname(root);
+      if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = before;
+    }
   });
 
   it("reads user + assistant entries in order", async () => {

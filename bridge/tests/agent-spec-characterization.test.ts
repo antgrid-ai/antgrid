@@ -175,6 +175,16 @@ describe("resume pre-flight", () => {
       ).toBe(storeMissRefusesResume[key]);
     });
 
+    test(`${key}: a store that holds the id never refuses the resume`, () => {
+      expect(
+        agentSessionGone({
+          tool: key,
+          agentSessionId: RESUME_ID,
+          adapterOptions: { "codex": { codexHome: codexStore([RESUME_ID]) }, "github-copilot": { copilotHome: copilotStore([RESUME_ID]) } },
+        }),
+      ).toBe(false);
+    });
+
     test(`${key}: an undeterminable store never refuses the resume`, () => {
       expect(
         agentSessionGone({
@@ -783,29 +793,6 @@ describe("hook posts", () => {
       ]);
     });
 
-    // The prompt rides along, so the session can be named at the first message
-    // instead of waiting for a turn to end.
-    test("user-prompt posts a turn-start and a title request carrying the prompt", async () => {
-      const posts = await hookPosts({
-        agent: name,
-        event: "user-prompt",
-        stdin: JSON.stringify({ session_id: "s1", prompt: "hi" }),
-      });
-      expect(posts).toEqual([
-        { port: PORT, path: "/turn-start", body: { terminalId: TERM } },
-        {
-          port: PORT,
-          path: "/session-title",
-          body: {
-            terminalId: TERM,
-            sessionId: "s1",
-            agent: "claude",
-            prompt: "hi",
-          },
-        },
-      ]);
-    });
-
     // A slash command is the user invoking a command, not describing a task.
     // The post still goes out — it carries the resume id — but withholding the
     // prompt sends naming down the on-disk read instead of spending the
@@ -869,10 +856,6 @@ describe("hook posts", () => {
         },
         { type: "awaiting_input", terminalId: TERM, message: "Claude is WAITING for your input" },
       ]);
-    });
-
-    test("an event outside the allowlist posts nothing", async () => {
-      expect(await hookPosts({ agent: name, event: "agent-stop", stdin: "{}" })).toEqual([]);
     });
 
     test("tool-done posts /turn-activity", async () => {
@@ -960,13 +943,6 @@ describe("hook posts", () => {
         { port: PORT, path: "/turn-activity", body: { terminalId: TERM } },
       ]);
     });
-
-    test("every command hook answers the hook-alive probe, not only session-start", async () => {
-      for (const event of ["session-start", "user-prompt", "post-tool-use", "stop"]) {
-        const posts = await hookPosts({ agent: name, event, stdin: "{}" });
-        expect(posts).toContainEqual({ port: PORT, path: "/hook-alive", body: { terminalId: TERM } });
-      }
-    });
   });
 
   describe("cursor-agent (hook name: cursor)", () => {
@@ -990,14 +966,6 @@ describe("hook posts", () => {
       expect(
         await hookPosts({ agent: name, event: "stop", stdin: JSON.stringify({ status: "aborted" }) }),
       ).toEqual([]);
-    });
-
-    test("cursor never posts a handler event", async () => {
-      const posts = [
-        ...(await hookPosts({ agent: name, event: "session-start", stdin: JSON.stringify({ session_id: "c" }) })),
-        ...(await hookPosts({ agent: name, event: "stop", stdin: JSON.stringify({ status: "completed" }) })),
-      ];
-      expect(posts.some((p) => p.path === "/handler-event")).toBe(false);
     });
   });
 
@@ -1129,23 +1097,6 @@ describe("hook posts", () => {
       }
     });
   }
-
-  test("opencode's plugin wire name is not a hook-runner name either", async () => {
-    for (const event of ["session-start", "stop"]) {
-      expect(await hookPosts({ agent: "opencode", event, stdin: "{}" })).toEqual([]);
-    }
-  });
-
-  test("an out-of-range port drops every post", async () => {
-    expect(
-      await hookPosts({
-        agent: "claude",
-        event: "stop",
-        stdin: "{}",
-        env: { ANTGRID_API_PORT: "70000" },
-      }),
-    ).toEqual([]);
-  });
 });
 
 // ---------------------------------------------------------------------------

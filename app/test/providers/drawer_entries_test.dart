@@ -220,25 +220,5 @@ void main() {
         expect(LocalProjectEntry(p1).machineUuid, isNull);
       });
     });
-
-    group('applyDrawerOrder', () {
-      test('empty order returns entries unchanged', () {
-        final entries = mergeDrawerEntries(locals: [p1, p2], remotes: [r1]);
-        expect(applyDrawerOrder(entries, const []), entries);
-      });
-
-      test('orders ids first, appends unknowns in source order', () {
-        final entries = mergeDrawerEntries(locals: [p1, p2], remotes: [r1]);
-        // Promote remote, then p2 — p1 not in order, should append at end.
-        final result = applyDrawerOrder(entries, ['r1.proj', 'p2']);
-        expect(result.map((e) => e.id), ['r1.proj', 'p2', 'p1']);
-      });
-
-      test('skips stale ids not present in entries', () {
-        final entries = mergeDrawerEntries(locals: [p1], remotes: [r1]);
-        final result = applyDrawerOrder(entries, ['ghost', 'r1.proj', 'p1']);
-        expect(result.map((e) => e.id), ['r1.proj', 'p1']);
-      });
-    });
   });
 }

@@ -137,9 +137,9 @@ class SessionWorkspaceController extends Notifier<SessionWorkspaceState> {
     if (remembered != null) return _restore(remembered);
 
     final prefs = ref.read(preferencesServiceProvider);
-    // Seed with a ONE-SHOT read, then listen WITHOUT fireImmediately — same
-    // reason as `CollapsedDrawerIdsNotifier`: a fireImmediately callback runs
-    // synchronously inside build(), and writing `state` there throws.
+    // Seed with a ONE-SHOT read, then listen WITHOUT fireImmediately: such a
+    // callback runs synchronously inside build(), and writing `state` there
+    // throws.
     ref.listen(projectPreferencesProvider, (_, next) {
       if (state.initialized) return;
       final loaded = next.value;

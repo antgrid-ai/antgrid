@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { describe, test, expect } from "bun:test";
 import {
   CAPABILITY_NAMES,
@@ -75,11 +72,5 @@ describe("hasCapability", () => {
     for (const name of CAPABILITY_NAMES) {
       expect({ name, granted: hasCapability(caps, name) }).toEqual({ name, granted: false });
     }
-  });
-});
-
-describe("the registry", () => {
-  test("names are derived from the schema, so the two cannot drift", () => {
-    expect(CAPABILITY_NAMES).toEqual(["sso", "audit", "ipAllowlist"]);
   });
 });

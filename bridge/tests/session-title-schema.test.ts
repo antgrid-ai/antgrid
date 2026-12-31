@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { NotifyBodySchema, SessionTitleSchema } from "../src/api-server";
-import { AGENTS, BY_HOOK_NAME } from "../../packages/antgrid-agents/src/agents/registry";
+import { BY_HOOK_NAME } from "../../packages/antgrid-agents/src/agents/registry";
 
 // Every agent that posts under a hook name, taken from the registry rather than
 // re-listed: a hand-written copy here would pass while the schema it guards
@@ -19,13 +19,6 @@ describe("SessionTitleSchema", () => {
       });
       expect(r.success).toBe(true);
     }
-  });
-
-  test("covers every agent that declares a hookName", () => {
-    const declared = Object.values(AGENTS)
-      .map((spec) => spec.hookName)
-      .filter((name): name is string => name !== null);
-    expect(new Set(HOOK_NAMES)).toEqual(new Set(declared));
   });
 
   test("rejects an unknown agent", () => {

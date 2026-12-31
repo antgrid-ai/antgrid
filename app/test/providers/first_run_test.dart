@@ -322,21 +322,6 @@ void main() {
   });
 
   group('firstRunChecklistVisibleProvider + controller persistence', () {
-    test('dismiss hides the checklist and survives a reopen', () async {
-      useInMemoryPrefs();
-      final store = await FirstRunStore.open();
-      final container = ProviderContainer(
-        overrides: [firstRunStoreProvider.overrideWithValue(store)],
-      );
-      addTearDown(container.dispose);
-      expect(container.read(firstRunChecklistVisibleProvider), isTrue);
-
-      container.read(firstRunProvider.notifier).dismissChecklist();
-      expect(container.read(firstRunChecklistVisibleProvider), isFalse);
-      // Fire-and-forget persist has landed in the WithCache cache already.
-      expect((await FirstRunStore.open()).read().checklistDismissed, isTrue);
-    });
-
     test(
       'completion hides the checklist forever, even when signals regress',
       () async {

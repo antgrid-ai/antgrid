@@ -337,6 +337,9 @@ class _HowItsDone extends ConsumerWidget {
         if (taskIds.isEmpty ? w.running : taskIds.contains(w.taskId)) w,
     ];
 
+    // A session the user handed over was their pick and stays in their list.
+    final leadMade = workers.any((w) => !w.handedOver);
+
     Widget row(LeadWorkerModel w) {
       final task = state?.taskById(w.taskId);
       return Padding(
@@ -350,14 +353,14 @@ class _HowItsDone extends ConsumerWidget {
               style: t.typography.heading.copyWith(color: c.textPrimary),
             ),
             if (task != null) Text(task.title, style: _body(t)),
-            if (task?.noBranch ?? false)
+            if ((task?.noBranch ?? false) || w.inProjectFolder)
               Text(
                 kLeadNoBranchApproval,
                 style: _body(t, color: c.textSecondary),
               )
             else if (w.branch != null)
               Text(
-                leadOwnCopy(w.branch!),
+                w.handedOver ? w.branch! : leadOwnCopy(w.branch!),
                 style: _mono(t, color: c.textSecondary),
               ),
             Align(
@@ -382,13 +385,16 @@ class _HowItsDone extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(kLeadHowItsDoneIntro, style: _body(t, color: c.textSecondary)),
-          const SizedBox(height: CarbonSpacing.spacing04),
+          if (leadMade || workers.isEmpty) ...[
+            Text(kLeadHowItsDoneIntro, style: _body(t, color: c.textSecondary)),
+            const SizedBox(height: CarbonSpacing.spacing04),
+          ],
           for (final w in workers) row(w),
-          Text(
-            kLeadHowItsDoneHidden,
-            style: t.typography.helper.copyWith(color: c.textHelper),
-          ),
+          if (leadMade)
+            Text(
+              kLeadHowItsDoneHidden,
+              style: t.typography.helper.copyWith(color: c.textHelper),
+            ),
         ],
       ),
     );

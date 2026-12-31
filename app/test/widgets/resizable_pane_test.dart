@@ -48,11 +48,6 @@ Future<void> pumpPane(WidgetTester tester, {required double ratio}) {
 }
 
 void main() {
-  testWidgets('splits the available width by the ratio', (tester) async {
-    await pumpPane(tester, ratio: 0.5);
-    expect(tester.getSize(find.byKey(_leftKey)).width, _available * 0.5);
-    expect(tester.getSize(find.byKey(_rightKey)).width, _available * 0.5);
-  });
 
   testWidgets('an off-centre ratio splits the same way', (tester) async {
     await pumpPane(tester, ratio: 0.3);

@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { AGENTS } from "antgrid-agents/builtins";
+import { readCustomInstructions } from "../custom-instructions";
 import { errorName } from "../line-key";
 import { sanitizeProvenanceLabel } from "../session-bus/delivery";
 import { logger } from "../logger";
@@ -18,7 +19,7 @@ import { SnapshotLedger } from "../safety/snapshot-ledger";
 import type { SessionLaunchSpec, DeleteSessionOptions } from "../session-manager";
 import type { BusInjectOutcome, QueuedLine, SessionBusDeliveryQueue } from "../session-bus/delivery-queue";
 import type { RemoveWorktreeArgs } from "../worktrees/worktree-manager";
-import type { AbMessage } from "../protocol";
+import type { AbMessage, WorkStatus } from "../protocol";
 import type { LeadCaller } from "./caller";
 import { resolveLeadCaller } from "./caller";
 import {
@@ -59,7 +60,13 @@ import { withoutQuestionReports } from "./withdrawn-reports";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
 import { LeadDoneLog } from "./done-log";
-import { restartedTaskIds, withStateBlock } from "./state-header";
+import {
+  CUSTOM_INSTRUCTIONS_LOST,
+  customInstructionsAfterCompaction,
+  restartedTaskIds,
+  withCustomInstructions,
+  withStateBlock,
+} from "./state-header";
 import { workerModeFor } from "./worker-mode";
 import { stopAhead } from "./stops";
 import { LEAD_EVENT, isTaskDoneLine, renderLeadEvent, renderStopHolds, type EventTaskIds, type LeadEventName } from "./templates";
@@ -73,6 +80,7 @@ import {
   onWorkerRequestRetracted,
   withdrawLeadPrompts,
 } from "./commands/approvals";
+import { cancelHandOver, givenBack, handOverNow, reconcileHandedOver, sweepHandOvers, takeBack } from "./commands/hand-over";
 import { runIdleCheck } from "./commands/idle-check";
 import {
   todoDrop,
@@ -175,8 +183,11 @@ const LEAD_COMPACTION_MAX_MS = 5 * 60_000;
 export interface LeadSessionRow extends LeadRowFields {
   archived?: boolean;
   tool?: string;
+  /** The agent it runs when `tool` is not set: such a session follows the project's own. */
+  agentKey?: string;
   name?: string;
   checkoutId?: string;
+  workStatus?: WorkStatus;
 }
 
 /** The slice of `SessionManager` the service drives; agent-core adapts the real one. */
@@ -192,6 +203,14 @@ export interface LeadSessionsPort {
   delete(id: string, options?: DeleteSessionOptions): boolean | Promise<boolean>;
   isRunning(id: string): boolean;
   isLiveRun(id: string, runId: string): boolean;
+  /** A mode switch or restart is under way, so the session stops and comes back. */
+  isFlipping(id: string): boolean;
+  /** Why the user's own session cannot continue as a chat in `folder`; null when it can. */
+  handOverRefusal(id: string, folder: string): LeadRefusal | null;
+  /** Restarts the session as this task's agent. `record` runs once it has stopped and before it is marked, so a stop that fails leaves nothing recorded. */
+  handOverToLead(id: string, taskId: string, folder: string, record: () => Promise<void>): Promise<void>;
+  /** Stops the session and makes it the user's again. Never throws. */
+  releaseFromLead(id: string, opts: { restart: boolean }): Promise<void>;
 }
 
 export interface LeadWorktreesPort {
@@ -295,6 +314,8 @@ export interface LeadCtx {
   endLeadCompactionWhen(finished: Promise<void>): void;
   endLeadCompaction(): void;
   leadCompacting(): boolean;
+  /** The Lead read this copy of the custom instructions through get_state, not on a line. */
+  customInstructionsShown(revision: string): void;
   /** True when a line handed to the Lead now would be read. */
   leadAvailable(): boolean;
   read(): LeadStoreState;
@@ -311,6 +332,8 @@ export interface LeadCtx {
   queueUser(messageId: string, text: string): void;
   notice(n: LeadNotice): void;
   shuttingDown(): boolean;
+  /** False until start-up recovery has settled. Recovery drops every task's claim, so work that claims a task by itself must not start before. */
+  recovered: boolean;
   resetStore(): Promise<void>;
 }
 
@@ -370,6 +393,10 @@ export class LeadService implements LeadServiceHost {
   private limitTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What the store's `customInstructionsRead` will hold once the writes under way have landed; the next line can go out before they do. */
+  private instructionsRead: { sessionId: string; seen: string | undefined } | undefined;
+  /** The last line handed over with custom instructions on it; `seen` until the Lead has it. */
+  private instructionsLine: { id: string; seen?: string } | undefined;
   private readonly ctx: LeadCtx;
 
   constructor(deps: LeadServiceDeps) {
@@ -395,7 +422,7 @@ export class LeadService implements LeadServiceHost {
       canDeliver: (id) => this.canDeliver(id),
       // The state block is built when the Lead can read the line, so a retry carries a fresh one.
       inject: (line) => {
-        const outcome = deps.inject(withStateBlock(line as LeadQueuedLine, this.store.state(), now()));
+        const outcome = deps.inject(this.withInstructions(withStateBlock(line as LeadQueuedLine, this.store.state(), now())));
         if (outcome !== "refused" && line.id.startsWith(DECISIONS_LINE)) this.ctx.decisionTurns.add(line.sessionId);
         // An agent that does not announce its turns never confirms a line, so the hand-over is all the proof there is.
         if (outcome === "submitted" && line.sessionId === this.currentLeadId()) this.noteLeadRead(line);
@@ -441,10 +468,12 @@ export class LeadService implements LeadServiceHost {
       leadTurn: undefined,
       leadFailures: 0,
       leadHeld: false,
+      recovered: false,
       beginLeadCompaction: () => this.beginLeadCompaction(),
       endLeadCompactionWhen: (finished) => this.endLeadCompactionWhen(finished),
       endLeadCompaction: () => this.endLeadCompaction(),
       leadCompacting: () => this.compactionTimer !== undefined,
+      customInstructionsShown: (revision) => this.noteInstructionsShown(revision),
       leadAvailable: () => this.leadAvailable(),
       read: () => this.store.state(),
       mutate: (fn, opts) => this.mutate(fn, opts),
@@ -545,6 +574,7 @@ export class LeadService implements LeadServiceHost {
     this.recordClosed();
     this.armTimers();
     this.requeueEndedWaits();
+    this.sweepHandOvers();
     const failing = this.store.writeFailing;
     if (!opts.silent || failing !== this.lastWriteFailing) this.notify();
     this.lastWriteFailing = failing;
@@ -568,6 +598,11 @@ export class LeadService implements LeadServiceHost {
     void assignSlots(this.ctx).catch((err) => this.deps.reportError(err, "lead:requeueEndedWaits"));
   }
 
+  private sweepHandOvers(): void {
+    if (this.disposed || this.shutdown || this.store.unreadable) return;
+    sweepHandOvers(this.ctx);
+  }
+
   private canDeliver(id: string): boolean {
     if (this.store.unreadable) return false;
     if (!this.deps.delivery.busDeliverable(id)) return false;
@@ -577,7 +612,9 @@ export class LeadService implements LeadServiceHost {
       return !this.settling(id);
     }
     const worker = state.workers.find((w) => w.sessionId === id);
-    if (!worker) return true;
+    // A marked session nobody here knows is not the Lead's to write to, nor is one that was already given back.
+    if (!worker) return this.deps.sessions.get(id)?.leadHandedOver !== true;
+    if (givenBack(this.ctx, worker)) return false;
     if (state.lead?.status !== "running") return false;
     const task = state.tasks.find((t) => t.id === worker.taskId);
     if (!task || task.state !== "working" || task.hold) return false;
@@ -790,9 +827,12 @@ export class LeadService implements LeadServiceHost {
       case "answer_approval": return answerApproval(c, u, a);
       case "answer_needs_you": return answerNeedsYou(c, u, a);
       case "drop_goal": return dropGoal(c, u, a.goalId);
-      case "step_in": return stepIn(c, u, client, a);
+      case "step_in": return stepIn(c, u, a);
       case "return_to_lead": return returnToLead(c, u, a);
       case "list_branches": return listBranches(c);
+      case "take_back": return takeBack(c, u, a);
+      case "hand_over_now": return handOverNow(c, u, a);
+      case "cancel_hand_over": return cancelHandOver(c, u, a);
       case "view": return this.view(a.visible, client);
       case "get_task": return getTaskAction(c, a);
       case "list_done": return { ...this.doneLog.page(a.offset, a.limit) };
@@ -899,11 +939,63 @@ export class LeadService implements LeadServiceHost {
     // Not delivered if the turn changed something: the Lead may already have acted on it.
     const retry = turn?.line !== undefined && turn.changes === 0 ? turn.line : undefined;
     if (unavailable) this.ctx.leadHeld = true;
-    if (retry) this.ctx.outbox.requeueFront(sessionId, retry);
+    if (retry) {
+      // The failed turn may or may not have left the copy in the conversation.
+      if (this.instructionsLine?.id === retry.id) this.setInstructionsRead(sessionId, CUSTOM_INSTRUCTIONS_LOST);
+      this.ctx.outbox.requeueFront(sessionId, retry);
+    }
     if (unavailable) this.becomeUnavailable(unavailable, outcome, at);
     else if (retry) this.unseeQuestions(retry);
     // Nothing to read again, and a turn that failed did not pass on the question: it could not finish.
     else this.passHeldQuestions(at, false, "lead_unavailable");
+  }
+
+  onLeadCompacted(sessionId: string): void {
+    if (this.disposed || this.store.unreadable || !this.isCurrentLeadRow(sessionId)) return;
+    const seen = this.instructionsSeen(sessionId);
+    const left = customInstructionsAfterCompaction(seen);
+    if (left !== seen) this.setInstructionsRead(sessionId, left);
+    // A line on its way in can be summarised with the rest before the Lead reads it.
+    const sent = this.instructionsLine;
+    if (sent?.seen !== undefined) sent.seen = customInstructionsAfterCompaction(sent.seen);
+  }
+
+  onLeadConversationStarted(sessionId: string): void {
+    if (this.disposed || this.store.unreadable || !this.isCurrentLeadRow(sessionId)) return;
+    this.instructionsLine = undefined;
+    if (this.instructionsSeen(sessionId) !== undefined) this.setInstructionsRead(sessionId, undefined);
+  }
+
+  private instructionsSeen(sessionId: string): string | undefined {
+    if (this.instructionsRead?.sessionId === sessionId) return this.instructionsRead.seen;
+    const lead = this.store.state().lead;
+    return lead?.sessionId === sessionId ? lead.customInstructionsRead : undefined;
+  }
+
+  private setInstructionsRead(sessionId: string, seen: string | undefined): void {
+    this.instructionsRead = { sessionId, seen };
+    void this.mutate((d) => {
+      if (d.lead?.sessionId !== sessionId) return;
+      if (seen === undefined) delete d.lead.customInstructionsRead;
+      else d.lead.customInstructionsRead = seen;
+    }, { silent: true }).catch((err) => this.deps.reportError(err, "lead:setInstructionsRead"));
+  }
+
+  /** Without this, a copy the Lead has only from get_state could be removed or
+   *  changed back and no later line would tell it so. */
+  private noteInstructionsShown(revision: string): void {
+    const id = this.currentLeadId();
+    if (id === undefined) return;
+    const seen = this.instructionsSeen(id);
+    if (seen !== revision && seen !== CUSTOM_INSTRUCTIONS_LOST) this.setInstructionsRead(id, CUSTOM_INSTRUCTIONS_LOST);
+  }
+
+  private withInstructions(line: LeadQueuedLine): LeadQueuedLine {
+    if (line.sessionId !== this.currentLeadId()) return line;
+    const added = withCustomInstructions(line, readCustomInstructions(this.deps.abDir), this.instructionsSeen(line.sessionId));
+    if (added.seen !== undefined) this.instructionsLine = { id: line.id, seen: added.seen };
+    else if (this.instructionsLine?.id === line.id) this.instructionsLine = undefined;
+    return added.line;
   }
 
   private beginLeadCompaction(): void {
@@ -1153,6 +1245,10 @@ export class LeadService implements LeadServiceHost {
     return w ? { ...w.profile, mode: workerModeFor(state, w) } : undefined;
   }
 
+  get storeUnreadable(): boolean {
+    return this.store.unreadable !== null;
+  }
+
   guardContext(): LeadGuardContext {
     return {
       taskClosed: (taskId) => {
@@ -1187,10 +1283,16 @@ export class LeadService implements LeadServiceHost {
       if (w) this.ctx.idleTold.delete(w.taskId);
     }
     for (const id of released) this.ctx.outbox.drain(id);
+    this.sweepHandOvers();
   }
 
   /** The line is the Lead's now, so a question it carries has been put in front of it. */
   private noteLeadRead(line: QueuedLine): void {
+    const sent = this.instructionsLine;
+    if (sent?.id === line.id && sent.seen !== undefined) {
+      this.setInstructionsRead(line.sessionId, sent.seen);
+      delete sent.seen;
+    }
     // Not filtered on leadSeenAt here: a failed turn's unseeing can still be waiting
     // for the lock, and skipping on the mark it is about to clear would leave the
     // question held after the Lead has read it. Mutations apply in order.
@@ -1203,7 +1305,9 @@ export class LeadService implements LeadServiceHost {
   }
 
   drainOutbox(): void {
-    if (!this.store.unreadable) this.ctx.outbox.drainAll();
+    if (this.store.unreadable) return;
+    this.ctx.outbox.drainAll();
+    this.sweepHandOvers();
   }
 
   // -- lifecycle -----------------------------------------------------------
@@ -1249,6 +1353,7 @@ export class LeadService implements LeadServiceHost {
     await step("toolAvailability", () => this.deps.refreshToolAvailability?.());
     await step("checkLeadTool", () => this.checkLeadTool());
     await step("recover", () => this.recover());
+    this.ctx.recovered = true;
     await step("startLead", async () => {
       const lead = this.store.state().lead;
       // A paused Lead is a live session that only receives nothing, so it comes back too.
@@ -1479,7 +1584,12 @@ export class LeadService implements LeadServiceHost {
   /** In the order that keeps its claims honest: adopt, recover, clear claims,
    *  withdraw questions nobody can answer any more, resume, tidy, tell the Lead. */
   private async recover(): Promise<void> {
-    const rows = this.deps.sessions.list().filter((r) => typeof r.leadTaskId === "string" && r.leadTaskId !== "unreadable");
+    try {
+      await reconcileHandedOver(this.ctx);
+    } catch (err) {
+      this.deps.reportError(err, "lead:reconcileHandedOver");
+    }
+    const rows = this.deps.sessions.list().filter((r) => !r.leadHandedOver && typeof r.leadTaskId === "string" && r.leadTaskId !== "unreadable");
     const known = new Set(this.store.state().workers.map((w) => w.sessionId));
     const orphans: { row: LeadSessionRow; branch: string | null; profile: DriverWorkerProfile; kind: "managed-worktree" | "project" }[] = [];
     for (const row of rows) {

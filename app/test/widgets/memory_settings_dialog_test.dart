@@ -109,19 +109,6 @@ void main() {
     });
   });
 
-  testWidgets('the modal holds no Ab widget', (tester) async {
-    await _mount(tester, _fake());
-    final found = <String>[];
-    void visit(Element element) {
-      final name = element.widget.runtimeType.toString();
-      if (name.startsWith('Ab')) found.add(name);
-      element.visitChildren(visit);
-    }
-
-    tester.element(find.byType(CarbonModal)).visitChildren(visit);
-    expect(found, isEmpty);
-  });
-
   testWidgets('a removed project is not listed', (tester) async {
     final fake = _fake(
       projects: [

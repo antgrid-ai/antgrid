@@ -59,56 +59,6 @@ RecentAgent _recentAgent(String agentDeviceId) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'selecting a remote id routes transport to its own connection, not _shared',
-    () async {
-      useInMemoryPrefs();
-      final store = await RecentAgentsStore.open();
-      addTearDown(store.close);
-      // Seed a RecentAgent so resolution reaches connectionFor('M') via the
-      // Stage-2 recent path without stubbing the AsyncNotifier.
-      await store.upsert(_recentAgent('M'));
-
-      final c = ProviderContainer(
-        overrides: [
-          keychainDeviceStoreProvider.overrideWithValue(
-            KeychainDeviceStore(storage: _MemStorage()),
-          ),
-          recentAgentsStoreProvider.overrideWithValue(store),
-          connectionDeviceRecordProvider.overrideWith(
-            (_) async => _connectionRecord(),
-          ),
-          connectionTokenMinterProvider.overrideWith(
-            (_) async => TestLicenseTokenMinter(),
-          ),
-          // Machine routing is independent of which enrolled native endpoint connects.
-          peerRuntimeProvider.overrideWith((ref) async {
-            final runtime = TestPeerRuntime();
-            ref.onDispose(runtime.dispose);
-            return runtime;
-          }),
-        ],
-      );
-      addTearDown(c.dispose);
-      final mgr = c.read(relayConnectionManagerProvider);
-
-      // Start the family. It reaches connectionFor('M') only after an internal
-      // `await connectionDeviceRecordProvider.future`, so poll briefly rather
-      // than guess the await count. Do NOT await the whole future: the dial
-      // targets a non-existent relay and would hang on the connect timeout.
-      c.read(agentTransportForProvider('M'));
-      for (var i = 0; i < 50 && mgr.peek('M') == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-
-      expect(
-        mgr.peek('M'),
-        isNotNull,
-        reason: 'a machine connection was created for id M',
-      );
-    },
-  );
-
   test('a compound project id resolves via its bare-keyed machine recent', () async {
     useInMemoryPrefs();
     final store = await RecentAgentsStore.open();

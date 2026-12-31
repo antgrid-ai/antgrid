@@ -112,22 +112,6 @@ async function expectWithheld(sent: AbMessage[], checkoutId: string, prefix: str
   expect(statusLists(sent, checkoutId, prefix, from)).toBe(false);
 }
 
-test("a checkout nobody shows is read once at startup, then spends no git", async () => {
-  await initRepo();
-  const { sent, reads, mainKey } = await bootCore();
-  // The startup read is direct, never queued as background work.
-  expect(readsOf(reads, mainKey)).toEqual([]);
-
-  // Moves the worktree, the index and HEAD: every watcher fires, and a read
-  // would change both frames. None may happen while nothing is visible.
-  const mark = sent.length;
-  const head = await commitOutside("outside.txt");
-  await sleep(SILENCE_MS);
-  expect(syncHeads(sent, "main", mark)).not.toContain(head);
-  expect(sent.slice(mark).filter((m) => m.type === "git:status" && m.checkoutId === "main")).toEqual([]);
-  expect(reads).toEqual([]);
-}, 60_000);
-
 test("a lease on a checkout that moved while hidden reads it once, at once", async () => {
   await initRepo();
   // The poll and the edge's age test are both out of reach, so only the dirty

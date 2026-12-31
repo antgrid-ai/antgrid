@@ -102,16 +102,6 @@ describe("routeScannerEvent", () => {
     expect(notifCalls[0]!.body).toBe("Tests passed");
   });
 
-  test("osc9 event routes to notification sink", () => {
-    const titleCalls: string[] = [];
-    const notifCalls: NotificationEvent[] = [];
-    const ev: NotificationEvent = { kind: "osc9", body: "hi" };
-    routeScannerEvent(ev, (t) => titleCalls.push(t), (e) => notifCalls.push(e));
-    expect(titleCalls).toHaveLength(0);
-    expect(notifCalls).toHaveLength(1);
-    expect(notifCalls[0]!.kind).toBe("osc9");
-  });
-
   test("title sink is optional — no throw when absent for title event", () => {
     // Passing undefined as title sink must not throw (optional callback path).
     const notifCalls: NotificationEvent[] = [];

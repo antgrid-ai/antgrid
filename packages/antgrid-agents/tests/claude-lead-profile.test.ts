@@ -291,6 +291,15 @@ test("nativeClaudeArgs keeps an explicit auto", () => {
   expect(nativeClaudeArgs(["--permission-mode", "default"])).toEqual([]);
 });
 
+test("only the lead, fresh or resumed, leaves instruction files out", () => {
+  for (const lead of [{ lead: leadProfile() }, { lead: leadProfile(), resume: "r1" }]) {
+    expect(captureSpawn(lead).options.settings).toHaveProperty("claudeMdExcludes");
+  }
+  for (const other of [{}, { resume: "r1" }, { worker: { mode: "default" as const } }]) {
+    expect(captureSpawn(other).options.settings).toBeUndefined();
+  }
+});
+
 test("createDriver with ctx.lead ignores the augmentation and memory", async () => {
   let memoryCalls = 0;
   const lead = leadProfile();

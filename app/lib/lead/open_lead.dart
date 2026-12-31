@@ -8,13 +8,13 @@ import '../navigation/root_navigator.dart';
 import '../providers/account_machines.dart' show machinePickProvider;
 import '../providers/lead_summary.dart';
 import '../providers/open_target_session.dart';
-import '../providers/open_checkout.dart';
 import '../providers/pending_lead_task.dart';
 import '../providers/project_index.dart' show ProjectView;
 import '../providers/providers.dart';
 import '../providers/recent_sessions.dart';
 import '../providers/visible_surface.dart' show requestAgentPage;
 import '../screens/leads_screen.dart' show openLeadsScreen;
+import '../services/lead_service.dart' show LeadService;
 import 'lead_strings.dart';
 
 /// Seam for tests; production navigates by id through
@@ -27,6 +27,9 @@ typedef OpenLeadSession =
     });
 
 const _kStateWait = Duration(seconds: 10);
+
+/// Shorter, since the Orchestrators screen is there to fall back on.
+const _kProbeWait = Duration(seconds: 5);
 
 /// Opens the Lead chat of [entryId]'s project, optionally with [taskId] open in
 /// its Tasks tab. Returns false when it cannot: after a toast when the
@@ -105,39 +108,61 @@ Future<String?> _leadSessionId(
   String entryId,
   void Function(String) toast,
 ) async {
-  final service = await warmServiceFor(
-    container,
-    entryId,
-    (s) => s.leadService,
-  );
+  final service = await _warmLead(container, entryId);
   if (service == null) {
     toast(kLeadCouldNotReach);
     return null;
   }
-  LeadStateModel? state = service.currentState;
-  if (state == null) {
-    final Future<LeadStateModel?> first = service.stateStream.first;
-    try {
-      state = await first.timeout(_kStateWait, onTimeout: () => null);
-    } catch (_) {
-      state = null;
-    }
-  }
   // A closed Lead still has its row; it opens as a past chat.
-  return state?.lead?.sessionId;
+  return (await firstLeadState(service, _kStateWait))?.lead?.sessionId;
+}
+
+Future<LeadService?> _warmLead(ProviderContainer container, String entryId) =>
+    warmServiceFor(container, entryId, (s) => s.leadService);
+
+/// Null when no state arrives within [wait].
+Future<LeadStateModel?> firstLeadState(
+  LeadService service,
+  Duration wait,
+) async {
+  final now = service.currentState;
+  if (now != null) return now;
+  try {
+    return await service.stateStream.first.timeout(wait);
+  } catch (_) {
+    return null;
+  }
 }
 
 /// "Open lead": the chat when the project has an open Lead, else the Leads
-/// screen on [view]'s machine, where the project's row starts one.
-Future<void> openLeadOrLeadsScreen(
+/// screen on [view]'s machine, where the project's row starts one. Returns
+/// whether the chat opened.
+Future<bool> openLeadOrLeadsScreen(
   BuildContext context,
   ProviderContainer container,
   ProjectView view, {
   required String entryId,
+  OpenLeadSession openSession = openTargetAndFocusSession,
 }) async {
-  if (container.read(leadSummaryProvider)[entryId]?.open == true) {
-    await openLeadChat(context, container, entryId: entryId);
-    return;
+  final summary = container.read(leadSummaryProvider)[entryId];
+  String? sessionId;
+  if (summary == null) {
+    // A machine advertises only the projects it has loaded, so a cold one may
+    // have an open orchestrator all the same.
+    final service = await _warmLead(container, entryId);
+    final state = service == null
+        ? null
+        : await firstLeadState(service, _kProbeWait);
+    if (state?.isOpen ?? false) sessionId = state!.lead!.sessionId;
+  }
+  if (summary?.open == true || sessionId != null) {
+    return openLeadChat(
+      context.mounted ? context : null,
+      container,
+      entryId: entryId,
+      sessionId: sessionId,
+      openSession: openSession,
+    );
   }
   for (final m in view.members) {
     if (m.entryId == entryId) {
@@ -145,9 +170,5 @@ Future<void> openLeadOrLeadsScreen(
     }
   }
   openLeadsScreen(container);
+  return false;
 }
-
-/// Whether [entryId]'s project lives on this machine. Step in and Return are
-/// local-only: a desktop driving a remote machine is not local.
-bool leadEntryIsLocal(WidgetRef ref, String entryId) =>
-    ref.watch(entryIsLocalCheckoutProvider(entryId)).value ?? false;

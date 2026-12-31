@@ -326,18 +326,6 @@ void main() {
     expect(find.text('Select all'), findsNothing);
   });
 
-  testWidgets('ports button badge and name track the open ports', (
-    tester,
-  ) async {
-    usePlatform(TargetPlatform.windows);
-    final handle = tester.ensureSemantics();
-    final container = await loadedRig(tester);
-    await mountLoaded(tester, container);
-
-    expect(find.bySemanticsLabel('Open ports, 1'), findsOneWidget);
-    handle.dispose();
-  });
-
   for (final scale in [1.0, 2.0]) {
     testWidgets('phone toolbar fits 320 px at text scale $scale', (
       tester,

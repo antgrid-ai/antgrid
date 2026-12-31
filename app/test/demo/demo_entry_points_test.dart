@@ -81,14 +81,6 @@ ProviderContainer _containerOf(WidgetTester tester) =>
 // invariant unless every test restores it by hand.
 void main() {
   group('the sign-in screen', () {
-    testWidgets('offers the sample project with no account', (tester) async {
-      final container = await pumpDemoApp(tester);
-
-      expect(find.byType(SignInScreen), findsOneWidget);
-      expect(find.text(_kDemoLink), findsOneWidget);
-      expect(container.read(demoModeProvider), isFalse);
-    });
-
     testWidgets('tapping it opens the demo instead of the workspace', (
       tester,
     ) async {
@@ -286,15 +278,6 @@ void main() {
   });
 
   group('inside the demo', () {
-    testWidgets('the sample data is labelled on every route', (tester) async {
-      await pumpDemoApp(tester, enterDemo: true);
-      await tester.pump(const Duration(milliseconds: 100));
-
-      expect(find.byType(DemoHome), findsOneWidget);
-      expect(find.text(_kDemoBanner), findsOneWidget);
-      expect(find.text('Exit sample'), findsOneWidget);
-    });
-
     testWidgets('Exit sample hands the app back', (tester) async {
       final container = await pumpDemoApp(tester, enterDemo: true);
       await tester.pump(const Duration(milliseconds: 100));

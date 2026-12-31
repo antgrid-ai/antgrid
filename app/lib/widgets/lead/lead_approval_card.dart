@@ -165,10 +165,18 @@ class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
         : onMerge
         ? kLeadBlocksMerge
         : leadBlocksTask(owner.title);
+    final workerId = approval.workerId;
+    final inFolder =
+        workerId != null &&
+        ref.watch(
+          focusedLeadStateProvider.select(
+            (s) => s?.workerBySession(workerId)?.inProjectFolder ?? false,
+          ),
+        );
     // A task's own copy is the usual place, so only the others are named.
     final String? where = owner == null
         ? kLeadApprovalWhereLead
-        : owner.noBranch
+        : owner.noBranch || inFolder
         ? kLeadNoBranchApproval
         : null;
     final place = [?where, ?blocks].join(phone ? '. ' : '\n');

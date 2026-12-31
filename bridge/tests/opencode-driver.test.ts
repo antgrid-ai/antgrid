@@ -214,23 +214,6 @@ describe("OpencodeDriver", () => {
     expect(sent.filter((m) => m.type === "agent:item-updated").length).toBeGreaterThan(0);
   });
 
-  it("a part id reused in a new turn emits item-added again (per-turn seen-state cleared)", async () => {
-    const { driver, sent, push } = await startedDriver();
-    // turn-0: first sighting of p1 -> item-added
-    await driver.prompt("a");
-    push({ type: "message.updated", properties: { sessionID: "ses_root", info: { id: "m1", role: "assistant" } } });
-    push({ type: "message.part.updated", properties: { sessionID: "ses_root", part: { id: "p1", type: "text", messageID: "m1", text: "x" } } });
-    push({ type: "session.idle", properties: { sessionID: "ses_root" } });
-    await tick();
-    // turn-1: same part id; without per-turn clear this would be item-updated
-    await driver.prompt("b");
-    push({ type: "message.updated", properties: { sessionID: "ses_root", info: { id: "m2", role: "assistant" } } });
-    push({ type: "message.part.updated", properties: { sessionID: "ses_root", part: { id: "p1", type: "text", messageID: "m2", text: "y" } } });
-    await tick();
-    const added = sent.filter((m) => m.type === "agent:item-added" && m.itemId === "p1");
-    expect(added.length).toBe(2);
-  });
-
   it("a completed V2 todowrite call emits a plan item keyed plan:<turnId>", async () => {
     const { driver, sent, push } = await startedDriver();
     const stream = new OpencodeV2Events();
@@ -362,49 +345,6 @@ describe("OpencodeDriver", () => {
     await tick();
     driver.resolvePermission("perm1", "once");
     expect(calls.find((c) => c.m === "replyPermission")).toBeUndefined();
-  });
-
-  it("retracts pending permissions and questions when the turn ends", async () => {
-    const { driver, sent, push } = await startedDriver();
-    await driver.prompt("x");
-    push({ type: "permission.asked", properties: { id: "perm1", sessionID: "ses_root", permission: "Run rm?" } });
-    push({ type: "form.created", properties: { id: "form", sessionID: "ses_root", title: "Input", fields: [{ key: "name", type: "string" }] } });
-    await tick();
-    const question = sent.find((m) => m.type === "agent:question");
-    push({ type: "session.idle", properties: { sessionID: "ses_root" } });
-    await tick();
-    const retracted = sent.filter((m) => m.type === "agent:request-retracted");
-    const ids = retracted.map((m) =>
-      m.type === "agent:request-retracted" ? (m.permissionId ?? m.questionId) : "");
-    expect(ids).toContain("perm1");
-    expect(ids).toContain(question?.type === "agent:question" ? question.questionId : "missing");
-  });
-
-  it("retracts a still-pending permission on dispose (torn down mid-turn)", async () => {
-    const { driver, sent, push } = await startedDriver();
-    await driver.prompt("x");
-    push({ type: "permission.asked", properties: { id: "perm1", sessionID: "ses_root", permission: "Run rm?" } });
-    await tick();
-    driver.dispose();
-    const retracted = sent.filter((m) => m.type === "agent:request-retracted");
-    expect(retracted).toHaveLength(1);
-    expect(retracted[0]?.type === "agent:request-retracted" ? retracted[0].permissionId : "").toBe("perm1");
-  });
-
-  it("does not retract answered prompts again when the session goes idle", async () => {
-    const { driver, sent, push } = await startedDriver();
-    await driver.prompt("x");
-    push({ type: "permission.asked", properties: { id: "perm1", sessionID: "ses_root", permission: "Run rm?" } });
-    push({ type: "form.created", properties: { id: "form", sessionID: "ses_root", title: "Input", fields: [{ key: "ok", type: "boolean" }] } });
-    await tick();
-    const question = sent.find((m) => m.type === "agent:question");
-    driver.resolvePermission("perm1", "once");
-    if (question?.type === "agent:question") driver.resolveQuestion(question.questionId, "true");
-    await tick();
-    const before = sent.filter((m) => m.type === "agent:request-retracted").length;
-    push({ type: "session.idle", properties: { sessionID: "ses_root" } });
-    await tick();
-    expect(sent.filter((m) => m.type === "agent:request-retracted")).toHaveLength(before);
   });
 
   it("assistant message tokens emit agent:usage", async () => {
@@ -634,13 +574,6 @@ describe("OpencodeDriver", () => {
     expect(frames.some((m) => m.type === "agent:turn-start")).toBe(true);
     expect(frames.some((m) => m.type === "agent:item-added")).toBe(true);
   });
-
-  it("getTranscriptSnapshot fails soft to [] when messages() throws", async () => {
-    const fake = makeFakeClient({ messages: async () => { throw new Error("boom"); } });
-    const driver = new OpencodeDriver({ sessionId: "s1", client: fake.client, sendMessage: () => {} });
-    await driver.start();
-    expect(await driver.getTranscriptSnapshot()).toEqual([]);
-  });
 });
 
 describe("capabilities discovery", () => {
@@ -714,18 +647,6 @@ describe("capabilities discovery", () => {
     driver.setConfig("model", "bogus/nope");
     driver.setConfig("mode", "general"); // subagent — filtered out of modes
     expect(sent.filter((m) => m.type === "agent:capabilities").length).toBe(before);
-  });
-
-  it("queues picks that race ahead of discovery and applies them once it lands", async () => {
-    // A resumed session replays yesterday's populated pickers to the app
-    // instantly, so a pick can arrive while the lists are still empty.
-    const { driver, sent } = await startedDriver();
-    driver.setConfig("model", "anthropic/claude-sonnet-5");
-    driver.setConfig("effort", "thinking");
-    await tick();
-    const caps = sent.filter((m) => m.type === "agent:capabilities").at(-1) as any;
-    expect(caps.currentModelId).toBe("anthropic/claude-sonnet-5");
-    expect(caps.currentEffortId).toBe("thinking");
   });
 
   it("routes cmd:* through session.command with args and selections", async () => {

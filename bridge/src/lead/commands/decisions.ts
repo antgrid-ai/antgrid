@@ -19,7 +19,7 @@ import { ring } from "../store";
 import type { LeadCtx } from "../service";
 import { renderWorkerDecisionsUpdate } from "../templates";
 import { sendThroughGate } from "./workers";
-import { findTask, messageById, quoteIn, requireUser, unfinishedForGoal, type Actor, type Result } from "./tasks";
+import { findTask, messageById, quoteIn, refuseHeldElsewhere, requireUser, unfinishedForGoal, type Actor, type Result } from "./tasks";
 
 const log = logger.child({ component: "lead" });
 
@@ -120,9 +120,7 @@ export async function recordDecision(
     if (taskId !== null) {
       const task = findTask(d, taskId);
       unfinishedForGoal(task);
-      if (m.taskId !== null && !citesTask(m, taskId)) {
-        throw new LeadRefusal("MESSAGE_NOT_BOUND", "That message belongs to another task.");
-      }
+      refuseHeldElsewhere(d, m, taskId);
     }
 
     const duplicate = findLiveDuplicate(d, { sourceMessageId: m.id, quote: i.quote, scope, taskId });
@@ -162,6 +160,7 @@ export async function recordDecision(
       taskId,
       ...(scope === "project" && i.scopeQuote !== undefined ? { scopeQuote: i.scopeQuote } : {}),
       scopeBy: "lead",
+      ...(taskId !== null && m.taskId !== null && !citesTask(m, taskId) ? { followsMessage: true as const } : {}),
       state: "live",
       ...(old ? { replaces: old.id } : {}),
       at,
@@ -342,6 +341,7 @@ export function adoptDecisions(
       ring.decision(d, own);
     }
     own.taskId = taskId;
+    delete own.followsMessage;
     adopted.push(own.id);
     room--;
   }
@@ -362,24 +362,29 @@ export function releaseTaskDecisions(d: LeadStoreState, taskId: string, onlyLead
 /** A message moved to another task takes along the decisions the Lead scoped
  *  from it, off the tasks it leaves. A task that holds its own copy only because
  *  the Lead named it there keeps it, and a copy that would arrive where the same
- *  rule already is ends instead, so the rule is never listed twice. */
+ *  rule already is ends instead, so the rule is never listed twice. Returns the
+ *  tasks a decision left. */
 export function followMessageDecisions(
   d: LeadStoreState,
   messageId: string,
   fromTaskIds: readonly string[],
   toTaskId: string | null,
   at: number,
-): void {
+): string[] {
   const from = new Set(fromTaskIds);
+  const left = new Set<string>();
   for (const x of d.decisions) {
     if (x.state !== "live" || x.scope !== "task" || x.scopeBy !== "lead" || x.sourceMessageId !== messageId) continue;
-    if (x.taskId === toTaskId || (x.taskId !== null && !from.has(x.taskId))) continue;
+    if (x.taskId === toTaskId || (x.taskId !== null && !from.has(x.taskId) && !x.followsMessage)) continue;
+    if (x.taskId !== null) left.add(x.taskId);
+    delete x.followsMessage;
     if (findLiveDuplicate(d, { sourceMessageId: x.sourceMessageId, quote: x.quote, scope: "task", taskId: toTaskId })) {
       endDecision(x, "dropped", at, "user");
     } else {
       x.taskId = toTaskId;
     }
   }
+  return [...left];
 }
 
 // ---------------------------------------------------------------------------

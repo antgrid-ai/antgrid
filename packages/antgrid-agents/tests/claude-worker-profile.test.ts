@@ -93,8 +93,9 @@ test("a default-mode worker puts its mode on the CLI argv, and an ordinary sessi
 });
 
 // Over stdin, the SDK refuses a Claude Code older than 2.1.326.
-test("a Lead's MCP servers go on the CLI argv", async () => {
+test("a Lead's MCP servers and settings go on the CLI argv", async () => {
   const lead = { instructions: "x", mcp: { command: { binary: "B", preargs: [] }, toolNames: ["status"] }, onReadOnlyViolation: () => {} };
   const argv = await launchedArgv({ lead } as Partial<SpawnClaudeOpts>);
   expect(argv[argv.indexOf("--mcp-config") + 1]).toContain("antgrid_lead");
+  expect(argv[argv.indexOf("--settings") + 1]).toContain("claudeMdExcludes");
 });

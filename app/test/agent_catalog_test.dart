@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:antgrid/lead/lead_capability.dart';
 import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
@@ -121,27 +120,6 @@ void main() {
           'chatCapable': true,
         }),
       );
-    });
-
-    test('descriptors without judgeCapable or handler still parse', () {
-      final d = AgentDescriptor.fromJson({
-        'tool': 'x',
-        'label': 'X',
-        'chatCapable': true,
-        'leadCapable': true,
-      });
-      expect(d, isNotNull);
-      expect(machineSupportsLead([d!]), isTrue);
-    });
-
-    test('toJson carries neither judgeCapable nor handler', () {
-      final json = AgentDescriptor.fromJson({
-        ..._wire('codex'),
-        'judgeCapable': true,
-        'handler': {'terminal': true, 'chat': true},
-      })!.toJson();
-      expect(json.containsKey('judgeCapable'), isFalse);
-      expect(json.containsKey('handler'), isFalse);
     });
 
     test('round-trips through toJson', () {
@@ -334,17 +312,6 @@ void main() {
           descriptor: _d('codex', chatCapable: true),
         ),
         isTrue,
-      );
-    });
-
-    test('is null when neither the target nor the catalog has said', () {
-      expect(
-        agentSupportsChatResolved(
-          const KnownAgent('kilo'),
-          wireChatCapable: null,
-          descriptor: null,
-        ),
-        isNull,
       );
     });
 

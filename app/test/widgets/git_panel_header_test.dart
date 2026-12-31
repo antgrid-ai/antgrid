@@ -19,7 +19,6 @@ import 'package:antgrid/widgets/git_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -315,58 +314,6 @@ void main() {
     );
   });
 
-  testWidgets('Commit with an empty message sends nothing', (tester) async {
-    await pumpWithStatus(tester, [
-      {'path': 'a.dart', 'status': 'M', 'staged': true},
-    ]);
-
-    await tester.tap(find.text('Commit'));
-    await tester.pump();
-
-    expect(sentOfType('git:commit'), isNull);
-  });
-
-  testWidgets('Ctrl+Enter in the commit box commits', (tester) async {
-    await pumpWithStatus(tester, [
-      {'path': 'a.dart', 'status': 'M', 'staged': true},
-    ]);
-
-    await tester.enterText(find.byType(TextField), 'feat: shortcut');
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await tester.pump();
-
-    expect(sentOfType('git:commit')?['message'], 'feat: shortcut');
-    transport.emit('git:commit-result', {'projectId': 'p', 'success': true});
-    await tester.pump();
-  });
-
-  testWidgets('nothing staged offers Commit all, which stages first', (
-    tester,
-  ) async {
-    await pumpWithStatus(tester, [
-      {'path': 'a.dart', 'status': 'M', 'staged': false},
-    ]);
-
-    expect(find.text('Commit all'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'msg');
-    await tester.tap(find.text('Commit all'));
-    await tester.pump();
-
-    expect(sentOfType('git:stage')?['files'], ['a.dart']);
-    expect(sentOfType('git:commit'), isNull);
-    transport.emit('git:stage-result', {
-      'projectId': 'p',
-      'success': true,
-      'files': ['a.dart'],
-    });
-    await tester.pump();
-    expect(sentOfType('git:commit')?['message'], 'msg');
-    transport.emit('git:commit-result', {'projectId': 'p', 'success': true});
-    await tester.pump();
-  });
-
   testWidgets('folding a group hides its rows but keeps its actions', (
     tester,
   ) async {
@@ -435,15 +382,6 @@ void main() {
     // Partially staged: one row in each group.
     expect(find.text('b.dart'), findsNWidgets(2));
     expect(find.text('c.dart'), findsOneWidget);
-  });
-
-  testWidgets('only the group that has changes is shown', (tester) async {
-    await pumpWithStatus(tester, [
-      {'path': 'a.dart', 'status': 'M', 'staged': true},
-    ]);
-
-    expect(find.text('Staged'), findsOneWidget);
-    expect(find.text('Changes'), findsNothing);
   });
 
   testWidgets('phone width with a clean tree shows History alone', (

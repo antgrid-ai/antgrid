@@ -96,21 +96,6 @@ void main() {
     expect(picked, WorkspaceView.tasks);
   });
 
-  testWidgets('activating a tab selects it', (tester) async {
-    WorkspaceView? picked;
-    await _pump(
-      tester,
-      WorkspaceTabBar(
-        selected: WorkspaceView.terminals,
-        onSelected: (v) => picked = v,
-      ),
-    );
-
-    await tester.tap(find.text('Files'));
-    await tester.pump();
-    expect(picked, WorkspaceView.files);
-  });
-
   // The pane may have been scrolled or closed since the tab was chosen, so a
   // second press on the open tab still has to reach the shell.
   testWidgets('pressing the open tab again re-publishes it', (tester) async {

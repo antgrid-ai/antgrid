@@ -84,6 +84,7 @@ const LEAD_CONFIG = {
   "features.in_app_browser": false,
   "features.computer_use": false,
   "features.image_generation": false,
+  "project_doc_max_bytes": 0,
   "mcp_servers.antgrid.enabled": false,
 };
 
@@ -505,6 +506,7 @@ describe("codex worker and ordinary sessions", () => {
         await driver.start(method === "thread/resume" ? "th-r" : undefined);
         const params = fake.calls.find((c) => c.method === method)!.params;
         expect(params).toMatchObject(expected[mode].thread);
+        expect(params.config).not.toHaveProperty("project_doc_max_bytes");
         expect("permissions" in params).toBe(false);
         await driver.prompt("hi");
         const turn = fake.calls.find((c) => c.method === "turn/start")!.params;
@@ -596,6 +598,7 @@ describe("codex worker and ordinary sessions", () => {
     for (const c of [...fake.calls, ...fake2.calls]) {
       expect(JSON.stringify(c.params ?? null)).not.toContain("approvalsReviewer");
       expect(JSON.stringify(c.params ?? null)).not.toContain("windows.sandbox");
+      expect(JSON.stringify(c.params ?? null)).not.toContain("project_doc_max_bytes");
     }
     const turn = fake.calls.find((c) => c.method === "turn/start")!.params;
     expect(turn.permissions).toBe(":workspace");

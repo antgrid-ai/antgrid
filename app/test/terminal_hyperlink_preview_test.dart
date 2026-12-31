@@ -119,12 +119,6 @@ void main() {
       );
     });
 
-    testWidgets('shows the payload verbatim', (tester) async {
-      await _pump(tester, link, const Offset(100, 100));
-
-      expect(_text(tester), link);
-    });
-
     // A readout that normalized would show the user a string the terminal does
     // not contain, on exactly the characters they are here to compare.
     testWidgets('does not normalize the case it was handed', (tester) async {

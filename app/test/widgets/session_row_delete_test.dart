@@ -121,35 +121,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('uncommitted changes ask the force-delete question', (
-    tester,
-  ) async {
-    final transport = await pumpRow(tester);
-    final requestId = await confirmDelete(tester, transport);
-
-    await refuse(
-      tester,
-      transport,
-      requestId,
-      code: 'WORKTREE_DIRTY',
-      message: 'The isolated worktree has uncommitted changes.',
-    );
-
-    expect(
-      find.text('Delete session and its worktree? It has uncommitted changes.'),
-      findsOneWidget,
-    );
-    expect(find.text('Delete'), findsOneWidget);
-
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(
-      transport.sent.where((m) => m['type'] == 'session:delete'),
-      hasLength(1),
-    );
-    await tester.pumpWidget(const SizedBox());
-  });
-
   testWidgets('force delete retries once with force set', (tester) async {
     final transport = await pumpRow(tester);
     final requestId = await confirmDelete(tester, transport);

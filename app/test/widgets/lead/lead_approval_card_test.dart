@@ -20,6 +20,7 @@ Future<void> _pump(
   WidgetTester tester, {
   Map<String, Object?>? approval,
   bool noBranch = false,
+  List<Map<String, Object?>>? workers,
   bool phone = false,
   bool inPanel = false,
   List<Map<String, Object?>>? sent,
@@ -38,7 +39,7 @@ Future<void> _pump(
               t['id'] == 't1' ? {...t, 'noBranch': true} : t,
           ],
         )
-      : leadStateFixture();
+      : leadStateFixture(workers: workers);
   final a = LeadApprovalModel.fromJson(
     Map<String, dynamic>.from(approval ?? leadApprovalJson()),
   )!;
@@ -131,16 +132,6 @@ void main() {
     expect(find.text(kLeadApprovalLeadQuestion), findsOneWidget);
   });
 
-  test('lead_prompt parses with a null or missing task', () {
-    final a = LeadApprovalModel.fromJson(
-      Map<String, dynamic>.from(
-        leadApprovalJson(taskId: null, goalId: null, kind: 'lead_prompt'),
-      ),
-    )!;
-    expect(a.kind, LeadApprovalKind.leadPrompt);
-    expect(a.taskId, isNull);
-  });
-
   testWidgets('a worker request with no goal is never headed Merge in the panel', (
     tester,
   ) async {
@@ -224,6 +215,24 @@ void main() {
     await _pump(tester, noBranch: true);
     expect(find.text('$kLeadNoBranchApproval\n$kLeadBlocksMerge'), findsOneWidget);
   });
+
+  for (final (where, named) in [('project', true), ('worktree', false)]) {
+    testWidgets('a handed-over session in a $where names the folder: $named', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        approval: {...leadApprovalJson(), 'workerId': 'w1'},
+        workers: [
+          {...leadWorkerJson(), 'handedOver': true, 'checkoutKind': where},
+        ],
+      );
+      expect(
+        find.textContaining(kLeadNoBranchApproval),
+        named ? findsOneWidget : findsNothing,
+      );
+    });
+  }
 
   testWidgets('phone puts where and blocks on one line', (tester) async {
     await _pump(tester, phone: true, noBranch: true);

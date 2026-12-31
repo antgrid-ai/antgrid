@@ -682,10 +682,6 @@ void main() {
       },
     );
   });
-
-  test('the editor reuses the saved settings fixture', () {
-    expect(settings['id'], 'review');
-  });
 }
 
 class _FailingSaveHost extends Host {

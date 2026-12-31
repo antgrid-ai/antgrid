@@ -66,8 +66,7 @@ program
     // to act on — and the two costs land on a path the agent blocks on for
     // every tool use: SDK init on entry, and a transport flush before an exit
     // that is otherwise immediate. The field failure this would seem to catch
-    // (a hook that never runs at all — see the MSIX `<Application>` note in
-    // AGENTS.md) is a CreateProcess denial, which no in-process SDK can observe.
+    // (a hook that never runs at all) is a CreateProcess denial, which no in-process SDK can observe.
     const { runHookCli } = await import("./cli/hook");
     await runHookCli(agent, event, payload);
     // Exit explicitly: hooks are advisory and must never linger. An agent that

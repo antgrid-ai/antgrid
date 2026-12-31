@@ -37,7 +37,7 @@ export function buildAgentCatalog(
     },
     approvalPolicyRisk: spec.approvalPolicies.bypass?.risk,
     ...(leadOn && runtime.leadCapable(tool)
-      ? { leadCapable: true }
+      ? { leadCapable: true, leadHandOver: true }
       : { leadCapable: false, leadUnavailable: runtime.leadUnavailable(tool) ?? "no_read_only" }),
   }));
 }

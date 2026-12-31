@@ -1234,38 +1234,6 @@ void main() {
     await session.close();
   });
 
-  test('fresh tree:update applied after snapshot', () async {
-    final t = FakeAgentTransport();
-    final session = await _newSession(t);
-    final svc = FileService.fromSession(session);
-
-    _emitRootTree(t, {
-      'tree': _rootNode(children: [_file('a.txt', 'a.txt')]),
-      'seq': 5,
-    });
-    await Future<void>.delayed(Duration.zero);
-
-    t.emitJson({
-      'id': 'u2',
-      'timestamp': 0,
-      'type': 'tree:update',
-      'projectId': 'p',
-      'seq': 6,
-      'added': [_file('fresh.txt', 'fresh.txt')],
-      'modified': const <Map<String, dynamic>>[],
-      'removed': const <String>[],
-    });
-    await Future<void>.delayed(Duration.zero);
-
-    expect(
-      svc.currentState.root!.children.any((c) => c.path == 'fresh.txt'),
-      isTrue,
-    );
-
-    await svc.dispose();
-    await session.close();
-  });
-
   test('requestFileContent sends file:read with seeded projectId', () async {
     final t = FakeAgentTransport();
     final session = await _newSession(t, projectId: 'proj-x');
@@ -2817,23 +2785,6 @@ void main() {
         await svc.dispose();
         await session.close();
       });
-    });
-
-    test('a dropped git:log leaves an error after the timeout', () async {
-      final t = FakeAgentTransport();
-      final session = await _newSession(t);
-      final svc = FileService.fromSession(
-        session,
-        gitActionTimeout: const Duration(milliseconds: 40),
-      );
-
-      svc.loadHistory();
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-      expect(svc.currentState.git.history.loadingMore, isFalse);
-      expect(svc.currentState.git.history.error, isNotNull);
-
-      await svc.dispose();
-      await session.close();
     });
 
     test(

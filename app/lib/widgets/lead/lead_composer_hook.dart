@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../design/app_toast.dart';
 import '../../lead/lead_primary.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
@@ -14,7 +17,11 @@ import '../../models/lead_state.dart';
 import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
-import '../../providers/providers.dart' show agentSessionStateProvider;
+import '../../providers/lead_hand_over.dart';
+import '../../providers/providers.dart'
+    show agentSessionStateProvider, focusAgentInputProvider;
+import '../../providers/sessions.dart' show freshSessionsStateProvider;
+import '../../utils/platform_utils.dart';
 import '../carbon_confirm.dart';
 import '../transcript/composer_override.dart';
 import 'lead_composer_target.dart';
@@ -53,6 +60,11 @@ class LeadComposerOverride extends ComposerOverride {
   // The phone has no room for the `#` hint.
   @override
   String hintText(BuildContext context) {
+    final entryId = _ref.watch(selectedRegistrationIdProvider);
+    if (entryId != null &&
+        _ref.watch(leadAttachedSessionProvider(entryId)) != null) {
+      return kLeadHandOverPlaceholder;
+    }
     final state = _ref.watch(focusedLeadStateProvider);
     final canPick =
         !leadIsPhone(context) &&
@@ -182,7 +194,12 @@ class LeadComposerOverride extends ComposerOverride {
     int start,
   ) {
     input.deleteText(start, input.lineToCaret.length - start);
-    _ref.read(leadComposerTargetProvider(sessionId).notifier).set(task.id);
+    leadPointComposerAtTask(
+      _ref.container,
+      entryId: _ref.read(selectedRegistrationIdProvider),
+      leadSessionId: sessionId,
+      taskId: task.id,
+    );
     _ref.read(_leadPickerProvider(sessionId).notifier).reset();
   }
 
@@ -202,6 +219,13 @@ class LeadComposerOverride extends ComposerOverride {
   Widget? chip(BuildContext context) {
     final target = _ref.watch(leadComposerTargetProvider(sessionId));
     final state = _ref.watch(focusedLeadStateProvider);
+    final entryId = _ref.watch(selectedRegistrationIdProvider);
+    final attached = entryId == null
+        ? null
+        : _ref.watch(leadAttachedSessionProvider(entryId));
+    if (attached != null) {
+      return _attachedChip(context, entryId!, attached, state);
+    }
     if (target == null || state == null) return null;
     LeadTaskModel? task;
     for (final t in state.tasks) {
@@ -223,6 +247,56 @@ class LeadComposerOverride extends ComposerOverride {
         onRemove: () =>
             _ref.read(leadComposerTargetProvider(sessionId).notifier).set(null),
       ),
+    );
+  }
+
+  Widget? _attachedChip(
+    BuildContext context,
+    String entryId,
+    LeadAttachedSession attached,
+    LeadStateModel? state,
+  ) {
+    final sessions = _ref.watch(freshSessionsStateProvider)?.sessions;
+    final entry = sessions?.firstWhereOrNull(
+      (s) => s.id == attached.sessionId && !s.archived,
+    );
+    // Absence counts only once the list holds this chat's own row; before that
+    // the list has not landed.
+    final gone =
+        entry == null && (sessions?.any((s) => s.id == sessionId) ?? false);
+    final taken =
+        (entry != null && (entry.leadOwned || entry.isLeadRow)) ||
+        leadSessionTask(state, attached.sessionId) != null;
+    final provider = leadAttachedSessionProvider(entryId);
+    if ((gone || taken) && !_ref.read(provider.notifier).sending) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted || _ref.read(provider) != attached) return;
+        _ref.read(provider.notifier).clear();
+        AppToaster.maybeOf(context)?.showMessage(
+          leadErrorText(taken ? 'HAND_OVER_TAKEN' : 'HAND_OVER_NO_SESSION'),
+          kind: ToastKind.error,
+        );
+      });
+      return null;
+    }
+    // Attached after the target was picked, so the session is the newer choice.
+    if (_ref.read(leadComposerTargetProvider(sessionId)) != null) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        _ref.read(leadComposerTargetProvider(sessionId).notifier).set(null);
+      });
+    }
+    return _AttachedSessionChip(
+      key: ValueKey(attached.sessionId),
+      name: entry?.name ?? attached.name,
+      line: leadHandOverAttached(state?.lead?.workerMode),
+      onShown: () {
+        // Not on a phone, where focus raises the keyboard over the chat.
+        if (context.mounted && !isMobilePlatform) {
+          _ref.read(focusAgentInputProvider)?.call();
+        }
+      },
+      onRemove: () => _ref.read(provider.notifier).clear(),
     );
   }
 
@@ -263,15 +337,93 @@ class LeadComposerOverride extends ComposerOverride {
     final container = _ref.container;
     final targetProvider = leadComposerTargetProvider(sessionId);
     final picker = _ref.read(_leadPickerProvider(sessionId).notifier);
-    final target = container.read(targetProvider);
+    final entryId = container.read(selectedRegistrationIdProvider);
+    final attached = entryId == null
+        ? null
+        : container.read(leadAttachedSessionProvider(entryId));
+    // The bridge refuses a message that carries both.
+    final target = attached == null ? container.read(targetProvider) : null;
     final actions = LeadActions.of(context, _ref);
-    final outcome = await actions.say(text, targetTaskId: target);
+    final attachment = attached == null
+        ? null
+        : container.read(leadAttachedSessionProvider(entryId!).notifier);
+    attachment?.sending = true;
+    final LeadOutcome outcome;
+    try {
+      outcome = await actions.say(
+        text,
+        targetTaskId: target,
+        handOverSessionId: attached?.sessionId,
+      );
+    } finally {
+      attachment?.sending = false;
+    }
     if (outcome is! LeadOk) return false;
-    // Only the target this message went to: a new one picked meanwhile stays.
-    if (container.read(targetProvider) == target) {
+    // Only what this message carried: a new pick made meanwhile stays.
+    if (attached != null) {
+      attachment!.clearIf(attached);
+    } else if (container.read(targetProvider) == target) {
       container.read(targetProvider.notifier).set(null);
     }
     picker.reset();
     return true;
+  }
+}
+
+/// The session the next message hands over, with what sending does to it.
+class _AttachedSessionChip extends StatefulWidget {
+  const _AttachedSessionChip({
+    super.key,
+    required this.name,
+    required this.line,
+    required this.onShown,
+    required this.onRemove,
+  });
+
+  final String name;
+  final String line;
+
+  /// Once, after the first frame that shows the chip.
+  final VoidCallback onShown;
+  final VoidCallback onRemove;
+
+  @override
+  State<_AttachedSessionChip> createState() => _AttachedSessionChipState();
+}
+
+class _AttachedSessionChipState extends State<_AttachedSessionChip> {
+  @override
+  void initState() {
+    super.initState();
+    // The composer publishes its focus hook in a frame callback registered
+    // before this one.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onShown();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: CarbonSpacing.spacing03),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CarbonTag(
+            label: widget.name,
+            icon: const CarbonIcon(CarbonIcons.chat),
+            onDismissed: widget.onRemove,
+            dismissLabel: kLeadHandOverRemoveAria,
+          ),
+          const SizedBox(height: CarbonSpacing.spacing02),
+          Text(
+            widget.line,
+            style: t.typography.helper.copyWith(color: t.colors.textSecondary),
+          ),
+        ],
+      ),
+    );
   }
 }

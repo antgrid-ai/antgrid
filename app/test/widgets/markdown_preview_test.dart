@@ -155,27 +155,6 @@ void main() {
     size: 48,
   );
 
-  testWidgets('shows the heading outline beside a wide document', (
-    tester,
-  ) async {
-    widen(tester);
-    await tester.pumpWidget(host(outlined));
-    await tester.pumpAndSettle();
-    expect(find.byType(MarkdownOutline), findsOneWidget);
-    expect(_button('Hide outline'), findsOneWidget);
-  });
-
-  testWidgets('hides the outline when the reader closes it', (tester) async {
-    widen(tester);
-    await tester.pumpWidget(host(outlined));
-    await tester.pumpAndSettle();
-
-    await tester.tap(_button('Hide outline'));
-    await tester.pumpAndSettle();
-    expect(find.byType(MarkdownOutline), findsNothing);
-    expect(_button('Show outline'), findsOneWidget);
-  });
-
   testWidgets('offers no outline for a document with too few headings', (
     tester,
   ) async {

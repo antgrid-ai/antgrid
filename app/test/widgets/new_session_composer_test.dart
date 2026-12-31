@@ -42,7 +42,6 @@ import 'package:antgrid/widgets/new_session/new_session_composer.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:antgrid/widgets/new_session/project_menu.dart';
 
-import '../helpers/carbon_guard.dart';
 import '../helpers/toast_host.dart';
 
 // Fabricated sources follow the pattern used in test/widgets/project_menu_test.dart
@@ -1506,32 +1505,6 @@ void main() {
   // test here: every agent starts on Terminal, and a chat-capable one can be
   // switched to Chat while the rest keep a dead Chat row.
   group('mode control: catalog fallback (no wire chatCapable data)', () {
-    testWidgets('codex agent: defaults to Terminal, Chat selectable', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _host(
-          overrides: [
-            ..._baseOverrides(),
-            newSessionAgentProvider.overrideWith(
-              () => ValueController(const KnownAgent('codex')),
-            ),
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(NewSessionComposer)),
-      );
-      expect(container.read(newSessionModeProvider), 'terminal');
-      expect(_selectedMode(tester), 'terminal');
-
-      await _pickMode(tester, 'chat');
-      expect(container.read(newSessionModeProvider), 'chat');
-      expect(_selectedMode(tester), 'chat');
-    });
-
     testWidgets('claudeCode agent: defaults to Terminal, Chat selectable', (
       tester,
     ) async {
@@ -2092,57 +2065,6 @@ void main() {
   });
 
   group('Carbon surface', () {
-    testWidgets('nothing under the scope is an Ab widget, with every surface '
-        'open', (tester) async {
-      await tester.pumpWidget(
-        _host(
-          overrides: [
-            ..._baseOverrides(
-              target: _project,
-              detection: Future.value(_installed),
-              worktreeSupported: true,
-            ),
-            newSessionAgentProvider.overrideWith(
-              () => ValueController(const KnownAgent('codex')),
-            ),
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(abWidgetsInScope(tester), isEmpty);
-
-      await _openModeMenu(tester);
-      expect(find.text(_chatRowLabel()), findsOneWidget);
-      expect(abWidgetsInScope(tester), isEmpty);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('new-session-agent-selector')));
-      await tester.pumpAndSettle();
-      expect(find.text('Custom'), findsOneWidget);
-      expect(abWidgetsInScope(tester), isEmpty);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
-
-      // The modals are routes, outside the composer's scope: walk each.
-      await tester.tap(find.byKey(const Key('new-session-gear-button')));
-      await tester.pumpAndSettle();
-      expect(find.byType(CarbonModal), findsOneWidget);
-      expect(abWidgetsInScope(tester, scope: find.byType(CarbonModal)), isEmpty);
-
-      await tester.tap(find.byKey(const Key('new-session-gear-yolo')));
-      await tester.pumpAndSettle();
-      expect(find.byType(CarbonModal), findsOneWidget);
-      expect(find.byType(CarbonInlineConfirm), findsOneWidget);
-      expect(abWidgetsInScope(tester, scope: find.byType(CarbonModal)), isEmpty);
-
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Done'));
-      await tester.pumpAndSettle();
-      expect(find.byType(CarbonModal), findsNothing);
-    });
-
     testWidgets('controls keep 44pt targets on iOS', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       try {
@@ -2647,26 +2569,6 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('the status line is shown on mobile too', (tester) async {
-      // The Enter hint is desktop-only, but a cold remote start is a 30s wait
-      // and a phone is where it is most often watched.
-      await tester.pumpWidget(
-        _host(overrides: _baseOverrides(target: _project)),
-      );
-      await tester.pumpAndSettle();
-
-      expect(isMobilePlatform, isTrue);
-      expect(find.byKey(const Key('new-session-status-line')), findsNothing);
-
-      final container = containerOf(tester);
-      begin(container, phase: NewSessionStartPhase.connecting);
-      await settle(tester);
-
-      expect(find.byKey(const Key('new-session-status-line')), findsOneWidget);
-      expect(statusText(tester), 'Starting project…');
-      expect(stopButton(), findsOneWidget);
-    });
-
     /// Mounts the composer with the prompt focused and hands back its node.
     Future<FocusNode> focusedPrompt(WidgetTester tester) async {
       await tester.pumpWidget(
@@ -2939,20 +2841,6 @@ void main() {
         expect(menu.neutral, isTrue, reason: key);
         expect(menu.kind, CarbonButtonKind.ghost, reason: key);
       }
-    });
-
-    testWidgets('the agent trigger leads with the agent brand mark', (
-      tester,
-    ) async {
-      await pumpAt(tester, const Size(1400, 900));
-
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('new-session-agent-selector')),
-          matching: find.byType(AbAgentMark),
-        ),
-        findsOneWidget,
-      );
     });
 
     testWidgets('a custom command has no brand mark', (tester) async {

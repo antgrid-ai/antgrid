@@ -54,6 +54,10 @@ test("memory payloads never enter body-capture diagnostics", () => {
       { type: "memory:result", result: { content: "private finding" } },
       { type: "request", method: "memory.request", params: { op: "export" } },
       { type: "response", result: { records: [{ memory_type: "note", content: "private finding" }] } },
+      { type: "custom-instructions:request", request: { op: "set", text: "private habit", revision: "none" } },
+      { type: "custom-instructions:request", request: { op: "get" } },
+      { type: "request", method: "customInstructions.request", params: { op: "get" } },
+      { type: "response", result: { text: "private habit", revision: "9f86d081884c7d65" } },
     ]) expect(captureBody(JSON.stringify(frame), frame.type)).toBe(BODY_REDACTED_MARKER);
   } finally { armBodyCapture(false, 0); }
 });

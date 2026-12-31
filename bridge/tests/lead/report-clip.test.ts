@@ -67,6 +67,15 @@ describe("clipping a worker's report", () => {
     expect(clipReport(report).split("\n")[0]).toBe(HEAD_LINE);
   });
 
+  test("what was said before the given time is not the report, also inside a replay", () => {
+    const said = (text: string, timestamp: number) => ({ type: "agent:item-added", timestamp, itemId: text, item: { kind: "message", role: "assistant", text } });
+    const old = said("old", 999);
+    const replay = { type: "agent:transcript-replay", timestamp: 5000, frames: [old] };
+    expect(lastAssistantReport([replay, old] as never, 1000)).toBe("");
+    expect(lastAssistantReport([replay, old] as never)).toBe("old");
+    expect(lastAssistantReport([said("new", 1000), old] as never, 1000)).toBe("new");
+  });
+
   test("the marker is replaced by an elision before a citation is searched", () => {
     const text = reportForCitation(clipReport(LONG));
     expect(text).not.toContain("characters left out");

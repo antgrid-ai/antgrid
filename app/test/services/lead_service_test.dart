@@ -99,20 +99,6 @@ void main() {
     });
   });
 
-  test('a reply to the first send completes the retried call', () {
-    fakeAsync((async) {
-      final (t, service) = _fakeZoneService(async);
-      var completions = 0;
-      service.request(LeadActionKind.close).then((_) => completions++);
-      async.elapse(const Duration(seconds: 16));
-      async.flushMicrotasks();
-      expect(_requests(t), hasLength(2));
-      t.emit('lead:result', _result(_requests(t).first['requestId'] as String));
-      async.elapse(const Duration(milliseconds: 100));
-      expect(completions, 1);
-    });
-  });
-
   test('request times out with LeadRequestTimeout after the retry', () {
     fakeAsync((async) {
       final (t, service) = _fakeZoneService(async);

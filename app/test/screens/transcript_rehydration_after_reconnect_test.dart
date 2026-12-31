@@ -100,6 +100,10 @@ void main() {
   testWidgets(
     'a reconnect that rebuilds the ProjectSession re-pulls the transcript',
     (tester) async {
+      // The view is keyed per active session, so its initState is where EVERY
+      // activation path (drill-in, cross-project open, nav restore) converges.
+      // Mounting it must pull the transcript without a hydrate call at the
+      // activation site.
       final cache = await CachedSessionsStore.open();
       final before = FakeAgentTransport()
         ..requestHandler = (_, _) => {'frames': _historyFrames()};

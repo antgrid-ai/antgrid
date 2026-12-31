@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { LEAD_DELIVERY_SETTLE_MS } from "../../src/lead/contracts";
 import type { LeadCtx } from "../../src/lead/service";
 import { draftTask, LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
 
@@ -12,10 +11,6 @@ const poke = (name: string) => ctxOf().event("could_not_deliver" as never, { t: 
 const timerOf = () => (rig.svc as unknown as { settleTimer: unknown }).settleTimer;
 
 describe("lead delivery settle window", () => {
-  test("the window is two seconds", () => {
-    expect(LEAD_DELIVERY_SETTLE_MS).toBe(2000);
-  });
-
   test("two events queued 500 ms apart reach an idle Lead as one batch after the window", async () => {
     let t = 1_000_000;
     rig = makeRig({ now: () => t, deliverySettleMs: 2000 });

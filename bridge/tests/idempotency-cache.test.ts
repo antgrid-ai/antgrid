@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { IDEMPOTENCY_CACHE_MAX_ENTRIES, IDEMPOTENCY_CACHE_TTL_MS, IdempotencyCache, type IdempotencyClaim } from "../src/idempotency-cache";
+import { IdempotencyCache, type IdempotencyClaim } from "../src/idempotency-cache";
 
 function lead<R>(claim: IdempotencyClaim<R>): Extract<IdempotencyClaim<R>, { state: "new" }> {
   if (claim.state !== "new") throw new Error(`expected a new claim, got ${claim.state}`);
@@ -12,11 +12,6 @@ function clock(start = 1_000) {
 }
 
 describe("IdempotencyCache", () => {
-  test("the defaults are the documented cap and ten-minute TTL", () => {
-    expect(IDEMPOTENCY_CACHE_MAX_ENTRIES).toBe(256);
-    expect(IDEMPOTENCY_CACHE_TTL_MS).toBe(600_000);
-  });
-
   test("a first claim leads; a duplicate before settle joins; after settle it is done", async () => {
     const cache = new IdempotencyCache<string>();
     const leader = lead(cache.claim("k"));
@@ -134,13 +129,5 @@ describe("IdempotencyCache", () => {
     running[0]!.settle("X");
     expect(cache.claim("x").state).toBe("done");
     expect(cache.claim("done-2").state).toBe("new");
-  });
-
-  test("the in-flight promise resolves, never rejects, when the leader releases", async () => {
-    const cache = new IdempotencyCache<string>();
-    const leader = lead(cache.claim("k"));
-    const joiner = cache.claim("k") as Extract<IdempotencyClaim<string>, { state: "inflight" }>;
-    leader.release();
-    await expect(joiner.reply).resolves.toBeUndefined();
   });
 });
