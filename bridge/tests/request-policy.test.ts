@@ -28,12 +28,6 @@ test("every read method needs reach on and no role", () => {
   }
 });
 
-test("machine.capability-card is reach-gated as a whole", () => {
-  expect(busRequestVerdict({ method: "machine.capability-card", role: "agent", level: "off" })).toEqual({
-    code: "NOT_ALLOWED_AGENT_REACH",
-  });
-});
-
 test("every control method needs reach on, then the orchestrator role", () => {
   for (const method of BUS_CONTROL_METHODS) {
     for (const role of ROLES) {

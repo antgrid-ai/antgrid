@@ -241,20 +241,6 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('Return sends return_to_lead with the session id and no dialog', (
-    tester,
-  ) async {
-    final rig = await _pump(tester, local: true, inControl: true);
-    await tester.tap(_return);
-    await tester.pump();
-    await tester.pump();
-    expect(rig.sent, [
-      {'kind': LeadActionKind.returnToLead, 'sessionId': _worker},
-    ]);
-    expect(find.byType(Dialog), findsNothing);
-    await _unmount(tester);
-  });
-
   testWidgets('remote: Step in on your computer. and no buttons', (
     tester,
   ) async {

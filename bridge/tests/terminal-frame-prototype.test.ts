@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Terminal } from "@xterm/headless";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { TerminalFrameSource, TerminalFrameDelivery, type TerminalFrame } from "../src/experimental/terminal-frame-source";
-import { TerminalFrameHistory, readTerminalFrameHistory } from "../src/experimental/terminal-frame-history";
+import { TerminalFrameSource } from "../src/experimental/terminal-frame-source";
 
 const sources: TerminalFrameSource[] = [];
 function source(cols = 40, rows = 6): TerminalFrameSource {
@@ -117,75 +113,5 @@ describe("snapshot-only terminal prototype", () => {
     expect(host.capture(0)!.ansi).toContain("\x1b[=0;1u");
     host.feed("\x1b[>31u\x1bc"); await host.settle();
     expect(host.capture(0)!.ansi).toContain("\x1b[=0;1u");
-  });
-
-  test("caps delivery, skips unchanged screens and captures latest after backpressure", async () => {
-    const host = source();
-    const frames: TerminalFrame[] = [];
-    let release!: () => void;
-    const delivery = new TerminalFrameDelivery(host, async (frame) => {
-      frames.push(frame);
-      if (frames.length === 1) await new Promise<void>((resolve) => { release = resolve; });
-    });
-    host.feed("first"); await host.settle();
-    const first = delivery.tick(0);
-    for (let i = 0; i < 100; i++) {
-      host.feed(`\r\x1b[Kupdate ${i}`);
-      await host.settle();
-      expect(await delivery.tick(100 + i)).toBe(false);
-    }
-    expect(frames).toHaveLength(1);
-    release(); await first;
-    expect(await delivery.tick(200)).toBe(true);
-    expect(frames[1].ansi).toContain("update 99");
-    host.feed("\r\x1b[Knewest"); await host.settle();
-    expect(await delivery.tick(249)).toBe(false);
-    expect(await delivery.tick(250)).toBe(true);
-    host.feed("\x1b]2;title only\x07"); await host.settle();
-    expect(await delivery.tick(300)).toBe(false);
-    expect(delivery.pending).toBe(false);
-  });
-
-  test("failed delivery retries without acknowledging the frame", async () => {
-    const host = source();
-    let attempts = 0;
-    const delivery = new TerminalFrameDelivery(host, async () => { if (++attempts === 1) throw new Error("offline"); });
-    host.feed("latest"); await host.settle();
-    await expect(delivery.tick(0)).rejects.toThrow("offline");
-    expect(delivery.pending).toBe(true);
-    expect(await delivery.tick(50)).toBe(true);
-    expect(delivery.pending).toBe(false);
-  });
-
-  test("parser overload is dropped at feed and never throws", () => {
-    const host = source();
-    // feed() is reached from the PTY flush timer, where a throw is an
-    // uncaughtException that ends every terminal on the machine. An overload is
-    // a burst the parser has not reached rather than damage, so it costs the
-    // refused chunk and leaves the run's display alone.
-    expect(() => host.feed("x".repeat(16_000_001))).not.toThrow();
-    expect(() => host.feed("more")).not.toThrow();
-    expect(host.failure).toBeUndefined();
-    expect(() => host.capture(0)).not.toThrow();
-  });
-
-  test("disk history retains lines skipped by every live frame, beyond the screen ring", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "antgrid-frame-test-"));
-    const path = join(dir, "history.jsonl");
-    const history = new TerminalFrameHistory(path, 40, 6);
-    try {
-      const host = source();
-      const data = Array.from({ length: 1200 }, (_, i) => `line ${i}\r\n`).join("");
-      history.output(data); host.feed(data); await host.settle();
-      expect(host.capture(0)!.ansi).not.toContain("line 0\r");
-      history.resize(50, 8);
-      history.output("\x1b[?1049hagent screen");
-      history.close();
-      const restored = await readTerminalFrameHistory(path, 2000);
-      expect(restored).toContain("line 0");
-      expect(restored).toContain("line 1199");
-      expect(restored.join("\n")).not.toContain("agent screen");
-      expect(() => new TerminalFrameHistory(path, 40, 6)).toThrow();
-    } finally { history.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 });

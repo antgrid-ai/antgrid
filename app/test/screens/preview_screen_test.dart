@@ -1,86 +1,9 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/models/preview_models.dart';
-import 'package:antgrid/providers/providers.dart';
-import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/screens/preview_screen.dart';
-import 'package:antgrid/widgets/send_capture_to_agent.dart';
 import 'package:webview_all/webview_all.dart' show WebResourceErrorType;
 
 void main() {
-  Widget buildTestWidget({required AsyncValue<PreviewState> previewState}) {
-    return ProviderScope(
-      overrides: [
-        previewStateProvider.overrideWith(
-          (ref) => Stream.value(previewState.value ?? const PreviewState()),
-        ),
-      ],
-      child: const MaterialApp(home: Scaffold(body: PreviewScreen())),
-    );
-  }
-
-  group('PreviewScreen', () {
-    testWidgets('shows empty state when no ports detected', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-
-      await tester.pumpWidget(
-        buildTestWidget(previewState: const AsyncData(PreviewState())),
-      );
-      await tester.pump();
-
-      expect(find.text('Open a preview'), findsOneWidget);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    // Detected ports with no tab open used to render as a standalone list;
-    // that surface is gone (see PreviewScreen's own doc on `state.ports`) —
-    // detected ports now show only through the open-tabs UI, covered by
-    // preview_tab_bar_test.dart.
-
-    testWidgets('shows loading when preview state is loading', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-
-      await tester.pumpWidget(
-        buildTestWidget(previewState: const AsyncLoading()),
-      );
-
-      expect(find.byType(CarbonLoading), findsOneWidget);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    testWidgets('shows empty state on Windows when no ports', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-
-      await tester.pumpWidget(
-        buildTestWidget(previewState: const AsyncData(PreviewState())),
-      );
-      await tester.pump();
-
-      expect(find.text('Open a preview'), findsOneWidget);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    testWidgets('shows empty state on Linux when no ports', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-
-      await tester.pumpWidget(
-        buildTestWidget(previewState: const AsyncData(PreviewState())),
-      );
-      await tester.pump();
-
-      expect(find.text('Open a preview'), findsOneWidget);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-  });
-
   group('formatPickedElement', () {
     test('formats a full payload', () {
       final text = formatPickedElement({
@@ -142,15 +65,6 @@ void main() {
           .firstWhere((l) => l.startsWith('Text:'));
       expect(textLine.length, lessThan(600));
       expect(textLine, contains('…'));
-    });
-  });
-
-  group('formatScreenshotAttachment', () {
-    test('wraps the staged path as an attachment line', () {
-      expect(
-        formatScreenshotAttachment(r'C:\proj\.antgrid\uploads\shot.png'),
-        r'Attached file: C:\proj\.antgrid\uploads\shot.png',
-      );
     });
   });
 

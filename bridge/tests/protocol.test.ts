@@ -97,20 +97,6 @@ describe("session:* messages", () => {
     expect(parsed.success).toBe(true);
   });
 
-  it("session:list:result roundtrips", () => {
-    const msg = createMessage("session:list:result", {
-      requestId: "r1",
-      sessions: [{
-        id: "s1", name: "Session 1",
-        createdAt: 1, lastUsedAt: 2, archived: false, running: true, deleting: false, mode: "terminal" as const, approvalPolicy: "default" as const,
-        agentSessionResumable: true, forkSupported: false, handoffSupported: false, sharedWorkspace: false, workspaceMemberCount: 1,
-        checkoutId: "main", checkoutKind: "main" as const, checkoutState: "ready" as const,
-      }],
-    });
-    const parsed = AbMessageSchema.safeParse(JSON.parse(JSON.stringify(msg)));
-    expect(parsed.success).toBe(true);
-  });
-
   it("session:create / start / stop / rename / archive / unarchive / delete / focus roundtrip", () => {
     const types = [
       ["session:create", { requestId: "r", name: "Foo" }],

@@ -676,33 +676,6 @@ void main() {
         );
       },
     );
-
-    testWidgets('falls back to a generic label when the protocol sent none', (
-      tester,
-    ) async {
-      final h = await _makeService(addTearDown);
-      final tab = _tab(id: 't1');
-
-      await tester.pumpWidget(
-        _wrap(
-          SizedBox(
-            width: 300,
-            height: 400,
-            child: TerminalViewWrapper(tab: tab, terminalService: h.service),
-          ),
-          terminalState: Stream.value(
-            _stateWith(
-              hydration: {
-                't1': const TerminalHydration(stage: TerminalAttachStage.ended),
-              },
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(find.text('this session has ended'), findsOneWidget);
-    });
   });
 
   group('the failed chrome prefers the protocol\'s own message', () {

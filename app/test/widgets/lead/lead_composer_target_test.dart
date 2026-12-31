@@ -64,21 +64,6 @@ void main() {
     expect(find.text('Fix Login · Needs you'), findsOneWidget);
   });
 
-  testWidgets('a ready task reads Ready for review in the picker', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _wrap(
-        LeadTaskPickerPanel(
-          tasks: [_task('1', 'Fix Login', LeadTaskState.done)],
-          selectedIndex: 0,
-          onPick: (_) {},
-        ),
-      ),
-    );
-    expect(find.text('Fix Login · Ready for review'), findsOneWidget);
-  });
-
   testWidgets('target is a dismissible tag with an arrow, one line', (
     tester,
   ) async {

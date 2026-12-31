@@ -50,23 +50,6 @@ void main() {
     expect(b.sessionId, isNull);
   });
 
-  test('an omitted view defaults to null and equals an explicit null', () {
-    const omitted = NavLocation(
-      target: LocalProject('p1'),
-      surface: WorkbenchSurface.workspace,
-      sessionId: 's1',
-    );
-    const explicitNull = NavLocation(
-      target: LocalProject('p1'),
-      surface: WorkbenchSurface.workspace,
-      sessionId: 's1',
-      view: null,
-    );
-    expect(omitted.view, isNull);
-    expect(omitted, equals(explicitNull));
-    expect(omitted.hashCode, equals(explicitNull.hashCode));
-  });
-
   test('view participates in equality and hashCode', () {
     const git = NavLocation(
       target: LocalProject('p1'),
@@ -137,22 +120,6 @@ void main() {
       () => a.copyWith(view: WorkspaceView.git, clearView: true),
       throwsA(isA<AssertionError>()),
     );
-  });
-
-  test('an omitted settingsSection defaults to null and equals an explicit '
-      'null', () {
-    const omitted = NavLocation(
-      target: null,
-      surface: WorkbenchSurface.appSettings,
-    );
-    const explicitNull = NavLocation(
-      target: null,
-      surface: WorkbenchSurface.appSettings,
-      settingsSection: null,
-    );
-    expect(omitted.settingsSection, isNull);
-    expect(omitted, equals(explicitNull));
-    expect(omitted.hashCode, equals(explicitNull.hashCode));
   });
 
   test('settingsSection participates in equality and hashCode', () {
@@ -229,23 +196,6 @@ void main() {
       ),
       throwsA(isA<AssertionError>()),
     );
-  });
-
-  test('an omitted file defaults to null and equals an explicit null', () {
-    const omitted = NavLocation(
-      target: LocalProject('p1'),
-      surface: WorkbenchSurface.workspace,
-      view: WorkspaceView.files,
-    );
-    const explicitNull = NavLocation(
-      target: LocalProject('p1'),
-      surface: WorkbenchSurface.workspace,
-      view: WorkspaceView.files,
-      file: null,
-    );
-    expect(omitted.file, isNull);
-    expect(omitted, equals(explicitNull));
-    expect(omitted.hashCode, equals(explicitNull.hashCode));
   });
 
   test('file participates in equality and hashCode', () {

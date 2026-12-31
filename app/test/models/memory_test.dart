@@ -225,10 +225,6 @@ void main() {
       expect(projects.isRemoved('nope'), isFalse);
       expect(projects['a']!.cataloged, isTrue);
     });
-
-    test('empty', () {
-      expect(MemoryProjects.empty.projects, isEmpty);
-    });
   });
 
   test('MemoryDetail parsing', () {

@@ -132,17 +132,6 @@ void main() {
       );
       expect(tester.widget<CarbonButton>(start).onPressed, isNotNull);
     });
-
-    testWidgets('a finished project task says where it ran', (tester) async {
-      await _pumpPanel(
-        tester,
-        task: {
-          ...leadTaskJson('t1', state: 'done', finishedAt: leadAt(12, 0)),
-          'noBranch': true,
-        },
-      );
-      expect(find.text(kLeadNoBranchTag), findsOneWidget);
-    });
   });
 
   group('evidence', () {

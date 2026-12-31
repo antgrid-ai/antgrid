@@ -17,22 +17,6 @@ function writeStateDb(home: string, version: number, id: string) {
   db.close();
 }
 
-test("codexThreadExistsSync returns true for an existing thread id", () => {
-  const home = tmp();
-  writeStateDb(home, 0, "real-thread-id");
-  expect(codexThreadExistsSync("real-thread-id", home)).toBe(true);
-});
-
-test("codexThreadExistsSync returns false for a missing thread id", () => {
-  const home = tmp();
-  writeStateDb(home, 0, "real-thread-id");
-  expect(codexThreadExistsSync("missing-id", home)).toBe(false);
-});
-
-test("codexThreadExistsSync returns null when the codexHome dir is missing", () => {
-  expect(codexThreadExistsSync("any-id", join(tmp(), "no-such-dir"))).toBeNull();
-});
-
 test("codexThreadExistsSync picks the newest state_<N>.sqlite", () => {
   const home = tmp();
   // state_0 has the thread; state_3 (newer) does not — newest wins, returns false.

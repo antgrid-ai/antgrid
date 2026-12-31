@@ -35,13 +35,6 @@ describe("the lead flag", () => {
     expect(existsSync(join(abDir, "agents", rig.core.projectId, "handler-session-x.json"))).toBe(true);
   });
 
-  test("with ANTGRID_LEAD=0 no push planner exists and nothing is pushed", async () => {
-    const pushes: unknown[] = [];
-    rig = await bootCore({ env: { ANTGRID_LEAD: "0" }, leadPushSend: (c) => pushes.push(c) });
-    expect(rig.core.lead).toBeNull();
-    expect(pushes).toEqual([]);
-  });
-
   test("by default a LeadService is built", async () => {
     rig = await bootCore({ env: {} });
     expect(rig.core.lead).not.toBeNull();

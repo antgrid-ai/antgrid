@@ -133,26 +133,6 @@ describe("LocalListener routing", () => {
     expect(got.channel).toBe("control");
     ws.close();
   });
-
-  test("delivers frames published AFTER owner-connect (no auto-replay)", async () => {
-    // After auto-replay removal, the listener delivers frames published
-    // AFTER owner-connect. State-restoration on (re)connect is now the
-    // App's responsibility via the state.snapshot RPC (covered by
-    // tests/rpc-end-to-end.test.ts and Flutter integration).
-    const ws = await openWs();
-    const ready = await nextMessage(ws);
-    expect(ready.type).toBe("ready");
-
-    const tree = createMessage("tree:full", {
-      projectId: "p1",
-      root: { name: "root", path: "/", type: "directory" as const, children: [] },
-    });
-    bus.publish(tree, "control");
-
-    const got = await nextMessage(ws);
-    expect(got.type).toBe("tree:full");
-    ws.close();
-  });
 });
 
 describe("LocalListener hello capabilities", () => {

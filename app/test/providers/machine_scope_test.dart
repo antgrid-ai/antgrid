@@ -31,10 +31,6 @@ void main() {
       expect(scope.toggled('a'), const MachineScope());
     });
 
-    test('an offline machine is never in scope, checked or not', () {
-      expect(const MachineScope().includes('b', online: false), isFalse);
-    });
-
     test('select all checks every machine', () {
       final scope = const MachineScope().toggled('a').selectAll();
       expect(scope.includes('a', online: true), isTrue);

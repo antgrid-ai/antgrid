@@ -90,6 +90,9 @@ test("a boot mint that fails offline is retried until the control plane opens", 
   expect(relay.counts.connected).toBe(1);
 });
 
+// A fatal verdict here would kill the host after host.json and the ready marker
+// have gone out, so the app's supervisor would respawn it into the same dead
+// credentials forever, taking the working loopback plane down with it.
 test("a revoke verdict during the boot mint stops the retries without exiting", async () => {
   let mints = 0;
   let fatal = 0;

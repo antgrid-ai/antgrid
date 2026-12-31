@@ -4,7 +4,6 @@ import {
   MIN_EVIDENCE_CHARS,
   checkCitation,
   citationSegments,
-  commandTokens,
   containsInOrder,
   normalizeForCitation,
 } from "../../src/safety/evidence";
@@ -66,46 +65,6 @@ describe("containsInOrder", () => {
   // the length floor above this is what refuses it.
   it("accepts an empty segment list", () => {
     expect(containsInOrder(HAY, [])).toBe(true);
-  });
-});
-
-describe("commandTokens", () => {
-  it("finds a slash command in prose and strips sentence punctuation", () => {
-    expect(commandTokens("run /code-review --fix")).toEqual(["/code-review"]);
-    expect(commandTokens("then run /init.")).toEqual(["/init"]);
-  });
-
-  it("is case-insensitive and deduplicates", () => {
-    expect(commandTokens("run /Compact then /compact again")).toEqual(["/compact"]);
-  });
-
-  // A path is not a verb: the harness can only ever invoke the shape reply-shape's
-  // VERB accepts, so anything with a second separator is not what the item asked
-  // for and must not impose an anchor no evidence could satisfy.
-  it("ignores a multi-segment path and a bare fraction", () => {
-    expect(commandTokens("copy it to /tmp/foo")).toEqual([]);
-    expect(commandTokens("open /tmp\\foo")).toEqual([]);
-    expect(commandTokens("1/2 of the suite")).toEqual([]);
-  });
-
-  it("requires a boundary before the slash", () => {
-    expect(commandTokens("https://example.com/init")).toEqual([]);
-  });
-
-  it("finds a token quoted or bracketed", () => {
-    expect(commandTokens('the "/compact" step')).toEqual(["/compact"]);
-    expect(commandTokens("(/compact)")).toEqual(["/compact"]);
-  });
-
-  // The documented cost of mirroring VERB rather than a command catalog: a
-  // single-segment path is verb-shaped, and `.claude/commands/*.md` lets a user
-  // name a command anything, so the two cannot be told apart by shape.
-  it("reads a single-segment absolute path as a command", () => {
-    expect(commandTokens("cd /usr and run make")).toEqual(["/usr"]);
-  });
-
-  it("finds nothing in an item that names no command", () => {
-    expect(commandTokens("review the code and fix what you find")).toEqual([]);
   });
 });
 

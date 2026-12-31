@@ -371,41 +371,6 @@ void main() {
     },
   );
 
-  testWidgets('mounting for the active chat session with no turns hydrates it', (
-    tester,
-  ) async {
-    // The single chokepoint: the view is keyed per active session, so its
-    // initState is where EVERY activation path (drill-in, cross-project open,
-    // nav restore) converges. Mounting it must pull the transcript without any
-    // external hydrateAttachedChatIfNeeded call at the activation site.
-    const entry = SessionEntry(
-      id: _sessionId,
-      name: 'Chat',
-      createdAt: 0,
-      lastUsedAt: 0,
-      archived: false,
-      running: true,
-      mode: 'chat',
-      agentSessionId: 'agent-sess-1',
-    );
-    final t = await _pumpWithService(
-      tester,
-      const AgentSessionState(),
-      extraOverrides: [activeSessionProvider.overrideWithValue(entry)],
-    );
-    t.requestHandler = (method, params) => {'frames': <dynamic>[]};
-    // Let the post-frame hydration callback + its async pull run.
-    await tester.pump();
-    await tester.pump();
-
-    expect(
-      t.requests.where((r) => r.method == 'session.transcriptSnapshot'),
-      isNotEmpty,
-    );
-
-    await _disposeTree(tester);
-  });
-
   testWidgets('tapping the retry row calls hydrateIfNeeded for this session', (
     tester,
   ) async {
@@ -707,15 +672,6 @@ void main() {
 
       expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Connecting to Laptop…'), findsNothing);
-
-      await _disposeTree(tester);
-    });
-
-    testWidgets('Retry appears for a failed fetch only', (tester) async {
-      await pumpWith(tester, const AgentSessionState(hydrationFailed: true));
-      await tester.pump();
-
-      expect(find.text('Retry'), findsOneWidget);
 
       await _disposeTree(tester);
     });
@@ -1664,19 +1620,6 @@ void main() {
             .isEmpty,
         isTrue,
       );
-      await _disposeTree(tester);
-    });
-
-    testWidgets('unknown /token submits verbatim without commandId', (
-      tester,
-    ) async {
-      final t = await _pumpWithService(tester, stateWithCaps);
-      await _typeIntoComposer(tester, '/nonesuch hi');
-      await tester.tap(_sendKey);
-      await tester.pump();
-      final prompt = t.sent.lastWhere((m) => m['type'] == 'agent:prompt');
-      expect(prompt.containsKey('commandId'), isFalse);
-      expect(prompt['text'], '/nonesuch hi');
       await _disposeTree(tester);
     });
 

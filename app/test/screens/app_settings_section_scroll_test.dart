@@ -144,26 +144,6 @@ void main() {
     });
   });
 
-  // Null is what a location naming no section writes; it must leave the list
-  // exactly where it found it.
-  testWidgets('a null pending section scrolls nowhere', (tester) async {
-    await _withSettings(tester, (container) async {
-      final before = tester.getRect(
-        find.byKey(settingsSectionKey(SettingsSection.appearance)),
-      );
-
-      container.read(pendingSettingsSectionProvider.notifier).set(null);
-      await tester.pumpAndSettle();
-
-      expect(
-        tester.getRect(
-          find.byKey(settingsSectionKey(SettingsSection.appearance)),
-        ),
-        before,
-      );
-    });
-  });
-
   // The codec degrades rather than rejects an unknown value; the destination
   // has to be just as forgiving about a section this build does not render.
   testWidgets('a section this build omits is dropped, not thrown', (

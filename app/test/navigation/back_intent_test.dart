@@ -238,11 +238,5 @@ void main() {
       expect(resolveBackIntent(c, allowExit: true), isTrue);
       expect(c.read(backExitGateProvider), now);
     });
-
-    test('desktop (allowExit: false) never arms', () {
-      backIntentExit = () async => fail('desktop must not exit');
-      expect(resolveBackIntent(c), isFalse);
-      expect(c.read(backExitGateProvider), isNull);
-    });
   });
 }

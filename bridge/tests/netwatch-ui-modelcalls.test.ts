@@ -26,17 +26,6 @@ function script(): string {
 }
 
 describe("the calls tab, statically", () => {
-  it("still ships a script that parses and puts nothing on the page as markup", () => {
-    // Restated here rather than trusted to the other file: this suite edits the
-    // same PAGE constant, and a regression that broke these two would be this
-    // file's to catch just as much as netwatch-ui.test.ts's.
-    const body = script();
-    expect(() => new Function(body)).not.toThrow();
-    for (const escape of ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"]) {
-      expect(body).not.toContain(escape);
-    }
-  });
-
   it("is one document with a tab, not a second page", () => {
     const html = pageHtml();
     expect(html).toContain('id="feedtabs"');

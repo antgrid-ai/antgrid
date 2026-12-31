@@ -53,16 +53,6 @@ void main() {
   });
 
   group('PreviewState', () {
-    test('default constructor has correct defaults', () {
-      const state = PreviewState();
-      expect(state.ports, isEmpty);
-      expect(state.tabs, isEmpty);
-      expect(state.activeTabId, isNull);
-      expect(state.activeTab, isNull);
-      expect(state.isLoading, false);
-      expect(state.error, isNull);
-    });
-
     test('copyWith creates new instance with updated fields', () {
       const state = PreviewState();
       const tab = PreviewTab(

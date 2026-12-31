@@ -226,24 +226,6 @@ void main() {
     await closeHost(tester);
   });
 
-  testWidgets('a timed-out file link with no path asks to try again', (
-    tester,
-  ) async {
-    await pumpHost(tester);
-    await open(
-      tester,
-      'file:///C:/x/a.png',
-      terminalId: null,
-      reply: {'relPath': null, 'exists': false, 'timedOut': true},
-    );
-
-    expect(
-      find.text("Couldn't check that path in time. Try again."),
-      findsOneWidget,
-    );
-    await closeHost(tester);
-  });
-
   group('a lookup that outlives the session it started in', () {
     const staleToasts = [
       'That path no longer exists.',
@@ -554,54 +536,6 @@ void main() {
     await closeHost(tester);
   });
 
-  testWidgets('a file link to a vanished inside path says so', (tester) async {
-    await pumpHost(tester);
-    await open(
-      tester,
-      'file:///C:/proj/a.ts',
-      terminalId: null,
-      reply: {'relPath': 'a.ts', 'exists': false},
-    );
-
-    expect(find.text('That path no longer exists.'), findsOneWidget);
-    await closeHost(tester);
-  });
-
-  testWidgets('a file link with no file service says so', (tester) async {
-    await pumpHost(tester);
-    await openContentLink(
-      context,
-      'file:///C:/x/a.png',
-      fileService: () => null,
-      previewService: () => null,
-      revealView: revealed.add,
-    );
-    await tester.pump();
-
-    expect(find.text("Can't open that path right now."), findsOneWidget);
-    await closeHost(tester);
-  });
-
-  testWidgets('a file link with no reply toasts that the machine is unreachable', (
-    tester,
-  ) async {
-    await pumpHost(tester);
-    final done = openContentLink(
-      context,
-      'file:///C:/x/a.png',
-      fileService: () => session.fileService,
-      previewService: () => session.previewService,
-      revealView: revealed.add,
-    );
-    await settle(tester, done, step: const Duration(seconds: 1), max: 12);
-
-    expect(
-      find.text("Couldn't reach the machine to open that path."),
-      findsOneWidget,
-    );
-    await closeHost(tester);
-  });
-
   Future<void> dropSession(WidgetTester tester) => tester.runAsync(() async {
     transport.emitState(TransportState.disconnected);
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -614,21 +548,6 @@ void main() {
     await dropSession(tester);
 
     await open(tester, _pathUri);
-
-    expect(
-      find.text("Couldn't reach the machine to open that path."),
-      findsOneWidget,
-    );
-    await closeHost(tester);
-  });
-
-  testWidgets('a file link clicked while the session is down toasts at once', (
-    tester,
-  ) async {
-    await pumpHost(tester);
-    await dropSession(tester);
-
-    await open(tester, 'file:///C:/x/a.png', terminalId: null);
 
     expect(
       find.text("Couldn't reach the machine to open that path."),

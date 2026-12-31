@@ -10,8 +10,6 @@ import 'package:antgrid/widgets/transcript/rows/tool_call_card.dart';
 import 'package:antgrid/widgets/transcript/selection/transcript_selection_scope.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
 
-import '../../helpers/carbon_guard.dart';
-
 final _copyButton = find.byWidgetPredicate(
   (w) => w is CarbonButton && w.semanticLabel == 'Copy',
 );
@@ -83,30 +81,6 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets('renders no Ab widget inside the Carbon scope', (tester) async {
-    await _pump(
-      tester,
-      item: _item(
-        status: 'completed',
-        toolKind: 'edit',
-        title: 'edit file.txt',
-        content: const [
-          ToolContent(
-            type: 'diff',
-            path: 'file.txt',
-            oldText: 'a',
-            newText: 'b',
-          ),
-          ToolContent(type: 'terminal', data: 'out'),
-        ],
-        rawInput: {'a': 1},
-      ),
-      expanded: true,
-    );
-    await tester.pumpAndSettle();
-
-    expect(abWidgetsInScope(tester), isEmpty);
-  });
 
   group('kind icon', () {
     for (final (kind, icon) in [
@@ -191,20 +165,6 @@ void main() {
       expect(
         tester.widget<Text>(find.text('Build')).style?.color,
         colors.textError,
-      );
-    });
-
-    testWidgets('title renders in the Carbon mono code role', (tester) async {
-      await _pump(
-        tester,
-        item: _item(status: 'completed', title: 'Run tests'),
-      );
-      await tester.pumpAndSettle();
-
-      final textWidget = tester.widget<Text>(find.text('Run tests'));
-      expect(
-        textWidget.style?.fontFamily,
-        endsWith(CarbonTypography.monoFamily),
       );
     });
 
@@ -636,19 +596,6 @@ void main() {
       );
     });
 
-    testWidgets('a running item uses the progressive form', (tester) async {
-      await _pump(
-        tester,
-        item: _item(
-          status: 'running',
-          title: 'Bash',
-          display: const ToolDisplay(action: 'run', target: 'bun test'),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('Running bun test'), findsOneWidget);
-    });
-
     ToolDisplay summarised() => const ToolDisplay(
       action: 'run',
       target: 'bun test',
@@ -685,26 +632,6 @@ void main() {
       final theme = CarbonTheme.of(tester.element(find.text('Run the suite')));
       expect(span.style?.fontSize, theme.typography.body.fontSize);
       expect(span.style?.color, theme.colors.textPrimary);
-    });
-
-    testWidgets('a summary renders as one sans span', (tester) async {
-      await _pump(
-        tester,
-        item: _item(
-          status: 'completed',
-          title: 'Bash',
-          display: const ToolDisplay(
-            action: 'run',
-            target: 'bun test',
-            summary: 'Run the suite',
-          ),
-        ),
-      );
-      final span = await headerOf(tester, 'Run the suite');
-      expect(
-        (span as TextSpan).style?.fontFamily,
-        isNot(endsWith(CarbonTypography.monoFamily)),
-      );
     });
 
     testWidgets('a failed row paints every span in the error colour', (

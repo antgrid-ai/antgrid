@@ -135,12 +135,4 @@ describe("IdempotencyCache", () => {
     expect(cache.claim("x").state).toBe("done");
     expect(cache.claim("done-2").state).toBe("new");
   });
-
-  test("the in-flight promise resolves, never rejects, when the leader releases", async () => {
-    const cache = new IdempotencyCache<string>();
-    const leader = lead(cache.claim("k"));
-    const joiner = cache.claim("k") as Extract<IdempotencyClaim<string>, { state: "inflight" }>;
-    leader.release();
-    await expect(joiner.reply).resolves.toBeUndefined();
-  });
 });

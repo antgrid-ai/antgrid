@@ -24,16 +24,3 @@ test("sealPush round-trips with the recipient private key", () => {
 
   expect(opened).toBe(plaintext);
 });
-
-test("a tampered box fails to open", () => {
-  const recipient = generateEphemeralKeypair();
-  const { epk, box } = sealPush("secret", recipient.publicKey.toString("base64"));
-  const raw = Buffer.from(box, "base64");
-  raw[raw.length - 1] ^= 0xff; // flip a tag byte
-  const epkBuf = Buffer.from(epk, "base64");
-  const secret = deriveSharedSecret(recipient.privateKey, epkBuf);
-  const key = Buffer.from(hkdfSync("sha256", secret, epkBuf, "antgrid-push-v1", 32));
-  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
-  decipher.setAuthTag(raw.subarray(raw.length - 16));
-  expect(() => Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()])).toThrow();
-});

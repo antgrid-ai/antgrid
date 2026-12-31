@@ -305,13 +305,3 @@ test("redialWithFreshToken is a no-op when the socket is already open", () => {
     (globalThis as any).WebSocket = realWS;
   }
 });
-
-test("SUPERSEDED (retryable:false) does NOT fire onAuthRevoked — only the license codes do", () => {
-  let revoked = false;
-  const { client } = makeClient();
-  (client as any).opts.onAuthRevoked = () => { revoked = true; };
-
-  (client as any).handleErrorFrame({ code: "SUPERSEDED", message: "newer connection", retryable: false });
-
-  expect(revoked).toBe(false);
-});

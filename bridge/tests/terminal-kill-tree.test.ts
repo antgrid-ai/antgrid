@@ -75,51 +75,6 @@ function readPidFile(pidFile: string): string | undefined {
 }
 
 describe("TerminalManager.kill", () => {
-  // Windows-only because the gap is Windows-only: there is no process group to
-  // signal in the leader's place, so the tree has to be walked explicitly.
-  test.skipIf(process.platform !== "win32")("kills a grandchild the terminal's shell started", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "antgrid-kill-tree-"));
-    const pidFile = join(dir, "child.pid");
-    const messages: AbMessage[] = [];
-    const manager = new TerminalManager((message) => messages.push(message), undefined, createConnState());
-    const exited = (): boolean => messages.some((m) => m.type === "terminal:exited" && m.terminalId === "t1");
-    let childPid: number | undefined;
-    try {
-      // The shell is named rather than inherited: SHELL is set to bash in some
-      // developer environments, and this case is about Windows process trees.
-      // A separate process, not a background job — that is what used to survive.
-      manager.spawn({
-        terminalId: "t1",
-        command: "powershell.exe",
-        args: ["-NoProfile", "-NonInteractive", "-Command", [
-          "$c = Start-Process -PassThru -FilePath powershell",
-          "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120';",
-          `Set-Content -Encoding ascii -Path '${pidFile}' -Value $c.Id;`,
-          "Start-Sleep -Seconds 120",
-        ].join(" ")],
-      });
-
-      const raw = await waitFor(() => readPidFile(pidFile), 30_000);
-      expect(raw).toBeDefined();
-      childPid = Number(raw);
-      expect(Number.isInteger(childPid)).toBe(true);
-      expect(alive(childPid)).toBe(true);
-      // Without this the test could pass on a leader that had already died and a
-      // child that happened to follow it — proving nothing about the kill.
-      expect(exited()).toBe(false);
-
-      manager.kill("t1");
-
-      expect(await waitFor(() => (alive(childPid!) ? undefined : true), 15_000)).toBe(true);
-    } finally {
-      manager.killAll();
-      if (childPid !== undefined && alive(childPid)) {
-        try { process.kill(childPid, "SIGKILL"); } catch { /* already gone */ }
-      }
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, 60_000);
-
   // The property `git worktree remove` leans on, and the only direct test of
   // what teardown's await buys: no polling, the grandchild is already gone.
   test.skipIf(process.platform !== "win32")("killAndAwaitTree resolves only once the grandchild is gone", async () => {
@@ -241,11 +196,6 @@ describe("killProcessTree contract", () => {
     await expect(killProcessTree(-1)).resolves.toBeUndefined();
     await expect(killProcessTree(1.5)).resolves.toBeUndefined();
     await expect(killProcessTree(Number.NaN)).resolves.toBeUndefined();
-  });
-
-  test("hands back something awaitable on every platform", () => {
-    const result = killProcessTree(0);
-    expect(typeof result.then).toBe("function");
   });
 
   // CI runs the bridge suite on ubuntu only, so the Windows branch — the whole

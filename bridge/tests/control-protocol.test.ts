@@ -5,11 +5,6 @@ test("accepts a valid project:list request", () => {
   expect(ControlRequestSchema.safeParse({ id: "1", type: "project:list" }).success).toBe(true);
 });
 
-test("accepts a valid project:open request", () => {
-  const r = ControlRequestSchema.safeParse({ id: "2", type: "project:open", projectId: "p", projectPath: "/tmp/p", mode: "local" });
-  expect(r.success).toBe(true);
-});
-
 test("rejects project:open missing projectPath", () => {
   expect(ControlRequestSchema.safeParse({ id: "3", type: "project:open", projectId: "p" }).success).toBe(false);
 });

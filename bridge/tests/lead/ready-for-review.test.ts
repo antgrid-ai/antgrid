@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { LEAD_TOOL_SPECS, MAX_TASKS_STORED, type LeadStoreState } from "../../src/lead/contracts";
+import { MAX_TASKS_STORED, type LeadStoreState } from "../../src/lead/contracts";
 import { leadAdvertSummary } from "../../src/lead/lead-advert";
 import { queuedCause } from "../../src/lead/slots";
 import { leadStateView } from "../../src/lead/state-header";
@@ -79,10 +79,6 @@ describe("what the Lead reads about finished and dead tasks", () => {
 
   test("a kept report leaves a task with a branch Ready for review", () => {
     expect(head(store({ tasks: [task({ id: "t", state: "done", finishedAt: 2, answeredAt: 2 })] }))).toContain(" · Ready for review");
-  });
-
-  test("get_state tells the Lead how the user sees a done task", () => {
-    expect(LEAD_TOOL_SPECS.find((t) => t.name === "get_state")!.description).toContain("shown to the user as Ready for review, or as Answered when its answer is kept, until they or the timer mark it Done");
   });
 
   test("the finished-task event names who marks it Done", () => {

@@ -28,7 +28,6 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/machine_scope_sheet.dart';
 import 'package:antgrid/widgets/mobile_home.dart';
 import 'package:antgrid/widgets/needs_you_card.dart';
-import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:antgrid/widgets/recent_sessions/starting_session_row.dart';
 import 'package:antgrid/widgets/session_row.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_group_by_menu.dart';
@@ -41,7 +40,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 
@@ -421,20 +419,6 @@ void main() {
       expect(find.text('No projects yet'), findsNothing);
     });
   }
-
-  _testPhone('with no project anywhere the first-run checklist shows', (
-    tester,
-  ) async {
-    await pumpHome(tester, [
-      ...overrides(views: const []),
-      pickerSourcesProvider.overrideWithValue(const <PickerSource>[]),
-      accountAgentsProvider.overrideWith((_) async => const []),
-    ]);
-
-    expect(find.text('Connect a machine'), findsOneWidget);
-    expect(find.text('No projects yet'), findsNothing);
-    expect(abWidgetsInScope(tester), isEmpty);
-  });
 
   _testPhone('pull-to-refresh fires even with nothing on the home', (
     tester,

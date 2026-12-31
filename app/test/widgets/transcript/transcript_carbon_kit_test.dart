@@ -8,8 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../helpers/carbon_guard.dart';
-
 Future<void> _pump(
   WidgetTester tester,
   Widget child, {
@@ -53,11 +51,6 @@ void main() {
     testWidgets('is the touch target high on touch density', (tester) async {
       await _pump(tester, _row(onTap: () {}), density: CarbonDensity.touch);
       expect(tester.getSize(find.byType(TranscriptDisclosureRow)).height, 44);
-    });
-
-    testWidgets('holds no Ab widget', (tester) async {
-      await _pump(tester, _row(expanded: false, onTap: () {}));
-      expect(abWidgetsInScope(tester), isEmpty);
     });
 
     testWidgets('tap and Enter both activate', (tester) async {

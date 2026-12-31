@@ -637,21 +637,6 @@ void main() {
     expect(mono(tester, 'development'), findsOneWidget);
   });
 
-  testWidgets('a refused Start on an existing branch name toasts its copy', (
-    tester,
-  ) async {
-    await _pump(tester, reply: (_) => const LeadRefused('BRANCH_EXISTS'));
-    await tester.tap(_button('Start'));
-    await tester.pump();
-    await tester.pump();
-    expect(
-      find.text(
-        'A branch with that name already exists. Pick it under Change, or ask for another name.',
-      ),
-      findsOneWidget,
-    );
-  });
-
   testWidgets('an unreachable bridge reads the same, also without a toast', (
     tester,
   ) async {

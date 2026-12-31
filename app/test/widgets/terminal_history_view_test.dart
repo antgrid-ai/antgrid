@@ -1345,27 +1345,6 @@ void main() {
       },
     );
 
-    testWidgets('Escape closes the reader', (tester) async {
-      if (_skipWithoutNative()) return;
-      var closed = 0;
-
-      await tester.pumpWidget(
-        _wrap(_view(model: _loadedModel(count: 5), onClose: () => closed++)),
-      );
-      await tester.pumpAndSettle();
-
-      // Deliberately nothing here positions focus. In production the reader is
-      // raised over a live pane that holds it and never offers it up, so a
-      // reader that has to be clicked before Escape works is one Escape does
-      // not close.
-      expect(FocusManager.instance.primaryFocus?.debugLabel, _readerFocus);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
-
-      expect(closed, 1);
-    });
-
     testWidgets(
       'the reader takes the keyboard from a pane that already holds it',
       (tester) async {

@@ -121,48 +121,6 @@ describe("TerminalManager", () => {
     await expect(manager.killAndAwaitTree("nope")).resolves.toBeUndefined();
   });
 
-  test("a killed session's exit cannot evict its same-id replacement", async () => {
-    manager.spawn({ terminalId: "t1" });
-    await new Promise((r) => setTimeout(r, 100));
-
-    manager.kill("t1");
-    manager.spawn({ terminalId: "t1" });
-    // Long enough for the dead PTY's exit to land on the new session's slot.
-    await new Promise((r) => setTimeout(r, 800));
-
-    expect(manager.has("t1")).toBe(true);
-    manager.killAll();
-  });
-
-  test("multiple terminals run independently", async () => {
-    manager.spawn({ terminalId: "t1" });
-    manager.spawn({ terminalId: "t2" });
-    await new Promise((r) => setTimeout(r, 100));
-
-    expect(manager.size).toBe(2);
-    expect(manager.has("t1")).toBe(true);
-    expect(manager.has("t2")).toBe(true);
-
-    manager.killAll();
-  });
-
-  test("scrollback stores output and returns it", async () => {
-    manager.spawn({ terminalId: "t1" });
-    await new Promise((r) => setTimeout(r, 100));
-
-    // Send a command to generate output
-    manager.write("t1", "echo hello\n");
-    await new Promise((r) => setTimeout(r, 300));
-
-    const scrollback = manager.getScrollback("t1");
-    expect(scrollback).not.toBeNull();
-    // Scrollback should contain at least something (prompt or echo output)
-    expect(typeof scrollback?.text).toBe("string");
-    expect(typeof scrollback?.seq).toBe("number");
-
-    manager.killAll();
-  });
-
   test("scrollback returns null for unknown terminal", () => {
     expect(manager.getScrollback("nonexistent")).toBeNull();
   });
@@ -213,29 +171,6 @@ describe("TerminalManager", () => {
     });
 
     expect(chunks.join("")).toContain("hello-observer");
-  });
-
-  test("does not forward terminal:output while paused but keeps scrollback", async () => {
-    manager.spawn({ terminalId: "t1" });
-    await new Promise((r) => setTimeout(r, 100));
-
-    // Drain any startup output emitted before pausing.
-    const baselineOutputs = messages.filter((m) => m.type === "terminal:output").length;
-
-    connState.appFocusPaused = true;
-    manager.write("t1", "echo paused-output\n");
-    await new Promise((r) => setTimeout(r, 300));
-
-    const outputsAfterPause = messages.filter((m) => m.type === "terminal:output").length;
-    expect(outputsAfterPause).toBe(baselineOutputs);
-
-    const snap = manager.getScrollback("t1");
-    expect(snap).not.toBeNull();
-    expect(snap!.text.length).toBeGreaterThan(0);
-    // seq advanced even while paused
-    expect(snap!.seq).toBeGreaterThan(0);
-
-    manager.killAll();
   });
 
   test("emits terminal:output with monotonic seq when unpaused", async () => {

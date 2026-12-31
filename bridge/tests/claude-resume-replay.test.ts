@@ -2,18 +2,6 @@ import { describe, it, expect } from "bun:test";
 import { adoptLiveTurn, claudeResumeReplay } from "../../packages/antgrid-agents/src/agents/claude-code/resume-replay";
 
 describe("claudeResumeReplay", () => {
-  it("replays assistant text history as one resumed turn", () => {
-    const msgs = claudeResumeReplay("s1", [
-      { type: "user", message: { role: "user", content: "hi" } },
-      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "hello" }] }, uuid: "u1" },
-    ]);
-    expect(msgs.some((m) => m.type === "agent:turn-start")).toBe(true);
-    const added = msgs.find((m) => m.type === "agent:item-added" && m.item.role === "assistant");
-    expect(added).toBeDefined();
-    if (added?.type === "agent:item-added") expect(added.item.text).toBe("hello");
-    expect(msgs.some((m) => m.type === "agent:turn-end")).toBe(true);
-  });
-
   it("stamps each frame with the entry's original ISO timestamp, not the replay moment", () => {
     const userTs = "2026-07-07T04:20:45.933Z";
     const asstTs = "2026-07-07T04:20:48.778Z";

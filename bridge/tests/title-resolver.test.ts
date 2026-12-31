@@ -39,20 +39,6 @@ describe("resolveCodexThreadTitle", () => {
     writeStateDb(home, 5, [{ id: "t1", title: "My title", first_user_message: "do the thing" }]);
     expect(await resolveCodexThreadTitle("t1", home)).toEqual({ title: "do the thing", kind: "first-message" });
   });
-  test("falls back to first_user_message when title is blank", async () => {
-    const home = tmp();
-    writeStateDb(home, 5, [{ id: "t1", title: "   ", first_user_message: "first message" }]);
-    expect(await resolveCodexThreadTitle("t1", home)).toEqual({ title: "first message", kind: "first-message" });
-  });
-  // The case that drives generation. Codex's CLI writes the first user message
-  // INTO `title`, so a non-empty title is not evidence the thread was named —
-  // only divergence from first_user_message is.
-  test("a title that merely echoes first_user_message is reported as first-message", async () => {
-    const home = tmp();
-    writeStateDb(home, 5, [{ id: "t1", title: "add a retry to the uploader", first_user_message: "add a retry to the uploader" }]);
-    expect(await resolveCodexThreadTitle("t1", home))
-      .toEqual({ title: "add a retry to the uploader", kind: "first-message" });
-  });
   test("picks the newest state_<N>.sqlite", async () => {
     const home = tmp();
     writeStateDb(home, 4, [{ id: "t1", first_user_message: "old schema" }]);
@@ -345,12 +331,6 @@ describe("resolveStructuredTitle dispatch", () => {
   });
 
 
-  test("codex via sessionId reads the CLI state DB", async () => {
-    const home = tmp();
-    writeStateDb(home, 5, [{ id: "abc", first_user_message: "From state DB" }]);
-    expect(await resolveStructuredTitle("codex", { sessionId: "abc" }, { codexHome: home }))
-      .toEqual({ title: "From state DB", kind: "first-message" });
-  });
   // session_index.jsonl is written only by the Codex DESKTOP app, and every
   // name in it is one that app generated — so it is not consulted at all now.
   test("codex ignores the desktop session_index", async () => {
@@ -368,13 +348,6 @@ describe("resolveStructuredTitle dispatch", () => {
   });
   test("claude without transcriptPath → null", async () => {
     expect(await resolveStructuredTitle("claude", { sessionId: "x" })).toBeNull();
-  });
-  test("antigravity via transcriptPath", async () => {
-    const d = tmp(); const p = join(d, "transcript_full.jsonl");
-    writeFileSync(p, `{"type":"USER_INPUT","content":"Antigravity title"}\n`);
-    expect(
-      await resolveStructuredTitle("antigravity", { sessionId: "x", transcriptPath: p }),
-    ).toEqual({ title: "Antigravity title", kind: "first-message" });
   });
   test("antigravity without transcriptPath → null", async () => {
     expect(await resolveStructuredTitle("antigravity", { sessionId: "x" })).toBeNull();

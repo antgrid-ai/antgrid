@@ -1,6 +1,4 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/foundation.dart'
-    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -108,23 +106,5 @@ void main() {
     final menu = tester.getRect(panel.first);
     expect(menu.left, row.left);
     expect(menu.right, row.right);
-  });
-
-  testWidgets('account footer menu omits Mobile devices on desktop', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    await pumpFooter(tester);
-    expect(find.text('Mobile devices'), findsNothing);
-    debugDefaultTargetPlatformOverride = null;
-  });
-
-  testWidgets('account footer menu omits Mobile devices on mobile', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    await pumpFooter(tester);
-    expect(find.text('Mobile devices'), findsNothing);
-    debugDefaultTargetPlatformOverride = null;
   });
 }

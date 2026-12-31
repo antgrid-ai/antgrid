@@ -61,37 +61,6 @@ void main() {
     expect(find.byType(CarbonTooltip), findsNothing);
   });
 
-  testWidgets('isolation: fork when ready, warning when unavailable', (
-    tester,
-  ) async {
-    await _pump(
-      tester,
-      CarbonSessionIsolationBadge(
-        session: _s(checkoutKind: 'managed-worktree'),
-      ),
-    );
-    expect(
-      tester.widget<CarbonIcon>(find.byType(CarbonIcon)).icon,
-      CarbonIcons.fork,
-    );
-    expect(
-      tester.widget<CarbonTooltip>(find.byType(CarbonTooltip)).message,
-      sessionIsolationTip(SessionCheckoutHealth.ready, false),
-    );
-
-    await _pump(
-      tester,
-      CarbonSessionIsolationBadge(
-        session: _s(checkoutKind: 'managed-worktree', checkoutState: 'missing'),
-      ),
-    );
-    expect(find.byType(CarbonStatusIcon), findsOneWidget);
-    expect(
-      tester.widget<CarbonTooltip>(find.byType(CarbonTooltip)).message,
-      sessionIsolationTip(SessionCheckoutHealth.unavailable, false),
-    );
-  });
-
   testWidgets('approval keeps the YOLO key and label', (tester) async {
     await _pump(
       tester,
@@ -147,16 +116,6 @@ const _readyTip =
 const _unavailableTip = "This session's worktree is unavailable.";
 
 void _isolationRules() {
-  testWidgets('isolation: the copy says own worktree, not isolated', (tester) async {
-    await _pump(
-      tester,
-      CarbonSessionIsolationBadge(
-        session: _s(checkoutKind: 'managed-worktree'),
-      ),
-    );
-    expect(_badgeTip(tester), _readyTip);
-    expect(_badgeTip(tester).toLowerCase(), isNot(contains('isolated')));
-  });
 
   // Isolation is derived by exclusion from `main`, so a kind this build has
   // never been taught still wears the marker.

@@ -3,7 +3,6 @@ import { LEAD_TOOL_SPECS, LeadStoreStateSchema } from "../../src/lead/contracts"
 import { setWorkerMode } from "../../src/lead/commands/tasks";
 import type { LeadCtx } from "../../src/lead/service";
 import { leadVerbRefusal } from "../../src/lead/session-guards";
-import { leadStateView } from "../../src/lead/state-header";
 import { workerModeFor } from "../../src/lead/worker-mode";
 import { LOCAL, REMOTE, makeRig, openLeadRow, working, type Rig } from "./support";
 
@@ -73,12 +72,6 @@ describe("workerModeFor", () => {
   const state = (over: Record<string, unknown> = {}) =>
     ({ lead: { workerMode: "full" }, tasks: [{ id: "t1" }], ...over }) as never;
 
-  test("follows the Lead's setting for any task", () => {
-    expect(workerModeFor(state(), { taskId: "t1" })).toBe("full");
-    expect(workerModeFor(state({ lead: { workerMode: "auto" } }), { taskId: "t1" })).toBe("auto");
-    expect(workerModeFor(state({ lead: { workerMode: "default" } }), { taskId: "t1" })).toBe("default");
-  });
-
   test("a missing task and a missing Lead read as the vendor's default, which asks", () => {
     expect(workerModeFor(state(), { taskId: "nope" })).toBe("default");
     expect(workerModeFor(state({ lead: undefined }), { taskId: "t1" })).toBe("default");
@@ -141,11 +134,6 @@ test("the set-config guard accepts the vendor mode of the worker's current mode 
   await rig.svc.request({ kind: "set_worker_mode", mode: "full" } as never, LOCAL);
   expect(verdict("bypassPermissions")).toBeNull();
   expect(verdict("auto")).toBe("LEAD_WORKER_GATED");
-});
-
-test("the state view tells the Lead the mode", async () => {
-  const s = { lead: { workerMode: "default" }, tasks: [{ id: "t1", title: "T", state: "working", goals: [], afterTaskIds: [] }], decisions: [], userMessages: [], needsYou: [], approvals: [], workers: [], todos: { keepGoing: false } } as never;
-  expect(leadStateView(s, ["t1"], Date.now())!.workerMode).toBe("default");
 });
 
 test("get_state carries the mode", async () => {

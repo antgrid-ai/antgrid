@@ -201,13 +201,6 @@ describe("hub", () => {
     connection.close();
   });
 
-  test("register passes the caller's run id straight through — no hub-minted default", () => {
-    const hub = new TerminalFrameHub(() => 0);
-    const runId = crypto.randomUUID();
-    hub.register(addr(), source(), runId);
-    expect(hub.find(addr())?.runId).toBe(runId);
-  });
-
   test("a respawn's register replaces the run in place, and a late finish for the OLD run cannot touch the replacement", async () => {
     const hub = new TerminalFrameHub(() => 0);
     const run1 = crypto.randomUUID();

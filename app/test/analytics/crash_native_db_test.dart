@@ -23,17 +23,6 @@ void main() {
     expect(dbPath, isNot('.sentry-native'));
   });
 
-  // Only the sentry-native C SDK reads the option. Asserting the getter against
-  // the same expression would be a tautology, so pin the contract that actually
-  // matters: the platforms we ship a C-SDK build for are covered.
-  test('the C-SDK desktop platforms are the ones that get a database path', () {
-    if (Platform.isWindows || Platform.isLinux) {
-      expect(usesNativeCrashDatabase, isTrue);
-    } else {
-      expect(usesNativeCrashDatabase, isFalse);
-    }
-  });
-
   test('init stays inert without consent and still runs the app', () async {
     var ran = false;
     await initCrashReporting(

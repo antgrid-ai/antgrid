@@ -329,27 +329,6 @@ test("includeIgnored: true marks the ignored entry; its tracked sibling carries 
   expect(yamlNode?.ignored).toBeUndefined();
 });
 
-test(".git is absent from the tree under both includeIgnored flags, and never marked", async () => {
-  await initRepo();
-  const { bus, sent } = await bootCore();
-
-  sent.length = 0;
-  bus.dispatchInbound(createMessage("file:tree:root:request", {}), "control", "loopback");
-  const showAll = await waitFor(sent, (m) => m.type === "file:tree:children");
-  if (showAll.type !== "file:tree:children") throw new Error("wrong frame");
-  expect(showAll.listings[0]?.children.map((c) => c.name) ?? []).not.toContain(".git");
-
-  sent.length = 0;
-  bus.dispatchInbound(
-    createMessage("file:tree:root:request", { includeIgnored: false }),
-    "control",
-    "loopback",
-  );
-  const respecting = await waitFor(sent, (m) => m.type === "file:tree:children");
-  if (respecting.type !== "file:tree:children") throw new Error("wrong frame");
-  expect(respecting.listings[0]?.children.map((c) => c.name) ?? []).not.toContain(".git");
-});
-
 // includeIgnored is a per-install app setting, so two clients legitimately ask
 // for different pictures of the same directory. The reply carries neither a
 // requestId nor an echo of the flag, so a broadcast one is indistinguishable

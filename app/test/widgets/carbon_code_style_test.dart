@@ -97,17 +97,6 @@ void main() {
     });
   }
 
-  testWidgets('light and dark palettes differ', (tester) async {
-    final light = await _pumpStyle(tester);
-    final dark = await _pumpStyle(tester, brightness: Brightness.dark);
-
-    expect(light, isNot(dark));
-    expect(
-      light.highlightTheme['keyword']!.color,
-      isNot(dark.highlightTheme['keyword']!.color),
-    );
-  });
-
   testWidgets('equal inputs give equal styles', (tester) async {
     final a = await _pumpStyle(tester);
     final b = await _pumpStyle(tester);

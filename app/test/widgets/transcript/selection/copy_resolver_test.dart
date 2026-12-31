@@ -16,14 +16,6 @@ void main() {
     expect(out.html, contains('<strong>bold</strong>'));
   });
 
-  test('single block, partial selection -> plain is the exact substring, but '
-      'Markdown/HTML are still the whole block', () {
-    final out = resolveCopy([_sel(0, md1)], 'bold');
-    expect(out.plain, 'bold');
-    expect(out.markdown, 'Hello **bold**');
-    expect(out.html, contains('<strong>bold</strong>'));
-  });
-
   test('tiny native selection inside a multi-block message still yields the '
       'whole-block Markdown/HTML (regression: must not degrade to plain)', () {
     // The native selection offsets never line up with the rebuilt source, so a

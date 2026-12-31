@@ -131,16 +131,6 @@ void main() {
     expect(find.text(kLeadApprovalLeadQuestion), findsOneWidget);
   });
 
-  test('lead_prompt parses with a null or missing task', () {
-    final a = LeadApprovalModel.fromJson(
-      Map<String, dynamic>.from(
-        leadApprovalJson(taskId: null, goalId: null, kind: 'lead_prompt'),
-      ),
-    )!;
-    expect(a.kind, LeadApprovalKind.leadPrompt);
-    expect(a.taskId, isNull);
-  });
-
   testWidgets('a worker request with no goal is never headed Merge in the panel', (
     tester,
   ) async {

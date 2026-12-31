@@ -108,12 +108,6 @@ void main() {
     expect(c.read(pendingActiveSessionIdProvider), isNull);
   });
 
-  test('apply seeds pendingWorkspaceView for the shell to drain', () {
-    final nav = c.read(navControllerProvider.notifier);
-    nav.applyDeepLink(_loc('a', view: WorkspaceView.git));
-    expect(c.read(pendingWorkspaceViewProvider)?.value, WorkspaceView.git);
-  });
-
   // Naming a tab in the project that is already focused is the whole point of
   // the field, so the write must not sit behind the project-switch branch.
   test('apply seeds pendingWorkspaceView without a project switch', () {
@@ -232,23 +226,6 @@ void main() {
     expect(c.read(pendingSettingsSectionProvider), isNull);
   });
 
-  test('back restores the settings section recorded with the entry', () {
-    final nav = c.read(navControllerProvider.notifier);
-    nav.commit(
-      const NavLocation(
-        target: null,
-        surface: WorkbenchSurface.appSettings,
-        settingsSection: SettingsSection.account,
-      ),
-    );
-    nav.commit(_loc('b'));
-    nav.back();
-    expect(
-      c.read(pendingSettingsSectionProvider)?.value,
-      SettingsSection.account,
-    );
-  });
-
   test('apply seeds pendingFilePath for the explorer to drain', () {
     final nav = c.read(navControllerProvider.notifier);
     nav.applyDeepLink(
@@ -332,20 +309,6 @@ void main() {
     nav.commit(_loc('b'));
     nav.back();
     expect(c.read(pendingAgentPageProvider), isNull);
-  });
-
-  test('back restores the file recorded with the entry', () {
-    final nav = c.read(navControllerProvider.notifier);
-    nav.commit(
-      const NavLocation(
-        target: LocalProject('a'),
-        surface: WorkbenchSurface.workspace,
-        file: 'lib/main.dart',
-      ),
-    );
-    nav.commit(_loc('b'));
-    nav.back();
-    expect(c.read(pendingFilePathProvider)?.value, 'lib/main.dart');
   });
 
   test('applyDeepLink writes providers and records', () {

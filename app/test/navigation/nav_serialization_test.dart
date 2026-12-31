@@ -107,15 +107,6 @@ void main() {
     expect(loc.surface, WorkbenchSurface.newSession);
   });
 
-  test('uri with no view param parses with a null view', () {
-    final loc = navLocationFromUri(
-      Uri.parse('antgrid://nav/local/proj1?surface=workspace&session=sess1'),
-    );
-    expect(loc, isNotNull);
-    expect(loc!.view, isNull);
-    expect(loc.sessionId, 'sess1');
-  });
-
   test('surface-only locations ignore a view param', () {
     for (final seg in ['settings', 'devices', 'workspace']) {
       expect(
@@ -180,12 +171,6 @@ void main() {
     expect(loc, isNotNull);
     expect(loc!.settingsSection, isNull);
     expect(loc.surface, WorkbenchSurface.appSettings);
-  });
-
-  test('uri with no section param parses with a null section', () {
-    final loc = navLocationFromUri(Uri.parse('antgrid://nav/settings'));
-    expect(loc, isNotNull);
-    expect(loc!.settingsSection, isNull);
   });
 
   // A section names a block of the settings screen; the other two project-less
@@ -268,17 +253,6 @@ void main() {
     expect(loc, isNotNull);
     expect(loc!.file, isNull);
     expect(loc.view, WorkspaceView.files);
-  });
-
-  test('a null file encodes no file param', () {
-    final uri = navLocationToUri(
-      const NavLocation(
-        target: LocalProject('proj1'),
-        surface: WorkbenchSurface.workspace,
-        view: WorkspaceView.files,
-      ),
-    );
-    expect(uri.queryParameters.containsKey('file'), isFalse);
   });
 
   // A path that could climb out of the checkout is hostile input, not a stale

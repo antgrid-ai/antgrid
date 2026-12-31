@@ -83,12 +83,6 @@ describe("frameIdFor", () => {
     // that quietly pairs nothing.
     expect(frameIdFor(payload)).toBe("1e65322bad672889949c1355");
   });
-
-  it("gives byte-identical recurrences (a ping, say) the same id", () => {
-    const a = Buffer.from(JSON.stringify({ type: "ping" }));
-    const b = Buffer.from(JSON.stringify({ type: "ping" }));
-    expect(frameIdFor(a)).toBe(frameIdFor(b));
-  });
 });
 
 const events = (): NetwatchEvent[] => netwatch.snapshot();

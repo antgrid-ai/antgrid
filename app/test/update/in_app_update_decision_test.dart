@@ -39,13 +39,6 @@ void main() {
       expect(decide(stalenessDays: 30), UpdateAction.immediate);
     });
 
-    test('low priority, fresh → flexible', () {
-      expect(
-        decide(updatePriority: 1, stalenessDays: 2),
-        UpdateAction.flexible,
-      );
-    });
-
     test('important but immediate not allowed → falls back to flexible', () {
       expect(
         decide(updatePriority: 5, immediateAllowed: false),

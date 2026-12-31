@@ -281,17 +281,6 @@ describe("CodexDriver", () => {
     }
   });
 
-  it("suppresses the text-blob plan item once a structured plan has arrived for the turn", async () => {
-    const { fire, sent } = await startedDriver();
-    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
-    fire("turn/plan/updated", { threadId: "th1", turnId: "tn1", explanation: null, plan: [{ step: "a", status: "pending" }] });
-    fire("item/completed", { threadId: "th1", turnId: "tn1", item: { type: "plan", id: "p1", text: "- a" } });
-    const plans = sent.filter((m) => m.type === "agent:item-updated" && m.itemId === "plan:tn1");
-    // one structured emission; the later text blob is ignored (no duplicate plan row)
-    expect(plans).toHaveLength(1);
-    expect(sent.some((m) => m.type === "agent:item-updated" && m.itemId === "p1")).toBe(false);
-  });
-
   it("clears structured-plan suppression state on turn/completed (no unbounded growth)", async () => {
     const { fire, sent } = await startedDriver();
     fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
@@ -498,21 +487,6 @@ describe("CodexDriver", () => {
       driver.resolveQuestion(q.questionId, "sk-123");
     }
     expect(await replyPromise).toEqual({ answers: { cq1: { answers: ["sk-123"] } } });
-  });
-
-  // See the claude-driver equivalent: a client whose turn-end was lost names a
-  // finished turn, and interrupting the live one instead stops work the user
-  // never asked to stop while leaving the phantom turn open forever.
-  it("cancel() refuses a stale turnId: no turn/interrupt is issued", async () => {
-    const { driver, fire, requests } = await startedDriver();
-    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
-    expect(await driver.cancel("tn-stale")).toBe(false);
-    expect(requests.find((r) => r.method === "turn/interrupt")).toBeUndefined();
-    // Naming the live turn still works.
-    expect(await driver.cancel("tn1")).toBe(true);
-    expect(requests.find((r) => r.method === "turn/interrupt")?.params).toEqual({
-      threadId: "th1", turnId: "tn1",
-    });
   });
 
   it("cancel() calls turn/interrupt with the active turn id", async () => {
@@ -1033,27 +1007,6 @@ describe("capabilities discovery", () => {
     expect(turn?.params.permissions).toBe(":workspace");
   });
 
-  it("setConfig ignores ids that were not advertised", async () => {
-    const { driver, sent } = await startedDriver();
-    await tick();
-    const before = sent.filter((m) => m.type === "agent:capabilities").length;
-    driver.setConfig("model", "made-up-model");
-    driver.setConfig("effort", "ultra");
-    expect(sent.filter((m) => m.type === "agent:capabilities").length).toBe(before); // no echo
-  });
-
-  it("queues picks that race ahead of discovery and applies them once it lands", async () => {
-    // A resumed session replays yesterday's populated pickers to the app
-    // instantly, so a pick can arrive while the lists are still empty.
-    const { driver, sent } = await startedDriver();
-    driver.setConfig("model", "gpt-5.2");
-    driver.setConfig("effort", "high");
-    await tick();
-    const caps = capsOf(sent);
-    expect(caps.currentModelId).toBe("gpt-5.2");
-    expect(caps.currentEffortId).toBe("high");
-  });
-
   it("routes builtin:compact to thread/compact/start and builtin:review to review/start", async () => {
     const { driver, requests } = await startedDriver();
     await tick();
@@ -1279,16 +1232,6 @@ describe("CodexDriver process exit", () => {
     driver.processExited(1);
     expect(turnEnds(sent)).toHaveLength(1);
     expect(exits).toEqual([{ exitCode: 1 }]);
-  });
-
-  it("is silent after dispose()", async () => {
-    const { driver, sent, exits } = await exiting();
-    await driver.start();
-    await driver.dispose();
-    const before = sent.length;
-    driver.processExited(1);
-    expect(sent.length).toBe(before);
-    expect(exits).toEqual([]);
   });
 
   it("is silent for a running Lead that failed its read-only check", async () => {

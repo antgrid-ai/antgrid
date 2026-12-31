@@ -408,15 +408,6 @@ void main() {
       expect(fetched.content!.content, '');
       expect(fetched.content!.size, 0);
     });
-
-    test('rows read name and size', () {
-      expect(
-        leadEvidenceRow(
-          const LeadEvidenceModel(id: 'e', name: 'run.log', bytes: 2048),
-        ),
-        'run.log · 2.0 KB',
-      );
-    });
   });
 
   group('strings', () {

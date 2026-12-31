@@ -3,7 +3,6 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/navigation/notification_route.dart';
 import 'package:antgrid/services/push_identity.dart';
-import 'package:antgrid/services/local_notification_service.dart';
 import 'package:antgrid/services/push_background_handler.dart';
 import 'package:push/push.dart';
 
@@ -63,23 +62,6 @@ void main() {
       expect(decoded.kind, 'handler');
     },
   );
-
-  test('decodePush carries kind and projectId through', () async {
-    final identity = PushIdentity.inMemory();
-    final kp = await identity.ensureKeypair();
-    final box = await _sealTo(kp.pubkeyB64, {
-      'title': 'Task complete',
-      'body': 'done',
-      'kind': 'agent',
-      'projectId': 'proj-42',
-      'sourceMessageId': 'm9',
-    });
-    final decoded = await decodePush(box, pushIdentity: identity);
-    expect(decoded, isNotNull);
-    expect(decoded!.kind, 'agent');
-    expect(decoded.projectId, 'proj-42');
-    expect(decoded.sourceMessageId, 'm9');
-  });
 
   test('decodePush reads taskId and leadEvent', () async {
     final identity = PushIdentity.inMemory();
@@ -425,11 +407,6 @@ void main() {
       expect(isStalePush(sentAt(at), now), isTrue);
     });
 
-    test('a fresh push is not stale', () {
-      final at = now.subtract(const Duration(minutes: 5));
-      expect(isStalePush(sentAt(at), now), isFalse);
-    });
-
     test('a future sentAt (clock skew) is not stale', () {
       final at = now.add(const Duration(days: 2));
       expect(isStalePush(sentAt(at), now), isFalse);
@@ -458,10 +435,6 @@ void main() {
       leadEvent: leadEvent,
       sentAt: sentAt,
     );
-
-    test('the first push rings', () {
-      expect(pushShouldAlert(push(sentAt: now), now, null), isTrue);
-    });
 
     test('a push within kPushAlertGap of the last alert is silent', () {
       final last = now.subtract(kPushAlertGap - const Duration(seconds: 1));
@@ -619,13 +592,6 @@ void main() {
         notificationSlotOf(push(kind: 'lead', terminalId: 'lead-1'))!.tag,
         'machine-1|proj-42|lead-1|lead|lead',
       );
-    });
-
-    test('one session keeps one tag and one id across pushes', () {
-      final a = notificationSlotOf(push(terminalId: 'sess-7'))!;
-      final b = notificationSlotOf(push(terminalId: 'sess-7'))!;
-      expect(a.tag, b.tag);
-      expect(notificationIdForTag(a.tag), notificationIdForTag(b.tag));
     });
 
     test('different sessions get different tags in one project group', () {

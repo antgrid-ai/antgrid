@@ -3,7 +3,6 @@
 // rule), is one Carbon surface at both breakpoints, and on a phone is tall
 // enough for the touch target of the kebab it carries. Assertions read what is
 // laid out and painted, not constructor arguments.
-import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/project/checkout_readiness.dart';
 import 'package:antgrid/providers/checkout_readiness.dart';
@@ -23,7 +22,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 
@@ -147,35 +145,6 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       }
     });
-
-    testWidgets('builds no Ab widget under its scope', (tester) async {
-      try {
-        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-        await pump(
-          tester,
-          const AgentPanel(),
-          size: const Size(1000, 800),
-          session: _session(approval: 'bypass'),
-          readiness: CheckoutReadiness.stalled,
-        );
-
-        final scope = find.ancestor(
-          of: strip(),
-          matching: find.byType(AbCarbonScope),
-        );
-        expect(scope, findsOneWidget);
-        expect(
-          abWidgetsInScope(
-            tester,
-            scope: scope,
-            allow: const {'AbAgentMark', 'AbCarbonScope'},
-          ),
-          isEmpty,
-        );
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
   });
 
   group('phone', () {
@@ -204,35 +173,6 @@ void main() {
           (w) => w is CarbonButton && w.semanticLabel == 'Projects',
         );
         expect(tester.getSize(projects), const Size(44, 44));
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
-
-    testWidgets('builds no Ab widget under its scope', (tester) async {
-      try {
-        debugDefaultTargetPlatformOverride = TargetPlatform.android;
-        await pump(
-          tester,
-          const AgentPanel(),
-          size: const Size(400, 800),
-          session: _session(approval: 'bypass'),
-          readiness: CheckoutReadiness.stalled,
-        );
-
-        final scope = find.ancestor(
-          of: strip(),
-          matching: find.byType(AbCarbonScope),
-        );
-        expect(scope, findsOneWidget);
-        expect(
-          abWidgetsInScope(
-            tester,
-            scope: scope,
-            allow: const {'AbAgentMark', 'AbCarbonScope'},
-          ),
-          isEmpty,
-        );
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }

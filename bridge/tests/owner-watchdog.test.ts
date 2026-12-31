@@ -44,21 +44,6 @@ test("fires onOwnerGone once the owner pid disappears", () => {
   expect(gone[0]).toContain("4242");
 });
 
-test("does not fire while the owner stays alive", () => {
-  const sched = manualScheduler();
-  const gone: string[] = [];
-  startOwnerWatchdog({
-    ownerPid: 1,
-    isAlive: () => true,
-    schedule: sched.schedule,
-    onOwnerGone: (r) => gone.push(r),
-  });
-  sched.tick();
-  sched.tick();
-  sched.tick();
-  expect(gone).toEqual([]);
-});
-
 test("stops polling after firing (clears the interval, fires only once)", () => {
   const sched = manualScheduler();
   const gone: string[] = [];

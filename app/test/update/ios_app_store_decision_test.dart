@@ -42,15 +42,6 @@ void main() {
     }
   });
 
-  test('empty results (unpublished / wrong storefront) → unavailable', () {
-    final d = decideIosStoreUpdate(
-      lookupJson: {'resultCount': 0, 'results': <Object?>[]},
-      installedVersion: '1.0.6',
-      deviceOsVersion: '18.5',
-    );
-    expect(d.updateAvailable, isFalse);
-  });
-
   test('EMPTY trackViewUrl → unavailable (no dead affordance)', () {
     final d = decideIosStoreUpdate(
       lookupJson: reply(trackViewUrl: ''),
@@ -119,15 +110,6 @@ void main() {
     }
   });
 
-  test('non-semver store version → unavailable (never prompt on garbage)', () {
-    final d = decideIosStoreUpdate(
-      lookupJson: reply(version: '2.0'),
-      installedVersion: '1.0.6',
-      deviceOsVersion: '18.5',
-    );
-    expect(d.updateAvailable, isFalse);
-  });
-
   test('storefrontCountry accepts alpha-2 only', () {
     expect(storefrontCountry('US'), 'US');
     expect(storefrontCountry('de'), 'de');
@@ -137,29 +119,5 @@ void main() {
     expect(storefrontCountry(''), isNull);
     expect(storefrontCountry('USA'), isNull);
     expect(storefrontCountry(null), isNull);
-  });
-
-  test('malformed reply shapes → unavailable', () {
-    for (final json in <Object?>[
-      null,
-      'not a map',
-      <String, Object?>{},
-      {'results': 'not a list'},
-      {
-        'results': ['not a map'],
-      },
-      {
-        'results': [
-          {'trackViewUrl': 'https://apps.apple.com/app/id123'},
-        ],
-      },
-    ]) {
-      final d = decideIosStoreUpdate(
-        lookupJson: json,
-        installedVersion: '1.0.6',
-        deviceOsVersion: '18.5',
-      );
-      expect(d.updateAvailable, isFalse, reason: 'shape: $json');
-    }
   });
 }

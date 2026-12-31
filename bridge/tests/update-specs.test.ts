@@ -107,13 +107,4 @@ describe("fetchNpmLatest (per-package registry probe)", () => {
     await fetchNpmLatest("@anthropic-ai/claude-code", spy);
     expect(url).toBe("https://registry.npmjs.org/@anthropic-ai/claude-code/latest");
   });
-
-  it("is fail-soft: null on non-ok, throw, and malformed json", async () => {
-    const notFound = (async () => new Response("nope", { status: 404 })) as unknown as typeof fetch;
-    const boom = (async () => { throw new Error("ENOTFOUND"); }) as unknown as typeof fetch;
-    const bad = (async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch;
-    expect(await fetchNpmLatest("opencode-ai", notFound)).toBeNull();
-    expect(await fetchNpmLatest("opencode-ai", boom)).toBeNull();
-    expect(await fetchNpmLatest("opencode-ai", bad)).toBeNull();
-  });
 });

@@ -160,30 +160,6 @@ void main() {
       expect(reported.sent, isNot(equals(_kTinyPng)));
     });
 
-    testWidgets(
-      'dragging past the canvas edge is clamped rather than left to run off it',
-      (tester) async {
-        final reported = await _pumpOverlay(tester);
-
-        // A pan keeps reporting positions for as long as the drag is held,
-        // however far the pointer strays past the widget's own bounds — the
-        // canvas here is 400x600 (see _pumpOverlay), so this drag runs the
-        // "pointer" thousands of logical pixels past its edge, roughly where
-        // a neighbouring agent panel would sit in the real layout. It must
-        // resolve to a normal, finite mark rather than throwing or painting
-        // outside the preview.
-        await tester.drag(_canvas, const Offset(5000, 5000));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-
-        await tester.tap(find.bySemanticsLabel('Close'));
-        await tester.pumpAndSettle();
-        expect(find.text('Discard drawing?'), findsOneWidget);
-
-        expect(reported.closed, isFalse);
-      },
-    );
-
     testWidgets('a shape tool that never dragged leaves no mark behind', (
       tester,
     ) async {

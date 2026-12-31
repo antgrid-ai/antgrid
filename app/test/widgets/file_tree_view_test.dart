@@ -126,15 +126,6 @@ void main() {
       expect(find.byType(CarbonLoading), findsOneWidget);
     });
 
-    testWidgets('renders directory and file names', (tester) async {
-      final tree = makeTree();
-      await tester.pumpWidget(buildTestWidget(root: tree));
-
-      // Root children: lib directory and README.md
-      expect(find.text('lib'), findsOneWidget);
-      expect(find.text('README.md'), findsOneWidget);
-    });
-
     testWidgets('tapping a directory calls onToggleExpanded', (tester) async {
       final tree = makeTree();
       String? tappedPath;

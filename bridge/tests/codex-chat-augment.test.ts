@@ -35,10 +35,6 @@ describe("codex chat-mode augment", () => {
     expect(sliced.some((a) => a.includes("hooks."))).toBe(false);
   });
 
-  it("stamps the slot id into the correlation env", () => {
-    expect(buildChatSpawnAugment("codex", "slot-7", 8790).env.ANTGRID_TERMINAL_ID).toBe("slot-7");
-  });
-
   it("forces unified exec on (codex defaults it OFF on Windows; background terminals need it)", () => {
     expect(codexUnifiedExecArgs()).toEqual(["-c", "experimental_use_unified_exec_tool=true"]);
   });

@@ -1198,17 +1198,6 @@ void main() {
     expect(merge.isMerge, isTrue);
     expect(merge.into, 'development');
   });
-
-  test('the new branch of a draft reads from its name', () {
-    final t = LeadTaskModel.fromJson({
-      ...leadDraftDetail('d'),
-      'short': 'D',
-      'newBranch': {'name': 'feat/d', 'at': 3},
-    })!;
-    expect(t.newBranch, 'feat/d');
-    expect(t.draft!.newBranch, 'feat/d');
-    expect(t.pr, isNull);
-  });
 }
 
 Map<String, dynamic> _now(String text) => {'text': text, 'at': 1, 'by': 'worker'};

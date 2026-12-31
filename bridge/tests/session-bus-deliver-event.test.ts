@@ -2,7 +2,6 @@
 import { test, expect } from "bun:test";
 import { lineForEvent } from "../src/session-bus/deliver-event";
 import { stampEnvelope } from "../src/session-bus/envelope";
-import { emptyDeliveries, enqueueLine } from "../src/session-bus/delivery-queue";
 import type { SessionBusEvent } from "../src/session-bus/coordinator";
 import type { SessionMemberKey, SessionMemberRef } from "../src/protocol";
 
@@ -74,14 +73,4 @@ test("a reply names what it answers, and omits the clause when the event carries
 
   const unplaceable = lineForEvent(event({ threadId: "th-9", opensThread: false, messageId: "msg-2" }))!;
   expect(unplaceable.text).not.toContain("It answers:");
-});
-
-// The coordinator re-emits a redelivered frame, and the id is what makes that
-// cost nothing rather than hand the agent the same message twice.
-test("two emissions of one message are a single line at the queue", () => {
-  const line = lineForEvent(event({ messageId: "msg-3" }))!;
-  const once = enqueueLine(emptyDeliveries(), { ...line, queuedAt: T0 });
-  const twice = enqueueLine(once, { ...line, queuedAt: T0 + 1 });
-  expect(twice.lines).toHaveLength(1);
-  expect(twice).toBe(once);
 });

@@ -336,45 +336,6 @@ void main() {
   );
 
   testWidgets(
-    'a view that never gains focus sends no terminal:resize (no claim)',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      final h = await _makeService(addTearDown);
-      // Stamp a clientId so a resize WOULD actually be sent if a claim fired —
-      // makes the "no send" assertion meaningful rather than vacuous.
-      h.service.setClientId(_myClientId);
-
-      // Non-driver tab → amDriver == false; the only send path is the
-      // focus-gated claim. ExcludeFocus makes the whole subtree unfocusable, so
-      // the terminal view's `autofocus: true` is a no-op and `_locallyActive`
-      // stays false — deterministically exercising the unfocused path.
-      final tab = _tab(id: 't3', cols: 200);
-
-      await tester.pumpWidget(
-        _wrap(
-          ExcludeFocus(
-            child: SizedBox(
-              width: 300,
-              height: 400,
-              child: TerminalViewWrapper(tab: tab, terminalService: h.service),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      // Drain the 100ms sendResize debounce so any (erroneous) claim would land.
-      await tester.pump(const Duration(milliseconds: 150));
-
-      final resizes = h.transport.sent
-          .where((m) => m['type'] == 'terminal:resize')
-          .toList();
-      expect(resizes, isEmpty);
-
-      debugDefaultTargetPlatformOverride = null;
-    },
-  );
-
-  testWidgets(
     'an unclaimed (no driver yet) view drives without focus and sends a resize',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;

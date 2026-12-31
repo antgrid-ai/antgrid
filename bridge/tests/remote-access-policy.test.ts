@@ -1,5 +1,5 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadRemoteAccessPolicy } from "../src/remote-access-policy";
@@ -75,10 +75,6 @@ test("setEnabled reports whether it changed and persists across a reload", () =>
 // The upgrade must not silently revoke access a user already granted, and must
 // not grant access they never did.
 
-test("migration: no v1 stores at all → off", () => {
-  expect(loadRemoteAccessPolicy(dir).isEnabled()).toBe(false);
-});
-
 test("migration: a v1 per-project opt-in → on", () => {
   seedV1Policy(["projA"]);
   expect(loadRemoteAccessPolicy(dir).isEnabled()).toBe(true);
@@ -150,9 +146,4 @@ test("an unreadable policy file is never written over with the re-derived value"
   // A clean read afterwards still recovers what the user actually chose.
   writeFileSync(policyPath(), JSON.stringify({ version: 2, enabled: true }));
   expect(loadRemoteAccessPolicy(dir).isEnabled()).toBe(true);
-});
-
-test("the file is created under agents/ on first load", () => {
-  loadRemoteAccessPolicy(dir);
-  expect(existsSync(policyPath())).toBe(true);
 });

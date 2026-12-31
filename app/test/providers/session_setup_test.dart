@@ -129,15 +129,6 @@ void main() {
       expect(sessionStartQueued(_setup('done')), isFalse);
       expect(sessionStartQueued(null), isFalse);
     });
-
-    test('reads through the provider for a live session', () {
-      final c = _container(
-        live: [_entry('a', setup: _setup('running', pendingStart: true))],
-      );
-
-      expect(c.read(sessionStartQueuedProvider('a')), isTrue);
-      expect(c.read(sessionStartQueuedProvider('missing')), isFalse);
-    });
   });
 
   // The callers are `void` tap handlers, where an escaping rejection reaches

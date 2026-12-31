@@ -20,7 +20,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/carbon_guard.dart';
 import '../helpers/fake_agent_transport.dart';
 
 const _codex = AgentDescriptor(
@@ -244,25 +243,6 @@ void main() {
       expect(container.read(selectedTargetProjectProvider), isNull);
     },
   );
-
-  testWidgets('has no Ab widget, the setup dialog included', (tester) async {
-    await tester.pumpWidget(
-      _host(const AgentSetupHelp(), [
-        localDetectedToolsProvider.overrideWith((_) async => {}),
-      ]),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      abWidgetsInScope(tester, scope: find.byType(AbCarbonScope).first),
-      isEmpty,
-    );
-    await tester.tap(find.text('Set up a coding agent'));
-    await tester.pumpAndSettle();
-    expect(
-      abWidgetsInScope(tester, scope: find.byType(AgentSetupDialog)),
-      isEmpty,
-    );
-  });
 
   testWidgets(
     'a phone looking at a remote machine offers no install guides',

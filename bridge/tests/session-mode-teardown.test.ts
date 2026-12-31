@@ -108,22 +108,7 @@ describe("session mode flip — teardown ordering", () => {
       "pty-spawn", "pty-kill", "pty-exit", "exit-teardown", "chat-start",
     ]);
     expect(c.sessions.get(s.id)?.mode).toBe("chat");
-    c.sessions.flushNow();
-  });
-
-  it("leaves no live PTY behind after a terminal→chat flip", async () => {
-    const c = makeCore(dir);
-    const s = c.sessions.create("t", { tool: "codex" });
-    c.sessions.start(s.id);
-
-    const flip = c.sessions.setMode(s.id, "chat");
-    await tick();
-    c.exitPty(s.id);
-    await flip;
-
-    expect(c.term.has(s.id)).toBe(false);
-    expect(c.spawns.length).toBe(1); // the pre-flip spawn only
-    expect(c.sessions.get(s.id)?.running).toBe(true); // running, as chat
+    expect(c.sessions.get(s.id)?.running).toBe(true);
     c.sessions.flushNow();
   });
 

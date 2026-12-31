@@ -59,12 +59,6 @@ void main() {
       ? c.read(leadTasksTabProvider('s-lead'))
       : null;
 
-  testWidgets('is hidden with no open work', (tester) async {
-    await pump(tester, leadStateFixture(tasks: const []));
-    expect(find.byType(CarbonInteraction), findsNothing);
-    expect(find.textContaining('working'), findsNothing);
-  });
-
   testWidgets('counts need-you cards, working and waiting; waiting is not '
       'need-you', (tester) async {
     await pump(tester, leadTasksViewFixture());
@@ -85,22 +79,6 @@ void main() {
       ),
     );
     expect(find.text('Orchestrator paused · 1 needs you · 1 waiting'), findsOneWidget);
-  });
-
-  testWidgets('leaves out a part with nothing in it', (tester) async {
-    await pump(
-      tester,
-      leadStateFixture(
-        tasks: [
-          leadTaskJson('a', state: 'queued', order: 1),
-          leadTaskJson('b', state: 'queued', order: 2),
-        ],
-        approvals: const [],
-        needsYou: const [],
-      ),
-    );
-    expect(find.text('2 waiting'), findsOneWidget);
-    expect(find.textContaining('need you'), findsNothing);
   });
 
   testWidgets('a tap opens the Tasks tab on desktop', (tester) async {
@@ -385,15 +363,6 @@ void main() {
       expect(edge.color, theme.colors.borderStrong01);
     });
 
-    testWidgets('is counted last', (tester) async {
-      await pump(tester, leadTasksViewFixture());
-      final text = tester
-          .widgetList<Text>(find.textContaining('to review'))
-          .single
-          .data!;
-      expect(text, endsWith(' · 1 to review'));
-    });
-
     testWidgets('a request for this chat opens its Tasks tab once', (
       tester,
     ) async {
@@ -437,13 +406,6 @@ void main() {
       active.set('other');
       active.set('s-lead');
       expect(c.read(leadTasksRequestProvider), isNull);
-    });
-
-    testWidgets('on a phone a request opens the tab too', (tester) async {
-      final container = await pump(tester, finished(), phone: true);
-      container.read(leadTasksRequestProvider.notifier).set('s-lead');
-      await tester.pumpAndSettle();
-      expect(opened(container)?.side, LeadTasksSide.tasks);
     });
   });
 

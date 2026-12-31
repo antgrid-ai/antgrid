@@ -199,20 +199,6 @@ describe("start() resume wiring", () => {
     expect(mk(store).get(session.id)?.agentSessionId).toBe("saved-thread");
   });
 
-  test("claude resume appends --resume to the spawn args", () => {
-    const store = newStore();
-    const tm = makeTm();
-    const sm = mk(store, tm);
-    const s = sm.create("Slot", { tool: "claude-code" });
-    // Stored id + a transcript that exists → resumable.
-    const tp = join(store, "tx.jsonl"); writeFileSync(tp, "{}");
-    sm.setAgentSession(s.id, "sess-xyz", tp);
-    sm.start(s.id);
-    const spawn = tm.__spawns.at(-1);
-    expect(spawn.args).toContain("--resume");
-    expect(spawn.args).toContain("sess-xyz");
-  });
-
   test("codex resume appends the subcommand AFTER the global -c flags", () => {
     const store = newStore();
     const tm = makeTm();

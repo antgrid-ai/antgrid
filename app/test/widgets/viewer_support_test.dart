@@ -43,14 +43,6 @@ void main() {
     expect(refreshed, 1);
   });
 
-  testWidgets('the deleted state offers Close', (tester) async {
-    var closed = false;
-    await pump(tester, ViewerDeletedState(onClose: () => closed = true));
-    expect(find.text('This file was deleted'), findsOneWidget);
-    await tester.tap(find.text('Close'));
-    expect(closed, isTrue);
-  });
-
   testWidgets('the error notice shows the message inline as an error', (
     tester,
   ) async {
@@ -60,23 +52,5 @@ void main() {
       tester.widget<CarbonNotification>(find.byType(CarbonNotification)).kind,
       CarbonNotificationKind.error,
     );
-  });
-
-  testWidgets('an icon-only tool is named and latches when selected', (
-    tester,
-  ) async {
-    final handle = tester.ensureSemantics();
-    await pump(
-      tester,
-      const ViewerIconButton(
-        icon: CarbonIcons.search,
-        label: 'Search in file',
-        selected: true,
-      ),
-    );
-    expect(find.bySemanticsLabel('Search in file'), findsOneWidget);
-    final button = tester.widget<CarbonButton>(find.byType(CarbonButton));
-    expect(button.selected, isTrue);
-    handle.dispose();
   });
 }

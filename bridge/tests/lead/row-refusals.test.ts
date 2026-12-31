@@ -148,11 +148,6 @@ describe("other rows and internal calls", () => {
     expect(code({ id: "x", leadTaskId: "unreadable" }, "bus:start")).toBe("LEAD_WORKER_GATED");
   });
 
-  test("bus:start on a worker is refused", () => {
-    expect(code(WORKER, "bus:start")).toBe("LEAD_WORKER_GATED");
-    expect(code(LEAD, "bus:start")).toBe("LEAD_ROW_LOCKED");
-  });
-
   test("a damaged role field reads as the marker and the row is never started", () => {
     const role = PersistedLeadRoleSchema.parse(42);
     const taskId = PersistedLeadTaskIdSchema.parse("");

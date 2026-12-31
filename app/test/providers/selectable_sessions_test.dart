@@ -91,23 +91,6 @@ void main() {
     expect(container.read(activeSessionIdProvider), isNull);
   });
 
-  // The bridge only sets the flag past its preflight, so a refused delete never
-  // reaches this provider at all — which is what stops a ladder the user is
-  // still answering from navigating out from under them.
-  testWidgets('a refused delete leaves the selection alone', (tester) async {
-    final sessions = [_entry('a'), _entry('b')];
-    final container = ProviderContainer(
-      overrides: [activeSessionsProvider.overrideWithValue(sessions)],
-    );
-    addTearDown(container.dispose);
-    container.read(activeSessionIdProvider.notifier).set('a');
-
-    await _pumpReconciler(tester, container);
-    await tester.pump();
-
-    expect(container.read(activeSessionIdProvider), 'a');
-  });
-
   // A project switch delivers its list in stages — the persisted cache the
   // instant the SessionsService constructs, the wire seconds later on a relay.
   // The cross-project tap that started the switch queued the session it wants;

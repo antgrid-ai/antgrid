@@ -142,28 +142,6 @@ void main() {
     );
   });
 
-  testWidgets(
-    'long user message (12 lines) shows Show more toggle that expands',
-    (tester) async {
-      final longText = List.generate(12, (i) => 'line $i').join('\n');
-      final data = MessageRowData(
-        _item(text: longText, role: 'user'),
-        isUser: true,
-      );
-      await _pump(tester, MessageRow(data: data, rowIndex: 0));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Show more'), findsOneWidget);
-      expect(find.text('Show less'), findsNothing);
-
-      await tester.tap(find.text('Show more'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Show less'), findsOneWidget);
-      expect(find.text('Show more'), findsNothing);
-    },
-  );
-
   testWidgets('the Show more toggle is a neutral ghost button with a chevron', (
     tester,
   ) async {

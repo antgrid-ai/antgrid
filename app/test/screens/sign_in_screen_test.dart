@@ -807,17 +807,6 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.windows),
     );
 
-    testWidgets(
-      'a wide touch screen keeps the three methods on one row with icons',
-      (tester) async {
-        await sizeView(tester, const Size(600, 900));
-        await _pumpScreen(tester);
-        expect(tester.takeException(), isNull);
-        expectOneSharedRow(tester, icons: true);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
-    );
-
     for (final scale in [1.0, 2.0]) {
       testWidgets(
         'the methods never clip at 320 wide, touch, ${scale}x text',

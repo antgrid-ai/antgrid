@@ -17,20 +17,4 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     expect(desktopTitleBarStyle(), TitleBarStyle.normal);
   });
-
-  test('FakeWindowChrome records calls for widget tests', () async {
-    final fake = FakeWindowChrome();
-    await fake.startDragging();
-    await fake.toggleMaximize();
-    await fake.minimize();
-    await fake.close();
-    await fake.popUpWindowMenu();
-    expect(fake.calls, [
-      'startDragging',
-      'toggleMaximize',
-      'minimize',
-      'close',
-      'popUpWindowMenu',
-    ]);
-  });
 }

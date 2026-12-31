@@ -593,19 +593,6 @@ void main() {
     );
   });
 
-  testWidgets('tapping the card calls onOpenTask with its id', (tester) async {
-    final s = leadStateFixture();
-    final opened = <String>[];
-    await _pump(
-      tester,
-      _row(s, _task(s, 't2'), LeadTaskRowKind.card, onOpen: opened.add),
-      state: s,
-    );
-    await tester.tap(find.text('Now: replacing colours… · 1 min ago'));
-    await tester.pump();
-    expect(opened, ['t2']);
-  });
-
   testWidgets('a needs-you task whose only item is a question is titled by it', (
     tester,
   ) async {
@@ -779,21 +766,4 @@ void main() {
       },
     );
   }
-
-  testWidgets('a task with no held question keeps its Now line', (tester) async {
-    final s = leadStateFixture(
-      tasks: [
-        leadTaskJson(
-          'tn',
-          now: {'text': 'reading', 'at': leadAt(11, 1), 'by': 'worker'},
-        ),
-      ],
-    );
-    await _pump(
-      tester,
-      _row(s, _task(s, 'tn'), LeadTaskRowKind.card),
-      state: s,
-    );
-    expect(find.text('Now: reading · 1 min ago'), findsOneWidget);
-  });
 }

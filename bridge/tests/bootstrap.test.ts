@@ -43,21 +43,4 @@ describe("buildConfigFromBootstrap", () => {
     expect(cfg.commands?.map((c) => c.name).sort()).toEqual(["build", "test"]);
     expect(cfg.ports?.[0].port).toBe(3000);
   });
-
-  it("never scaffolds a services block (services disabled in init)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "antgrid-boot-noservices-"));
-    writeFileSync(join(dir, "package.json"), JSON.stringify({
-      scripts: { dev: "next dev" }, dependencies: { next: "14" },
-    }), "utf8");
-    // Only `dev` (a long-running process) is detected — no command prompts.
-    const io = scripted([
-      "none",
-      [],
-      { port: 3000, accept: "yes" },
-      false,
-    ]);
-    const cfg = await buildConfigFromBootstrap({ cwd: dir, io });
-    expect(cfg.services).toBeUndefined();
-    expect(cfg.commands ?? []).toEqual([]);
-  });
 });

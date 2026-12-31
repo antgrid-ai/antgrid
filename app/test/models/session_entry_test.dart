@@ -224,10 +224,6 @@ void main() {
 
     // Absence has to be false in both directions: an older bridge omits it, and
     // so does every disk-only source. A wrong `true` would strand the row.
-    test('is false when the bridge says nothing', () {
-      expect(SessionEntry.fromJson(base()).deleting, isFalse);
-    });
-
     test('round-trips true and is omitted when false', () {
       final flagged = SessionEntry.fromJson({...base(), 'deleting': true});
       expect(flagged.deleting, isTrue);

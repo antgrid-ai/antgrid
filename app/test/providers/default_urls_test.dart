@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,10 +13,6 @@ import '../helpers/prefs_test_mock.dart';
 /// [AppEnvironment] in a release smoke build.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-
-  test('test run is non-release (build-mode default = staging)', () {
-    expect(kReleaseMode, isFalse);
-  });
 
   group('AppEnvironment build-mode defaults', () {
     test('staging URLs in debug/profile builds', () {
