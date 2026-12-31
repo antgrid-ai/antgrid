@@ -302,6 +302,8 @@ export interface LeadCtx {
   endLeadCompactionWhen(finished: Promise<void>): void;
   endLeadCompaction(): void;
   leadCompacting(): boolean;
+  /** The Lead read this copy of the custom instructions through get_state, not on a line. */
+  customInstructionsShown(revision: string): void;
   /** True when a line handed to the Lead now would be read. */
   leadAvailable(): boolean;
   read(): LeadStoreState;
@@ -456,6 +458,7 @@ export class LeadService implements LeadServiceHost {
       endLeadCompactionWhen: (finished) => this.endLeadCompactionWhen(finished),
       endLeadCompaction: () => this.endLeadCompaction(),
       leadCompacting: () => this.compactionTimer !== undefined,
+      customInstructionsShown: (revision) => this.noteInstructionsShown(revision),
       leadAvailable: () => this.leadAvailable(),
       read: () => this.store.state(),
       mutate: (fn, opts) => this.mutate(fn, opts),
@@ -950,6 +953,15 @@ export class LeadService implements LeadServiceHost {
       if (seen === undefined) delete d.lead.customInstructionsRead;
       else d.lead.customInstructionsRead = seen;
     }, { silent: true }).catch((err) => this.deps.reportError(err, "lead:setInstructionsRead"));
+  }
+
+  /** Without this, a copy the Lead has only from get_state could be removed or
+   *  changed back and no later line would tell it so. */
+  private noteInstructionsShown(revision: string): void {
+    const id = this.currentLeadId();
+    if (id === undefined) return;
+    const seen = this.instructionsSeen(id);
+    if (seen !== revision && seen !== CUSTOM_INSTRUCTIONS_LOST) this.setInstructionsRead(id, CUSTOM_INSTRUCTIONS_LOST);
   }
 
   private withInstructions(line: LeadQueuedLine): LeadQueuedLine {

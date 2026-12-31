@@ -432,6 +432,7 @@ async function overview(ctx: LeadCtx): Promise<Result> {
     items: allItems,
   };
   const instructions = readCustomInstructions(ctx.deps.abDir);
+  if (instructions.ok && instructions.text !== "") ctx.customInstructionsShown(instructions.revision);
   const body = {
     nowMs: ctx.now(),
     // Never cut below: after a handover or a compaction this can be the only copy the Lead has.

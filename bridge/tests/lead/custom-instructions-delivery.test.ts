@@ -313,6 +313,23 @@ test("get_state gives the Lead the whole text while there is one", async () => {
   expect((await read()).customInstructions).toBe(TEXT);
 });
 
+test("a Lead that has the text only from get_state is told when it is gone or changed back", async () => {
+  const id = await open();
+  save(TEXT);
+  await rig.call(id, "get_state");
+  save("");
+  expect(turn(id)).toBe(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\nsome words`);
+
+  save(TEXT);
+  turn(id);
+  save("Something else.");
+  await rig.call(id, "get_state");
+  save(TEXT);
+  expect(turn(id)).toContain(OPEN);
+  await rig.call(id, "get_state");
+  expect(turn(id)).toBe("some words");
+});
+
 test("no file but its own holds the text", async () => {
   rig = makeRig();
   save(TEXT);
