@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { safeJoin } from "../src/agents/handoff";
-import { resolveClaudeProjectsRoot } from "../src/agents/claude-code/handoff-snapshot";
+import { resolveClaudeProjectsRoot } from "../src/agents/claude-code/transcript-read";
 import { claudeFork } from "../src/agents/claude-code/fork";
 import { claudeProjectSlug } from "../src/agents/claude-code/transcript-read";
 import { withEnv } from "./fixtures/with-env";

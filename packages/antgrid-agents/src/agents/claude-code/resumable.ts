@@ -1,8 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ResumableArgs } from "../types";
-import { resolveClaudeProjectsRoot } from "./handoff-snapshot";
-import { CLAUDE_SLUG_MAX, claudeProjectSlug, isClaudeProjectFolder } from "./transcript-read";
+import { CLAUDE_SLUG_MAX, claudeProjectSlug, isClaudeProjectFolder, resolveClaudeProjectsRoot } from "./transcript-read";
 
 function slugsOf(cwd: string): string[] {
   const path = resolve(cwd);
