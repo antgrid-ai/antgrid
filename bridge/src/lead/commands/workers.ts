@@ -10,6 +10,7 @@ import { stripAnsi } from "../../ansi";
 import { logger } from "../../logger";
 import { AGENTS } from "antgrid-agents/builtins";
 import {
+  branchToStore,
   freshStartedAt,
   isFinished,
   isHandedOver,
@@ -1082,7 +1083,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     if (!outcome.failed) w.lastReportAt = info.at;
     if (tip) {
       w.lastHeadSha = tip;
-      w.branch = liveBranch;
+      w.branch = liveBranch && branchToStore(liveBranch);
     }
     const at = ctx.now();
     if (changes === "failed") {

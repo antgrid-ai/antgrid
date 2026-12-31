@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DAY_MS, MAX_FINISHED_TASKS_KEPT, MAX_WORKERS_PER_LEAD, MAX_WORKERS_STORED, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
@@ -9,6 +9,9 @@ import {
   LOCAL, ctxOf, draftTask, git, handedOver, makeRig, openLeadRow, restartedService, stopEverything, until, userSession, working,
   type Again, type Rig, type SessionPlace, type UserSession,
 } from "./support";
+
+// Nearly all the time here is git starting up, which a loaded machine can stretch past the default 5 s limit.
+setDefaultTimeout(60_000);
 
 const START = 10 * DAY_MS;
 const HOUR = 3_600_000;

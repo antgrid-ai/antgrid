@@ -56,8 +56,11 @@ SessionEntry _entry({
 );
 
 class _Descriptors extends MachineAgentDescriptorsController {
-  _Descriptors(this.capable);
+  _Descriptors(this.capable, {this.handsOver = true});
   final bool capable;
+
+  /// False for a bridge that has an orchestrator but no hand over.
+  final bool handsOver;
 
   @override
   Map<String, List<AgentDescriptor>> build() => {
@@ -67,6 +70,7 @@ class _Descriptors extends MachineAgentDescriptorsController {
         label: 'Claude',
         chatCapable: true,
         leadCapable: capable,
+        leadHandOver: capable && handsOver,
       ),
       const AgentDescriptor(
         tool: 'other',
@@ -104,6 +108,7 @@ Future<_Rig> _pump(
   WidgetTester tester, {
   required SessionEntry session,
   bool capable = true,
+  bool handsOver = true,
   LeadStateModel? state,
   AgentWorkStatus work = AgentWorkStatus.done,
   bool header = false,
@@ -125,7 +130,9 @@ Future<_Rig> _pump(
       ...stores.overrides,
       selectedRegistrationIdProvider.overrideWithValue(_projectId),
       projectSessionProvider.overrideWith((ref, id) async => project),
-      machineAgentDescriptorsProvider.overrideWith(() => _Descriptors(capable)),
+      machineAgentDescriptorsProvider.overrideWith(
+        () => _Descriptors(capable, handsOver: handsOver),
+      ),
       projectGroupsProvider.overrideWithValue(const [
         ProjectGroup(
           key: 'name:p',
@@ -277,6 +284,16 @@ void main() {
       await _unmount(tester);
     });
   }
+
+  testWidgets('no hand over on a bridge that would drop the session', (
+    tester,
+  ) async {
+    await _pump(tester, session: _entry(), handsOver: false);
+    await _openMenu(tester);
+    expect(find.text(kLeadHandOverMenu), findsNothing);
+    expect(find.text('Rename'), findsOneWidget);
+    await _unmount(tester);
+  });
 
   testWidgets('picking hand over attaches the session and sends nothing', (
     tester,

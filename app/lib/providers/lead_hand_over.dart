@@ -78,8 +78,8 @@ LeadTaskModel? leadSessionTask(LeadStateModel? state, String sessionId) =>
 
 typedef LeadHandOverToolKey = ({String entryId, String tool});
 
-/// Whether [LeadHandOverToolKey.tool] can be an orchestrator agent on the
-/// machine holding the project.
+/// Whether the machine holding the project can hand a session of
+/// [LeadHandOverToolKey.tool] over to the orchestrator.
 final leadHandOverToolProvider = Provider.family<bool, LeadHandOverToolKey>((
   ref,
   key,
@@ -88,7 +88,7 @@ final leadHandOverToolProvider = Provider.family<bool, LeadHandOverToolKey>((
   final descriptors = ref.watch(machineAgentDescriptorsProvider);
   final member = projectMemberOf(ref.watch(projectGroupsProvider), key.entryId);
   return descriptors[member?.machineId]?.any(
-        (d) => d.tool == key.tool && d.canLead,
+        (d) => d.tool == key.tool && d.leadHandOver,
       ) ??
       false;
 });

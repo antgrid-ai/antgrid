@@ -721,6 +721,9 @@ const AgentDescriptorSchema = z.object({
   // Always emitted by a bridge that knows the Lead; false for every tool while the Lead is off.
   leadCapable: z.boolean(),
   leadUnavailable: z.enum(["not_yet", "no_read_only"]).optional(),
+  // This bridge honours `handOverSessionId` on a message to the Lead. One that does not drops the field and sends the
+  // message without the session, so the app offers no hand over unless this is true.
+  leadHandOver: z.boolean().optional(),
 });
 export type AgentDescriptor = z.infer<typeof AgentDescriptorSchema>;
 

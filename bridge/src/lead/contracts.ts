@@ -983,12 +983,16 @@ export type DriverWorkerProfile = z.infer<typeof DriverWorkerProfileSchema>;
 const _profileMatchesAgents: AgentsDriverWorkerProfile = null as unknown as DriverWorkerProfile;
 void _profileMatchesAgents;
 
+const WORKER_BRANCH_MAX = 200;
+/** A branch the user named can be longer than the store takes, and a refused write would lose everything else in it. */
+export const branchToStore = (branch: string): string => branch.slice(0, WORKER_BRANCH_MAX);
+
 export const LeadWorkerSchema = z.object({
   sessionId: Id,
   taskId: Id,
   tool: z.string().min(1).max(64),
   name: z.string().max(60),
-  branch: z.string().max(200).nullable(),
+  branch: z.string().max(WORKER_BRANCH_MAX).nullable(),
   checkoutKind: z.enum(["managed-worktree", "project"]),
   /** The user's own session, in whichever folder it already had. */
   handedOver: z.literal(true).optional(),

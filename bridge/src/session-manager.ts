@@ -257,6 +257,8 @@ export interface SessionManagerOpts {
   resolveCheckout?: (checkoutId: string) => Promise<CheckoutRecord | undefined>;
   /** Reads checkout-local configuration after runtime preparation. */
   resolveAgentSpec?: (checkoutId: string) => Promise<AgentSpec>;
+  /** The same configuration without waiting; undefined until the checkout's runtime was prepared. */
+  knownAgentSpec?: (checkoutId: string) => AgentSpec | undefined;
 }
 
 export interface PersistedForkHandoff {
@@ -2237,6 +2239,15 @@ export class SessionManager {
     }, (this.opts.agentRuntime ?? agentRuntime).get) ? undefined : resumeId;
   }
 
+  /** The agent a row runs. Without its own `tool`, a chat runs the default chat agent and a terminal follows the config
+   *  of its checkout, which can name another agent than the project's. */
+  private agentNameOf(entry: PersistedEntry): string {
+    if (entry.tool) return entry.tool;
+    if (entry.mode === "chat") return DEFAULT_CHAT_AGENT;
+    const own = entry.checkoutId === "main" ? undefined : this.opts.knownAgentSpec?.(entry.checkoutId);
+    return (own ?? this.agentSpec).name;
+  }
+
   /** Whether a chat in `folder` finds this row's conversation, asking the agent's own store. An answer of "cannot tell" counts as yes. */
   private continuesIn(tool: string, entry: PersistedEntry, folder: string): boolean {
     if (!entry.agentSessionId) return false;
@@ -3381,7 +3392,7 @@ export class SessionManager {
       );
     }
     const runtime = this.opts.agentRuntime ?? agentRuntime;
-    const tool = entry.tool ?? this.agentSpec.name;
+    const tool = this.agentNameOf(entry);
     let capable = !entry.command && LEAD_WORKER_TOOLS.includes(tool) && runtime.isChatCapable(tool);
     try {
       runtime.resolveApprovalPolicy(tool, "chat", entry.approvalPolicy);
@@ -3416,9 +3427,9 @@ export class SessionManager {
       requireStopped();
       await record();
       requireStopped();
+      // Before the mode: a chat does not follow the configured agent, and the conversation is that agent's.
+      entry.tool = this.agentNameOf(entry);
       entry.mode = "chat";
-      // A chat does not follow the project's own agent, and the conversation is that agent's.
-      entry.tool ??= this.agentSpec.name;
       entry.leadTaskId = taskId;
       entry.leadHandedOver = true;
       this.flush();
@@ -3779,7 +3790,7 @@ export class SessionManager {
   // withholding it leaves a session started on another device rendering empty.
   private toWire(e: PersistedEntry): SessionEntry {
     const memberCount = this.countMembersForCheckout(e.checkoutId);
-    const forkSupported = !e.command && !!(this.opts.agentRuntime ?? agentRuntime).get(e.tool ?? this.agentSpec.name);
+    const forkSupported = !e.command && !!(this.opts.agentRuntime ?? agentRuntime).get(this.agentNameOf(e));
     return {
       id: e.id,
       name: e.name,
@@ -3797,7 +3808,7 @@ export class SessionManager {
       command: e.command,
       forkSupported,
       handoffSupported: forkSupported,
-      ...(forkSupported ? { agentKey: e.tool ?? this.agentSpec.name } : {}),
+      ...(forkSupported ? { agentKey: this.agentNameOf(e) } : {}),
       forkedFromSessionId: e.forkedFromSessionId,
       args: e.args,
       mode: e.mode,

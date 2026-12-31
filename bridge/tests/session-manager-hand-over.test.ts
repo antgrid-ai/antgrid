@@ -33,11 +33,11 @@ interface Mine {
 /** A session of the user's with a conversation to continue. */
 async function mine(
   f: Fixture,
-  o: { mode?: "terminal" | "chat"; running?: boolean; place?: "folder" | "copy"; tool?: string; approvalPolicy?: "bypass"; conversation?: false; transcript?: string } = {},
+  o: { mode?: "terminal" | "chat"; running?: boolean; place?: "folder" | "copy"; tool?: string; approvalPolicy?: "bypass"; conversation?: false; transcript?: string; followsConfig?: true } = {},
 ): Promise<Mine> {
   const { mode = "terminal", running = true, place = "folder", tool = "claude-code", approvalPolicy } = o;
   const s: SessionEntry = await f.manager.create("Mine", {
-    tool, mode, ...(approvalPolicy ? { approvalPolicy } : {}), ...(place === "copy" ? { isolation: "worktree" as const } : {}),
+    ...(o.followsConfig ? {} : { tool }), mode, ...(approvalPolicy ? { approvalPolicy } : {}), ...(place === "copy" ? { isolation: "worktree" as const } : {}),
   } as never);
   if (o.conversation !== false) {
     f.conversations.add(CONVERSATION);
@@ -405,6 +405,29 @@ test("a session on the project's own agent stays with that agent", async () => {
   await handOver(f, { id: "plain", folder: f.root });
   await f.manager.releaseFromLead("plain", { restart: true });
   expect(f.chats.map((c) => [c.tool, c.resumeId])).toEqual([["claude-code", CONVERSATION], ["claude-code", CONVERSATION]]);
+});
+
+test("a session that follows its own copy's agent is checked and restarted as that agent", async () => {
+  const f = fixture({ opts: { knownAgentSpec: (id) => (id === "main" ? undefined : { command: "codex", name: "codex" }) } });
+  const s = await mine(f, { place: "copy", running: false, followsConfig: true });
+  expect(f.manager.get(s.id)!.agentKey).toBe("codex");
+  await handOver(f, s);
+  expect(f.chats.map((c) => [c.tool, c.resumeId])).toEqual([["codex", CONVERSATION]]);
+  expect(saved(f, s.id).tool).toBe("codex");
+});
+
+test("a chat with no agent of its own is handed over as the agent it runs, not the project's", async () => {
+  const f = fixture();
+  const s = await mine(f, { mode: "chat", followsConfig: true });
+  await f.manager.stop(s.id);
+  await f.manager.start(s.id);
+  const ran = f.chats[0]!.tool;
+  expect(ran).not.toBe("claude-code");
+  await handOver(f, s);
+  expect(f.chats).toHaveLength(2);
+  expect(f.chats[1]).toMatchObject({ tool: ran, resumeId: CONVERSATION });
+  expect(f.manager.get(s.id)!.agentKey).toBe(ran);
+  expect(saved(f, s.id).tool).toBe(ran);
 });
 
 test("a project that is not open shows the mark too", async () => {

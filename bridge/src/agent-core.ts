@@ -5126,6 +5126,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         if (checkout && checkoutId !== "main") await prepareCheckoutRuntime(checkout);
         return checkout;
       },
+      knownAgentSpec: (checkoutId) => checkoutRuntimes.agentSpec(checkoutId),
       resolveAgentSpec: async (checkoutId) => {
         const known = checkoutRuntimes.agentSpec(checkoutId);
         if (known) return known;

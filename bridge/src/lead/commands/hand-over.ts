@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import {
   LeadRefusal,
+  branchToStore,
   isFinished,
   isHandedOver,
   sharesProjectFolder,
@@ -154,7 +155,7 @@ function markReleased(d: LeadStoreState, at: number, sessionId: string, o: { bra
     if (h?.sessionId !== sessionId || (h.step !== "running" && h.step !== "restarting")) continue;
     h.step = "released";
     h.since = at;
-    if (o.branch) h.branch = o.branch.slice(0, 200);
+    if (o.branch) h.branch = branchToStore(o.branch);
     if (o.takenBack) h.takenBack = true;
     // The end of a declared wait would queue a task that nobody is left to run.
     delete t.waitingOnTaskId;
@@ -434,7 +435,7 @@ async function tryHandOver(ctx: LeadCtx, taskId: string): Promise<void> {
           taskId,
           tool,
           name,
-          branch,
+          branch: branch && branchToStore(branch),
           checkoutKind: checkoutId === "main" ? "project" : "managed-worktree",
           handedOver: true,
           startedAt: ctx.now(),

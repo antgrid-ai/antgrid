@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LeadRefusal, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { assignSlots } from "../../src/lead/commands/tasks";
@@ -9,6 +9,9 @@ import {
   LOCAL, ctxOf, draftTask, git, handedOver, makeRig, openLeadRow, restartedService, stopEverything, until, userSession, working,
   type Rig, type SessionPlace, type UserSession,
 } from "./support";
+
+// Nearly all the time here is git starting up, which a loaded machine can stretch past the default 5 s limit.
+setDefaultTimeout(60_000);
 
 const PLACES: SessionPlace[] = ["folder", "copy"];
 const ASK = "finish the login fix and commit it";
@@ -818,6 +821,26 @@ describe("a turn of a handed-over session", () => {
       expect(facts).not.toHaveProperty("aheadOfBase");
     });
   }
+
+  test("a branch name longer than the store keeps costs neither the hand over nor a report", async () => {
+    const { lead, s, taskId } = await planned("folder");
+    const names = ["first", "second"].map((w) => `${w}/${"a".repeat(120)}/${"b".repeat(120)}`) as [string, string];
+    // Written as packed refs: on Windows git cannot create a loose ref whose path is this long.
+    git(s.folder, "pack-refs", "--all");
+    const packed = join(s.folder, ".git", "packed-refs");
+    const kept = readFileSync(packed, "utf8").split("\n").filter((l) => l && !l.startsWith("#"));
+    const head = git(s.folder, "rev-parse", "HEAD");
+    writeFileSync(packed, `${[...kept, ...names.map((n) => `${head} refs/heads/${n}`)].join("\n")}\n`);
+    const switchTo = (name: string) => git(s.folder, "symbolic-ref", "HEAD", `refs/heads/${name}`);
+    switchTo(names[0]);
+    await start(lead, taskId);
+    await taken(taskId);
+    expect(names[0]).toStartWith(workerRows(s)[0]!.branch!);
+    switchTo(names[1]);
+    rig.svc.onWorkerTurnEnd(s.id, { at: Date.now(), reportTail: "Moved.", stopReason: "end_turn" } as never);
+    await until(() => sentTo(lead).some((t) => t.includes("Moved.")), "the report");
+    expect(names[1]).toStartWith(workerRows(s)[0]!.branch!);
+  });
 });
 
 for (const place of PLACES) {

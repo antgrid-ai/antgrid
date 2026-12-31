@@ -52,6 +52,17 @@ void main() {
     expect(leadIncapableTools(ds).map((d) => d.tool), ['b', 'e']);
   });
 
+  test('leadHandOver is off unless the bridge says so, and round-trips', () {
+    expect(_d('a', leadCapable: true).leadHandOver, isFalse);
+    final d = AgentDescriptor.fromJson({
+      ..._wire('a', leadCapable: true),
+      'leadHandOver': true,
+    })!;
+    expect(d.leadHandOver, isTrue);
+    expect(AgentDescriptor.fromJson(d.toJson()), d);
+    expect(d.withoutLead().leadHandOver, isFalse);
+  });
+
   test('leadUnavailable keeps only the known reasons and round-trips', () {
     final d = AgentDescriptor.fromJson({
       ..._wire('a', leadCapable: false),

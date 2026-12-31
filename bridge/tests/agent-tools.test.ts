@@ -160,9 +160,10 @@ test("agent:tools is in the discriminated union", () => {
 
 test("leadCapable is true for claude-code and codex with the flag on, false with not_yet for github-copilot", () => {
   const byKey = Object.fromEntries(buildAgentCatalog(undefined, { leadOn: true }).map((d) => [d.tool, d]));
-  expect(byKey["claude-code"].leadCapable).toBe(true);
+  expect(byKey["claude-code"]).toMatchObject({ leadCapable: true, leadHandOver: true });
   expect(byKey["claude-code"].leadUnavailable).toBeUndefined();
   expect(byKey["codex"].leadCapable).toBe(true);
   expect(byKey["github-copilot"]).toMatchObject({ leadCapable: false, leadUnavailable: "not_yet" });
+  expect(byKey["github-copilot"].leadHandOver).toBeUndefined();
   expect(byKey["kimi"]).toMatchObject({ leadCapable: false, leadUnavailable: "no_read_only" });
 });
