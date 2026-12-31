@@ -40,7 +40,7 @@ note() { echo "- $*" >> "$NOTES"; }
 # `flutter run -d linux` needs all of these, and CMake reports exactly ONE
 # missing dependency per configure — so discovering them in-session costs a
 # build round trip each. Worse, a failed configure poisons app/build/linux (the
-# same install-prefix trap AGENTS.md documents for Windows), so recovery is
+# same install-prefix trap DEVELOPMENT.md documents for Windows), so recovery is
 # `rm -rf app/build/linux`, not a re-run.
 #
 # xvfb/gnome-keyring/dbus-x11 are for DRIVING the app headlessly: with no

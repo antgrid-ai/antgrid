@@ -221,7 +221,7 @@ test(
     const sessionBus = sharedCoordinator();
 
     // Addressed by machine + session alone — the project id on the wire is a
-    // LABEL (bridge/AGENTS.md's existing address invariant) and deliberately
+    // LABEL (the address invariant in bridge/src/session-bus/AGENTS.md) and deliberately
     // wrong here, to prove that label is not what admits the frame.
     const inbound = createMessage("session-bus:notify", {
       from: REMOTE,
