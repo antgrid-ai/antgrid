@@ -1397,11 +1397,11 @@ const String kLeadHandOverCancel = 'Cancel hand over';
 const String kLeadHandOverCancelled = 'Hand over cancelled';
 const String kLeadHandOverCancelledBody = 'The task is paused.';
 
-/// Taking an unfinished session back ends its task.
-const String kLeadTakeBackReplyBody =
-    'The current reply is cut off and the task is cancelled.';
-const String kLeadTakeBackQuestionBody =
-    'The open question is dropped and the task is cancelled.';
+/// Taking a session back from an unfinished task ends that task.
+const String kLeadTakeBackCancelsTask =
+    "The task is cancelled and can't be resumed.";
+const String kLeadTakeBackStepInInstead =
+    'To type to the agent and keep the task, use $kLeadStepIn in the session.';
 
 const String kLeadHandOverTakenBack = 'You took this back';
 String leadTakenBackOn(String day) => '$kLeadHandOverTakenBack $day';

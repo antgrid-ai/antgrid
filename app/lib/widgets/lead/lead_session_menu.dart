@@ -43,10 +43,14 @@ List<CarbonMenuEntry> leadSessionMenuEntries(
 
   if (session.leadHandedOver) {
     final busy = ref.watch(leadTakingBackProvider).contains(key);
-    final taskFinished = ref.watch(
+    final (:taskFinished, :canStepIn) = ref.watch(
       leadStateProvider(entryId).select((s) {
         final task = s.value?.taskById(session.leadTaskId ?? '');
-        return task != null && leadTaskFinished(task);
+        final worker = s.value?.workerBySession(session.id);
+        return (
+          taskFinished: task != null && leadTaskFinished(task),
+          canStepIn: worker != null && !worker.inControl,
+        );
       }),
     );
     return [
@@ -64,6 +68,7 @@ List<CarbonMenuEntry> leadSessionMenuEntries(
                   entryId,
                   session,
                   cancelsTask: !taskFinished,
+                  canStepIn: canStepIn,
                 ),
               ),
       ),
@@ -132,6 +137,7 @@ Future<void> _takeBack(
   String entryId,
   SessionEntry session, {
   required bool cancelsTask,
+  required bool canStepIn,
 }) async {
   final toaster = AppToaster.maybeOf(anchor);
   final key = (entryId: entryId, sessionId: session.id);
@@ -142,20 +148,17 @@ Future<void> _takeBack(
       running: session.running,
     )),
   );
-  final lost = switch (work) {
-    AgentWorkStatus.working =>
-      cancelsTask ? kLeadTakeBackReplyBody : kLeadHandOverTakeNowReplyBody,
-    AgentWorkStatus.attention =>
-      cancelsTask
-          ? kLeadTakeBackQuestionBody
-          : kLeadHandOverTakeNowQuestionBody,
-    _ => null,
-  };
-  if (lost != null) {
+  final lost = [
+    if (work == AgentWorkStatus.working) kLeadHandOverTakeNowReplyBody,
+    if (work == AgentWorkStatus.attention) kLeadHandOverTakeNowQuestionBody,
+    if (cancelsTask) kLeadTakeBackCancelsTask,
+    if (cancelsTask && canStepIn) kLeadTakeBackStepInInstead,
+  ];
+  if (lost.isNotEmpty) {
     final go = await showCarbonConfirm(
       anchor,
       title: kLeadTakeBackTitle,
-      body: lost,
+      body: lost.join(' '),
       confirmLabel: kLeadTakeBackMenu,
       cancelLabel: kLeadCancel,
       danger: true,

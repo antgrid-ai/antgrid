@@ -94,6 +94,16 @@ LeadStateModel _waitingState([String title = 'Finish login']) =>
   ],
 );
 
+LeadStateModel _workerState({bool finished = false, bool inControl = false}) =>
+    leadStateFixture(
+      tasks: [
+        finished
+            ? leadTaskJson('t1', state: 'done', finishedAt: leadAt(10, 0))
+            : leadTaskJson('t1'),
+      ],
+      workers: [leadWorkerJson(sessionId: 's1', inControl: inControl)],
+    );
+
 typedef _Rig = ({ProviderContainer container, List<Map<String, Object?>> sent});
 
 Future<_Rig> _pump(
@@ -173,6 +183,17 @@ Future<void> _openMenu(WidgetTester tester) async {
   );
   await tester.pumpAndSettle();
 }
+
+Future<void> _pickTakeBack(WidgetTester tester) async {
+  await _openMenu(tester);
+  await tester.tap(find.text(kLeadTakeBackMenu));
+  await tester.pumpAndSettle();
+}
+
+Finder _inDialog(String text) => find.descendant(
+  of: find.byType(CarbonModal),
+  matching: find.textContaining(text),
+);
 
 Future<void> _unmount(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
@@ -278,13 +299,28 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('take back of an idle session does not ask', (tester) async {
+  testWidgets('take back asks first while the task is unfinished', (
+    tester,
+  ) async {
     final rig = await _pump(
       tester,
       session: _entry(leadTaskId: 't1', handedOver: true),
+      state: _workerState(),
     );
-    await _openMenu(tester);
-    await tester.tap(find.text(kLeadTakeBackMenu));
+    await _pickTakeBack(tester);
+    expect(_inDialog(kLeadTakeBackCancelsTask), findsOneWidget);
+    expect(_inDialog(kLeadHandOverTakeNowReplyBody), findsNothing);
+    await tester.tap(find.text(kLeadCancel));
+    await tester.pumpAndSettle();
+    expect(rig.sent, isEmpty);
+
+    await _pickTakeBack(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(CarbonModal),
+        matching: find.text(kLeadTakeBackMenu),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(rig.sent.single, {
       'kind': LeadActionKind.takeBack,
@@ -293,30 +329,50 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('take back during a reply asks first', (tester) async {
-    final rig = await _pump(
+  testWidgets('take back during a reply says the reply is lost too', (
+    tester,
+  ) async {
+    await _pump(
       tester,
       session: _entry(leadTaskId: 't1', handedOver: true),
       work: AgentWorkStatus.working,
+      state: _workerState(),
     );
-    await _openMenu(tester);
-    await tester.tap(find.text(kLeadTakeBackMenu));
-    await tester.pumpAndSettle();
-    expect(find.text(kLeadTakeBackReplyBody), findsOneWidget);
-    await tester.tap(find.text(kLeadCancel));
-    await tester.pumpAndSettle();
-    expect(rig.sent, isEmpty);
+    await _pickTakeBack(tester);
+    expect(_inDialog(kLeadHandOverTakeNowReplyBody), findsOneWidget);
+    expect(_inDialog(kLeadTakeBackCancelsTask), findsOneWidget);
+    await _unmount(tester);
+  });
 
-    await _openMenu(tester);
-    await tester.tap(find.text(kLeadTakeBackMenu));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(
-        of: find.byType(CarbonModal),
-        matching: find.text(kLeadTakeBackMenu),
-      ),
+  for (final inControl in [false, true]) {
+    testWidgets(
+      'take back ${inControl ? 'leaves out' : 'offers'} stepping in when the '
+      '${inControl ? 'user' : 'orchestrator'} has the agent',
+      (tester) async {
+        await _pump(
+          tester,
+          session: _entry(leadTaskId: 't1', handedOver: true),
+          state: _workerState(inControl: inControl),
+        );
+        await _pickTakeBack(tester);
+        expect(_inDialog(kLeadTakeBackCancelsTask), findsOneWidget);
+        expect(
+          _inDialog(kLeadTakeBackStepInInstead),
+          inControl ? findsNothing : findsOneWidget,
+        );
+        await _unmount(tester);
+      },
     );
-    await tester.pumpAndSettle();
+  }
+
+  testWidgets('take back from a finished task does not ask', (tester) async {
+    final rig = await _pump(
+      tester,
+      session: _entry(leadTaskId: 't1', handedOver: true),
+      state: _workerState(finished: true),
+    );
+    await _pickTakeBack(tester);
+    expect(find.byType(CarbonModal), findsNothing);
     expect(rig.sent.single['kind'], LeadActionKind.takeBack);
     await _unmount(tester);
   });
@@ -326,15 +382,12 @@ void main() {
       tester,
       session: _entry(leadTaskId: 't1', handedOver: true),
       work: AgentWorkStatus.working,
-      state: leadStateFixture(
-        tasks: [leadTaskJson('t1', state: 'done', finishedAt: leadAt(10, 0))],
-      ),
+      state: _workerState(finished: true),
     );
-    await _openMenu(tester);
-    await tester.tap(find.text(kLeadTakeBackMenu));
-    await tester.pumpAndSettle();
-    expect(find.text(kLeadHandOverTakeNowReplyBody), findsOneWidget);
-    expect(find.text(kLeadTakeBackReplyBody), findsNothing);
+    await _pickTakeBack(tester);
+    expect(_inDialog(kLeadHandOverTakeNowReplyBody), findsOneWidget);
+    expect(_inDialog(kLeadTakeBackCancelsTask), findsNothing);
+    expect(_inDialog(kLeadTakeBackStepInInstead), findsNothing);
     await _unmount(tester);
   });
 }
