@@ -65,6 +65,9 @@ abstract final class LeadActionKind {
   static const dropGoal = 'drop_goal';
   static const stepIn = 'step_in';
   static const returnToLead = 'return_to_lead';
+  static const takeBack = 'take_back';
+  static const handOverNow = 'hand_over_now';
+  static const cancelHandOver = 'cancel_hand_over';
   static const view = 'view';
   static const getTask = 'get_task';
   static const undoSafeguard = 'undo_safeguard';
@@ -127,6 +130,9 @@ abstract final class LeadActionKind {
     dropGoal,
     stepIn,
     returnToLead,
+    takeBack,
+    handOverNow,
+    cancelHandOver,
     view,
     getTask,
     undoSafeguard,

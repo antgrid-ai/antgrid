@@ -14,8 +14,11 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
+import '../../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
 import '../../providers/lead_answer.dart';
 import '../../providers/lead_done.dart';
+import '../../providers/lead_hand_over.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_confirm.dart';
@@ -28,6 +31,7 @@ import 'lead_decision_list.dart';
 import 'lead_done_page.dart';
 import 'lead_evidence_rows.dart';
 import 'lead_glyph.dart';
+import 'lead_hand_over_status.dart';
 import 'lead_issue_link.dart';
 import 'lead_mark_done_dialog.dart';
 import 'lead_pause_task_dialog.dart';
@@ -52,7 +56,6 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
     required this.taskId,
     required this.onBack,
     required this.onAnswer,
-    this.onStepIn,
     this.focusNode,
     this.openFileId,
     this.fileRowFocus,
@@ -67,9 +70,6 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
 
   /// Called with the approval id; the card to answer is in the chat.
   final void Function(String approvalId) onAnswer;
-
-  /// Null hides every Step in control.
-  final void Function(String workerSessionId)? onStepIn;
 
   /// Lets the tab move keyboard focus onto the page.
   final FocusNode? focusNode;
@@ -411,7 +411,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
 
     final bar = _TopBar(
       menuKey: _menuKey,
-      reopens: done,
+      reopens: done && !leadTaskReleased(task),
       onReopen: doneGoals.isEmpty ? null : () => _reopen(doneGoals),
       task: task,
       state: state,
@@ -516,28 +516,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 n.resolvedAt == null &&
                 (worker != null ? n.workerId == worker.sessionId : n.goalId == g.id),
           );
-          final onStepIn = widget.onStepIn;
-          return Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: CarbonSpacing.spacing04,
-            children: [
-              if (waitingForAnswer)
-                Text(kLeadStateWaitingForYou, style: secondary),
-              if (onStepIn != null && worker != null)
-                if (phone) ...[
-                  // The answer is given from the card on the phone, so
-                  // pointing at the computer would mislead.
-                  if (!waitingForAnswer)
-                    Text(kLeadStepInOnComputer, style: secondary),
-                ] else
-                  CarbonLink(
-                    label: kLeadStepIn,
-                    icon: const CarbonIcon(CarbonIcons.arrowRight),
-                    size: CarbonLinkSize.small,
-                    onPressed: () => onStepIn(worker!.sessionId),
-                  ),
-            ],
-          );
+          return waitingForAnswer
+              ? Text(kLeadStateWaitingForYou, style: secondary)
+              : const SizedBox.shrink();
         case LeadGoalState.open:
           LeadGoalModel? waiting;
           for (final id in g.dependsOn) {
@@ -744,19 +725,36 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               Padding(
                 padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
                 child: Text(
-                  leadCancelledOn(leadDayAt(leadTime(at), now)),
+                  leadEndedOn(
+                    leadDayAt(leadTime(at), now),
+                    takenBack: task.handOver?.takenBack ?? false,
+                  ),
                   style: _body(t, color: c.textSecondary),
                 ),
               ),
           ] else if (task.state != LeadTaskState.working)
             Text(statusLine, style: _body(t)),
           if (done) ...header,
+          if (ref.watch(selectedRegistrationIdProvider) case final entryId?
+              when leadHandOverShown(task)) ...[
+            const SizedBox(height: CarbonSpacing.spacing03),
+            LeadHandOverStatus(
+              key: ValueKey(task.id),
+              entryId: entryId,
+              task: task,
+              onOpenSession: () =>
+                  openLeadWorkerSession(ref, task.handOver!.sessionId),
+              onCancelTask: () => _cancelTask(task),
+            ),
+            const SizedBox(height: CarbonSpacing.spacing03),
+          ],
           if (waitReason != null && waitReason is! LeadWaitPaused)
             Text(
               leadWaitLine(waitReason),
               style: _body(t, color: c.textSecondary),
             ),
-          if (!done) ?openSession,
+          // The hand over's own line already links to the session.
+          if (!done && !leadHandOverShown(task)) ?openSession,
           if (!finished && task.now != null)
             Text(
               leadNowLine(
@@ -849,7 +847,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ),
             ),
           ],
-          if (done)
+          if (done && task.handOver == null)
             if (task.changes case final changes? when changes.files > 0) ...[
               const SizedBox(height: CarbonSpacing.spacing06),
               LeadChangedFiles(
@@ -1353,7 +1351,7 @@ class _TopBar extends StatelessWidget {
             )
           : _PanelTitle(task.title),
       actions: [
-        if (!finished) ...[
+        if (!finished && !leadTaskReleased(task)) ...[
           const SizedBox(width: CarbonSpacing.spacing03),
           CarbonButton(
             label: paused ? kLeadResume : kLeadPause,

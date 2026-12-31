@@ -33,6 +33,7 @@ RecentSessionRow _row(
   String id, {
   String? role,
   String? leadTaskId,
+  bool handedOver = false,
 }) => RecentSessionRow(
   session: SessionEntry(
     id: id,
@@ -43,6 +44,7 @@ RecentSessionRow _row(
     running: true,
     role: role,
     leadTaskId: leadTaskId,
+    leadHandedOver: handedOver,
   ),
   origin: RecentOrigin(
     isLocal: m.machineId == kLocalMachineKey,
@@ -168,6 +170,20 @@ void main() {
       states: {'p1': null},
     );
     expect(listed(c), ['worker', 'plain']);
+  });
+
+  test('a handed-over session stays listed and keeps its task tag', () async {
+    final held = _row(local, 'held', leadTaskId: 't1', handedOver: true);
+    final c = make(
+      rows: [held, worker, plain],
+      states: {'p1': leadStateFixture()},
+    );
+    expect(listed(c), ['held', 'plain']);
+    final tag = sessionLeadTagProvider((entryId: 'p1', session: held.session));
+    final sub = c.listen(tag, (_, _) {});
+    addTearDown(sub.close);
+    await c.read(leadStateProvider('p1').future);
+    expect(sub.read(), leadForTask('Rate limit on relay hello'));
   });
 
   test('search still finds a hidden worker', () {

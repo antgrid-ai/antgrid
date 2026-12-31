@@ -5,8 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
+import '../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
 import '../providers/providers.dart';
+import '../providers/sessions.dart';
 import '../util/detached.dart';
+import 'lead/lead_session_menu.dart';
 import 'session_mode_control.dart';
 
 /// Overflow trigger for everything about the session that has no inline home:
@@ -49,9 +53,18 @@ class _SessionOverflowMenu extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final terminalState = ref.watch(terminalStateProvider).value;
     final branch = terminalState?.gitBranch;
+    final entryId = ref.watch(selectedRegistrationIdProvider);
+    final session = ref.watch(activeSessionProvider);
     final rows = <CarbonMenuEntry>[
       if (branch != null) _copyBranchEntry(context, branch),
       ?sessionModeMenuEntry(context, ref),
+      if (entryId != null && session != null)
+        ...leadSessionMenuEntries(
+          context,
+          ref,
+          entryId: entryId,
+          session: session,
+        ),
       ..._terminalClipboardEntries(ref),
     ];
     return CarbonOverflowMenu(

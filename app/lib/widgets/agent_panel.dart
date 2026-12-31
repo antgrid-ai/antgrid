@@ -20,6 +20,7 @@ import 'remote_access_control.dart';
 import 'session_agent_mark.dart';
 import 'session_approval_badge.dart';
 import 'workspace_tab_bar.dart' show workspaceStripHeight;
+import 'lead/lead_hand_over_status.dart';
 import 'session_setup_banner.dart';
 import 'workspace_menu_button.dart';
 import 'lead/lead_pause_menu.dart';
@@ -77,11 +78,13 @@ class AgentPanel extends ConsumerWidget {
           // In the column ONLY for chat: overlays never paint over the
           // transcript, so the strip makes room for it there. Terminal mode
           // floats it inside the Stack below instead.
-          if (isChat && activeId != null)
+          if (isChat && activeId != null) ...[
+            const LeadHandOverBanner(),
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: box.maxHeight),
               child: const SessionSetupBanner(),
             ),
+          ],
           Expanded(
             child: isChat && activeId != null
                 // Keyed by session so switching sessions rebuilds the State —
@@ -97,7 +100,7 @@ class AgentPanel extends ConsumerWidget {
                     children: [
                       const TerminalScreen(),
                       const CommandOutputOverlay(),
-                      // Floats because a height change on the terminal sends
+                      // These float because a height change on the terminal sends
                       // `terminal:resize`, and a strip that appears, expands or
                       // goes would cost one each time. Last, so its panel paints
                       // over the bottom overlay too.
@@ -110,7 +113,15 @@ class AgentPanel extends ConsumerWidget {
                       const Positioned.fill(
                         child: Align(
                           alignment: Alignment.topCenter,
-                          child: SessionSetupBanner(),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              LeadHandOverBanner(),
+                              // Bounded, so its panel still sizes itself to
+                              // the room it floats over.
+                              Flexible(child: SessionSetupBanner()),
+                            ],
+                          ),
                         ),
                       ),
                     ],

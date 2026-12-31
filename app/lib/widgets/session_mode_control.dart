@@ -47,7 +47,12 @@ import '../util/detached.dart';
 /// flip.
 CarbonMenuEntry? sessionModeMenuEntry(BuildContext context, WidgetRef ref) {
   final active = ref.watch(activeSessionProvider);
-  if (active == null || !active.agentSessionResumable) return null;
+  // A session handed over to the orchestrator stays in chat.
+  if (active == null ||
+      !active.agentSessionResumable ||
+      active.leadHandedOver) {
+    return null;
+  }
   final pending = ref.watch(pendingSessionModeProvider);
   final inFlight = pending?.sessionId == active.id;
   final mode = (ref.watch(activeSessionModeProvider) ?? active.mode) == 'chat'

@@ -22,6 +22,7 @@ import '../providers/control_plane.dart' show RefreshRef;
 import '../providers/custom_instructions.dart';
 import '../providers/demo_mode.dart';
 import '../providers/lead.dart';
+import '../providers/lead_hand_over.dart' show leadAttachedSessionProvider;
 import '../providers/lead_sidebar.dart' show leadMemberName;
 import '../providers/lead_summary.dart';
 import '../providers/link_status.dart';
@@ -81,7 +82,8 @@ class LeadsScreenRow {
   bool get leadOpen => summary?.open == true;
 }
 
-/// The selected machine's projects: Leads that need the user first, then open
+/// The selected machine's projects: one that must start an orchestrator for a
+/// session waiting to be handed over, then Leads that need the user, then open
 /// Leads, then by name.
 final leadsScreenRowsProvider = Provider.family<List<LeadsScreenRow>, String>((
   ref,
@@ -102,7 +104,15 @@ final leadsScreenRowsProvider = Provider.family<List<LeadsScreenRow>, String>((
             summary: summaries[m.entryId],
           ),
   ];
-  int rank(LeadsScreenRow r) => (r.summary?.needsYou ?? 0) > 0
+  final waiting = {
+    for (final r in rows)
+      if (!r.leadOpen &&
+          ref.watch(leadAttachedSessionProvider(r.entryId)) != null)
+        r.entryId,
+  };
+  int rank(LeadsScreenRow r) => waiting.contains(r.entryId)
+      ? -1
+      : (r.summary?.needsYou ?? 0) > 0
       ? 0
       : r.leadOpen
       ? 1
@@ -445,6 +455,10 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
         : leadsTasksCell(summary.tasks, summary.needsYou);
     final needsYou = (summary?.needsYou ?? 0) > 0;
 
+    final attached = row.leadOpen
+        ? null
+        : ref.watch(leadAttachedSessionProvider(row.entryId));
+
     final action = row.leadOpen
         ? null
         : LeadStartButton(entryId: row.entryId, agents: descs);
@@ -530,7 +544,36 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: t.borderSubtle(1))),
       ),
-      child: body,
+      child: attached == null
+          ? body
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                body,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        leadHandOverStartFirst(attached.name),
+                        style: t.typography.body.copyWith(
+                          color: t.colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    CarbonButton.iconOnly(
+                      icon: const CarbonIcon(CarbonIcons.close),
+                      semanticLabel: kLeadHandOverRemoveAria,
+                      size: CarbonButtonSize.small,
+                      onPressed: () => ref
+                          .read(
+                            leadAttachedSessionProvider(row.entryId).notifier,
+                          )
+                          .clear(),
+                    ),
+                  ],
+                ),
+              ],
+            ),
     );
   }
 }

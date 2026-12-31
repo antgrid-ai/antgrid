@@ -19,7 +19,7 @@ export function recordUserText(
   via: UserMessage["via"],
   taskId: string | null,
   binding: UserMessage["binding"],
-  extra: Pick<UserMessage, "answerTo"> = {},
+  extra: Pick<UserMessage, "answerTo" | "handOver"> = {},
 ): string {
   const m: UserMessage = { id: randomUUID(), at, text, via, taskId, binding, ...extra };
   ring.userMessage(draft, m);

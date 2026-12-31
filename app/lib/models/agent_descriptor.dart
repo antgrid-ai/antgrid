@@ -35,6 +35,11 @@ class AgentDescriptor {
 
   bool get canLead => leadCapable == true;
 
+  /// Whether the bridge can hand a session of this agent over to the Lead. An
+  /// older bridge drops the session from the message and sends it without, so
+  /// the hand over must never be offered unless this is true.
+  final bool leadHandOver;
+
   final List<String> terminalApprovalPolicies;
   final List<String> chatApprovalPolicies;
   final String? approvalPolicyRisk;
@@ -49,6 +54,7 @@ class AgentDescriptor {
     this.approvalPolicyRisk,
     this.leadCapable,
     this.leadUnavailable,
+    this.leadHandOver = false,
   });
 
   /// Null for a malformed entry. A partial descriptor (no `tool`, `label` or
@@ -91,6 +97,7 @@ class AgentDescriptor {
               json['leadUnavailable'] == 'no_read_only'
           ? json['leadUnavailable'] as String
           : null,
+      leadHandOver: json['leadHandOver'] == true,
     );
   }
 
@@ -98,7 +105,8 @@ class AgentDescriptor {
   /// bridge's flag, so merging it would make adverts from two machines
   /// overwrite each other (catalog churn and disk writes); it lives per machine
   /// in `machineAgentDescriptorsProvider`.
-  AgentDescriptor withoutLead() => (leadCapable == null && leadUnavailable == null)
+  AgentDescriptor withoutLead() =>
+      (leadCapable == null && leadUnavailable == null && !leadHandOver)
       ? this
       : AgentDescriptor(
           tool: tool,
@@ -124,6 +132,7 @@ class AgentDescriptor {
     if (approvalPolicyRisk != null) 'approvalPolicyRisk': approvalPolicyRisk,
     if (leadCapable != null) 'leadCapable': leadCapable,
     if (leadUnavailable != null) 'leadUnavailable': leadUnavailable,
+    if (leadHandOver) 'leadHandOver': true,
   };
 
   // Value equality is load-bearing: the catalog notifier compares a merged map
@@ -140,7 +149,8 @@ class AgentDescriptor {
       _listEquals(other.chatApprovalPolicies, chatApprovalPolicies) &&
       other.approvalPolicyRisk == approvalPolicyRisk &&
       other.leadCapable == leadCapable &&
-      other.leadUnavailable == leadUnavailable;
+      other.leadUnavailable == leadUnavailable &&
+      other.leadHandOver == leadHandOver;
 
   @override
   int get hashCode => Object.hash(
@@ -153,6 +163,7 @@ class AgentDescriptor {
     approvalPolicyRisk,
     leadCapable,
     leadUnavailable,
+    leadHandOver,
   );
 }
 

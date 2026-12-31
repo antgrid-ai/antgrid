@@ -78,6 +78,18 @@ test("a held task, a stopped worker or a done task warms nothing", async () => {
   expect(opened).toEqual([]);
 });
 
+test("a task that waits for a session of the user's is warmed, and one the user stopped is not", async () => {
+  const { host, opened } = hostWith(ON);
+  const handOver = (step: string) => ({ sessionId: "u1", name: "Mine", tool: "claude-code", step, since: 1 });
+  const waits = ["waiting", "restarting"].map((step) =>
+    catalogProject(host, withTask({ handOver: handOver(step) }, { gone: true })));
+  catalogProject(host, withTask({ handOver: handOver("planned") }, { gone: true }));
+  catalogProject(host, withTask({ state: "paused", handOver: handOver("waiting") }, { gone: true }));
+  catalogProject(host, withTask({ hold: { kind: "lead_stopped", since: 1 }, handOver: handOver("waiting") }, { gone: true }));
+  await (host as any).warmLeadProjects();
+  expect(opened).toEqual(waits);
+});
+
 test("a project whose only reason is a wake is warmed", async () => {
   const { host, opened } = hostWith(ON);
   const wake = { dueAt: 5, note: "check", setAt: 1 };

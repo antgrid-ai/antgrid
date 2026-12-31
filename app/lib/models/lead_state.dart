@@ -593,6 +593,80 @@ class LeadHoldModel {
   }
 }
 
+/// Where the move of a user's own session to the Lead stands.
+enum LeadHandOverStep {
+  planned('planned'),
+  waiting('waiting'),
+  restarting('restarting'),
+  running('running'),
+  released('released'),
+  unknown('unknown');
+
+  const LeadHandOverStep(this.wire);
+  final String wire;
+
+  static LeadHandOverStep fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+/// A task that continues one of the user's own sessions.
+@immutable
+class LeadHandOverModel {
+  const LeadHandOverModel({
+    required this.sessionId,
+    required this.name,
+    required this.step,
+    this.since = 0,
+    this.now = false,
+    this.failedCode,
+    this.takenBack = false,
+  });
+
+  final String sessionId;
+  final String name;
+  final LeadHandOverStep step;
+
+  /// When [step] was entered.
+  final int since;
+
+  /// The user chose not to wait for the open turn.
+  final bool now;
+
+  /// Why the last try did not work.
+  final String? failedCode;
+  final bool takenBack;
+
+  /// The Lead does not have the session yet and the user has something to see
+  /// or do about it.
+  bool get pending => switch (step) {
+    LeadHandOverStep.waiting || LeadHandOverStep.restarting => true,
+    LeadHandOverStep.planned => failedCode != null,
+    _ => false,
+  };
+
+  static LeadHandOverModel? fromJson(Map<String, dynamic> json) {
+    final sessionId = json['sessionId'];
+    final name = json['name'];
+    final step = json['step'];
+    if (sessionId is! String || name is! String || step is! String) return null;
+    final failed = json['failed'];
+    return LeadHandOverModel(
+      sessionId: sessionId,
+      name: name,
+      step: LeadHandOverStep.fromWire(step),
+      since: _int(json['since']) ?? 0,
+      now: _bool(json['now']),
+      failedCode: failed is Map ? _str(failed['code']) : null,
+      takenBack: _bool(json['takenBack']),
+    );
+  }
+
+  static LeadHandOverModel? parse(Object? raw) =>
+      raw is Map<String, dynamic> ? fromJson(raw) : null;
+}
+
 /// A link back to the issue a to-do came from. The bridge accepts only https
 /// without credentials; opening it still goes through the disclosed link path.
 @immutable
@@ -2200,6 +2274,7 @@ class LeadTaskDetailModel {
     this.firstWords,
     this.needsYouIds = const [],
     this.noBranch = false,
+    this.handOver,
     this.waitingOn,
     this.waitingOnTaskId,
     this.answeredAt,
@@ -2256,6 +2331,7 @@ class LeadTaskDetailModel {
 
   /// The agent works in the user's own project folder, not a copy.
   final bool noBranch;
+  final LeadHandOverModel? handOver;
 
   /// Why the user holds this task while it is paused.
   final String? waitingOn;
@@ -2334,6 +2410,7 @@ class LeadTaskDetailModel {
       firstWords: _str(json['firstWords']),
       needsYouIds: _strings(json['needsYouIds']),
       noBranch: json['noBranch'] == true,
+      handOver: LeadHandOverModel.parse(json['handOver']),
       waitingOn: _str(json['waitingOn']),
       waitingOnTaskId: _str(json['waitingOnTaskId']),
       answeredAt: _int(json['answeredAt']),
@@ -2531,6 +2608,7 @@ class LeadTaskModel {
     this.pr,
     this.wake,
     this.noBranch = false,
+    this.handOver,
     this.link,
     this.waitingOn,
     this.waitingOnTaskId,
@@ -2593,6 +2671,7 @@ class LeadTaskModel {
 
   /// The agent works in the user's own project folder and changes nothing.
   final bool noBranch;
+  final LeadHandOverModel? handOver;
 
   /// The issue the task's to-do came from.
   final LeadTodoLink? link;
@@ -2711,6 +2790,7 @@ class LeadTaskModel {
         pr: draft.pr,
         wake: draft.wake,
         noBranch: draft.noBranch,
+        handOver: draft.handOver,
         link: draft.link,
         waitingOn: draft.waitingOn,
         waitingOnTaskId: draft.waitingOnTaskId,
@@ -2762,6 +2842,7 @@ class LeadTaskModel {
       pr: LeadTaskPr.parse(json['pr']),
       wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
       noBranch: json['noBranch'] == true,
+      handOver: LeadHandOverModel.parse(json['handOver']),
       link: LeadTodoLink.parse(json['link']),
       waitingOn: _str(json['waitingOn']),
       waitingOnTaskId: _str(json['waitingOnTaskId']),
@@ -3040,6 +3121,7 @@ class LeadWorkerModel {
     this.inControlSince,
     this.inControlByTyping = false,
     this.exited,
+    this.handedOver = false,
   });
 
   final String sessionId;
@@ -3055,6 +3137,12 @@ class LeadWorkerModel {
   /// The owner took control by typing into the worker, not by stepping in.
   final bool inControlByTyping;
   final LeadWorkerExit? exited;
+
+  /// The user's own session, not one the Lead made.
+  final bool handedOver;
+
+  /// It works in the user's project folder and not in a copy.
+  bool get inProjectFolder => checkoutKind == 'project';
 
   static LeadWorkerModel? fromJson(Map<String, dynamic> json) {
     final sessionId = json['sessionId'];
@@ -3085,6 +3173,7 @@ class LeadWorkerModel {
       inControl: inControl,
       inControlSince: _int(json['inControlSince']),
       inControlByTyping: json['inControlVia'] == 'typed',
+      handedOver: _bool(json['handedOver']),
       exited: exited is Map
           ? LeadWorkerExit(
               code: _int(exited['code']),
@@ -3107,6 +3196,7 @@ class LeadUserMessageModel {
     this.triage,
     this.alsoTaskIds = const [],
     this.answerTo,
+    this.handOver,
   });
 
   final String id;
@@ -3127,6 +3217,9 @@ class LeadUserMessageModel {
   /// Set on an answer row: the question it replies to.
   final LeadAnswerTo? answerTo;
 
+  /// The session the user attached to this message.
+  final ({String sessionId, String name})? handOver;
+
   LeadMessageVia get viaKind => LeadMessageVia.fromWire(via);
 
   static LeadUserMessageModel? fromJson(Map<String, dynamic> json) {
@@ -3139,6 +3232,9 @@ class LeadUserMessageModel {
     }
     final triage = json['triage'];
     final answerTo = json['answerTo'];
+    final handOver = json['handOver'];
+    final handOverId = handOver is Map ? _str(handOver['sessionId']) : null;
+    final handOverName = handOver is Map ? _str(handOver['name']) : null;
     return LeadUserMessageModel(
       id: id,
       at: at,
@@ -3153,6 +3249,9 @@ class LeadUserMessageModel {
       answerTo: answerTo is Map<String, dynamic>
           ? LeadAnswerTo.fromJson(answerTo)
           : null,
+      handOver: handOverId == null || handOverName == null
+          ? null
+          : (sessionId: handOverId, name: handOverName),
     );
   }
 }
@@ -3326,6 +3425,8 @@ class LeadDoneRecord {
     required this.title,
     this.summary,
     this.cancelled = false,
+    this.takenBack = false,
+    this.handedOver = false,
     required this.finishedAt,
     required this.closedAt,
     this.closedBy,
@@ -3344,6 +3445,12 @@ class LeadDoneRecord {
   final String title;
   final String? summary;
   final bool cancelled;
+
+  /// Cancelled because the user took the session back.
+  final bool takenBack;
+
+  /// The task worked in a session of the user's own.
+  final bool handedOver;
   final int finishedAt;
   final int closedAt;
 
@@ -3381,6 +3488,8 @@ class LeadDoneRecord {
     title: title,
     summary: summary,
     cancelled: cancelled,
+    takenBack: takenBack,
+    handedOver: handedOver,
     finishedAt: finishedAt,
     closedAt: closedAt,
     closedBy: closedBy,
@@ -3413,6 +3522,8 @@ class LeadDoneRecord {
       title: title,
       summary: _str(json['summary']),
       cancelled: state == 'cancelled',
+      takenBack: state == 'cancelled' && json['takenBack'] == true,
+      handedOver: json['handedOver'] == true,
       finishedAt: finishedAt,
       closedAt: closedAt,
       closedBy: LeadClosedBy.fromWire(json['closedBy']),

@@ -19,7 +19,7 @@ import { SnapshotLedger } from "../safety/snapshot-ledger";
 import type { SessionLaunchSpec, DeleteSessionOptions } from "../session-manager";
 import type { BusInjectOutcome, QueuedLine, SessionBusDeliveryQueue } from "../session-bus/delivery-queue";
 import type { RemoveWorktreeArgs } from "../worktrees/worktree-manager";
-import type { AbMessage } from "../protocol";
+import type { AbMessage, WorkStatus } from "../protocol";
 import type { LeadCaller } from "./caller";
 import { resolveLeadCaller } from "./caller";
 import {
@@ -80,6 +80,7 @@ import {
   onWorkerRequestRetracted,
   withdrawLeadPrompts,
 } from "./commands/approvals";
+import { cancelHandOver, givenBack, handOverNow, reconcileHandedOver, sweepHandOvers, takeBack } from "./commands/hand-over";
 import { runIdleCheck } from "./commands/idle-check";
 import {
   todoDrop,
@@ -182,8 +183,11 @@ const LEAD_COMPACTION_MAX_MS = 5 * 60_000;
 export interface LeadSessionRow extends LeadRowFields {
   archived?: boolean;
   tool?: string;
+  /** The agent it runs when `tool` is not set: such a session follows the project's own. */
+  agentKey?: string;
   name?: string;
   checkoutId?: string;
+  workStatus?: WorkStatus;
 }
 
 /** The slice of `SessionManager` the service drives; agent-core adapts the real one. */
@@ -199,6 +203,14 @@ export interface LeadSessionsPort {
   delete(id: string, options?: DeleteSessionOptions): boolean | Promise<boolean>;
   isRunning(id: string): boolean;
   isLiveRun(id: string, runId: string): boolean;
+  /** A mode switch or restart is under way, so the session stops and comes back. */
+  isFlipping(id: string): boolean;
+  /** Why the user's own session cannot continue as a chat in `folder`; null when it can. */
+  handOverRefusal(id: string, folder: string): LeadRefusal | null;
+  /** Restarts the session as this task's agent. `record` runs once it has stopped and before it is marked, so a stop that fails leaves nothing recorded. */
+  handOverToLead(id: string, taskId: string, folder: string, record: () => Promise<void>): Promise<void>;
+  /** Stops the session and makes it the user's again. Never throws. */
+  releaseFromLead(id: string, opts: { restart: boolean }): Promise<void>;
 }
 
 export interface LeadWorktreesPort {
@@ -320,6 +332,8 @@ export interface LeadCtx {
   queueUser(messageId: string, text: string): void;
   notice(n: LeadNotice): void;
   shuttingDown(): boolean;
+  /** False until start-up recovery has settled. Recovery drops every task's claim, so work that claims a task by itself must not start before. */
+  recovered: boolean;
   resetStore(): Promise<void>;
 }
 
@@ -454,6 +468,7 @@ export class LeadService implements LeadServiceHost {
       leadTurn: undefined,
       leadFailures: 0,
       leadHeld: false,
+      recovered: false,
       beginLeadCompaction: () => this.beginLeadCompaction(),
       endLeadCompactionWhen: (finished) => this.endLeadCompactionWhen(finished),
       endLeadCompaction: () => this.endLeadCompaction(),
@@ -559,6 +574,7 @@ export class LeadService implements LeadServiceHost {
     this.recordClosed();
     this.armTimers();
     this.requeueEndedWaits();
+    this.sweepHandOvers();
     const failing = this.store.writeFailing;
     if (!opts.silent || failing !== this.lastWriteFailing) this.notify();
     this.lastWriteFailing = failing;
@@ -582,6 +598,11 @@ export class LeadService implements LeadServiceHost {
     void assignSlots(this.ctx).catch((err) => this.deps.reportError(err, "lead:requeueEndedWaits"));
   }
 
+  private sweepHandOvers(): void {
+    if (this.disposed || this.shutdown || this.store.unreadable) return;
+    sweepHandOvers(this.ctx);
+  }
+
   private canDeliver(id: string): boolean {
     if (this.store.unreadable) return false;
     if (!this.deps.delivery.busDeliverable(id)) return false;
@@ -591,7 +612,9 @@ export class LeadService implements LeadServiceHost {
       return !this.settling(id);
     }
     const worker = state.workers.find((w) => w.sessionId === id);
-    if (!worker) return true;
+    // A marked session nobody here knows is not the Lead's to write to, nor is one that was already given back.
+    if (!worker) return this.deps.sessions.get(id)?.leadHandedOver !== true;
+    if (givenBack(this.ctx, worker)) return false;
     if (state.lead?.status !== "running") return false;
     const task = state.tasks.find((t) => t.id === worker.taskId);
     if (!task || task.state !== "working" || task.hold) return false;
@@ -804,9 +827,12 @@ export class LeadService implements LeadServiceHost {
       case "answer_approval": return answerApproval(c, u, a);
       case "answer_needs_you": return answerNeedsYou(c, u, a);
       case "drop_goal": return dropGoal(c, u, a.goalId);
-      case "step_in": return stepIn(c, u, client, a);
+      case "step_in": return stepIn(c, u, a);
       case "return_to_lead": return returnToLead(c, u, a);
       case "list_branches": return listBranches(c);
+      case "take_back": return takeBack(c, u, a);
+      case "hand_over_now": return handOverNow(c, u, a);
+      case "cancel_hand_over": return cancelHandOver(c, u, a);
       case "view": return this.view(a.visible, client);
       case "get_task": return getTaskAction(c, a);
       case "list_done": return { ...this.doneLog.page(a.offset, a.limit) };
@@ -1219,6 +1245,10 @@ export class LeadService implements LeadServiceHost {
     return w ? { ...w.profile, mode: workerModeFor(state, w) } : undefined;
   }
 
+  get storeUnreadable(): boolean {
+    return this.store.unreadable !== null;
+  }
+
   guardContext(): LeadGuardContext {
     return {
       taskClosed: (taskId) => {
@@ -1253,6 +1283,7 @@ export class LeadService implements LeadServiceHost {
       if (w) this.ctx.idleTold.delete(w.taskId);
     }
     for (const id of released) this.ctx.outbox.drain(id);
+    this.sweepHandOvers();
   }
 
   /** The line is the Lead's now, so a question it carries has been put in front of it. */
@@ -1274,7 +1305,9 @@ export class LeadService implements LeadServiceHost {
   }
 
   drainOutbox(): void {
-    if (!this.store.unreadable) this.ctx.outbox.drainAll();
+    if (this.store.unreadable) return;
+    this.ctx.outbox.drainAll();
+    this.sweepHandOvers();
   }
 
   // -- lifecycle -----------------------------------------------------------
@@ -1320,6 +1353,7 @@ export class LeadService implements LeadServiceHost {
     await step("toolAvailability", () => this.deps.refreshToolAvailability?.());
     await step("checkLeadTool", () => this.checkLeadTool());
     await step("recover", () => this.recover());
+    this.ctx.recovered = true;
     await step("startLead", async () => {
       const lead = this.store.state().lead;
       // A paused Lead is a live session that only receives nothing, so it comes back too.
@@ -1550,7 +1584,12 @@ export class LeadService implements LeadServiceHost {
   /** In the order that keeps its claims honest: adopt, recover, clear claims,
    *  withdraw questions nobody can answer any more, resume, tidy, tell the Lead. */
   private async recover(): Promise<void> {
-    const rows = this.deps.sessions.list().filter((r) => typeof r.leadTaskId === "string" && r.leadTaskId !== "unreadable");
+    try {
+      await reconcileHandedOver(this.ctx);
+    } catch (err) {
+      this.deps.reportError(err, "lead:reconcileHandedOver");
+    }
+    const rows = this.deps.sessions.list().filter((r) => !r.leadHandedOver && typeof r.leadTaskId === "string" && r.leadTaskId !== "unreadable");
     const known = new Set(this.store.state().workers.map((w) => w.sessionId));
     const orphans: { row: LeadSessionRow; branch: string | null; profile: DriverWorkerProfile; kind: "managed-worktree" | "project" }[] = [];
     for (const row of rows) {

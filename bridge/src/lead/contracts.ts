@@ -35,7 +35,6 @@ export const LEAD_ERRORS = {
   LEAD_USE_SAY: 403,
   LEAD_WORKER_GATED: 403,
   LEAD_OWNED_CALLER: 403,
-  LEAD_REMOTE_PROMPT: 403,
   // arguments / state
   INVALID_ARGUMENT: 400,
   UNKNOWN_TASK: 404,
@@ -119,6 +118,13 @@ export const LEAD_ERRORS = {
   COPY_IN_USE: 409,
   COPY_CHANGED: 409,
   COPY_HELD: 409,
+  // handing the user's own session over
+  HAND_OVER_NO_SESSION: 404,
+  HAND_OVER_NO_CONVERSATION: 409,
+  HAND_OVER_SESSION_BUSY: 409,
+  HAND_OVER_TAKEN: 409,
+  HAND_OVER_NOT_WAITING: 409,
+  HAND_OVER_FAILED: 500,
   INTERNAL: 500,
 } as const;
 export type LeadErrorCode = keyof typeof LEAD_ERRORS;
@@ -418,8 +424,14 @@ export const UserMessageSchema = z.object({
   alsoTaskIds: z.array(Id).max(MAX_TASKS_STORED).optional(),
   /** Display data for an answer row; never part of `text`. */
   answerTo: z.object({ needsYouId: Id, question: Str(1, 200) }).optional(),
+  /** The user's own session they attached. `ended` once it was given back, so an old message cannot take it again. */
+  handOver: z.object({ sessionId: Id, name: Str(1, 60), ended: z.literal(true).optional() }).optional(),
 });
 export type UserMessage = z.infer<typeof UserMessageSchema>;
+
+/** The message lets the Lead take and read this session. */
+export const attachedMessage = (m: Pick<UserMessage, "handOver">, sessionId: string): boolean =>
+  m.handOver?.sessionId === sessionId && !m.handOver.ended;
 
 /** A hint is pre-filled with Lead text and a goal title is an outcome, so only
  *  text the user typed from a blank field may widen what workers are allowed.
@@ -678,6 +690,7 @@ export const HistoryEventSchema = z.object({
     "lead_question_asked", "lead_question_answered", "lead_question_withdrawn",
     "goal_replaced", "goal_stop", "words_forwarded", "triage_undone",
     "wake_set", "wake_cleared", "wake_fired",
+    "hand_over_waiting", "hand_over_failed", "hand_over_cancelled", "hand_over_released",
   ]),
   goalId: Id.optional(),
   text: z.string().max(200),
@@ -819,6 +832,37 @@ export const LeadChangedFileSchema = z.object({
 });
 export type LeadChangedFile = z.infer<typeof LeadChangedFileSchema>;
 
+export const HandOverStepSchema = z.enum(["planned", "waiting", "restarting", "running", "released"]);
+
+/** A task that continues one of the user's own sessions instead of starting an agent. */
+export const LeadHandOverSchema = z.object({
+  sessionId: Id,
+  name: Str(1, 60),
+  tool: Str(1, 64),
+  step: HandOverStepSchema,
+  /** When `step` was entered. */
+  since: Ms,
+  /** The user chose not to wait for the open turn. */
+  now: z.literal(true).optional(),
+  /** Only with step "planned". `code` is a LeadErrorCode kept as a string, so a renamed code cannot make the store unreadable. */
+  failed: z.object({ code: Str(1, 64), message: Str(1, 300) }).optional(),
+  /** Only with step "released". */
+  takenBack: z.literal(true).optional(),
+  /** The user cancelled the hand over, so only they resume the task. Not on the wire. */
+  cancelled: z.literal(true).optional(),
+  /** The branch the session was on when it was given back. Not on the wire. */
+  branch: z.string().max(200).optional(),
+  /** The Lead's first message, kept until the session has it. Not on the wire. */
+  instruction: Str(1, LEAD_LINE_MAX).optional(),
+});
+export type LeadHandOver = z.infer<typeof LeadHandOverSchema>;
+
+export const LeadHandOverWire = LeadHandOverSchema.omit({ tool: true, branch: true, instruction: true, cancelled: true }).extend({
+  /** The app has its own words for each code. */
+  failed: z.object({ code: Str(1, 64) }).optional(),
+});
+export type LeadHandOverWire = z.infer<typeof LeadHandOverWire>;
+
 export const LeadTaskSchema = z.object({
   id: Id,
   title: z.string().min(1).max(TITLE_MAX),
@@ -848,6 +892,7 @@ export const LeadTaskSchema = z.object({
   waitingOnTaskId: Id.optional(),
   /** The one worker runs in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
+  handOver: LeadHandOverSchema.optional(),
   /** When what the task found was last kept (answers.ts); it stays set while a follow-up is worked on. */
   answeredAt: Ms.optional(),
   changes: LeadTaskChangesSchema.optional(),
@@ -938,13 +983,19 @@ export type DriverWorkerProfile = z.infer<typeof DriverWorkerProfileSchema>;
 const _profileMatchesAgents: AgentsDriverWorkerProfile = null as unknown as DriverWorkerProfile;
 void _profileMatchesAgents;
 
+const WORKER_BRANCH_MAX = 200;
+/** A branch the user named can be longer than the store takes, and a refused write would lose everything else in it. */
+export const branchToStore = (branch: string): string => branch.slice(0, WORKER_BRANCH_MAX);
+
 export const LeadWorkerSchema = z.object({
   sessionId: Id,
   taskId: Id,
   tool: z.string().min(1).max(64),
   name: z.string().max(60),
-  branch: z.string().max(200).nullable(),
+  branch: z.string().max(WORKER_BRANCH_MAX).nullable(),
   checkoutKind: z.enum(["managed-worktree", "project"]),
+  /** The user's own session, in whichever folder it already had. */
+  handedOver: z.literal(true).optional(),
   startedAt: Ms,
   stoppedAt: Ms.optional(),
   wantRunning: z.boolean(),
@@ -969,6 +1020,19 @@ export const LeadWorkerSchema = z.object({
   profile: DriverWorkerProfileSchema,
 });
 export type LeadWorker = z.infer<typeof LeadWorkerSchema>;
+
+export const isHandedOver = (w: Pick<LeadWorker, "handedOver">): boolean => w.handedOver === true;
+
+/** Where an agent works and what it may do there. */
+export type WorkerPlace = "copy" | "read_only_folder" | "handed_over";
+export const workerPlace = (w: Pick<LeadWorker, "handedOver" | "checkoutKind">): WorkerPlace =>
+  isHandedOver(w) ? "handed_over" : w.checkoutKind === "project" ? "read_only_folder" : "copy";
+
+/** The task's work happens in the user's own folder or session, so it has no base branch. */
+export const inUsersPlace = (t: Pick<LeadTask, "noBranch" | "handOver">): boolean => t.noBranch === true || t.handOver !== undefined;
+
+/** The folder is the user's project folder, so its changes may be anyone's. */
+export const sharesProjectFolder = (w: Pick<LeadWorker, "checkoutKind">): boolean => w.checkoutKind === "project";
 
 // ---------------------------------------------------------------------------
 // Decisions, to-do list
@@ -1183,6 +1247,8 @@ export interface LeadRowFields {
   id: string;
   role?: "lead" | "unreadable";
   leadTaskId?: string;
+  /** The user's own session, which must never be deleted or archived as one the Lead made. */
+  leadHandedOver?: true;
 }
 export const UNREADABLE_LEAD_MARKER = "unreadable" as const;
 
@@ -1344,7 +1410,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answers, oldest first, each with the goals it settled (answerKept elsewhere says there are some). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. A done task is shown to the user as Ready for review, or as Answered when its answer is kept, until they or the timer mark it Done; closesAt is when the timer will.",
+      "Reads Antgrid's record. With no arguments, the overview: every unfinished task in full (reports by time only), one short entry per finished task, the to-do list, the messages not yet dealt with (untriagedMessages) and the openings of recent ones on no task that were (unboundMessages). With taskIds: those tasks in full, with each agent's last report, what proved each done goal and, for a task without a branch, the kept answers, oldest first, each with the goals it settled (answerKept elsewhere says there are some). With messageIds: those messages in full. With search: the tasks whose title, goals, decisions, closing summary, kept answer, branches or pull request contain all the words, closed ones included, and where a closed one's work is. Pass only one of the three. omitted, when present, says what did not fit and how to read it. A Now line is the agent's own words. closesAt is when the timer marks a finished task Done.",
     input: S({
       taskIds: z.array(Id).min(1).max(GET_STATE_TASK_IDS_MAX).optional().describe("Tasks to read in full."),
       messageIds: z.array(Id).min(1).max(GET_STATE_MESSAGE_IDS_MAX).optional().describe("The user's messages to read in full."),
@@ -1369,7 +1435,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Lists files in the project, or in one worker's copy, honouring .gitignore. Use glob to narrow the list and under to start in a subfolder.",
+      "Lists files in the project, or in one worker's copy, honouring .gitignore. glob narrows the list; under starts in a subfolder.",
     input: S({ glob: Str(1, 200).optional(), under: Str(1, 1000).optional(), workerId: Id.optional() }),
   },
   {
@@ -1377,7 +1443,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Searches file contents with a regular expression in the project, or in one worker's copy. The number of matches is capped.",
+      "Searches file contents with a regular expression in the project, or in one worker's copy. Matches are capped.",
     input: S({ pattern: Str(1, 500), glob: Str(1, 200).optional(), under: Str(1, 1000).optional(), workerId: Id.optional() }),
   },
   {
@@ -1385,7 +1451,7 @@ export const LEAD_TOOL_SPECS = [
     area: "read",
     readOnly: true,
     description:
-      "Reads the recent chat of one of your agents: what it was told, what it answered and the tools it used. Returns the newest turns, capped.",
+      "Reads the recent chat of one of your agents, or of a session the user hands over (workerId is its session id): what it was told, what it answered and the tools it used. Returns the newest turns, capped.",
     input: S({
       workerId: Id,
       turns: z.number().int().min(1).max(AGENT_HISTORY_TURNS_MAX).optional(),
@@ -1396,12 +1462,12 @@ export const LEAD_TOOL_SPECS = [
     name: "create_task",
     area: "tasks",
     description:
-      "Proposes a draft task, which starts when the user presses Start or you call start_task. base is an existing local branch and needs the user's words that name it; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. An agent branch (orchestrator/ or antgrid-orchestrator/) may be a base or from.",
+      "Proposes a draft task, which starts when the user presses Start or you call start_task. base is an existing local branch and needs the user's words that name it; without it the default is development when that branch exists, else the checked-out branch. base never merges anything: a merge is a goal with into. newBranch asks for a new branch of exactly that name, made from `from`. noBranch true runs the agent in the user's own project folder, where it must change nothing, and takes no base, newBranch, merge goal or pull request goal. sessionId continues a session that a cited message hands over, where it is, and takes no base, newBranch or noBranch. An agent branch (orchestrator/ or antgrid-orchestrator/) may be a base or from.",
     input: S({
       title: Str(1, TITLE_MAX),
       short: ShortTitle,
       slug: Str(1, SLUG_MAX).optional().describe("For the branch name: up to four lowercase-hyphenated words."),
-      areas: z.array(Str(1, AREA_MAX)).max(MAX_AREAS).describe("Tags for the parts of the project it touches."),
+      areas: z.array(Str(1, AREA_MAX)).max(MAX_AREAS).describe("Parts of the project it touches."),
       userMessageIds: z.array(Id).min(1).max(10),
       goals: z
         .array(
@@ -1425,6 +1491,7 @@ export const LEAD_TOOL_SPECS = [
       base: LandsOnBaseSchema.optional(),
       newBranch: LandsOnNewBranchSchema.optional(),
       noBranch: z.literal(true).optional(),
+      sessionId: Id.optional(),
       replaceDraftId: Id.optional().describe("Rewrites a draft that has not started."),
     }),
   },
@@ -1481,7 +1548,7 @@ export const LEAD_TOOL_SPECS = [
     name: "change_task",
     area: "tasks",
     description:
-      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop or a finding made unnecessary to their request (pass because). The agent is told of a drop only while another goal is unfinished. set_stop sets or removes the stop after a goal. Changing or dropping an unpassed user stop needs the user's words from after it was set. The user confirms every cancel. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. The result states where the awaited task stands. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
+      "Moves, pauses, resumes, renames or cancels a task, or drops a goal the user asked to drop or a finding made unnecessary to their request (pass because). The agent is told of a drop only while another goal is unfinished. set_stop sets or removes the stop after a goal. Changing or dropping an unpassed user stop needs the user's words from after it was set. The user confirms every cancel. A pause with waitingOnTaskId declares that the task waits for that other task: it frees the slot, and Antgrid queues this one again when the other is done. If the other task is cancelled or dropped, this one stays paused and you are told. waitingOn is the reason in words.",
     input: ChangeTaskInput,
   },
   {
@@ -1504,7 +1571,7 @@ export const LEAD_TOOL_SPECS = [
     name: "drop_decision",
     area: "tasks",
     description:
-      "Drops a decision when the user said to forget it. The quote must be verbatim from that message. Nothing it replaced comes back. otherCopies lists the same rule on other tasks, which this call leaves as they are.",
+      "Drops a decision when the user said to forget it. The quote must be verbatim from that message. Nothing it replaced comes back. otherCopies is as in record_decision.",
     input: S({ decisionId: Id, quote: Str(1, 500), userMessageId: Id }),
   },
   {
@@ -1533,7 +1600,7 @@ export const LEAD_TOOL_SPECS = [
     name: "withdraw_question",
     area: "tasks",
     description:
-      "Withdraws a question you put to the user when the user has since said what they meant in a later chat message. Cite that message.",
+      "Withdraws your question to the user when a later chat message of theirs says what they meant. Cite that message.",
     input: S({ needsYouId: Id, userMessageId: Id }),
   },
   {
@@ -1607,7 +1674,7 @@ export const LEAD_TOOL_SPECS = [
     name: "wake_me",
     area: "tasks",
     description:
-      "Asks Antgrid to tell you about a started task (running, queued or paused) after afterMinutes. A to-do item that has not started is refused. One wake per task: a new one replaces the old, clear removes it and a pause keeps it. It ends when it fires, or when the task finishes, is cancelled or closed. The note comes back to you with the wake.",
+      "Asks Antgrid to tell you about a started task (running, queued or paused) after afterMinutes. One wake per task: a new one replaces the old, clear removes it and a pause keeps it. It ends when it fires, or when the task finishes, is cancelled or closed.",
     input: z.discriminatedUnion("op", [
       S({
         op: z.literal("set"),
@@ -1622,7 +1689,7 @@ export const LEAD_TOOL_SPECS = [
     name: "start_worker",
     area: "workers",
     description:
-      `Starts the task's one agent, in its own copy of the project or, for a task without a branch, in the user's folder, and sends it the instruction with every goal of the task and what each expects. The task must be started and not on hold. A second start is refused while the task still has an agent: send_to_worker reaches the running one, and restart_worker continues a stopped one. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
+      `Starts the task's one agent, in its own copy of the project or, for a task without a branch, in the user's folder, and sends it the instruction with every goal of the task and what each expects. The task must be started and not on hold. A second start is refused while the task still has an agent: send_to_worker reaches the running one, and restart_worker continues a stopped one. A handed-over session keeps its own tool and name, and restarts with the instruction once its reply or question ends. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
     input: S({
       taskId: Id,
       tool: WorkerToolInput,
@@ -1788,6 +1855,7 @@ export const LeadTaskWire = z.object({
   newBranch: z.string().max(200).optional(),
   /** The agent works in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
+  handOver: LeadHandOverWire.optional(),
   /** Set when `get_answer` has something to give: when a report was last kept. */
   reportAt: Ms.optional(),
   /** The same time, only on a task without a branch: an older app shows any done task that has it as answered. */
@@ -1824,6 +1892,7 @@ export const LeadDraftWire = LeadTaskSchema.omit({
   changes: true,
 }).extend({
   todos: LeadTodosMetaSchema.omit({ changes: true, pending: true }).optional(),
+  handOver: LeadHandOverWire.optional(),
   state: z.literal("draft"),
   firstWords: z.string().max(200),
   needsYouIds: z.array(Id).max(MAX_NEEDS_YOU_KEPT),
@@ -1844,6 +1913,7 @@ export const LeadWorkerWire = z.object({
   tool: z.string().min(1).max(64),
   branch: z.string().max(200).nullable(),
   checkoutKind: z.enum(["managed-worktree", "project"]),
+  handedOver: z.literal(true).optional(),
   running: z.boolean(),
   wantRunning: z.boolean(),
   inControl: z.boolean(),
@@ -1863,6 +1933,7 @@ export const LeadUserMessageWire = z.object({
   triage: LeadMessageTriageSchema.optional(),
   alsoTaskIds: z.array(Id).max(MAX_TASKS_STORED).optional(),
   answerTo: z.object({ needsYouId: Id, question: Str(1, 200) }).optional(),
+  handOver: z.object({ sessionId: Id, name: Str(1, 60) }).optional(),
 });
 export type LeadUserMessageWire = z.infer<typeof LeadUserMessageWire>;
 
@@ -2031,7 +2102,8 @@ export const LeadEvidenceChunkSchema = z.object({
 export type LeadEvidenceChunk = z.infer<typeof LeadEvidenceChunkSchema>;
 
 /** `get_task`: the full task without its bridge-only ring. */
-export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true, branchesLeft: true, earlierTaskIds: true });
+export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true, branchesLeft: true, earlierTaskIds: true })
+  .extend({ handOver: LeadHandOverWire.optional() });
 export type LeadTaskDetail = z.infer<typeof LeadTaskDetailSchema>;
 
 export const DONE_PAGE_MAX = 50;
@@ -2054,6 +2126,10 @@ export const LeadDoneRecordSchema = z.object({
   mergedInto: z.array(z.string().max(200)).max(5),
   pr: z.string().max(500).optional(),
   noBranch: z.literal(true).optional(),
+  /** It ran in the user's own session, so its folder outlives the task. */
+  handedOver: z.literal(true).optional(),
+  /** The user took their session back, which ended the task. */
+  takenBack: z.literal(true).optional(),
   /** `get_answer` still has what the task found. */
   answer: z.literal(true).optional(),
   changes: LeadTaskChangesSchema.optional(),
@@ -2169,7 +2245,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set_concurrency"), concurrency: z.number().int().min(1).max(5) }),
   S({ kind: z.literal("set_worker_mode"), mode: LeadWorkerModeSchema }),
   S({ kind: z.literal("set_cleanup_after"), days: z.union([LeadMarkDoneAfterDaysSchema, z.literal(DEFAULT_CLEANUP_AFTER_DAYS)]) }),
-  z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional() }),
+  z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional(),
+    handOverSessionId: Id.optional() }),
   z.object({ kind: z.literal("rebind_message"), userMessageId: Id, taskId: Id.nullable() }),
   z.object({ kind: z.literal("start_task"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
   z.object({ kind: z.literal("discard_draft"), taskId: Id }),
@@ -2209,6 +2286,9 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("drop_goal"), goalId: Id }),
   z.object({ kind: z.literal("step_in"), sessionId: Id }),
   z.object({ kind: z.literal("return_to_lead"), sessionId: Id }),
+  S({ kind: z.literal("take_back"), sessionId: Id }),
+  S({ kind: z.literal("hand_over_now"), taskId: Id }),
+  S({ kind: z.literal("cancel_hand_over"), taskId: Id }),
   z.object({ kind: z.literal("view"), visible: z.boolean() }),
   z.object({ kind: z.literal("get_task"), taskId: Id }),
   z.object({ kind: z.literal("undo_safeguard"), safeguardId: Id }),
@@ -2396,6 +2476,8 @@ export interface LeadServiceHost extends LeadServiceApi {
   drainOutbox(): void;
   /** The persisted launch facts plus the mode the worker runs in now, worked out fresh from the Lead's setting. */
   workerProfile(sessionId: string): (DriverWorkerProfile & { mode: LeadWorkerMode }) | undefined;
+  /** Nothing the store holds can be told, so an unknown agent may only look unknown. */
+  readonly storeUnreadable: boolean;
   guardContext(): LeadGuardContext;
   isCurrentLeadRow(sessionId: string): boolean;
   toolSecret(leadSessionId: string): { secret: string; runId: string } | undefined;

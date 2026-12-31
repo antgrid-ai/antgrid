@@ -89,6 +89,15 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   like the rest of containment. The Lead starts one on the user's words like any other task, a direct
   question included; the bridge refuses only a base, a new branch or a merge or pull
   request goal on it (`NO_BRANCH_TASK`), and closing it never removes the folder.
+- **A session the user hands over stays the user's.** Only the user hands one over. It runs as the
+  task's agent in its own folder, on its own branch and beside its uncommitted changes, and goes back
+  when the task is closed or cancelled, the Lead closes or the user takes it back
+  (`src/lead/commands/hand-over.ts`). Code that deletes or archives a session, or removes a folder or a
+  branch, must leave these rows out. Ask `workerPlace` where an agent may work: `checkoutKind` alone
+  cannot tell a handed-over session from an agent that only reads. Taking a session writes the store
+  before its row and giving it back writes the row first, so a crash in between leaves it with the
+  user. Codex cannot commit in the project folder from inside its sandbox (the git directory there is
+  the user's own), so that commit becomes a permission request; do not widen its writable roots for it.
 - **A stop after a goal is told to the agent, not forced on it.** Nothing pauses an agent that works
   on past one. A `user` stop is the user's: the Lead passes, weakens, removes or drops it only with
   their words from a message recorded after the stop was set (`userStopWords`,

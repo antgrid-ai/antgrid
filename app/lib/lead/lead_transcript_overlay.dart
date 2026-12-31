@@ -14,6 +14,7 @@ const kLeadRowConfirm = 'lead.confirm';
 const kLeadRowLeadAnswered = 'lead.answered';
 const kLeadRowDecision = 'lead.decision';
 const kLeadRowAnswerTo = 'lead.answer_to';
+const kLeadRowHandOver = 'lead.hand_over';
 const kLeadRowPlan = 'lead.plan';
 const kLeadRowTodosChanges = 'lead.todo_changes';
 const kLeadRowCancelConfirm = 'lead.cancel_confirm';
@@ -382,6 +383,17 @@ class LeadRowMerger {
           0,
           TranscriptRow.extension(kLeadRowAnswerTo, (
             question: answerTo.question,
+          ), key: messageId),
+        );
+      }
+      final handOver = m.handOver;
+      if (handOver != null) {
+        add(
+          userIndex,
+          _rankAnswerTo,
+          0,
+          TranscriptRow.extension(kLeadRowHandOver, (
+            name: handOver.name,
           ), key: messageId),
         );
       }

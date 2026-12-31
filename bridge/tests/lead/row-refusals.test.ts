@@ -8,8 +8,6 @@ import { leadVerbRefusal } from "../../src/lead/session-guards";
 const LEAD: LeadRowFields & { tool?: string } = { id: "lead1", role: "lead", tool: "claude-code" };
 const WORKER: LeadRowFields & { tool?: string } = { id: "w1", leadTaskId: "t1", tool: "claude-code" };
 const PLAIN: LeadRowFields & { tool?: string } = { id: "p1", tool: "claude-code" };
-const LOCAL = { local: true };
-const PHONE = { local: false };
 
 function ctx(over: Partial<LeadGuardContext> = {}): LeadGuardContext {
   return {
@@ -20,14 +18,13 @@ function ctx(over: Partial<LeadGuardContext> = {}): LeadGuardContext {
     ...over,
   };
 }
-const code = (e: LeadRowFields & { tool?: string }, verb: LeadGuardVerb, detail?: Parameters<typeof leadVerbRefusal>[2], client = LOCAL, c = ctx()) =>
-  leadVerbRefusal(e, verb, detail, client, c)?.code ?? null;
+const code = (e: LeadRowFields & { tool?: string }, verb: LeadGuardVerb, detail?: Parameters<typeof leadVerbRefusal>[2], c = ctx()) =>
+  leadVerbRefusal(e, verb, detail, c)?.code ?? null;
 
 describe("the lead row", () => {
   test("agent:prompt is LEAD_USE_SAY with or without a command", () => {
     expect(code(LEAD, "agent:prompt")).toBe("LEAD_USE_SAY");
-    expect(code(LEAD, "agent:prompt", undefined, PHONE)).toBe("LEAD_USE_SAY");
-    expect(leadVerbRefusal(LEAD, "agent:prompt", undefined, LOCAL, ctx())?.message).toBe("Send it in the orchestrator chat.");
+    expect(leadVerbRefusal(LEAD, "agent:prompt", undefined, ctx())?.message).toBe("Send it in the orchestrator chat.");
   });
 
   test("set-config model and effort are allowed, anything else is locked", () => {
@@ -65,14 +62,8 @@ describe("the lead row", () => {
 });
 
 describe("a lead-made worker row", () => {
-  test("a prompt from loopback is allowed and one from a phone is refused", () => {
-    expect(code(WORKER, "agent:prompt", undefined, LOCAL)).toBeNull();
-    expect(code(WORKER, "agent:prompt", undefined, PHONE)).toBe("LEAD_REMOTE_PROMPT");
-    expect(leadVerbRefusal(WORKER, "agent:prompt", undefined, PHONE, ctx())?.message).toBe("Step in on your computer.");
-  });
-
   test("the user acting directly is allowed", () => {
-    for (const verb of ["agent:question-resolve", "agent:cancel", "agent:task-stop"] as const) expect(code(WORKER, verb)).toBeNull();
+    for (const verb of ["agent:prompt", "agent:question-resolve", "agent:cancel", "agent:task-stop"] as const) expect(code(WORKER, verb)).toBeNull();
     expect(code(WORKER, "agent:permission-resolve", { permissionId: "p", optionId: "once" })).toBeNull();
     expect(code(WORKER, "agent:permission-resolve", { permissionId: "p", optionId: "unknown" })).toBeNull();
     expect(code(WORKER, "agent:permission-resolve")).toBeNull();
@@ -80,7 +71,6 @@ describe("a lead-made worker row", () => {
 
   test("a direct allow_always resolve is refused", () => {
     expect(code(WORKER, "agent:permission-resolve", { permissionId: "p", optionId: "always" })).toBe("LEAD_WORKER_GATED");
-    expect(code(WORKER, "agent:permission-resolve", { permissionId: "p", optionId: "always" }, PHONE)).toBe("LEAD_WORKER_GATED");
   });
 
   test("set-config model and effort are allowed", () => {
@@ -96,7 +86,7 @@ describe("a lead-made worker row", () => {
     expect(code(WORKER, "agent:set-config", { key: "mode", value: "auto" })).toBe("LEAD_WORKER_GATED");
     expect(code(WORKER, "agent:set-config", { key: "mode", value: 3 })).toBe("LEAD_WORKER_GATED");
     expect(code({ ...WORKER, tool: "codex" }, "agent:set-config", { key: "mode", value: "default" })).toBe("LEAD_WORKER_GATED");
-    expect(code({ ...WORKER, tool: "codex" }, "agent:set-config", { key: "mode", value: "acceptEdits" }, LOCAL,
+    expect(code({ ...WORKER, tool: "codex" }, "agent:set-config", { key: "mode", value: "acceptEdits" },
       ctx({ workerLaunchMode: () => undefined }))).toBe("LEAD_WORKER_GATED");
   });
 
@@ -110,17 +100,17 @@ describe("a lead-made worker row", () => {
     const open = ctx({ taskClosed: () => false });
     const closed = ctx({ taskClosed: () => true });
     for (const verb of ["session:delete", "session:archive"] as const) {
-      expect(code(WORKER, verb, undefined, LOCAL, open)).toBe("LEAD_WORKER_GATED");
-      expect(code(WORKER, verb, undefined, LOCAL, closed)).toBeNull();
+      expect(code(WORKER, verb, undefined, open)).toBe("LEAD_WORKER_GATED");
+      expect(code(WORKER, verb, undefined, closed)).toBeNull();
     }
   });
 
   test("delete of a worker whose task is unknown is refused", () => {
     const unknown = ctx({ taskClosed: () => undefined });
-    expect(code(WORKER, "session:delete", undefined, LOCAL, unknown)).toBe("LEAD_WORKER_GATED");
-    expect(code(WORKER, "session:archive", undefined, LOCAL, unknown)).toBe("LEAD_WORKER_GATED");
+    expect(code(WORKER, "session:delete", undefined, unknown)).toBe("LEAD_WORKER_GATED");
+    expect(code(WORKER, "session:archive", undefined, unknown)).toBe("LEAD_WORKER_GATED");
     const damaged = { ...WORKER, leadTaskId: "unreadable" };
-    expect(code(damaged, "session:delete", undefined, LOCAL, ctx({ taskClosed: (id) => (id === "unreadable" ? undefined : true) }))).toBe("LEAD_WORKER_GATED");
+    expect(code(damaged, "session:delete", undefined, ctx({ taskClosed: (id) => (id === "unreadable" ? undefined : true) }))).toBe("LEAD_WORKER_GATED");
   });
 
   test("stop, rename and restart are allowed", () => {
@@ -131,14 +121,14 @@ describe("a lead-made worker row", () => {
 describe("other rows and internal calls", () => {
   test("an ordinary row is never refused", () => {
     for (const verb of ["agent:prompt", "session:delete", "session:start", "session:fork", "bus:start"] as const) {
-      expect(code(PLAIN, verb, undefined, PHONE)).toBeNull();
+      expect(code(PLAIN, verb)).toBeNull();
     }
   });
 
   test("an internal call skips the tables", () => {
-    expect(leadVerbRefusal(LEAD, "session:start", undefined, LOCAL, ctx(), { internal: true })).toBeNull();
-    expect(leadVerbRefusal(WORKER, "session:delete", undefined, LOCAL, ctx(), { internal: true })).toBeNull();
-    expect(leadVerbRefusal(WORKER, "session:start", undefined, PHONE, ctx(), { internal: true })).toBeNull();
+    expect(leadVerbRefusal(LEAD, "session:start", undefined, ctx(), { internal: true })).toBeNull();
+    expect(leadVerbRefusal(WORKER, "session:delete", undefined, ctx(), { internal: true })).toBeNull();
+    expect(leadVerbRefusal(WORKER, "session:start", undefined, ctx(), { internal: true })).toBeNull();
   });
 
   test("bus:start on a lead row or a lead-made worker is refused, including a damaged marker", () => {
@@ -165,13 +155,13 @@ describe("other rows and internal calls", () => {
     const codes = new Set<LeadErrorCode>();
     for (const e of [LEAD, WORKER]) {
       for (const verb of ["agent:prompt", "session:start", "session:delete"] as const) {
-        const r = leadVerbRefusal(e, verb, undefined, PHONE, ctx());
+        const r = leadVerbRefusal(e, verb, undefined, ctx());
         if (r) {
           codes.add(r.code);
           expect(r.message.length).toBeGreaterThan(0);
         }
       }
     }
-    expect([...codes].sort()).toEqual(["LEAD_REMOTE_PROMPT", "LEAD_ROW_LOCKED", "LEAD_USE_SAY", "LEAD_WORKER_GATED"]);
+    expect([...codes].sort()).toEqual(["LEAD_ROW_LOCKED", "LEAD_USE_SAY", "LEAD_WORKER_GATED"]);
   });
 });

@@ -228,7 +228,13 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         buttons = _arrange(
           primary: _choiceButton(kLeadRestart, _kRestart),
           others: [
-            _choiceButton(kLeadHandToFresh, _kHandToFresh),
+            // A handed-over session holds the user's own conversation, which
+            // the bridge will not trade for a fresh one.
+            if (!(widget.state
+                    .workerBySession(_item.workerId ?? '')
+                    ?.handedOver ??
+                false))
+              _choiceButton(kLeadHandToFresh, _kHandToFresh),
             if (_item.workerId != null)
               _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
           ],

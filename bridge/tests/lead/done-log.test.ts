@@ -88,6 +88,16 @@ describe("the record file", () => {
     expect(row.noBranch).toBeUndefined();
   });
 
+  test("a row says the user's own session did it, and whether taking it back is what ended the task", () => {
+    const handOver = { sessionId: "s1", name: "Login", tool: "claude", step: "released" as const, since: 2 };
+    const row = (over: Partial<LeadTask>) => doneRecordFor(stateOf(), closed("a", 10, over))!;
+    expect(row({ handOver })).toMatchObject({ handedOver: true });
+    expect(row({ handOver }).takenBack).toBeUndefined();
+    expect(row({ state: "cancelled", handOver: { ...handOver, takenBack: true } }).takenBack).toBe(true);
+    expect(row({ handOver: { ...handOver, takenBack: true } }).takenBack).toBeUndefined();
+    expect(row({ state: "cancelled", handOver: { ...handOver, step: "waiting" } }).handedOver).toBeUndefined();
+  });
+
   test("a row says what the task came to", () => {
     const row = doneRecordFor(stateOf(), closed("a", 10, {
       doneSummary: "Login works", closedBy: "user", branchesLeft: ["fix/login"],

@@ -28,7 +28,7 @@ async function askAbout(leadId: string, taskId: string): Promise<void> {
 describe("worker preamble report lines", () => {
   test("every kind of worker is asked for Not verified and Not done before the closing Now line", () => {
     const managed = renderWorkerPreamble({ checkoutPath: "/w", branch: "b", baseBranch: "main", evidenceDir: "/e" }).split("\n");
-    const folder = renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true, evidenceDir: "/e" }).split("\n");
+    const folder = renderWorkerPreamble({ checkoutPath: "/p", place: "read_only_folder", evidenceDir: "/e" }).split("\n");
     for (const lines of [managed, folder]) {
       const report = lines.at(-1)!;
       expect(report).toContain('"Not verified: <what you could not check, or none>"');

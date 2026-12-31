@@ -56,7 +56,7 @@ const run = (
   extra: { auth?: ReturnType<typeof createAuthorization>; approved?: Set<string>; lineIdPrefix?: "decisions"; from?: "lead" | "user"; evidenceDir?: string } = {},
 ) =>
   gateOutbound(h.deps, {
-    task: TASK, workerId: WORKER, text, auth: extra.auth ?? createAuthorization(), approvedLines: extra.approved ?? new Set(),
+    task: TASK, workerId: WORKER, text, place: "copy", auth: extra.auth ?? createAuthorization(), approvedLines: extra.approved ?? new Set(),
     ...(extra.lineIdPrefix ? { lineIdPrefix: extra.lineIdPrefix } : {}),
     ...(extra.from ? { from: extra.from } : {}),
     ...(extra.evidenceDir ? { evidenceDir: extra.evidenceDir } : {}),

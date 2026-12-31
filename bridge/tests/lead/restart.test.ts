@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { LeadService, type LeadServiceDeps } from "../../src/lead/service";
-import { draftTask, git, LOCAL, makeRig, restartedService, stopEverything, until, working, type Again, type Rig } from "./support";
+import { draftTask, git, handOverPort, LOCAL, makeRig, restartedService, stopEverything, until, working, type Again, type Rig } from "./support";
 
 let rig: Rig;
 let extras: LeadService[] = [];
@@ -128,6 +128,7 @@ test("a worker that fails to resume is stopped, raised to the user and listed as
       start: (i) => { if (i === workerId) throw new Error("will not start"); rig.rows.get(i)!.running = true; },
       stop: () => {}, archive: () => {}, delete: () => true,
       isRunning: (i) => rig.rows.get(i)?.running === true, isLiveRun: () => false,
+      ...handOverPort(rig, []),
     },
   });
   await again.svc.start();

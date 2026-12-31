@@ -11,7 +11,7 @@ import { runOutboundPipeline } from "../safety/outbound-pipeline";
 import type { InstructionAuthorization } from "../safety/authorization";
 import type { SnapshotLedger } from "../safety/snapshot-ledger";
 import type { QueuedLine } from "../session-bus/delivery-queue";
-import { COMMAND_MAX, type LeadApproval, type LeadSafeguard, type LeadTask } from "./contracts";
+import { COMMAND_MAX, type LeadApproval, type LeadSafeguard, type LeadTask, type WorkerPlace } from "./contracts";
 import { renderLeadInstruction, renderUserRelay } from "./templates";
 
 const log = logger.child({ component: "lead" });
@@ -73,8 +73,8 @@ export async function gateOutbound(
     lineIdPrefix?: LineIdPrefix;
     /** Whose words the line carries. Every guard runs on the raw text either way. */
     from?: "lead" | "user";
-    /** The worker runs in the user's own folder, so the wrapper must not speak of a copy. */
-    inProjectFolder?: boolean;
+    /** The wrapper repeats where the worker may work. */
+    place: WorkerPlace;
     /** The task's evidence inbox: the one folder outside its checkout the agent is
      *  told it may write, so naming it is no outside-project path. */
     evidenceDir?: string;
@@ -142,8 +142,8 @@ export async function gateOutbound(
     kind: "lead-instruction",
     text:
       input.from === "user"
-        ? renderUserRelay(task.title, text, input.inProjectFolder === true)
-        : renderLeadInstruction({ taskTitle: task.title, text, inProjectFolder: input.inProjectFolder === true }),
+        ? renderUserRelay(task.title, text, input.place)
+        : renderLeadInstruction({ taskTitle: task.title, text, place: input.place }),
   });
   if (!queued.ok) {
     deps.ledger.releaseOutcomes(snapshots);

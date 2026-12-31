@@ -364,6 +364,15 @@ void main() {
     }
   });
 
+  test('the hand over is read in full', () {
+    _expectRead(_tsKeys('LeadHandOverWire'), 'LeadHandOverModel');
+    _expectEnum(
+      _enumAfter('const HandOverStepSchema'),
+      LeadHandOverStep.values.map((e) => e.wire),
+      'hand over step',
+    );
+  });
+
   test('LeadStateMessage keys are all read by LeadStateModel.fromJson', () {
     _expectRead(
       _tsKeys('LeadStateMessage'),

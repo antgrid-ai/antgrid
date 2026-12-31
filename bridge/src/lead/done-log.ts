@@ -19,6 +19,9 @@ export const branchTexts = (values: readonly string[], max = DONE_BRANCHES_MAX):
 export const liveBranches = (state: Pick<LeadStoreState, "workers">, taskId: string): string[] =>
   state.workers.flatMap((w) => (w.taskId === taskId && !w.gone && w.branch ? [w.branch] : []));
 
+/** The branch a session of the user's was on when it was given back, which the close leaves alone. */
+export const handedOverBranch = (task: Pick<LeadTask, "handOver">): string[] => (task.handOver?.branch ? [task.handOver.branch] : []);
+
 /** Branches the task's work was merged into, by its done merge goals. */
 export const mergedTargets = (task: Pick<LeadTask, "goals">): string[] =>
   task.goals.flatMap((g) => (g.proof.kind === "merge" && g.state === "done" ? [g.proof.into] : []));
@@ -39,7 +42,7 @@ export function doneRecordFor(state: Pick<LeadStoreState, "workers">, task: Lead
   const live = task.goals.filter((g) => g.state !== "dropped");
   const copiesKept = copiesLeft(state, task.id);
   // Absent on a task an earlier version closed.
-  const branches = task.branchesLeft ?? liveBranches(state, task.id);
+  const branches = task.branchesLeft ?? [...liveBranches(state, task.id), ...handedOverBranch(task)];
   const closedBy =
     task.closedBy ?? (task.history.some((h) => h.kind === "task_closed" && h.text.startsWith(TIMER_CLOSE_PREFIX)) ? "timer" : undefined);
   return {
@@ -56,6 +59,8 @@ export function doneRecordFor(state: Pick<LeadStoreState, "workers">, task: Lead
     mergedInto: branchTexts(mergedTargets(task), 5),
     ...(task.pr ? { pr: task.pr.url } : {}),
     ...(task.noBranch ? { noBranch: true as const } : {}),
+    ...(task.handOver?.step === "running" || task.handOver?.step === "released" ? { handedOver: true as const } : {}),
+    ...(task.handOver?.takenBack && task.state === "cancelled" ? { takenBack: true as const } : {}),
     ...(task.answeredAt !== undefined ? { answer: true as const } : {}),
     ...(task.changes ? { changes: task.changes } : {}),
     ...(copiesKept > 0 ? { copiesKept } : {}),

@@ -4,7 +4,7 @@ import { setWorkerMode } from "../../src/lead/commands/tasks";
 import type { LeadCtx } from "../../src/lead/service";
 import { leadVerbRefusal } from "../../src/lead/session-guards";
 import { workerModeFor } from "../../src/lead/worker-mode";
-import { LOCAL, REMOTE, makeRig, openLeadRow, working, type Rig } from "./support";
+import { LOCAL, REMOTE, handedOver, makeRig, openLeadRow, working, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -99,6 +99,17 @@ test("a change reaches every running worker with the mode computed for it now", 
   expect(applied).toEqual([[workerId, "full"], [workerId, "default"]]);
 });
 
+test("a change reaches a session the user handed over, and not one they have back", async () => {
+  const applied: [string, string][] = [];
+  rig = makeRig({ applyWorkerMode: (id, mode) => applied.push([id, mode]) });
+  const { s } = await handedOver(rig, "folder");
+  await rig.svc.request({ kind: "set_worker_mode", mode: "full" } as never, LOCAL);
+  expect(applied).toEqual([[s.id, "full"]]);
+  await rig.svc.request({ kind: "take_back", sessionId: s.id } as never, LOCAL);
+  await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);
+  expect(applied).toEqual([[s.id, "full"]]);
+});
+
 test("overlapping changes leave the running worker in the stored mode", async () => {
   const applied: [string, string][] = [];
   rig = makeRig({ applyWorkerMode: (id, mode) => applied.push([id, mode]) });
@@ -125,7 +136,7 @@ test("the set-config guard accepts the vendor mode of the worker's current mode 
   const { workerId } = await working(rig);
   const row = { id: workerId, leadTaskId: "t", tool: "claude-code" };
   const verdict = (value: string) =>
-    leadVerbRefusal(row, "agent:set-config", { key: "mode", value }, { local: true }, rig.svc.guardContext())?.code ?? null;
+    leadVerbRefusal(row, "agent:set-config", { key: "mode", value }, rig.svc.guardContext())?.code ?? null;
   expect(verdict("auto")).toBeNull();
   expect(verdict("default")).toBe("LEAD_WORKER_GATED");
   await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);

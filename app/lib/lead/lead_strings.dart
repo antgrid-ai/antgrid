@@ -17,6 +17,7 @@ const String kLeadStateReady = 'Ready for review';
 const String kLeadStateAnswered = 'Answered';
 const String kLeadStateDone = 'Done';
 const String kLeadStateCancelled = 'Cancelled';
+const String kLeadStateFailed = 'Failed';
 
 /// State word for a task; '' for a draft. A finished task is only "Done" once
 /// the user or the timer marked it so, and then it is no longer a task here but
@@ -49,7 +50,8 @@ String leadGoalStateWord(LeadGoalState s) => switch (s) {
 
 const String kLeadCouldNotReach = "Couldn't reach your computer.";
 const String kLeadChatBeingRemoved = 'That orchestrator chat is being removed.';
-const String kLeadStepInOnComputer = 'Step in on your computer.';
+const String kLeadRowLocked =
+    "The orchestrator runs this session, so it can't be changed here.";
 const String kLeadStoreWriteFailing = "Couldn't save the orchestrator's tasks. Retrying.";
 const String kLeadTaskBusy =
     'Antgrid is still working on this task. Try again in a moment.';
@@ -62,7 +64,7 @@ const String kLeadRequestRefused = "The orchestrator couldn't do that.";
 /// message is never shown. ALREADY_ANSWERED never reaches here because the
 /// request helper stays silent for it.
 String leadErrorText(String? code) => switch (code) {
-  'LEAD_ROW_LOCKED' || 'LEAD_REMOTE_PROMPT' => kLeadStepInOnComputer,
+  'LEAD_ROW_LOCKED' => kLeadRowLocked,
   'TASK_BUSY' => kLeadTaskBusy,
   'LEAD_DISABLED' => kLeadDisabled,
   'TASK_FULL' => kLeadTaskFull,
@@ -109,6 +111,13 @@ String leadErrorText(String? code) => switch (code) {
   'LEAD_CANNOT_COMPACT' => kLeadCannotCompact,
   'LEAD_NOT_CAPABLE' ||
   'LEAD_VENDOR_UNKNOWN' => "That tool can't be the orchestrator on this computer.",
+  'TOOL_NOT_WORKER_CAPABLE' => "That tool can't work for the orchestrator.",
+  'HAND_OVER_NO_SESSION' => 'That session is no longer there.',
+  'HAND_OVER_NO_CONVERSATION' => "This session's conversation couldn't be found.",
+  'HAND_OVER_SESSION_BUSY' => 'That session is busy. Try again in a moment.',
+  'HAND_OVER_TAKEN' => 'The orchestrator already has that session.',
+  'HAND_OVER_NOT_WAITING' => "That session isn't waiting to be handed over.",
+  'HAND_OVER_FAILED' => "The session couldn't be restarted in chat.",
   _ => kLeadRequestRefused,
 };
 
@@ -544,22 +553,34 @@ const String kLeadDiffNoLines = 'No lines changed in this file';
 
 /// "Done · 3 of 3 goals done" / "Cancelled · 1 of 3 goals done".
 String leadDoneRecordStatus(LeadDoneRecord r) {
-  final word = r.cancelled ? kLeadStateCancelled : kLeadStateDone;
+  final word = r.takenBack
+      ? kLeadHandOverTakenBack
+      : r.cancelled
+      ? kLeadStateCancelled
+      : kLeadStateDone;
   return r.m > 0 ? leadPanelStatus(word, r.n, r.m) : word;
 }
 
 /// A row's right label: "Done Dec 23", "Done automatically Dec 21",
 /// "Cancelled Dec 20". [day] is mid-sentence, so "today" stays lower case.
-String leadDoneRowLabel(LeadDoneRecord r, String day) => r.cancelled
-    ? leadCancelledOn(day)
+String leadDoneRowLabel(LeadDoneRecord r, String day) =>
+    r.takenBack || r.cancelled
+    ? leadEndedOn(day, takenBack: r.takenBack)
     : r.closedBy == LeadClosedBy.timer
     ? 'Done automatically $day'
     : 'Done $day';
-String leadCancelledOn(String day) => '$kLeadStateCancelled $day';
+
+/// When a task ended without being done; just how it ended while [day] is
+/// unknown.
+String leadEndedOn(String? day, {required bool takenBack}) => [
+  takenBack ? kLeadHandOverTakenBack : kLeadStateCancelled,
+  ?day,
+].join(' ');
 
 /// The page's line on who closed the task and when; [at] is "Dec 24 at 10:42".
-String leadDoneRecordWhen(LeadDoneRecord r, String at) => r.cancelled
-    ? leadCancelledOn(at)
+String leadDoneRecordWhen(LeadDoneRecord r, String at) =>
+    r.takenBack || r.cancelled
+    ? leadEndedOn(at, takenBack: r.takenBack)
     : switch (r.closedBy) {
         LeadClosedBy.user => 'Marked done by you $at',
         LeadClosedBy.timer => 'Marked done automatically $at',
@@ -580,7 +601,8 @@ String leadDoneAsk(LeadDoneRecord r) {
 }
 
 /// What became of the copy, and how to carry on. A record with no branch does
-/// not show whether a copy was deleted, so that one does not claim it.
+/// not show whether a copy was deleted, so that one does not claim it, and a
+/// session the user handed over never had a copy to delete.
 /// [copiesKept] is newer than the record's own count.
 String leadDoneCarryOn(LeadDoneRecord r, {int? copiesKept}) {
   final carryOn = leadDoneAsk(r);
@@ -588,6 +610,7 @@ String leadDoneCarryOn(LeadDoneRecord r, {int? copiesKept}) {
   final kept = copiesKept ?? r.copiesKept;
   if (kept == 1) return '1 copy of this task was kept. $carryOn';
   if (kept > 1) return '$kept copies of this task were kept. $carryOn';
+  if (r.handedOver || r.takenBack) return carryOn;
   return switch (r.branches.length) {
     0 => carryOn,
     1 => "This task's copy was deleted. $carryOn",
@@ -913,6 +936,8 @@ String leadInControl(String goal) =>
 const String kLeadReturn = 'Return to orchestrator';
 const String kLeadStepIn = 'Step in';
 String leadStepInPlaceholder(String tool) => 'Message $tool in this copy';
+/// For a session of the user's own, which may have no copy of its own.
+String leadMessagePlaceholder(String tool) => 'Message $tool';
 String leadStepInFolderPlaceholder(String tool) =>
     'Message $tool in your project folder';
 
@@ -1320,3 +1345,71 @@ const String kLeadReportingDecisionsEmpty =
 String leadDecisionNotedLead(String t) => 'Noted for how I report: $t';
 const String kLeadDecisionLeadScopeTag = 'How the orchestrator reports';
 
+// ---- Hand over -----------------------------------------------------------------
+
+const String kLeadHandOverMenu = 'Hand over to orchestrator';
+const String kLeadTakeBackMenu = 'Take back';
+const String kLeadTakeBackTitle = 'Take back?';
+const String kLeadTakingBack = 'Taking back…';
+
+/// Why the hand over is disabled.
+const String kLeadHandOverNoConversation = 'No conversation yet';
+String leadHandOverAlreadyOn(String taskTitle) => 'Already on “$taskTitle”';
+
+/// Under the attached session; [mode] is unknown until the project sends one.
+String leadHandOverAttached(LeadWorkerMode? mode) => mode == null
+    ? 'Restarts in chat. Files and conversation stay.'
+    : 'Restarts in chat and runs in ${leadWorkerModeLabel(mode)}. '
+          'Files and conversation stay.';
+const String kLeadHandOverRemoveAria = 'Remove session';
+const String kLeadHandOverPlaceholder = 'What should it do next?';
+
+/// On a project with no orchestrator, while [name] waits for one.
+String leadHandOverStartFirst(String name) =>
+    'Start an orchestrator to hand over “$name”';
+
+/// On a sent message that handed a session over.
+String leadHandOverNote(String name) => 'Hand over: $name';
+
+// In the session itself, which says nothing else about a hand over.
+const String kLeadHandOverWaitingReply =
+    'Handing over to the orchestrator when this reply ends';
+const String kLeadHandOverWaitingAnswer =
+    'Answer this to hand over to the orchestrator';
+const String kLeadHandOverWaiting = 'Waiting to hand over to the orchestrator';
+
+// Outside it, so the session is named.
+String leadHandOverWaitingReplyIn(String name) =>
+    'Waiting for the current reply in $name';
+String leadHandOverWaitingAnswerIn(String name) =>
+    'Waiting for your answer in $name';
+String leadHandOverWaitingFor(String name) => 'Waiting to take over $name';
+
+const String kLeadHandOverAnswer = 'Answer';
+const String kLeadHandOverRestarting = 'Restarting in chat';
+
+// A failed hand over shows why (leadErrorText), then where the session stands.
+const String kLeadHandOverSessionRunning = 'The session is still running.';
+const String kLeadHandOverSessionStopped = 'The session is stopped.';
+
+const String kLeadHandOverTakeNow = 'Take it now';
+const String kLeadHandOverTakeNowTitle = 'Take it now?';
+const String kLeadHandOverTakeNowReplyBody = 'The current reply is cut off.';
+const String kLeadHandOverTakeNowQuestionBody = 'The open question is dropped.';
+
+const String kLeadHandOverCancel = 'Cancel hand over';
+const String kLeadHandOverCancelled = 'Hand over cancelled';
+const String kLeadHandOverCancelledBody = 'The task is paused.';
+
+/// Taking a session back from an unfinished task ends that task.
+const String kLeadTakeBackCancelsTask =
+    "The task is cancelled and can't be resumed.";
+const String kLeadTakeBackStepInInstead =
+    'To type to the agent and keep the task, use $kLeadStepIn in the session.';
+
+const String kLeadHandOverTakenBack = 'You took this back';
+
+const String kLeadHandOverHide = 'Hide';
+
+/// On the card of a task that will continue a session of the user's.
+String leadHandOverDraft(String name) => 'Continues “$name” where it is';

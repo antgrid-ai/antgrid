@@ -7,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lead/lead_open_task.dart' show openLeadTask, showLeadChat;
 import '../../lead/lead_tasks_strings.dart';
 import '../../lead/lead_tasks_tab.dart';
-import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
+import '../../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
+import '../../providers/lead_hand_over.dart';
 import '../../providers/now_ticker.dart';
 import 'lead_done_rows.dart';
 import 'lead_row_press.dart';
@@ -192,9 +194,12 @@ class _LeadTasksBodyState extends ConsumerState<LeadTasksBody> {
           state: state,
           onOpenTask: open,
           onReply: (id) {
-            ref
-                .read(leadComposerTargetProvider(widget.sessionId).notifier)
-                .set(id);
+            leadPointComposerAtTask(
+              ref.container,
+              entryId: ref.read(selectedRegistrationIdProvider),
+              leadSessionId: widget.sessionId,
+              taskId: id,
+            );
             showLeadChat(ref);
           },
         ),

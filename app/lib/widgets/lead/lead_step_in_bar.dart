@@ -5,25 +5,26 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_strings.dart';
-import '../../lead/open_lead.dart' show leadEntryIsLocal;
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/lead.dart';
+import '../../providers/lead_hand_over.dart' show leadTakingBackProvider;
 import '../../providers/lead_sidebar.dart'
     show leadProjectNameForEntry, leadSupportedForEntryProvider;
 import '../../providers/project_index.dart' show projectGroupsProvider;
 import '../../services/lead_service.dart' show LeadActionKind;
 import '../transcript/composer_override.dart';
 
-/// The composer of a lead-made worker typed into from this machine. Only the
-/// placeholder changes: the normal send path, attachments and slash commands
-/// stay, because typing to a worker steps in on the bridge by itself.
+/// The composer of a lead-made worker. Only the placeholder changes: the normal
+/// send path, attachments and slash commands stay, because typing to a worker
+/// steps in on the bridge by itself.
 class LeadWorkerComposerOverride extends ComposerOverride {
   const LeadWorkerComposerOverride({
     required this.tool,
     this.inProjectFolder = false,
+    this.handedOver = false,
   });
 
   final String tool;
@@ -31,9 +32,14 @@ class LeadWorkerComposerOverride extends ComposerOverride {
   /// The worker of a task without a branch, typing into the user's own folder.
   final bool inProjectFolder;
 
+  /// A session of the user's own.
+  final bool handedOver;
+
   @override
   String hintText(BuildContext context) => inProjectFolder
       ? leadStepInFolderPlaceholder(tool)
+      : handedOver
+      ? leadMessagePlaceholder(tool)
       : leadStepInPlaceholder(tool);
 
   @override
@@ -68,9 +74,8 @@ LeadGoalModel? leadWorkerGoal(LeadTaskModel? task) {
   return null;
 }
 
-/// The strip above the composer of a lead-made worker: the breadcrumb; Return
-/// to lead wherever the user holds the agent; Step in on this machine only;
-/// elsewhere the composer slot's "on your computer" line.
+/// The strip above the composer of a lead-made worker: the breadcrumb, and
+/// Step in or, while the user holds the agent, Return to lead.
 class LeadSessionStrip extends ConsumerStatefulWidget {
   const LeadSessionStrip({
     super.key,
@@ -118,8 +123,8 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
     final worker = state?.workerBySession(session.id);
     final task = state?.taskById(worker?.taskId ?? session.leadTaskId ?? '');
     final goal = leadWorkerGoal(task);
-    final local = leadEntryIsLocal(ref, widget.entryId);
     final t = CarbonTheme.of(context);
+    final phone = leadIsPhone(context);
 
     final project = _projectName();
     final breadcrumb = [
@@ -130,9 +135,17 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
     final catalog = ref.watch(agentCatalogProvider);
     final style = t.typography.body.copyWith(color: t.colors.textSecondary);
 
+    final takingBack = ref.watch(
+      leadTakingBackProvider.select(
+        (s) => s.contains((entryId: widget.entryId, sessionId: session.id)),
+      ),
+    );
+
     String? line;
     Widget? button;
-    if (state != null && worker != null) {
+    if (takingBack) {
+      line = kLeadTakingBack;
+    } else if (state != null && worker != null) {
       if (worker.inControl) {
         line = worker.inControlByTyping
             ? kLeadWaitsForYou
@@ -144,10 +157,13 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
           busy: _busy,
           onPressed: () => unawaited(_send(LeadActionKind.returnToLead)),
         );
-      } else if (local) {
+      } else {
         final label = catalog[worker.tool]?.label ?? worker.tool;
-        line = task?.noBranch ?? false
+        final inFolder = (task?.noBranch ?? false) || worker.inProjectFolder;
+        line = inFolder
             ? '$label · $kLeadNoBranchStepIn'
+            : worker.handedOver
+            ? [label, ?worker.branch].join(' · ')
             : leadStepInOwnCopy(label);
         button = CarbonButton(
           label: kLeadStepIn,
@@ -155,12 +171,18 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
           size: CarbonButtonSize.small,
           busy: _busy,
           onPressed: () => unawaited(_send(LeadActionKind.stepIn)),
+          // Under the line on a phone, its label shares the line's left edge.
+          flushStart: phone,
         );
-      } else {
-        // A remote client's composer slot already carries "on your computer".
-        line = null;
       }
     }
+
+    final lineText = line == null
+        ? null
+        : Semantics(
+            liveRegion: takingBack,
+            child: Text(line, style: style),
+          );
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -178,10 +200,18 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-          if (line != null)
+          // Stacked on a phone: beside the line, a long label or large text
+          // leaves no room and the row overflows.
+          if (lineText != null && phone) ...[
+            lineText,
+            if (button != null) ...[
+              const SizedBox(height: CarbonSpacing.spacing03),
+              button,
+            ],
+          ] else if (lineText != null)
             Row(
               children: [
-                Expanded(child: Text(line, style: style)),
+                Expanded(child: lineText),
                 if (button != null) ...[
                   const SizedBox(width: CarbonSpacing.spacing03),
                   button,
