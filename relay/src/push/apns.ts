@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { SignJWT, importPKCS8 } from "jose";
 import http2 from "node:http2";
 import { PUSH_TTL_SECONDS, type PushSendOptions, type PushSender } from "./delivery.js";

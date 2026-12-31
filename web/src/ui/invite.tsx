@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { z } from "zod";
 import { ActionLink, Button, ButtonLink, Column, InlineNotification, busyOnSubmit } from "./carbon.js";
 import { Layout, type LayoutUser } from "./layout.js";

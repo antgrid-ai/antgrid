@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { normalizePathname } from "@better-auth/core/utils/url";

@@ -886,7 +886,7 @@ migrations. A `postgres:16-alpine` container is enough.
 | `app/` | Flutter/Dart + Riverpod. Desktop and mobile UI: terminal viewer, file explorer, git review, browser preview. |
 | `web/` | TypeScript/Bun + Hono + Postgres. Accounts and sign-in, subscriptions, device registration, Ed25519 JWT minting for the relay's gate. |
 | `packages/antgrid-wire` | TypeScript. Session-frame type names, stream-open records, relay control-envelope schemas, shared client-IP resolver. Consumed by bridge, relay, web and evals. |
-| `packages/antgrid_relay_client` | Pure Dart central-control, E2E and session protocol, no Flutter. Native payload links are injected by the ELv2 peer transport. |
+| `packages/antgrid_relay_client` | Pure Dart central-control, E2E and session protocol, no Flutter. Native payload links are injected by `packages/antgrid_peer_transport`. |
 | `packages/antgrid_eval_client` | Dart end-to-end test fixtures. |
 | `evals/` | End-to-end suite: real bridge processes, an in-process relay, real PTYs. |
 | `aspire/` | The Aspire orchestrator used by `npm run aspire`. |
@@ -982,17 +982,11 @@ tracked. The edit is additive; keeping or reverting it are both fine.
 
 ## Licence
 
-First-party source and documentation are MPL-2.0 except `relay/` and `web/`,
-which remain Elastic-2.0. [LICENSING.md](LICENSING.md) maps every path and
-`npm run check:licenses` enforces the SPDX/REUSE declarations. MPL obligations
-attach to covered files, not to user projects or independent larger works.
+First-party source and documentation are MPL-2.0. [LICENSING.md](LICENSING.md)
+maps every path and `npm run check:licenses` enforces the SPDX/REUSE
+declarations. MPL obligations attach to covered files, not to user projects or
+independent larger works.
 
-Do not add SPDX headers outside `relay/` and `web/` — MPL requires no per-file
-notice and `REUSE.toml` already declares the rest of the tree, so
-`check:licenses` fails on a stray header as well as on a missing one.
-
-Outside patches to `relay/`, `web/` and `packages/antgrid-wire` are refused:
-those paths are Elastic-2.0, and a contribution arriving under the repository's
-MPL-2.0 notice could not be reconciled with the file it landed in.
-`.github/workflows/contribution-policy.yml` enforces it and
-[CONTRIBUTING.md](CONTRIBUTING.md) carries the reasoning.
+New files need no SPDX header: MPL requires no per-file notice and `REUSE.toml`
+already declares the tree. `check:licenses` fails on a header that contradicts
+the map.

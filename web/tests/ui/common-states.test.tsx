@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { describe, test, expect, spyOn } from "bun:test";
 import { NumberField } from "../../src/ui/carbon.js";
 import { ForgotPasswordPage } from "../../src/ui/forgot-password.js";

@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 /**
  * Wires the `<dialog>` that `Modal` renders: anything marked `data-dialog-close`
  * closes it, and Escape is the browser's. The backdrop does not: each of these

@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { test, expect, afterEach } from "bun:test";
 import { BUS_BOX_MAX_CHARS, BUS_MAX_TTL_MS } from "antgrid-wire";
 import {

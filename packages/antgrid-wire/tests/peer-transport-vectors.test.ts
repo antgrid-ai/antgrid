@@ -168,8 +168,9 @@ test("peer transport fixture's streamOpen.labels match every kind's own registry
   expect(byName.get("upload")).toMatchObject({ streamKind: "upload", streamId: "req-1" });
   expect(byName.get("rpc")).toMatchObject({ streamKind: "rpc", streamId: "rpc-1" });
   // Every label's `open` must itself be a valid StreamOpen — the generator
-  // hand-writes these labels (bridge's streamLabelOf is ELv2 and can't be
-  // imported here), so this is the only check that they stay in sync with it.
+  // hand-writes these labels (the bridge depends on this package, so its
+  // streamLabelOf can't be imported here), so this is the only check that they
+  // stay in sync with it.
   for (const label of labels) {
     expect(StreamOpen.safeParse(label.open).success, label.name).toBe(true);
   }

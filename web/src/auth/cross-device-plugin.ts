@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { createAuthEndpoint } from "@better-auth/core/api";
 import { APIError } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";

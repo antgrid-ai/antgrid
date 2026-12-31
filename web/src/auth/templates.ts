@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 export function authEmail(p: { action: string; url: string; description: string; device?: string | null; createdAt: Date; expiresAt: Date }) {
   const device = p.device?.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 160) ?? "Unknown device";

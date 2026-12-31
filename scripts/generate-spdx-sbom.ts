@@ -23,8 +23,8 @@ const componentDefinitions = [
   ["antgrid-eval-client", "SPDXRef-Package-EvalClient", "packages/antgrid_eval_client/", "MPL-2.0"],
   ["antgrid-relay-client", "SPDXRef-Package-RelayClient", "packages/antgrid_relay_client/", "MPL-2.0"],
   ["antgrid-wire", "SPDXRef-Package-Wire", "packages/antgrid-wire/", "MPL-2.0"],
-  ["antgrid-relay", "SPDXRef-Package-Relay", "relay/", "LicenseRef-Elastic-2.0"],
-  ["antgrid-web", "SPDXRef-Package-Web", "web/", "LicenseRef-Elastic-2.0"],
+  ["antgrid-relay", "SPDXRef-Package-Relay", "relay/", "MPL-2.0"],
+  ["antgrid-web", "SPDXRef-Package-Web", "web/", "MPL-2.0"],
   ["antgrid-aspire", "SPDXRef-Package-Aspire", "aspire/", "MPL-2.0"],
   ["antgrid-root-sources", "SPDXRef-Package-Root", "", "MPL-2.0"],
 ] as const;
@@ -115,11 +115,6 @@ const sbom = {
   },
   documentDescribes: ["SPDXRef-Package-Antgrid"],
   extractedLicensingInfo: [
-    {
-      licenseId: "LicenseRef-Elastic-2.0",
-      name: "Elastic License 2.0",
-      extractedText: await Bun.file("LICENSES/LicenseRef-Elastic-2.0.txt").text(),
-    },
     {
       licenseId: "LicenseRef-Antgrid-Brand",
       name: "Antgrid Brand Assets License",

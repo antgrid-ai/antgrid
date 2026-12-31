@@ -23,8 +23,8 @@ Antgrid does not replace your agent and ships no model of its own.
 > [!NOTE]
 > **Pre-release, working towards v1.**
 >
-> **Licence** — first-party distributed code is open source under
-> [MPL-2.0](#licence), except the relay and web services, which remain ELv2.
+> **Licence** — all first-party code, the relay and web services included, is
+> open source under [MPL-2.0](#licence).
 >
 > **Contributing** — bug reports are welcome; pull requests are not open yet
 > ([CONTRIBUTING.md](CONTRIBUTING.md)).
@@ -167,8 +167,7 @@ tracker.
 ## Licence
 
 Antgrid's first-party source and documentation are licensed under the standard
-[Mozilla Public License 2.0](LICENSE.md), except `relay/` and `web/`, which remain
-under their scoped Elastic License 2.0 files. MPL is file-level copyleft: distributing
+[Mozilla Public License 2.0](LICENSE.md). MPL is file-level copyleft: distributing
 changes to MPL-covered files requires making those files' source available under MPL,
 but it does not license or impose terms on your projects, prompts, separately written
 plugins, or independent larger works.

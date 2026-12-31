@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { DB, Tx } from "../db/index.js";
 
