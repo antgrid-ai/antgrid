@@ -65,23 +65,6 @@ test("a task over its share gives up the reasons for its goal changes before any
   expect(bytes(shed)).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
 });
 
-test("a task over its share shortens why its session was not handed over before it drops a goal", () => {
-  const failed = { code: "HAND_OVER_FAILED", message: "M".repeat(300) };
-  const shown = (goals: number) => build(store({ tasks: [task({
-    title: "T".repeat(TITLE_MAX), handOver: failedHandOver({ name: "N".repeat(60), failed }),
-    goals: Array.from({ length: goals }, (_, g) => goal({ id: uuid("22222222", g), title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX) })),
-  })] })).tasks[0] as unknown as { goals: unknown[]; handOver: { sessionId: string; step: string; failed: typeof failed } };
-  expect(shown(1).handOver.failed).toEqual(failed);
-  const counts = Array.from({ length: MAX_GOALS_PER_TASK }, (_, i) => i + 1);
-  expect(counts.some((n) => { const t = shown(n); return t.goals.length === n && t.handOver.failed.message.length < 300; })).toBe(true);
-  for (const n of counts) {
-    const t = shown(n);
-    expect(bytes(t)).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
-    expect(t.handOver).toMatchObject({ sessionId: "u1", step: "planned", failed: { code: failed.code } });
-    if (t.goals.length < n) expect(t.handOver.failed.message.length).toBeLessThan(300);
-  }
-});
-
 test("a finished task over its share keeps the goal that says it was merged", () => {
   const wire = (state: string) => build(store({ tasks: [task({
     state, ...(state === "done" ? { finishedAt: 1 } : {}),

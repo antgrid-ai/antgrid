@@ -169,7 +169,7 @@ for (const place of PLACES) {
     test("taken back, it is running again and its task is over", async () => {
       const { lead, taskId, s } = await setup(place);
       const before = rig.injected.length;
-      expect(await request({ kind: "take_back", sessionId: s.id })).toMatchObject({ restarted: true });
+      await request({ kind: "take_back", sessionId: s.id });
       await until(() => rig.injected.slice(before).some((l) => l.sessionId === lead && l.text.includes(s.name)), "the Lead to be told");
       survives(s);
       released(taskId, s);
@@ -255,7 +255,7 @@ for (const place of PLACES) {
     test("a stop that never finishes still gives it back, without a second run", async () => {
       const { taskId, s } = await setup(place);
       rig.handOver.stopTimesOut.add(s.id);
-      expect(await request({ kind: "take_back", sessionId: s.id })).toMatchObject({ restarted: false });
+      await request({ kind: "take_back", sessionId: s.id });
       survives(s);
       released(taskId, s);
       expect(callsOf(s, "start")).toBe(0);

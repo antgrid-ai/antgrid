@@ -46,7 +46,6 @@ const OLD_QUESTION_PROMPT_MAX = 200;
 const WIRE_QUOTE_MAX = 200;
 const SHED_QUOTE_MAX = 80;
 const SHED_EXPECTS_MAX = 40;
-const SHED_FAILED_MAX = 80;
 const WIRE_ITEMS_MAX = 100;
 const WIRE_LEFT_OUT_MAX = 20;
 const WIRE_CHANGE_SETS_MAX = 5;
@@ -94,8 +93,8 @@ function wireState(task: LeadTask, needsYouIds: readonly string[], workers: read
 
 function handOverWire(h: LeadHandOver | undefined): { handOver?: LeadHandOverWire } {
   if (!h) return {};
-  const { branch: _b, instruction: _i, cancelled: _c, ...handOver } = h;
-  return { handOver };
+  const { tool: _t, branch: _b, instruction: _i, cancelled: _c, failed, ...handOver } = h;
+  return { handOver: { ...handOver, ...(failed ? { failed: { code: failed.code } } : {}) } };
 }
 
 function startedTaskWire(
@@ -189,7 +188,7 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
     task = { ...task, goals: task.goals.map(({ changedBecause: _c, ...g }) => g) };
     if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   }
-  let base = task;
+  const base = task;
   // A done goal whose stop is not passed may be what the task waits at, and a finished task's merge says where its work is.
   let goals = base.goals.filter((g) =>
     g.state === "open" || g.state === "active" ||
@@ -197,10 +196,6 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
   const withGoals = (): LeadTaskWire => ({ ...base, goals });
   if (byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
     goals = goals.map((g) => (g.title.length > SHORT_TITLE_MAX ? { ...g, title: `${g.title.slice(0, SHORT_TITLE_MAX - 1)}…` } : g));
-  }
-  const failed = base.handOver?.failed;
-  if (failed && byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
-    base = { ...base, handOver: { ...base.handOver!, failed: { ...failed, message: clip(failed.message, SHED_FAILED_MAX) } } };
   }
   while (goals.length > 0 && byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) goals = goals.slice(0, -1);
   return withGoals();

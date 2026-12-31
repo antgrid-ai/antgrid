@@ -104,12 +104,8 @@ final leadSupportedForEntryProvider = Provider.family<bool, String>((
   entryId,
 ) {
   final support = ref.watch(machineLeadSupportProvider);
-  for (final g in ref.watch(projectGroupsProvider)) {
-    for (final m in g.members) {
-      if (m.entryId == entryId) return leadSupportedOn(support, m.machineId);
-    }
-  }
-  return false;
+  final member = projectMemberOf(ref.watch(projectGroupsProvider), entryId);
+  return member != null && leadSupportedOn(support, member.machineId);
 });
 
 typedef SessionLeadTagKey = ({String entryId, SessionEntry session});

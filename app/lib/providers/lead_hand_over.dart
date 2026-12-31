@@ -1,7 +1,8 @@
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../lead/lead_ui_api.dart' show leadComposerTargetProvider;
+import '../lead/lead_ui_api.dart'
+    show leadComposerTargetProvider, leadTaskFinished;
 import '../models/lead_state.dart';
 import 'lead.dart';
 import 'lead_sidebar.dart' show leadSupportedForEntryProvider;
@@ -31,6 +32,11 @@ class LeadAttachedSessionController extends Notifier<LeadAttachedSession?> {
 
   void clear() => state = null;
 
+  /// Clears only [session]: one attached meanwhile stays.
+  void clearIf(LeadAttachedSession session) {
+    if (state == session) state = null;
+  }
+
   /// The message carrying the session is on its way. The task that takes it can
   /// arrive before the answer, and must not read as someone else's.
   bool sending = false;
@@ -57,8 +63,7 @@ final leadHandOverTaskProvider =
 bool leadHandOverShown(LeadTaskModel task) =>
     (task.handOver?.pending ?? false) &&
     task.state != LeadTaskState.paused &&
-    task.state != LeadTaskState.done &&
-    task.state != LeadTaskState.cancelled;
+    !leadTaskFinished(task);
 
 /// The task that holds [sessionId], so the bridge would refuse to hand it over
 /// again. Wider than [leadHandOverTaskProvider]: a planned or paused task holds
@@ -68,8 +73,7 @@ LeadTaskModel? leadSessionTask(LeadStateModel? state, String sessionId) =>
       (t) =>
           t.handOver?.sessionId == sessionId &&
           t.handOver!.step != LeadHandOverStep.released &&
-          t.state != LeadTaskState.done &&
-          t.state != LeadTaskState.cancelled,
+          !leadTaskFinished(t),
     );
 
 typedef LeadHandOverToolKey = ({String entryId, String tool});
@@ -82,16 +86,11 @@ final leadHandOverToolProvider = Provider.family<bool, LeadHandOverToolKey>((
 ) {
   if (!ref.watch(leadSupportedForEntryProvider(key.entryId))) return false;
   final descriptors = ref.watch(machineAgentDescriptorsProvider);
-  for (final g in ref.watch(projectGroupsProvider)) {
-    for (final m in g.members) {
-      if (m.entryId != key.entryId) continue;
-      return descriptors[m.machineId]?.any(
-            (d) => d.tool == key.tool && d.canLead,
-          ) ??
-          false;
-    }
-  }
-  return false;
+  final member = projectMemberOf(ref.watch(projectGroupsProvider), key.entryId);
+  return descriptors[member?.machineId]?.any(
+        (d) => d.tool == key.tool && d.canLead,
+      ) ??
+      false;
 });
 
 /// The sessions whose take back is still in flight.

@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -448,6 +449,12 @@ class _SessionOrigins {
   @override
   int get hashCode => Object.hashAll(_keys);
 }
+
+/// The copy of a project with [entryId], or null when no group holds it.
+ProjectMember? projectMemberOf(List<ProjectGroup> groups, String entryId) =>
+    groups
+        .expand((g) => g.members)
+        .firstWhereOrNull((m) => m.entryId == entryId);
 
 final projectGroupsProvider = Provider<List<ProjectGroup>>((ref) {
   final demo = ref.watch(demoModeProvider);

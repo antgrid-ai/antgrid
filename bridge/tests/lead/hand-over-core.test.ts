@@ -61,7 +61,7 @@ test("a session is taken when its own reply ends, runs as an agent, and runs as 
   expect(profileOf(agent)).toBe("lead-worker");
   await waitFor(() => agent.prompts.length === 1, "the first message");
 
-  expect(await lead.request({ kind: "take_back", sessionId: "u1" }, LOCAL)).toEqual({ restarted: true });
+  await lead.request({ kind: "take_back", sessionId: "u1" }, LOCAL);
   const again = chats.get("u1")!;
   expect(again).not.toBe(agent);
   expect([again.worker, profileOf(again)]).toEqual([undefined, undefined]);

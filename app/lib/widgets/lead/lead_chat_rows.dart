@@ -242,33 +242,18 @@ class _LeadAnsweredLineState extends State<LeadAnsweredLine> {
   }
 }
 
-/// The caption above an owner message that answers an agent's question.
-class LeadAnswerCaption extends StatelessWidget {
-  const LeadAnswerCaption({super.key, required this.question});
+/// Above an owner message: what else it did, such as answering an agent's
+/// question.
+class LeadMessageCaption extends StatelessWidget {
+  const LeadMessageCaption(this.text, {super.key});
 
-  final String question;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    return Text(
-      leadAnswerTo(question),
-      style: t.typography.body.copyWith(color: t.colors.textSecondary),
-    );
-  }
-}
-
-/// Above a sent message that handed a session over.
-class LeadHandOverCaption extends StatelessWidget {
-  const LeadHandOverCaption({super.key, required this.name});
-
-  final String name;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     return Text(
-      leadHandOverNote(name),
+      text,
       style: t.typography.body.copyWith(color: t.colors.textSecondary),
     );
   }

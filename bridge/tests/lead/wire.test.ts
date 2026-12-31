@@ -698,7 +698,8 @@ describe("no-branch, evidence and tracker link fields", () => {
 });
 
 describe("a session handed over", () => {
-  const { branch: _b, instruction: _i, cancelled: _c, ...shown } = failedHandOver();
+  const { tool: _t, branch: _b, instruction: _i, cancelled: _c, failed, ...rest } = failedHandOver();
+  const shown = { ...rest, failed: { code: failed.code } };
 
   test("each shape of its task shows how far it is, never the first message or the branch", () => {
     const started = store({ tasks: [task({ id: "t", handOver: failedHandOver() })] });

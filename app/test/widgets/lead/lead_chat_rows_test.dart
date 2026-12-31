@@ -483,7 +483,7 @@ void main() {
   });
 
   testWidgets('the answer caption quotes the question', (tester) async {
-    await _mount(tester, const LeadAnswerCaption(question: 'Which one?'));
+    await _mount(tester, LeadMessageCaption(leadAnswerTo('Which one?')));
     expect(find.text(leadAnswerTo('Which one?')), findsOneWidget);
   });
 

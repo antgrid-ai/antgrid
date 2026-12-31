@@ -74,7 +74,7 @@ export async function gateOutbound(
     /** Whose words the line carries. Every guard runs on the raw text either way. */
     from?: "lead" | "user";
     /** The wrapper repeats where the worker may work. */
-    place?: WorkerPlace;
+    place: WorkerPlace;
     /** The task's evidence inbox: the one folder outside its checkout the agent is
      *  told it may write, so naming it is no outside-project path. */
     evidenceDir?: string;
@@ -143,7 +143,7 @@ export async function gateOutbound(
     text:
       input.from === "user"
         ? renderUserRelay(task.title, text, input.place)
-        : renderLeadInstruction({ taskTitle: task.title, text, ...(input.place ? { place: input.place } : {}) }),
+        : renderLeadInstruction({ taskTitle: task.title, text, place: input.place }),
   });
   if (!queued.ok) {
     deps.ledger.releaseOutcomes(snapshots);

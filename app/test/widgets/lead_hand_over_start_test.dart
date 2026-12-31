@@ -83,13 +83,7 @@ LeadStateModel _waitingState([String title = 'Finish login']) =>
   tasks: [
     {
       ...leadTaskJson('t1', title: title),
-      'handOver': {
-        'sessionId': 's1',
-        'name': 'Login fix',
-        'tool': 'claude-code',
-        'step': 'waiting',
-        'since': 1,
-      },
+      'handOver': leadHandOverJson('waiting'),
     },
   ],
 );

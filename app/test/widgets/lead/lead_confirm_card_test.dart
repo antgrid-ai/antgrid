@@ -114,13 +114,7 @@ void main() {
       tester,
       withBase: false,
       sent: sent,
-      handOver: {
-        'sessionId': 's1',
-        'name': 'Login fix',
-        'tool': 'claude',
-        'step': 'planned',
-        'since': 1,
-      },
+      handOver: leadHandOverJson('planned'),
     );
     expect(find.text(leadHandOverDraft('Login fix')), findsOneWidget);
     expect(find.text(kLeadBaseRequired), findsNothing);

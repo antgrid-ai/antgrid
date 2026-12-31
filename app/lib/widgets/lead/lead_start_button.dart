@@ -11,7 +11,6 @@ import '../../lead/lead_request_ui.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/open_lead.dart';
 import '../../models/agent_descriptor.dart';
-import '../../models/lead_state.dart';
 import '../../providers/providers.dart' show warmServiceFor;
 import '../../services/app_settings_service.dart';
 import '../../services/lead_service.dart' show LeadActionKind;
@@ -69,18 +68,8 @@ class _LeadStartButtonState extends ConsumerState<LeadStartButton> {
         showAppToast(context, kLeadCouldNotReach, kind: ToastKind.error);
         return;
       }
-      LeadStateModel? state = service.currentState;
-      if (state == null) {
-        try {
-          state = await service.stateStream.first.timeout(
-            _kFirstStateWait,
-            onTimeout: () => throw TimeoutException('no lead state'),
-          );
-        } catch (_) {
-          state = null;
-        }
-        if (!mounted) return;
-      }
+      final state = await firstLeadState(service, _kFirstStateWait);
+      if (!mounted) return;
       String? sessionId;
       if (state?.isOpen == true) {
         sessionId = state!.lead!.sessionId;

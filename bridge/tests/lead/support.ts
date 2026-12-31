@@ -46,7 +46,7 @@ export type HandOverPoint = "stopping" | "stopped" | "recorded" | "marked" | "st
 
 export interface HandOverControls {
   flipping: Set<string>;
-  refusals: Map<string, { code: LeadErrorCode; message: string }>;
+  refusals: Map<string, LeadRefusal>;
   /** Sessions whose process outlives every stop. */
   stopTimesOut: Set<string>;
   at?: (point: HandOverPoint, id: string) => void | Promise<void>;
@@ -82,10 +82,10 @@ export function handOverPort(
   stopped: string[] = [],
 ): Pick<LeadSessionsPort, "isFlipping" | "handOverRefusal" | "handOverToLead" | "releaseFromLead"> {
   const { rows, calls, handOver } = r;
-  const refusal = (id: string) => {
+  const refusal = (id: string): LeadRefusal | null => {
     const row = rows.get(id);
-    if (!row || row.archived) return { code: "HAND_OVER_NO_SESSION" as const, message: "no session" };
-    if (row.role === "lead" || row.leadTaskId) return { code: "HAND_OVER_TAKEN" as const, message: "taken" };
+    if (!row || row.archived) return new LeadRefusal("HAND_OVER_NO_SESSION", "no session");
+    if (row.role === "lead" || row.leadTaskId) return new LeadRefusal("HAND_OVER_TAKEN", "taken");
     return handOver.refusals.get(id) ?? null;
   };
   const refuse = (code: LeadErrorCode, message: string): never => {
@@ -121,7 +121,7 @@ export function handOverPort(
       if (handOver.flipping.has(id)) refuse("HAND_OVER_SESSION_BUSY", "flipping");
       const check = (): void => {
         const no = refusal(id);
-        if (no) refuse(no.code, no.message);
+        if (no) throw no;
       };
       check();
       await flipping(id, async () => {
@@ -150,16 +150,14 @@ export function handOverPort(
     releaseFromLead: async (id, { restart }) => {
       calls.push(`release:${id}`);
       const row = rows.get(id);
-      if (!row?.leadHandedOver) return { restarted: false };
-      return flipping(id, async () => {
+      if (!row?.leadHandedOver) return;
+      await flipping(id, async () => {
         const done = await stop(id);
         delete row.leadTaskId;
         delete row.leadHandedOver;
         await handOver.at?.("unmarked", id);
-        const restarted = restart && done && !row.archived;
-        if (restarted) start(id);
+        if (restart && done && !row.archived) start(id);
         await handOver.at?.("released", id);
-        return { restarted };
       });
     },
   };

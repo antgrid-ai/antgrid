@@ -68,13 +68,10 @@ class LeadTaskCardRow extends ConsumerWidget {
     return LeadClosedRow(
       title: task.title,
       cancelled: true,
-      label: task.handOver?.takenBack ?? false
-          ? (at == null
-                ? kLeadHandOverTakenBack
-                : leadTakenBackOn(leadInlineDay(at, now)))
-          : at == null
-          ? kLeadStateCancelled
-          : leadCancelledOn(leadInlineDay(at, now)),
+      label: leadEndedOn(
+        at == null ? null : leadInlineDay(at, now),
+        takenBack: task.handOver?.takenBack ?? false,
+      ),
       day: at == null ? '' : leadDayLabel(at, now),
       onPressed: () => onOpenTask(task.id),
     );
@@ -173,9 +170,9 @@ class _CardTile extends ConsumerWidget {
     final phase = entryId == null || handOver == null
         ? null
         : leadHandOverPhase(ref, entryId, handOver);
-    final status = entryId == null || handOver == null
+    final status = phase == null
         ? _statusLine(task, state, now)
-        : leadHandOverLine(ref, entryId, handOver);
+        : leadHandOverLine(ref, entryId!, handOver!, phase);
     final wake = _wakeLine(task, now);
 
     return LeadLinkRow(

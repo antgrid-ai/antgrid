@@ -432,7 +432,7 @@ test("the user's chat mode and permission setting come back unchanged", async ()
   f.manager.setSessionConfig(s.id, "mode", "acceptEdits");
   f.manager.setSessionConfig(s.id, "effort", "high");
   expect(saved(f, s.id).config).toEqual({ mode: "plan", model: "opus", effort: "high" });
-  expect(await f.manager.releaseFromLead(s.id, { restart: true })).toEqual({ restarted: true });
+  await f.manager.releaseFromLead(s.id, { restart: true });
   expect(f.chats[1]).toMatchObject({ resumeId: CONVERSATION, config: { mode: "plan", model: "opus", effort: "high" }, approvalPolicy: "bypass" });
   expect(f.alive(s.id)).toEqual(["chat"]);
   isMine(f, s.id);
@@ -443,9 +443,9 @@ describe("releaseFromLead", () => {
     const f = fixture();
     const s = await mine(f);
     const runId = f.manager.hookRunId(s.id);
-    expect(await f.manager.releaseFromLead(s.id, { restart: true })).toEqual({ restarted: false });
+    await f.manager.releaseFromLead(s.id, { restart: true });
     untouched(f, s.id, runId);
-    expect(await f.manager.releaseFromLead("nobody", { restart: true })).toEqual({ restarted: false });
+    await f.manager.releaseFromLead("nobody", { restart: true });
   });
 
   test("a stop that never finishes still gives it back, and does not start a second run", async () => {
@@ -453,7 +453,7 @@ describe("releaseFromLead", () => {
     const s = await mine(f);
     await handOver(f, s);
     f.hooks.stop = () => new Promise(() => {});
-    expect(await f.manager.releaseFromLead(s.id, { restart: true })).toEqual({ restarted: false });
+    await f.manager.releaseFromLead(s.id, { restart: true });
     expect(f.chats).toHaveLength(1);
     isMine(f, s.id);
   });

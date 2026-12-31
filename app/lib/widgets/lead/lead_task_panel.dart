@@ -725,9 +725,10 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               Padding(
                 padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
                 child: Text(
-                  task.handOver?.takenBack ?? false
-                      ? leadTakenBackOn(leadDayAt(leadTime(at), now))
-                      : leadCancelledOn(leadDayAt(leadTime(at), now)),
+                  leadEndedOn(
+                    leadDayAt(leadTime(at), now),
+                    takenBack: task.handOver?.takenBack ?? false,
+                  ),
                   style: _body(t, color: c.textSecondary),
                 ),
               ),

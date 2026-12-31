@@ -2239,7 +2239,7 @@ export class SessionManager {
 
   /** Whether a chat in `folder` finds this row's conversation, asking the agent's own store. An answer of "cannot tell" counts as yes. */
   private continuesIn(tool: string, entry: PersistedEntry, folder: string): boolean {
-    if (!entry.agentSessionId || this.launchResumeId(tool, entry) === undefined) return false;
+    if (!entry.agentSessionId) return false;
     return (this.opts.agentRuntime ?? agentRuntime).get(tool)?.resumable?.({
       ...this.opts.adapterOptions?.[tool],
       agentSessionId: entry.agentSessionId,
@@ -3366,19 +3366,19 @@ export class SessionManager {
    * `folder`, or null. Synchronous, so the check and the mark can share a block.
    * `ownFlips` is how many of the swaps in flight are the caller's own.
    */
-  handOverRefusal(id: string, folder: string, ownFlips = 0): { code: LeadErrorCode; message: string } | null {
+  handOverRefusal(id: string, folder: string, ownFlips = 0): LeadRefusal | null {
     const entry = this.entries.get(id);
-    if (!entry || entry.archived) return { code: "HAND_OVER_NO_SESSION", message: "There is no such session in this project." };
+    if (!entry || entry.archived) return new LeadRefusal("HAND_OVER_NO_SESSION", "There is no such session in this project.");
     if (isLeadRow(entry) || leadOwned(entry)) {
-      return { code: "HAND_OVER_TAKEN", message: "The orchestrator already works on this session." };
+      return new LeadRefusal("HAND_OVER_TAKEN", "The orchestrator already works on this session.");
     }
     if (this.closed || this.deleting.has(id) || this.requestedDeletes.has(id) || this.terminalPreparing.has(id)
       || this.setupGate(id) || this.activeScheduledRun(id) || entry.conversationStart === "fork" || entry.forkNativeMigrationError
       || (this.flipping.get(id) ?? 0) > ownFlips) {
-      return {
-        code: "HAND_OVER_SESSION_BUSY",
-        message: "This session is starting, switching, being set up or deleted, or in a scheduled run. Try again when that is done.",
-      };
+      return new LeadRefusal(
+        "HAND_OVER_SESSION_BUSY",
+        "This session is starting, switching, being set up or deleted, or in a scheduled run. Try again when that is done.",
+      );
     }
     const runtime = this.opts.agentRuntime ?? agentRuntime;
     const tool = entry.tool ?? this.agentSpec.name;
@@ -3388,9 +3388,9 @@ export class SessionManager {
     } catch {
       capable = false;
     }
-    if (!capable) return { code: "TOOL_NOT_WORKER_CAPABLE", message: "The orchestrator cannot work with this session's agent." };
+    if (!capable) return new LeadRefusal("TOOL_NOT_WORKER_CAPABLE", "The orchestrator cannot work with this session's agent.");
     if (!this.continuesIn(tool, entry, folder)) {
-      return { code: "HAND_OVER_NO_CONVERSATION", message: "This session's conversation could not be found, so it cannot be continued." };
+      return new LeadRefusal("HAND_OVER_NO_CONVERSATION", "This session's conversation could not be found, so it cannot be continued.");
     }
     return null;
   }
@@ -3403,7 +3403,7 @@ export class SessionManager {
   async handOverToLead(id: string, taskId: string, folder: string, record: () => Promise<void>): Promise<void> {
     const requireFree = (ownFlips: number): void => {
       const refusal = this.handOverRefusal(id, folder, ownFlips);
-      if (refusal) throw new LeadRefusal(refusal.code, refusal.message);
+      if (refusal) throw refusal;
     };
     requireFree(0);
     const entry = this.entries.get(id)!;
@@ -3443,23 +3443,20 @@ export class SessionManager {
   /** Give a handed-over session back to the user. The marks go even when the
    *  stop fails: a session left marked with nobody managing it is worse than a
    *  late exit. */
-  async releaseFromLead(id: string, { restart }: { restart: boolean }): Promise<{ restarted: boolean }> {
+  async releaseFromLead(id: string, { restart }: { restart: boolean }): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry?.leadHandedOver) return { restarted: false };
-    return this.whileFlipping(id, async () => {
+    if (!entry?.leadHandedOver) return;
+    await this.whileFlipping(id, async () => {
       const stopped = await this.stopForLead(id);
       this.clearHandOver(entry);
       this.flush();
       this.changed();
-      if (!restart || !stopped || entry.archived || this.launchResumeId(entry.tool ?? DEFAULT_CHAT_AGENT, entry) === undefined) {
-        return { restarted: false };
-      }
+      if (!restart || !stopped || entry.archived || this.launchResumeId(entry.tool ?? DEFAULT_CHAT_AGENT, entry) === undefined) return;
       try {
         await this.start(id);
       } catch (err) {
         log.warn(`session ${id}: restart after it was given back failed: ${err}`);
       }
-      return { restarted: this.isRunning(entry) };
     });
   }
 

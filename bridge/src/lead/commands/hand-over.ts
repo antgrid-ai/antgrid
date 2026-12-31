@@ -22,7 +22,6 @@ import {
   assignSlots,
   currentBranch,
   findTask,
-  gitOut,
   hist,
   markCancelled,
   notBusy,
@@ -31,6 +30,7 @@ import {
   requireUser,
   resolveNeedsYou,
   stopWorkerSessions,
+  uncommittedCount,
   withdrawApprovals,
   type Actor,
   type Result,
@@ -64,17 +64,17 @@ async function requireContinuable(ctx: LeadCtx, sessionId: string): Promise<stri
   const folder = await sessionFolder(ctx, sessionId);
   if (folder === undefined) throw noSession();
   const refusal = ctx.deps.sessions.handOverRefusal(sessionId, folder);
-  if (refusal) throw new LeadRefusal(refusal.code, refusal.message);
+  if (refusal) throw refusal;
   return folder;
 }
 
 /** What a folder the user also works in has now. A folder that is gone answers nothing instead of failing the caller. */
 async function folderNow(ctx: LeadCtx, folder: string): Promise<{ branch: string | null; uncommitted?: number }> {
-  const [branch, status] = await Promise.all([
+  const [branch, uncommitted] = await Promise.all([
     currentBranch(ctx, folder).catch(() => null),
-    gitOut(ctx, folder, ["status", "--porcelain=v1", "-uall"]).catch(() => null),
+    uncommittedCount(ctx, folder).catch(() => null),
   ]);
-  return { branch, ...(status !== null ? { uncommitted: status.split("\n").filter((l) => l.length > 0).length } : {}) };
+  return { branch, ...(uncommitted !== null ? { uncommitted } : {}) };
 }
 
 /** The session is already the user's while the store still names it as an agent: the row changes first and the store after it. */
@@ -88,7 +88,7 @@ const heldBy = (d: Pick<LeadStoreState, "workers">, sessionId: string): LeadWork
   d.workers.find((w) => w.sessionId === sessionId && isHandedOver(w) && !w.gone);
 
 /** The live task a session is promised to or works on. */
-export function handOverHolder(d: LeadStoreState, sessionId: string, exceptTaskId?: string): LeadTask | undefined {
+function handOverHolder(d: LeadStoreState, sessionId: string, exceptTaskId?: string): LeadTask | undefined {
   const holder = heldBy(d, sessionId)?.taskId;
   return d.tasks.find((t) => t.id !== exceptTaskId && t.closedAt === undefined
     && (t.id === holder || (t.handOver?.sessionId === sessionId && t.handOver.step !== "released" && !isFinished(t))));
@@ -119,7 +119,7 @@ export function handOverWaitsFor(ctx: LeadCtx, h: LeadHandOver): "lead_paused" |
 export async function attachSession(
   ctx: LeadCtx,
   sessionId: string,
-): Promise<{ sessionId: string; name: string; facts: NonNullable<Parameters<typeof renderLeadUser>[0]["handOver"]> }> {
+): Promise<NonNullable<Parameters<typeof renderLeadUser>[0]["handOver"]>> {
   const folder = await requireContinuable(ctx, sessionId);
   const row = ctx.deps.sessions.get(sessionId);
   const tool = sessionTool(row);
@@ -127,7 +127,7 @@ export async function attachSession(
   requireUnheld(ctx.read(), sessionId);
   const { branch, uncommitted } = await folderNow(ctx, folder);
   const name = (row?.name?.trim() || tool).slice(0, 60);
-  return { sessionId, name, facts: { name, sessionId, tool, branch, uncommitted, state: replyState(ctx, sessionId).replaceAll("_", " ") } };
+  return { name, sessionId, tool, branch, uncommitted, state: replyState(ctx, sessionId).replaceAll("_", " ") };
 }
 
 /** Ends every message that offers the session, so the Lead may neither read it nor plan with it until the user offers it again. */
@@ -174,30 +174,27 @@ function pauseReleased(d: LeadStoreState, at: number, sessionIds: readonly strin
   }
 }
 
+type ReleaseOptions = { takenBack?: true; commit?: (d: LeadStoreState, at: number) => void };
+
 /**
  * Gives the handed-over sessions among `workers` back to the user. `commit` always runs, in the same write that records
  * it: two writes would leave, after a crash between them, a task that looks alive with nobody to run it.
  *
- * Only a session the user takes back runs again; true when one does.
+ * Only a session the user takes back runs again.
  *
  * The session row changes before the store. A crash in between leaves an unmarked session with a live worker, which the
  * next start settles; the other order would leave a contained session that nobody manages.
  */
-export async function releaseHandedOver(
-  ctx: LeadCtx,
-  workers: readonly LeadWorker[],
-  opts: { takenBack?: true; commit?: (d: LeadStoreState, at: number) => void } = {},
-): Promise<boolean> {
+async function releaseHandedOver(ctx: LeadCtx, workers: readonly LeadWorker[], opts: ReleaseOptions): Promise<void> {
   const mine = workers.filter((w) => isHandedOver(w) && !w.gone);
-  let restarted = false;
-  if (mine.length === 0 && !opts.commit) return restarted;
+  if (mine.length === 0 && !opts.commit) return;
   const branches = new Map<string, string | null>();
   for (const w of mine) {
     const id = w.sessionId;
     // Before the stop: once the agent runs again it can move to another branch.
     branches.set(id, await currentBranch(ctx, w.profile.checkoutPath).catch(() => null));
     ctx.outbox.forget(id);
-    if ((await ctx.deps.sessions.releaseFromLead(id, { restart: opts.takenBack === true })).restarted) restarted = true;
+    await ctx.deps.sessions.releaseFromLead(id, { restart: opts.takenBack === true });
   }
   try {
     await ctx.mutate((d) => {
@@ -216,7 +213,12 @@ export async function releaseHandedOver(
     ctx.bridgeStopped.delete(id);
     ctx.ledger.retire(id);
   }
-  return restarted;
+}
+
+/** Ends agents for good: all are stopped, and a session of the user's is given back. Stopping alone keeps it with the Lead. */
+export async function endWorkers(ctx: LeadCtx, workers: readonly LeadWorker[], { why, ...release }: ReleaseOptions & { why?: string } = {}): Promise<void> {
+  await stopWorkerSessions(ctx, workers.map((w) => w.sessionId), why);
+  await releaseHandedOver(ctx, workers, release);
 }
 
 /** The user takes their session back: it runs again as their own, and the task ends unless it is done. */
@@ -235,21 +237,19 @@ export async function takeBack(ctx: LeadCtx, actor: Actor, input: { sessionId: s
     },
     { durable: true },
   );
-  const restarted = await releasingClaim(ctx, claim.taskId, attemptId, async () => {
-    await stopWorkerSessions(ctx, [input.sessionId], "the user took the session back");
-    return releaseHandedOver(ctx, [claim.worker], {
-      takenBack: true,
-      commit: (d, at) => {
-        const t = d.tasks.find((x) => x.id === claim.taskId);
-        if (t?.busy?.attemptId !== attemptId) return;
-        delete t.busy;
-        if (!isFinished(t)) markCancelled(ctx, d, t, at, "You took this back.");
-      },
-    });
-  });
+  await releasingClaim(ctx, claim.taskId, attemptId, () => endWorkers(ctx, [claim.worker], {
+    why: "the user took the session back",
+    takenBack: true,
+    commit: (d, at) => {
+      const t = d.tasks.find((x) => x.id === claim.taskId);
+      if (t?.busy?.attemptId !== attemptId) return;
+      delete t.busy;
+      if (!isFinished(t)) markCancelled(ctx, d, t, at, "You took this back.");
+    },
+  }));
   ctx.event("hand_over_taken_back", { t: claim.title, w: claim.worker.name, ...(claim.done ? { done: 1 } : {}) }, [claim.taskId]);
   await assignSlots(ctx);
-  return { restarted };
+  return {};
 }
 
 /**
@@ -315,13 +315,7 @@ export async function adoptSession(ctx: LeadCtx, task: LeadTask, input: { instru
     const h = t.handOver;
     if (!h || (h.step !== "planned" && h.step !== "waiting")) throw new LeadRefusal("TASK_BUSY", "The session is already being taken over.");
     h.instruction = input.instruction;
-    if (h.step === "planned") {
-      h.step = "waiting";
-      h.since = ctx.now();
-      delete h.failed;
-      delete h.now;
-      hist(t, h.since, "hand_over_waiting", `Waiting to take over the session: ${h.name}`);
-    }
+    if (h.step === "planned") plannedToWaiting(t, h, ctx.now());
     // Read before this write is out, because the write itself can begin the hand over.
     return handOverWaitsFor(ctx, h);
   }, { durable: true });
@@ -354,6 +348,13 @@ export function sweepHandOvers(ctx: LeadCtx): void {
       if (t?.handOver?.step === "waiting" && t.state !== "working") backToPlanned(t, ctx.now());
     }).catch(report);
   }
+}
+
+function plannedToWaiting(t: LeadTask, h: LeadHandOver, at: number): void {
+  h.step = "waiting";
+  h.since = at;
+  delete h.failed;
+  hist(t, at, "hand_over_waiting", `Waiting to take over the session: ${h.name}`);
 }
 
 function backToPlanned(t: LeadTask, at: number): void {
@@ -478,7 +479,7 @@ async function tryHandOver(ctx: LeadCtx, taskId: string): Promise<void> {
   await noteDecisionsSent(ctx, sessionId, sent.decisionIds);
   if (sent.omitted > 0) void syncWorkerDecisions(ctx, [sessionId]);
   ctx.event("hand_over_ready", {
-    t: task.title, w: name, workerId: sessionId, branch: sent.branch ?? "", n: sent.uncommitted, ...(sent.shared ? { folder: 1 } : {}), ...(sent.held ? { held: 1 } : {}),
+    t: task.title, w: name, workerId: sessionId, branch: sent.branch ?? "", n: sent.uncommitted, ...(sent.shared ? { shared: 1 } : {}), ...(sent.held ? { held: 1 } : {}),
   }, [taskId]);
 }
 
@@ -533,10 +534,7 @@ export async function handOverNow(ctx: LeadCtx, actor: Actor, input: { taskId: s
       h.now = true;
       return;
     }
-    h.step = "waiting";
-    h.since = ctx.now();
-    delete h.failed;
-    hist(t, h.since, "hand_over_waiting", `Waiting to take over the session: ${h.name}`);
+    plannedToWaiting(t, h, ctx.now());
   }, { durable: true });
   return {};
 }

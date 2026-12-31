@@ -28,23 +28,6 @@ import '../../helpers/carbon_fonts.dart';
 import '../../helpers/toast_host.dart';
 import '../../lead/lead_fixtures.dart';
 
-Map<String, Object?> _handOver(
-  String step, {
-  bool now = false,
-  String? failedCode,
-  bool takenBack = false,
-}) => {
-  'sessionId': 's1',
-  'name': 'Login fix',
-  'tool': 'claude',
-  'step': step,
-  'since': 1,
-  if (now) 'now': true,
-  if (failedCode != null)
-    'failed': {'code': failedCode, 'message': 'raw bridge text'},
-  if (takenBack) 'takenBack': true,
-};
-
 LeadStateModel _state(
   Map<String, Object?> handOver, {
   String state = 'working',
@@ -162,7 +145,7 @@ void main() {
     ) async {
       final sent = await _pump(
         tester,
-        _state(_handOver('waiting')),
+        _state(leadHandOverJson('waiting')),
         const LeadHandOverBanner(),
         phone: phone,
         work: AgentWorkStatus.working,
@@ -192,7 +175,7 @@ void main() {
     ) async {
       final sent = await _pump(
         tester,
-        _state(_handOver('waiting')),
+        _state(leadHandOverJson('waiting')),
         _panel(),
         phone: phone,
         work: AgentWorkStatus.attention,
@@ -211,7 +194,7 @@ void main() {
   testWidgets('in the session itself there is no link to it', (tester) async {
     await _pump(
       tester,
-      _state(_handOver('waiting')),
+      _state(leadHandOverJson('waiting')),
       const LeadHandOverBanner(),
       work: AgentWorkStatus.attention,
     );
@@ -222,7 +205,7 @@ void main() {
   testWidgets('a chosen take is not offered again', (tester) async {
     await _pump(
       tester,
-      _state(_handOver('waiting', now: true)),
+      _state(leadHandOverJson('waiting', now: true)),
       const LeadHandOverBanner(),
     );
     expect(find.text(kLeadHandOverRestarting), findsOneWidget);
@@ -233,7 +216,7 @@ void main() {
   testWidgets('restarting offers nothing', (tester) async {
     await _pump(
       tester,
-      _state(_handOver('restarting')),
+      _state(leadHandOverJson('restarting')),
       const LeadHandOverBanner(),
     );
     expect(find.text(kLeadHandOverRestarting), findsOneWidget);
@@ -246,7 +229,7 @@ void main() {
     const code = 'HAND_OVER_NO_CONVERSATION';
     final sent = await _pump(
       tester,
-      _state(_handOver('planned', failedCode: code)),
+      _state(leadHandOverJson('planned', failedCode: code)),
       const LeadHandOverBanner(),
       sessions: [_session(running: false)],
     );
@@ -254,7 +237,6 @@ void main() {
       find.text('${leadErrorText(code)} $kLeadHandOverSessionStopped'),
       findsOneWidget,
     );
-    expect(find.textContaining('raw bridge text'), findsNothing);
     await tester.tap(_button(kLeadTryAgain));
     await tester.pump();
     expect(sent.single, {'kind': LeadActionKind.handOverNow, 'taskId': 't1'});
@@ -266,14 +248,14 @@ void main() {
   testWidgets('a paused task shows nothing in the session', (tester) async {
     await _pump(
       tester,
-      _state(_handOver('waiting'), state: 'paused'),
+      _state(leadHandOverJson('waiting'), state: 'paused'),
       const LeadHandOverBanner(),
     );
     expect(find.byType(LeadHandOverStatus), findsNothing);
   });
 
   testWidgets('the task card says what it waits for', (tester) async {
-    final state = _state(_handOver('waiting'));
+    final state = _state(leadHandOverJson('waiting'));
     await _pump(
       tester,
       state,
@@ -295,19 +277,19 @@ void main() {
   for (final (name, handOver, work, mark) in [
     (
       'failed',
-      _handOver('planned', failedCode: 'HAND_OVER_FAILED'),
+      leadHandOverJson('planned', failedCode: 'HAND_OVER_FAILED'),
       null,
       kLeadStateFailed,
     ),
     (
       'waiting for an answer',
-      _handOver('waiting'),
+      leadHandOverJson('waiting'),
       AgentWorkStatus.attention,
       kLeadStateNeedsYou,
     ),
     (
       'waiting for a reply',
-      _handOver('waiting'),
+      leadHandOverJson('waiting'),
       AgentWorkStatus.working,
       kLeadStateWorking,
     ),
@@ -341,7 +323,7 @@ void main() {
   testWidgets('an idle session is taken without asking', (tester) async {
     final sent = await _pump(
       tester,
-      _state(_handOver('waiting')),
+      _state(leadHandOverJson('waiting')),
       const LeadHandOverBanner(),
     );
     expect(find.text(kLeadHandOverWaiting), findsOneWidget);
@@ -357,7 +339,7 @@ void main() {
     final paused = leadWaitLine(const LeadWaitOrchestratorPaused());
     await _pump(
       tester,
-      _state(_handOver('waiting'), paused: true),
+      _state(leadHandOverJson('waiting'), paused: true),
       const LeadHandOverBanner(),
       work: AgentWorkStatus.working,
     );
@@ -373,7 +355,7 @@ void main() {
     await _pump(
       tester,
       _state(
-        _handOver('planned', failedCode: 'HAND_OVER_FAILED'),
+        leadHandOverJson('planned', failedCode: 'HAND_OVER_FAILED'),
         paused: true,
       ),
       const LeadHandOverBanner(),
@@ -388,7 +370,7 @@ void main() {
     const code = 'HAND_OVER_NO_SESSION';
     final sent = await _pump(
       tester,
-      _state(_handOver('planned', failedCode: code)),
+      _state(leadHandOverJson('planned', failedCode: code)),
       _panel(),
       sessions: const [],
     );
@@ -405,7 +387,7 @@ void main() {
   ) async {
     await _pump(
       tester,
-      _state(_handOver('waiting')),
+      _state(leadHandOverJson('waiting')),
       _panel(),
       work: AgentWorkStatus.working,
     );
@@ -417,17 +399,17 @@ void main() {
   ) async {
     final states = StreamController<LeadStateModel>();
     addTearDown(states.close);
-    states.add(_state(_handOver('waiting')));
+    states.add(_state(leadHandOverJson('waiting')));
     await _pump(
       tester,
-      _state(_handOver('waiting')),
+      _state(leadHandOverJson('waiting')),
       const LeadHandOverBanner(),
       states: states.stream,
     );
     await tester.tap(find.bySemanticsLabel(kLeadHandOverHide));
     await tester.pump();
     expect(find.byType(LeadHandOverStatus), findsNothing);
-    states.add(_state(_handOver('planned', failedCode: 'HAND_OVER_FAILED')));
+    states.add(_state(leadHandOverJson('planned', failedCode: 'HAND_OVER_FAILED')));
     await tester.pumpAndSettle();
     expect(_button(kLeadTryAgain), findsOneWidget);
   });
@@ -437,7 +419,7 @@ void main() {
   ) async {
     await _pump(
       tester,
-      _state(_handOver('released'), state: 'paused'),
+      _state(leadHandOverJson('released'), state: 'paused'),
       _panel(),
     );
     expect(_button(kLeadResume), findsNothing);
@@ -446,7 +428,7 @@ void main() {
 
   testWidgets('a handed-over task ready for review has no file list and takes '
       'no more changes once given back', (tester) async {
-    final state = _state(_handOver('released'), state: 'done');
+    final state = _state(leadHandOverJson('released'), state: 'done');
     await _pump(tester, state, _panel());
     expect(find.text(kLeadChangedFilesHeading), findsNothing);
     expect(find.byType(CarbonTextInput), findsNothing);
@@ -459,8 +441,8 @@ void main() {
       ...leadDoneRecordJson('t1', state: 'cancelled'),
       'takenBack': true,
     })!;
-    expect(leadDoneRowLabel(record, 'today'), leadTakenBackOn('today'));
-    expect(leadDoneRecordWhen(record, 'today'), leadTakenBackOn('today'));
+    expect(leadDoneRowLabel(record, 'today'), leadEndedOn('today', takenBack: true));
+    expect(leadDoneRecordWhen(record, 'today'), leadEndedOn('today', takenBack: true));
     expect(leadDoneRecordStatus(record), startsWith(kLeadHandOverTakenBack));
   });
 
@@ -473,7 +455,7 @@ void main() {
     ) async {
       await _pump(
         tester,
-        _state(_handOver('waiting')),
+        _state(leadHandOverJson('waiting')),
         const LeadHandOverBanner(),
         phone: true,
         work: AgentWorkStatus.working,

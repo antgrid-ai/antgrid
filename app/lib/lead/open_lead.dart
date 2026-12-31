@@ -114,14 +114,17 @@ Future<String?> _leadSessionId(
     return null;
   }
   // A closed Lead still has its row; it opens as a past chat.
-  return (await _firstState(service, _kStateWait))?.lead?.sessionId;
+  return (await firstLeadState(service, _kStateWait))?.lead?.sessionId;
 }
 
 Future<LeadService?> _warmLead(ProviderContainer container, String entryId) =>
     warmServiceFor(container, entryId, (s) => s.leadService);
 
 /// Null when no state arrives within [wait].
-Future<LeadStateModel?> _firstState(LeadService service, Duration wait) async {
+Future<LeadStateModel?> firstLeadState(
+  LeadService service,
+  Duration wait,
+) async {
   final now = service.currentState;
   if (now != null) return now;
   try {
@@ -149,7 +152,7 @@ Future<bool> openLeadOrLeadsScreen(
     final service = await _warmLead(container, entryId);
     final state = service == null
         ? null
-        : await _firstState(service, _kProbeWait);
+        : await firstLeadState(service, _kProbeWait);
     if (state?.isOpen ?? false) sessionId = state!.lead!.sessionId;
   }
   if (summary?.open == true || sessionId != null) {

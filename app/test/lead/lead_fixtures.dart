@@ -246,6 +246,23 @@ Map<String, Object?> leadWorkerJson({
   'inControlVia': ?inControlVia,
 };
 
+/// The hand over of the user's session `s1` as the bridge sends it on a task.
+Map<String, Object?> leadHandOverJson(
+  String step, {
+  String sessionId = 's1',
+  bool now = false,
+  String? failedCode,
+  bool takenBack = false,
+}) => {
+  'sessionId': sessionId,
+  'name': 'Login fix',
+  'step': step,
+  'since': 1,
+  if (now) 'now': true,
+  if (failedCode != null) 'failed': {'code': failedCode},
+  if (takenBack) 'takenBack': true,
+};
+
 Map<String, Object?> leadUserMessageJson(
   String id, {
   String? taskId,

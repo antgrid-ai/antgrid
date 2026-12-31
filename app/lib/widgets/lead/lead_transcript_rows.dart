@@ -158,12 +158,12 @@ Widget _leadAnsweredRow(BuildContext context, String sessionId, Object payload) 
 
 Widget _answerToRow(BuildContext context, String sessionId, Object payload) {
   final p = payload as ({String question});
-  return _band(LeadAnswerCaption(question: p.question));
+  return _band(LeadMessageCaption(leadAnswerTo(p.question)));
 }
 
 Widget _handOverRow(BuildContext context, String sessionId, Object payload) {
   final p = payload as ({String name});
-  return _band(LeadHandOverCaption(name: p.name));
+  return _band(LeadMessageCaption(leadHandOverNote(p.name)));
 }
 
 Widget _decisionRow(BuildContext context, String sessionId, Object payload) {

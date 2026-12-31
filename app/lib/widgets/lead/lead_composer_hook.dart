@@ -338,18 +338,15 @@ class LeadComposerOverride extends ComposerOverride {
     final targetProvider = leadComposerTargetProvider(sessionId);
     final picker = _ref.read(_leadPickerProvider(sessionId).notifier);
     final entryId = container.read(selectedRegistrationIdProvider);
-    final attachedProvider = entryId == null
+    final attached = entryId == null
         ? null
-        : leadAttachedSessionProvider(entryId);
-    final attached = attachedProvider == null
-        ? null
-        : container.read(attachedProvider);
+        : container.read(leadAttachedSessionProvider(entryId));
     // The bridge refuses a message that carries both.
     final target = attached == null ? container.read(targetProvider) : null;
     final actions = LeadActions.of(context, _ref);
     final attachment = attached == null
         ? null
-        : container.read(attachedProvider!.notifier);
+        : container.read(leadAttachedSessionProvider(entryId!).notifier);
     attachment?.sending = true;
     final LeadOutcome outcome;
     try {
@@ -364,9 +361,7 @@ class LeadComposerOverride extends ComposerOverride {
     if (outcome is! LeadOk) return false;
     // Only what this message carried: a new pick made meanwhile stays.
     if (attached != null) {
-      if (container.read(attachedProvider!) == attached) {
-        container.read(attachedProvider.notifier).clear();
-      }
+      attachment!.clearIf(attached);
     } else if (container.read(targetProvider) == target) {
       container.read(targetProvider.notifier).set(null);
     }

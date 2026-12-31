@@ -857,7 +857,10 @@ export const LeadHandOverSchema = z.object({
 });
 export type LeadHandOver = z.infer<typeof LeadHandOverSchema>;
 
-export const LeadHandOverWire = LeadHandOverSchema.omit({ branch: true, instruction: true, cancelled: true });
+export const LeadHandOverWire = LeadHandOverSchema.omit({ tool: true, branch: true, instruction: true, cancelled: true }).extend({
+  /** The app has its own words for each code. */
+  failed: z.object({ code: Str(1, 64) }).optional(),
+});
 export type LeadHandOverWire = z.infer<typeof LeadHandOverWire>;
 
 export const LeadTaskSchema = z.object({
@@ -1020,6 +1023,9 @@ export const isHandedOver = (w: Pick<LeadWorker, "handedOver">): boolean => w.ha
 export type WorkerPlace = "copy" | "read_only_folder" | "handed_over";
 export const workerPlace = (w: Pick<LeadWorker, "handedOver" | "checkoutKind">): WorkerPlace =>
   isHandedOver(w) ? "handed_over" : w.checkoutKind === "project" ? "read_only_folder" : "copy";
+
+/** The task's work happens in the user's own folder or session, so it has no base branch. */
+export const inUsersPlace = (t: Pick<LeadTask, "noBranch" | "handOver">): boolean => t.noBranch === true || t.handOver !== undefined;
 
 /** The folder is the user's project folder, so its changes may be anyone's. */
 export const sharesProjectFolder = (w: Pick<LeadWorker, "checkoutKind">): boolean => w.checkoutKind === "project";

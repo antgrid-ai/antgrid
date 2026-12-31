@@ -15,6 +15,7 @@ import {
   citeMessage,
   citesTask,
   heldByOwnerElsewhere,
+  inUsersPlace,
   isAnswered,
   isAnswerNew,
   keepRecentImports,
@@ -240,7 +241,7 @@ function todosDraft(d: LeadStoreState, taskId: string): LeadTask {
   if (!t.todos) throw new LeadRefusal("INVALID_ARGUMENT", "That task is not a to-do item.");
   // A task in the user's own folder or session is never a to-do item: a scope change could hand
   // it a merge goal, and an OK would put it where keep going starts it unasked.
-  if (t.noBranch || t.handOver) {
+  if (inUsersPlace(t)) {
     throw new LeadRefusal(
       t.noBranch ? "NO_BRANCH_TASK" : "INVALID_ARGUMENT",
       `This task works in the user's own ${t.noBranch ? "project folder" : "session"} and is not a to-do item. Rewrite it with create_task and replaceDraftId.`,

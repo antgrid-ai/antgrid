@@ -62,7 +62,7 @@ LeadHandOverPhase leadHandOverPhase(
             running: session.running,
           )),
         );
-  if (handOver.failed != null) return LeadHandOverPhase.failed;
+  if (handOver.failedCode != null) return LeadHandOverPhase.failed;
   if (handOver.step == LeadHandOverStep.restarting) {
     return LeadHandOverPhase.restarting;
   }
@@ -80,7 +80,7 @@ String _line(
   LeadHandOverModel handOver, {
   required String? elsewhere,
 }) => switch (phase) {
-  LeadHandOverPhase.failed => leadErrorText(handOver.failed!.code),
+  LeadHandOverPhase.failed => leadErrorText(handOver.failedCode!),
   LeadHandOverPhase.restarting => kLeadHandOverRestarting,
   LeadHandOverPhase.paused => leadWaitLine(const LeadWaitOrchestratorPaused()),
   LeadHandOverPhase.answer =>
@@ -97,13 +97,14 @@ String _line(
         : leadHandOverWaitingFor(elsewhere),
 };
 
-/// One line on where [handOver] stands, for a row outside the session.
+/// One line on [phase] of [handOver], for a row outside the session.
 String leadHandOverLine(
   WidgetRef ref,
   String entryId,
   LeadHandOverModel handOver,
+  LeadHandOverPhase phase,
 ) => _line(
-  leadHandOverPhase(ref, entryId, handOver),
+  phase,
   handOver,
   elsewhere:
       _session(ref, entryId, handOver.sessionId)?.name ?? handOver.name,
@@ -210,7 +211,7 @@ class _LeadHandOverStatusState extends ConsumerState<LeadHandOverStatus> {
     final failed = phase == LeadHandOverPhase.failed;
     final gone = known
         ? session == null || session.archived
-        : handOver.failed?.code == 'HAND_OVER_NO_SESSION';
+        : handOver.failedCode == 'HAND_OVER_NO_SESSION';
     final waiting = handOver.step == LeadHandOverStep.waiting && !failed;
 
     final String line;
@@ -348,7 +349,7 @@ class _LeadHandOverBannerState extends ConsumerState<LeadHandOverBanner> {
     );
     if (task == null) return const SizedBox.shrink();
     final handOver = task.handOver!;
-    final shown = (task.id, handOver.since, handOver.failed != null);
+    final shown = (task.id, handOver.since, handOver.failedCode != null);
     if (_hidden.contains(shown)) return const SizedBox.shrink();
     return AbCarbonScope(
       child: Builder(

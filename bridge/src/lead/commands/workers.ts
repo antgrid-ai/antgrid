@@ -80,6 +80,7 @@ import {
   requireUser,
   resolveNeedsYou,
   stopWorkerSessions,
+  uncommittedCount,
   unfinished,
   unmergedWork,
   userStopWords,
@@ -87,7 +88,7 @@ import {
   type Actor,
   type Result,
 } from "./tasks";
-import { adoptSession, givenBack, releaseHandedOver } from "./hand-over";
+import { adoptSession, endWorkers, givenBack } from "./hand-over";
 
 /** Failed turns in a row (sign-in or unknown) that raise the failed-agent card. */
 export const WORKER_FAILED_AFTER = 2;
@@ -516,16 +517,16 @@ export async function startWorker(
 /** What the agent will read, and what a later copy would start from: the two differ when the
  *  user is on another branch or has uncommitted work, and a finding then may not hold in the copy. */
 async function folderFacts(ctx: LeadCtx): Promise<Record<string, unknown>> {
-  const [branch, commit, status, base] = await Promise.all([
+  const [branch, commit, uncommittedFiles, base] = await Promise.all([
     currentBranch(ctx, ctx.projectPath),
     gitOut(ctx, ctx.projectPath, ["rev-parse", "--short", "HEAD"]),
-    gitOut(ctx, ctx.projectPath, ["status", "--porcelain=v1", "-uall"]),
+    uncommittedCount(ctx, ctx.projectPath),
     defaultBase(ctx).catch(() => null),
   ]);
   return {
     branch,
     commit,
-    ...(status !== null ? { uncommittedFiles: status.split("\n").filter((l) => l.length > 0).length } : {}),
+    ...(uncommittedFiles !== null ? { uncommittedFiles } : {}),
     ...(base !== null ? { newCopiesStartFrom: base } : {}),
   };
 }
@@ -1042,16 +1043,16 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   // A copy that is gone makes git fail to start, which must not cost the report.
   const read = (args: string[]) => (inFolder ? Promise.resolve(null) : gitOut(ctx, cwd, args).catch(() => null));
   // A failed turn may have committed all the same. Saved before the report is queued, so the numbers are there when it is acted on.
-  const [tip, counts, status, liveBranch, changes] = await Promise.all([
+  const [tip, counts, uncommitted, liveBranch, changes] = await Promise.all([
     read(["rev-parse", "HEAD"]),
     base ? read(["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
-    read(["status", "--porcelain=v1", "-uall"]),
+    inFolder ? Promise.resolve(null) : uncommittedCount(ctx, cwd).catch(() => null),
     // The user or the agent can switch the branch of a session that is the user's own.
     place === "handed_over" ? currentBranch(ctx, cwd).catch(() => null) : Promise.resolve(worker.branch),
     place === "copy" ? saveTurnChanges(ctx, worker) : Promise.resolve("unchanged" as const),
   ]);
   const [behindRaw, aheadRaw] = (counts ?? "0 0").split(/\s+/);
-  const dirtyCount = status ? status.split("\n").filter((l) => l.length > 0).length : 0;
+  const dirtyCount = uncommitted ?? 0;
 
   const live = state.workers.filter((w) => w.taskId === task.id && !w.gone);
   const goalsDone = task.goals.filter((g) => g.state === "done").length;
@@ -1311,8 +1312,7 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
   ctx.leadFailures = 0;
   ctx.idleTold.clear();
   ctx.bridgeStopped.add(lead.sessionId);
-  await stopWorkerSessions(ctx, live.map((w) => w.sessionId));
-  await releaseHandedOver(ctx, live);
+  await endWorkers(ctx, live);
   try { await ctx.deps.sessions.stop(lead.sessionId); } catch (err) { ctx.deps.reportError(err, "lead:closeLead"); }
   ctx.outbox.forget(lead.sessionId);
   ctx.notice({ kind: "closed", kept: kept.slice(0, 50) });

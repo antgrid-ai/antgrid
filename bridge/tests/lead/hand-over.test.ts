@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { LeadStoreState, LeadTask } from "../../src/lead/contracts";
+import { LeadRefusal, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { assignSlots } from "../../src/lead/commands/tasks";
 import type { LeadService } from "../../src/lead/service";
 import { LEAD_USER_PREFIX_RE } from "../../src/lead/templates";
@@ -120,7 +120,7 @@ describe("putting a session on a message", () => {
     const say = (over: object) => request({ kind: "say", text: ASK, ...over });
     await expect(say({ handOverSessionId: s.id, targetTaskId: taskId })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     await expect(say({ handOverSessionId: "nope" })).rejects.toMatchObject({ code: "HAND_OVER_NO_SESSION" });
-    rig.handOver.refusals.set(s.id, { code: "HAND_OVER_NO_CONVERSATION", message: "no conversation" });
+    rig.handOver.refusals.set(s.id, new LeadRefusal("HAND_OVER_NO_CONVERSATION", "no conversation"));
     await expect(say({ handOverSessionId: s.id })).rejects.toMatchObject({ code: "HAND_OVER_NO_CONVERSATION" });
     await expect(say({ handOverSessionId: userSession(rig, { place: "folder", tool: "codex" }).id })).rejects.toMatchObject({ code: "TOOL_NOT_WORKER_CAPABLE" });
     rig.rows.get(lead)!.checkoutId = "main";
@@ -290,7 +290,7 @@ describe("taking a session that is free", () => {
 
   test("a session that can no longer be continued is refused at once, and the task stays as it was", async () => {
     const { lead, s, taskId } = await planned("folder");
-    rig.handOver.refusals.set(s.id, { code: "HAND_OVER_NO_CONVERSATION", message: "no conversation" });
+    rig.handOver.refusals.set(s.id, new LeadRefusal("HAND_OVER_NO_CONVERSATION", "no conversation"));
     expect(await start(lead, taskId)).toMatchObject(refusedWith("HAND_OVER_NO_CONVERSATION"));
     expect(taskOf(taskId).handOver).toMatchObject({ step: "planned" });
     expect(taskOf(taskId).handOver!.failed).toBeUndefined();
@@ -791,7 +791,8 @@ describe("the same session again", () => {
     await start(lead, taskId);
     await taken(taskId);
     await mutate((d) => { Object.assign(d.tasks.find((t) => t.id === taskId)!, { state: "done", finishedAt: 1 }); });
-    expect(await request({ kind: "take_back", sessionId: s.id })).toEqual({ restarted: true });
+    await request({ kind: "take_back", sessionId: s.id });
+    expect(rig.rows.get(s.id)!.running).toBe(true);
     expect(taskOf(taskId)).toMatchObject({ state: "done", handOver: { step: "released", takenBack: true } });
   });
 });

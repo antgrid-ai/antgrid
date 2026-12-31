@@ -35,7 +35,6 @@ import {
   type LeadAction,
   type LeadAdvertSummary,
   type LeadClientInfo,
-  type LeadErrorCode,
   type LeadGit,
   type LeadGuardContext,
   type LeadNotice,
@@ -207,11 +206,11 @@ export interface LeadSessionsPort {
   /** A mode switch or restart is under way, so the session stops and comes back. */
   isFlipping(id: string): boolean;
   /** Why the user's own session cannot continue as a chat in `folder`; null when it can. */
-  handOverRefusal(id: string, folder: string): { code: LeadErrorCode; message: string } | null;
+  handOverRefusal(id: string, folder: string): LeadRefusal | null;
   /** Restarts the session as this task's agent. `record` runs once it has stopped and before it is marked, so a stop that fails leaves nothing recorded. */
   handOverToLead(id: string, taskId: string, folder: string, record: () => Promise<void>): Promise<void>;
   /** Stops the session and makes it the user's again. Never throws. */
-  releaseFromLead(id: string, opts: { restart: boolean }): Promise<{ restarted: boolean }>;
+  releaseFromLead(id: string, opts: { restart: boolean }): Promise<void>;
 }
 
 export interface LeadWorktreesPort {

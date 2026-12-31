@@ -961,7 +961,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
     const n = Number(a.n) || 0;
     return `The user's session "${w(a)}" now works on task "${t(a)}" as its agent (${oneLine(a.workerId, 64)}). It restarted in chat with its conversation${Number(a.held) === 1 ? ", and your first message waits for the user's approval" : " and has your first message"}; anything it had running has probably stopped. ${
       branch ? `It is on branch ${branch}` : "No branch is checked out in its folder"
-    }, with ${n} uncommitted file${n === 1 ? "" : "s"}.${Number(a.folder) === 1 ? SHARED_NOTE : ""}`;
+    }, with ${n} uncommitted file${n === 1 ? "" : "s"}.${Number(a.shared) === 1 ? SHARED_NOTE : ""}`;
   },
   hand_over_failed: (a) =>
     `The user's session "${w(a)}" was not handed over to task "${t(a)}" (${oneLine(a.code, 40)}): ${sentence(oneLine(a.reason, 300))} ${

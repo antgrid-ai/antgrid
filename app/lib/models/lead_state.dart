@@ -617,17 +617,15 @@ class LeadHandOverModel {
   const LeadHandOverModel({
     required this.sessionId,
     required this.name,
-    this.tool = '',
     required this.step,
     this.since = 0,
     this.now = false,
-    this.failed,
+    this.failedCode,
     this.takenBack = false,
   });
 
   final String sessionId;
   final String name;
-  final String tool;
   final LeadHandOverStep step;
 
   /// When [step] was entered.
@@ -636,16 +634,15 @@ class LeadHandOverModel {
   /// The user chose not to wait for the open turn.
   final bool now;
 
-  /// Why the last try did not work; the message is the bridge's and is never
-  /// shown, [code] maps to the app's own words.
-  final ({String code, String message})? failed;
+  /// Why the last try did not work.
+  final String? failedCode;
   final bool takenBack;
 
   /// The Lead does not have the session yet and the user has something to see
   /// or do about it.
   bool get pending => switch (step) {
     LeadHandOverStep.waiting || LeadHandOverStep.restarting => true,
-    LeadHandOverStep.planned => failed != null,
+    LeadHandOverStep.planned => failedCode != null,
     _ => false,
   };
 
@@ -655,17 +652,13 @@ class LeadHandOverModel {
     final step = json['step'];
     if (sessionId is! String || name is! String || step is! String) return null;
     final failed = json['failed'];
-    final code = failed is Map ? _str(failed['code']) : null;
     return LeadHandOverModel(
       sessionId: sessionId,
       name: name,
-      tool: _str(json['tool']) ?? '',
       step: LeadHandOverStep.fromWire(step),
       since: _int(json['since']) ?? 0,
       now: _bool(json['now']),
-      failed: code == null
-          ? null
-          : (code: code, message: _str((failed as Map)['message']) ?? ''),
+      failedCode: failed is Map ? _str(failed['code']) : null,
       takenBack: _bool(json['takenBack']),
     );
   }

@@ -6,19 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../lead/lead_fixtures.dart';
 
-Map<String, Object?> _handOver(
-  String step, {
-  String sessionId = 's1',
-  Map<String, Object?>? failed,
-}) => {
-  'sessionId': sessionId,
-  'name': 'Login fix',
-  'tool': 'claude-code',
-  'step': step,
-  'since': 3,
-  'failed': ?failed,
-};
-
 LeadStateModel _state(Map<String, Object?> handOver, {String? taskState}) =>
     leadStateFixture(
       tasks: [
@@ -62,27 +49,27 @@ void main() {
 
   test('a task waiting to take a session is found by the session', () async {
     for (final step in ['waiting', 'restarting']) {
-      final found = await _waitingOn(_state(_handOver(step)), 's1');
+      final found = await _waitingOn(_state(leadHandOverJson(step)), 's1');
       expect(found?.id, 't1', reason: step);
     }
-    final failed = _handOver(
+    final failed = leadHandOverJson(
       'planned',
-      failed: {'code': 'HAND_OVER_FAILED', 'message': 'no'},
+      failedCode: 'HAND_OVER_FAILED',
     );
     final found = await _waitingOn(_state(failed), 's1');
-    expect(found?.handOver?.failed?.code, 'HAND_OVER_FAILED');
-    expect(await _waitingOn(_state(_handOver('waiting')), 'other'), isNull);
+    expect(found?.handOver?.failedCode, 'HAND_OVER_FAILED');
+    expect(await _waitingOn(_state(leadHandOverJson('waiting')), 'other'), isNull);
   });
 
   test('nothing waits once the task stopped or the session was taken', () async {
     for (final step in ['planned', 'running', 'released', 'later_step']) {
-      expect(await _waitingOn(_state(_handOver(step)), 's1'), isNull,
+      expect(await _waitingOn(_state(leadHandOverJson(step)), 's1'), isNull,
           reason: step);
     }
     for (final state in ['paused', 'done', 'cancelled']) {
       expect(
         await _waitingOn(
-          _state(_handOver('waiting'), taskState: state),
+          _state(leadHandOverJson('waiting'), taskState: state),
           's1',
         ),
         isNull,
@@ -92,14 +79,14 @@ void main() {
   });
 
   test('a step this app does not know keeps the task', () {
-    final task = _state(_handOver('later_step')).taskById('t1')!;
+    final task = _state(leadHandOverJson('later_step')).taskById('t1')!;
     expect(task.handOver?.step, LeadHandOverStep.unknown);
   });
 
   test('a draft, its detail, the agent and the message carry the hand over', () {
     final draft = LeadTaskModel.fromJson({
       ...leadDraftDetail('d'),
-      'handOver': _handOver('planned'),
+      'handOver': leadHandOverJson('planned'),
     })!;
     expect(draft.handOver?.sessionId, 's1');
     expect(draft.draft?.handOver?.name, 'Login fix');

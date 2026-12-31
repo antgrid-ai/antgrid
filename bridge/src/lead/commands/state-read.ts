@@ -10,6 +10,7 @@ import {
   hasAnswer,
   isHandedOver,
   sharesProjectFolder,
+  workerPlace,
   type LeadDoneRecord,
   type LeadAnswer,
   type LeadAnswers,
@@ -30,7 +31,7 @@ import { lastReportAt, queuedCause, slotUsage } from "../slots";
 import { stopAt } from "../stops";
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, openTodoItems, positionOf } from "../todo-order";
 import { handOverWaitsFor } from "./hand-over";
-import { currentBranch, inProjectFolder, isUntriaged, type Result } from "./tasks";
+import { currentBranch, isUntriaged, type Result } from "./tasks";
 
 const DIRTY_FILES_MAX = 50;
 /** Stands for changed files git could not list; never a count of one. */
@@ -80,7 +81,7 @@ async function workerFacts(ctx: LeadCtx, task: LeadTask, w: LeadWorker): Promise
     wantRunning: w.wantRunning,
     inControl: w.inControl !== undefined,
   };
-  if (inProjectFolder(w)) {
+  if (workerPlace(w) === "read_only_folder") {
     // The folder is the user's: its commits and changes are not this worker's, so they say nothing about it.
     return { workerId: w.sessionId, tool: w.tool, branch: null, folder: "works in the project folder, no branch", ...lastReport, ...session };
   }

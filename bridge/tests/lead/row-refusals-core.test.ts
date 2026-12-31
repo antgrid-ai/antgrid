@@ -158,7 +158,7 @@ describe("rows the lead owns, through a real core", () => {
 
     dispatch(createMessage("lead:request", { requestId: "back", action: { kind: "take_back", sessionId: "u1" } }), "relay", "phone1");
     await waitFor(() => sent.some((m) => m.type === "lead:result" && m.requestId === "back"), "the session to come back");
-    expect(sent.find((m) => m.type === "lead:result" && m.requestId === "back")).toMatchObject({ ok: true, result: { restarted: true } });
+    expect(sent.find((m) => m.type === "lead:result" && m.requestId === "back")).toMatchObject({ ok: true });
     for (const [verb, message] of verbs("2")) expect((await answered(`${verb}2`, message)).errorCode).not.toBe("LEAD_WORKER_GATED");
     expect(rig.manager().get("u1")).toBeUndefined();
   });

@@ -563,20 +563,24 @@ String leadDoneRecordStatus(LeadDoneRecord r) {
 
 /// A row's right label: "Done Dec 23", "Done automatically Dec 21",
 /// "Cancelled Dec 20". [day] is mid-sentence, so "today" stays lower case.
-String leadDoneRowLabel(LeadDoneRecord r, String day) => r.takenBack
-    ? leadTakenBackOn(day)
-    : r.cancelled
-    ? leadCancelledOn(day)
+String leadDoneRowLabel(LeadDoneRecord r, String day) =>
+    r.takenBack || r.cancelled
+    ? leadEndedOn(day, takenBack: r.takenBack)
     : r.closedBy == LeadClosedBy.timer
     ? 'Done automatically $day'
     : 'Done $day';
-String leadCancelledOn(String day) => '$kLeadStateCancelled $day';
+
+/// When a task ended without being done; just how it ended while [day] is
+/// unknown.
+String leadEndedOn(String? day, {required bool takenBack}) => [
+  takenBack ? kLeadHandOverTakenBack : kLeadStateCancelled,
+  ?day,
+].join(' ');
 
 /// The page's line on who closed the task and when; [at] is "Dec 24 at 10:42".
-String leadDoneRecordWhen(LeadDoneRecord r, String at) => r.takenBack
-    ? leadTakenBackOn(at)
-    : r.cancelled
-    ? leadCancelledOn(at)
+String leadDoneRecordWhen(LeadDoneRecord r, String at) =>
+    r.takenBack || r.cancelled
+    ? leadEndedOn(at, takenBack: r.takenBack)
     : switch (r.closedBy) {
         LeadClosedBy.user => 'Marked done by you $at',
         LeadClosedBy.timer => 'Marked done automatically $at',
@@ -1404,7 +1408,6 @@ const String kLeadTakeBackStepInInstead =
     'To type to the agent and keep the task, use $kLeadStepIn in the session.';
 
 const String kLeadHandOverTakenBack = 'You took this back';
-String leadTakenBackOn(String day) => '$kLeadHandOverTakenBack $day';
 
 const String kLeadHandOverHide = 'Hide';
 

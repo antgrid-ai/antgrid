@@ -25,6 +25,7 @@ import {
   citeMessage,
   citesTask,
   heldByOwnerElsewhere,
+  inUsersPlace,
   isHandedOver,
   shortTitle,
   workerPlace,
@@ -96,7 +97,7 @@ import {
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { withdrawStoppedWorkerQuestions } from "./questions";
 import { removeEarlierAnswers } from "../earlier-answers";
-import { attachSession, endPromise, givenBack, releaseHandedOver, requireUnheld, sessionTool } from "./hand-over";
+import { attachSession, endPromise, endWorkers, givenBack, requireUnheld, sessionTool } from "./hand-over";
 import { restartWorker } from "./workers";
 import { sendToTaskWorker, sendToTaskWorkers, setTriage, type WorkerSendStatus } from "./triage";
 import { recordPlanOk, recordUserText } from "./user-text";
@@ -260,6 +261,12 @@ export async function gitOut(ctx: LeadCtx, cwd: string, args: string[]): Promise
 /** Null on a detached HEAD. */
 export const currentBranch = (ctx: LeadCtx, cwd: string): Promise<string | null> => gitOut(ctx, cwd, ["symbolic-ref", "--short", "HEAD"]);
 
+/** Null when git fails. */
+export async function uncommittedCount(ctx: LeadCtx, cwd: string): Promise<number | null> {
+  const status = await gitOut(ctx, cwd, ["status", "--porcelain=v1", "-uall"]);
+  return status === null ? null : status.split("\n").filter((l) => l.length > 0).length;
+}
+
 /** Local branch names, most recently committed first; null when git fails. */
 async function localBranches(ctx: LeadCtx): Promise<string[] | null> {
   // %(refname), not :short, so a tag with the same name cannot make a name ambiguous.
@@ -294,8 +301,13 @@ export function claimedNewBranches(state: Pick<LeadStoreState, "tasks">, exceptT
     .map((t) => t.newBranch!.name);
 }
 
+/** A branch a worker row records, unless the user named it. A handed-over session is on a branch of the user's, which stays theirs. */
+function isAgentMadeBranch(d: Pick<LeadStoreState, "tasks" | "workers">, name: string): boolean {
+  return d.workers.some((w) => w.branch === name && !isHandedOver(w)) && !isNamedNewBranch(d, name);
+}
+
 export async function isLeadBranch(ctx: LeadCtx, state: LeadStoreState, name: string, stem?: string): Promise<boolean> {
-  if (state.workers.some((w) => w.branch === name && !isHandedOver(w)) && !isNamedNewBranch(state, name)) return true;
+  if (isAgentMadeBranch(state, name)) return true;
   const s = stem ?? (await leadBranchStem(ctx.git, ctx.projectPath));
   return name.startsWith(`${s}/`);
 }
@@ -312,11 +324,11 @@ export function checkGoalTargets(d: Pick<LeadStoreState, "tasks" | "workers">, g
   }
 }
 
-/** The names Antgrid's agents use, plus any branch a worker row records that the user did not name. A handed-over session is on a branch of the user's, which stays theirs. */
+/** The names Antgrid's agents use, plus any branch an agent made. */
 function isAgentBranchName(d: Pick<LeadStoreState, "tasks" | "workers">, name: string): boolean {
   const lower = name.toLowerCase();
   if (lower === "orchestrator" || lower === "antgrid-orchestrator" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-orchestrator/") || lower.startsWith("orchestrator/")) return true;
-  return d.workers.some((w) => w.branch === name && !isHandedOver(w)) && !isNamedNewBranch(d, name);
+  return isAgentMadeBranch(d, name);
 }
 
 /** The unfinished task whose agent is still alive on this agent branch, if any. A branch the user named is theirs to stack work on, so it is not guarded. An agent still being started has no worker row yet, so the branch it was given is read from the task's claim. */
@@ -381,9 +393,6 @@ export function refuseNoBranchEnding(task: Pick<LeadTask, "noBranch">, goals: re
   if (task.noBranch !== true) return;
   if (goals.some((g) => g.proof.kind !== "report")) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
 }
-
-/** Workers that only read in the user's folder have no copy of their own to inspect or remove. */
-export const inProjectFolder = (w: Pick<LeadWorker, "checkoutKind" | "handedOver">): boolean => workerPlace(w) === "read_only_folder";
 
 function goalList(task: LeadTask): string {
   return task.goals
@@ -471,7 +480,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
       const t = ctx.read().tasks.find((x) => x.id === id);
       if (!t) continue;
       // "" is "nothing to check": a task in the user's folder, or in a session of theirs, has no base.
-      if (t.noBranch || t.handOver) {
+      if (inUsersPlace(t)) {
         pickBases.set(id, "");
         continue;
       }
@@ -1610,8 +1619,7 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
     { durable: true },
   );
   await releasingClaim(ctx, input.taskId, attemptId, async () => {
-    await stopWorkerSessions(ctx, claim.map((w) => w.sessionId));
-    await releaseHandedOver(ctx, claim, {
+    await endWorkers(ctx, claim, {
       commit: (d, at) => {
         const t = d.tasks.find((x) => x.id === input.taskId);
         if (t?.busy?.attemptId !== attemptId) return;
@@ -1890,7 +1898,7 @@ export async function say(
     ctx.leadHeld = false;
     ctx.leadFailures = 0;
   }
-  ctx.queueUser(out.id, renderLeadUser({ messageId: out.id, text: out.text, ...(out.title ? { taskTitle: out.title } : {}), ...(session ? { handOver: session.facts } : {}) }));
+  ctx.queueUser(out.id, renderLeadUser({ messageId: out.id, text: out.text, ...(out.title ? { taskTitle: out.title } : {}), ...(session ? { handOver: session } : {}) }));
   return { messageId: out.id };
 }
 
@@ -2008,7 +2016,7 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
   }
 
   // Git stays outside the store lock. A base another task will create is checked when its agent starts.
-  const pick = draft.noBranch || draft.handOver ? null : (draft.base?.branch ?? (await defaultBase(ctx)));
+  const pick = inUsersPlace(draft) ? null : (draft.base?.branch ?? (await defaultBase(ctx)));
   const planned = pick !== null && claimedNewBranches(ctx.read(), taskId).includes(pick);
   if (pick && !planned && !(await localBranchExists(ctx, pick))) {
     throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${pick} no longer exists. The user can pick another branch on the draft card.`);
@@ -2522,7 +2530,7 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, all: readonly 
     }
   };
   // Deleting the session row never touches the folder, which is the user's.
-  for (const w of workers.filter(inProjectFolder)) {
+  for (const w of workers.filter((x) => workerPlace(x) === "read_only_folder")) {
     ctx.ledger.retire(w.sessionId);
     await dropSessions([w.sessionId], "lead:cleanupProjectWorker");
   }
@@ -2737,8 +2745,7 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
   );
   if (!claim) return null;
   return releasingClaim(ctx, taskId, attemptId, async () => {
-    await stopWorkerSessions(ctx, claim.workers.map((w) => w.sessionId));
-    await releaseHandedOver(ctx, claim.workers);
+    await endWorkers(ctx, claim.workers);
     const result = await cleanupCopies(ctx, claim.task, claim.workers, { evictHolders: false });
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === taskId);
