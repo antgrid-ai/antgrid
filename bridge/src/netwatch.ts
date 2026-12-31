@@ -250,8 +250,12 @@ export const BODY_REDACTED_MARKER = "[redacted]";
 export function captureBody(text: string, msgType?: string): string | undefined {
   if (!bodyCaptureEnabled) return undefined;
   if (msgType !== undefined && BODY_REDACTED_MESSAGE_TYPES.has(msgType)) return BODY_REDACTED_MARKER;
-  // Generic RPC envelopes can contain saved prompts or memory in both directions.
-  if (/"(?:prompt|memory_type|memory[.:][^"]*|scheduler[.:][^"]*)"\s*[:},]/.test(text)) return BODY_REDACTED_MARKER;
+  // Generic RPC envelopes can contain saved prompts, memory or the user's custom
+  // instructions in both directions. An answer names no method: a string
+  // `revision` is what marks one that carries custom instructions.
+  if (/"(?:prompt|memory_type|memory[.:][^"]*|scheduler[.:][^"]*|custom-?[iI]nstructions[.:][^"]*)"\s*[:},]|"revision"\s*:\s*"/.test(text)) {
+    return BODY_REDACTED_MARKER;
+  }
   if (text.length <= NETWATCH_BODY_MAX_CHARS) return text;
   const keep = NETWATCH_BODY_MAX_CHARS - truncationMarker(text.length).length;
   return text.slice(0, keep) + truncationMarker(text.length - keep);
