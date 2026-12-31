@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { describe, expect, test } from "bun:test";
 import { createMailDomainCheck, mailDomainOf, type MailResolver } from "../../src/auth/mail-domain.js";
 

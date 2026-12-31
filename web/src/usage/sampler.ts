@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { baseSlotDeviceId } from "antgrid-wire";
 import type { DB, Tx } from "../db/index.js";
 import { MOBILE_PLATFORM_SQL } from "../models/device.js";

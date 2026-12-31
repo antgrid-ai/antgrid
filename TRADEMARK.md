@@ -1,10 +1,9 @@
 # Trademark policy
 
-Most Antgrid source code is licensed under [MPL-2.0](LICENSE.md), while
-`relay/` and `web/` remain ELv2. MPL section 2.1 expressly excludes rights in
-a contributor's trademarks, service marks, and logos; ELv2 likewise grants no
-broader trademark permission. Source availability therefore does not make the
-Antgrid product identity available for a fork.
+Antgrid's source code is licensed under [MPL-2.0](LICENSE.md). MPL section 2.3
+expressly excludes rights in a contributor's trademarks, service marks, and
+logos. Source availability therefore does not make the Antgrid product identity
+available for a fork.
 
 This file explains what that means in practice, so you do not have to guess.
 

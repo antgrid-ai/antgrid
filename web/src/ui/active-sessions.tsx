@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { InlineNotification, Cell, DataTable, Notice, RowHead, Section, TableRow } from "./carbon.js";
 import type { UserSession } from "../services/sessions.js";
 import { fmtAge } from "./format.js";

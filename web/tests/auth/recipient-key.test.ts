@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { canonicalMailbox, recipientDigest } from "../../src/auth/recipient-key.js";

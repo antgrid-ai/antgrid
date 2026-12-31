@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { z } from "zod";
 import { Prisma, type Device } from "../generated/prisma/client.js";
 import type { DB, Tx } from "../db/index.js";

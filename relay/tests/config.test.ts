@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { loadConfig } from "../src/config";
 

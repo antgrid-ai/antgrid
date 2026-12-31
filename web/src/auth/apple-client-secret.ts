@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 
 /** Apple rejects a client secret that expires more than six months out. */

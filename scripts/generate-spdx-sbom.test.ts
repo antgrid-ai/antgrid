@@ -19,7 +19,7 @@ test("hashes tracked symlink targets without following directories or dangling l
   try {
     git(["init"]);
     mkdirSync(join(folder, "LICENSES"));
-    for (const name of ["Elastic-2.0", "Antgrid-Brand", "Third-Party-Trademark"]) {
+    for (const name of ["Antgrid-Brand", "Third-Party-Trademark"]) {
       writeFileSync(join(folder, "LICENSES", `LicenseRef-${name}.txt`), "fixture licence\n");
     }
     mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
@@ -59,7 +59,7 @@ test("hashes tracked symlink targets without following directories or dangling l
       expect(sbom.files.find((file: { fileName: string }) => file.fileName === `./${path}`)?.checksums)
         .toEqual([{ algorithm: "SHA1", checksumValue: sha1(data) }]);
     }
-    expect(sbom.files).toHaveLength(6);
+    expect(sbom.files).toHaveLength(5);
     const rootPackage = sbom.packages.find((pkg: { SPDXID: string }) => pkg.SPDXID === "SPDXRef-Package-Root");
     expect(rootPackage.packageVerificationCode.packageVerificationCodeValue).toBe(sha1(
       sbom.files.map((file: { checksums: { checksumValue: string }[] }) => file.checksums[0]!.checksumValue)

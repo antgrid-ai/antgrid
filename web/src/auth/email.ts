@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 export class EmailProviderError extends Error {
   constructor(public kind: "transient" | "permanent" | "configuration", public retryAfter?: number) { super(`Email provider ${kind} failure`); }
 }

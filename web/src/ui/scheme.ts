@@ -1,6 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Radha AI Products
-// SPDX-License-Identifier: LicenseRef-Elastic-2.0
-
 // Browser-side. The scheme the page is actually showing, for third-party
 // overlays (Paddle) that draw outside our stylesheet and have to be told.
 // The override attribute wins over the OS, exactly as `color-scheme` resolves

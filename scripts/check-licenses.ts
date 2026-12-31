@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { existsSync, statSync } from "node:fs";
 import { extname } from "node:path";
-import { brandPatterns, licenseForPath, requiresHeader, thirdPartyPatterns } from "./license-map";
+import { brandPatterns, licenseForPath, thirdPartyPatterns } from "./license-map";
 
 const errors: string[] = [];
 const tracked = (await $`git ls-files --cached --others --exclude-standard`.text()).split(/\r?\n/).filter(Boolean);
@@ -14,11 +14,9 @@ const generated = [
   "app/macos/Flutter/Generated",
   "app/windows/flutter/generated_",
 ];
-// In-file headers are required only on the licence boundary (see
-// requiresHeader). Everywhere else REUSE.toml is the declaration and a header is
-// optional — adding one is the standard reflex and `reuse lint` prefers it. Only
-// a header that contradicts the map is an error, because that is the copy a
-// reader believes.
+// REUSE.toml is the declaration for the whole tree, so an in-file header is
+// optional. Only one that contradicts the map is an error, because that is the
+// copy a reader believes.
 for (const path of tracked) {
   const license = licenseForPath(path);
   const isSource = sourceExtensions.has(extname(path).toLowerCase())
@@ -28,14 +26,7 @@ for (const path of tracked) {
   if (!isSource) continue;
   const text = await Bun.file(path).text();
   const header = text.split(/\r?\n/).slice(0, 6).join("\n");
-  if (requiresHeader(path)) {
-    if (!header.includes(`SPDX-License-Identifier: ${license}`)) {
-      errors.push(`${path}: missing SPDX-License-Identifier: ${license}`);
-    }
-    if (!header.includes("SPDX-FileCopyrightText:")) {
-      errors.push(`${path}: SPDX header has no SPDX-FileCopyrightText line`);
-    }
-  } else if (
+  if (
     header.includes("SPDX-License-Identifier:") &&
     !header.includes(`SPDX-License-Identifier: ${license}`)
   ) {
@@ -53,6 +44,8 @@ if (collapse(canonicalMpl) !== collapse(await Bun.file("LICENSES/MPL-2.0.txt").t
   errors.push("LICENSE.md: differs from LICENSES/MPL-2.0.txt beyond whitespace");
 }
 for (const path of [
+  "relay/LICENSE.md",
+  "web/LICENSE.md",
   "bridge/LICENSE",
   "packages/antgrid-agents/LICENSE",
   "packages/antgrid-memory/LICENSE",
@@ -66,14 +59,6 @@ for (const path of [
     errors.push(`${path}: not an exact copy of the canonical MPL-2.0 text`);
   }
 }
-const canonicalElastic = await Bun.file("relay/LICENSE.md").text();
-// Four copies of the ELv2 text exist; they drifted on the copyright line once,
-// which is how an SBOM ends up naming a different licensor than the licence.
-for (const path of ["web/LICENSE.md", "LICENSES/LicenseRef-Elastic-2.0.txt"]) {
-  if (await Bun.file(path).text() !== canonicalElastic) {
-    errors.push(`${path}: ELv2 text differs from relay/LICENSE.md`);
-  }
-}
 
 for (const [source, bundled] of Object.entries({
   "LICENSE.md": "app/assets/legal/LICENSE.md",
@@ -81,7 +66,6 @@ for (const [source, bundled] of Object.entries({
   "THIRD-PARTY.md": "app/assets/legal/THIRD-PARTY.md",
   "BRAND-ASSETS-LICENSE.md": "app/assets/legal/BRAND-ASSETS-LICENSE.md",
   "SOURCE_OFFER.md": "app/assets/legal/SOURCE_OFFER.md",
-  "relay/LICENSE.md": "app/assets/legal/ELASTIC-2.0.md",
 })) {
   if (await Bun.file(source).text() !== await Bun.file(bundled).text()) {
     errors.push(`${bundled}: stale; run bun run sync:legal`);
@@ -97,8 +81,8 @@ const packageLicenses: Record<string, string> = {
   "packages/antgrid-agents/package.json": "MPL-2.0",
   "packages/antgrid-memory/package.json": "MPL-2.0",
   "packages/antgrid-wire/package.json": "MPL-2.0",
-  "relay/package.json": "LicenseRef-Elastic-2.0",
-  "web/package.json": "LicenseRef-Elastic-2.0",
+  "relay/package.json": "MPL-2.0",
+  "web/package.json": "MPL-2.0",
 };
 for (const [path, license] of Object.entries(packageLicenses)) {
   const json = await Bun.file(path).json() as { license?: string };
@@ -120,7 +104,7 @@ for (const dockerfile of ["relay/Dockerfile", "web/Dockerfile"]) {
 }
 
 const reuse = await Bun.file("REUSE.toml").text();
-const declaredIds = ["MPL-2.0", "LicenseRef-Elastic-2.0", "LicenseRef-Antgrid-Brand", "OFL-1.1", "Apache-2.0", "MIT"];
+const declaredIds = ["MPL-2.0", "LicenseRef-Antgrid-Brand", "OFL-1.1", "Apache-2.0", "MIT"];
 for (const id of declaredIds) {
   if (!reuse.includes(`SPDX-License-Identifier = "${id}"`)) {
     errors.push(`REUSE.toml: missing annotation for ${id}`);
@@ -147,9 +131,9 @@ for (const path of tracked) {
     }
   }
 }
-// One copyright holder across the whole map: relay/ and web/ asserting a
-// different one from everything else is how an SBOM ends up contradicting the
-// files it describes.
+// One copyright holder across the whole map: a path asserting a different one
+// from everything else is how an SBOM ends up contradicting the files it
+// describes.
 for (const match of reuse.matchAll(/SPDX-FileCopyrightText = "([^"]+)"/g)) {
   const holder = match[1]!;
   const thirdParty = /JetBrains|Ghostty|Gradle|IBM Corp|trademark/i.test(holder);
@@ -199,11 +183,13 @@ for (const path of tracked) {
 const staleClaims: Array<[RegExp, string]> = [
   [/antgrid[-_ ]?wire[^.\n]{0,80}Apache/i, "antgrid-wire is MPL-2.0"],
   [/relay[-_ ]?client[^.\n]{0,80}Apache/i, "antgrid_relay_client is MPL-2.0"],
-  [/antgrid[-_ ]?agents[^.\n]{0,80}(ELv2|Elastic)/i, "antgrid-agents is MPL-2.0"],
+  [/\bELv2\b|\bElastic([- ]2\.0|[- ]Licen[cs]e)/i, "all first-party source is MPL-2.0"],
 ];
 for (const path of tracked.filter((file) => /\.(md|ts|tsx|dart|astro)$/.test(file))) {
   if (
     path === "THIRD-PARTY.md" ||
+    // Records which licence earlier revisions of relay/ and web/ carried.
+    path === "LICENSING.md" ||
     path === "scripts/check-licenses.ts" ||
     path.startsWith("app/assets/legal/")
   ) continue;
