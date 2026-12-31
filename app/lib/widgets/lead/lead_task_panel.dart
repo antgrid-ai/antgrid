@@ -52,7 +52,6 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
     required this.taskId,
     required this.onBack,
     required this.onAnswer,
-    this.onStepIn,
     this.focusNode,
     this.openFileId,
     this.fileRowFocus,
@@ -67,9 +66,6 @@ class LeadTaskPanel extends ConsumerStatefulWidget {
 
   /// Called with the approval id; the card to answer is in the chat.
   final void Function(String approvalId) onAnswer;
-
-  /// Null hides every Step in control.
-  final void Function(String workerSessionId)? onStepIn;
 
   /// Lets the tab move keyboard focus onto the page.
   final FocusNode? focusNode;
@@ -516,28 +512,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 n.resolvedAt == null &&
                 (worker != null ? n.workerId == worker.sessionId : n.goalId == g.id),
           );
-          final onStepIn = widget.onStepIn;
-          return Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: CarbonSpacing.spacing04,
-            children: [
-              if (waitingForAnswer)
-                Text(kLeadStateWaitingForYou, style: secondary),
-              if (onStepIn != null && worker != null)
-                if (phone) ...[
-                  // The answer is given from the card on the phone, so
-                  // pointing at the computer would mislead.
-                  if (!waitingForAnswer)
-                    Text(kLeadStepInOnComputer, style: secondary),
-                ] else
-                  CarbonLink(
-                    label: kLeadStepIn,
-                    icon: const CarbonIcon(CarbonIcons.arrowRight),
-                    size: CarbonLinkSize.small,
-                    onPressed: () => onStepIn(worker!.sessionId),
-                  ),
-            ],
-          );
+          return waitingForAnswer
+              ? Text(kLeadStateWaitingForYou, style: secondary)
+              : const SizedBox.shrink();
         case LeadGoalState.open:
           LeadGoalModel? waiting;
           for (final id in g.dependsOn) {

@@ -103,11 +103,16 @@ describe("lead service", () => {
     expect(rig.svc.state().tasks[0]!.base?.branch).toBe("main");
   });
 
-  test("a phone cannot step in", async () => {
+  test("a phone steps in on an agent", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
-    await expect(rig.svc.request({ kind: "step_in", sessionId: "x" } as never, REMOTE)).rejects.toMatchObject({ code: "LEAD_ROW_LOCKED" });
-    void id;
+    await draftTask(id);
+    const taskId = rig.svc.state().tasks[0]!.id;
+    await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+    await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+    const { sessionId } = rig.svc.state().workers[0]!;
+    await rig.svc.request({ kind: "step_in", sessionId } as never, REMOTE);
+    expect(rig.svc.state().workers[0]!.inControl).toMatchObject({ via: "step_in" });
   });
 
   test("start_worker makes a worker in its own copy and sends the instruction", async () => {

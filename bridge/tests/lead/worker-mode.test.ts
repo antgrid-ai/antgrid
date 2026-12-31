@@ -125,7 +125,7 @@ test("the set-config guard accepts the vendor mode of the worker's current mode 
   const { workerId } = await working(rig);
   const row = { id: workerId, leadTaskId: "t", tool: "claude-code" };
   const verdict = (value: string) =>
-    leadVerbRefusal(row, "agent:set-config", { key: "mode", value }, { local: true }, rig.svc.guardContext())?.code ?? null;
+    leadVerbRefusal(row, "agent:set-config", { key: "mode", value }, rig.svc.guardContext())?.code ?? null;
   expect(verdict("auto")).toBeNull();
   expect(verdict("default")).toBe("LEAD_WORKER_GATED");
   await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);

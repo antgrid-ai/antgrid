@@ -17,7 +17,6 @@ import {
   DEFAULT_CLEANUP_AFTER_DAYS,
   MAX_WORKERS_PER_LEAD,
   REPORT_TAIL_CHARS,
-  type LeadClientInfo,
   type LeadStoreState,
   type LeadTask,
   type LeadTaskChanges,
@@ -799,11 +798,8 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
 // The user acts directly
 // ---------------------------------------------------------------------------
 
-const LOCAL_ONLY = "Step in on your computer.";
-
-export async function stepIn(ctx: LeadCtx, actor: Actor, client: LeadClientInfo, input: { sessionId: string }): Promise<Result> {
+export async function stepIn(ctx: LeadCtx, actor: Actor, input: { sessionId: string }): Promise<Result> {
   requireUser(actor, "step in");
-  if (!client.local) throw new LeadRefusal("LEAD_ROW_LOCKED", LOCAL_ONLY);
   const task = findTask(ctx.read(), liveWorker(ctx, input.sessionId).taskId);
   if (await markInControl(ctx, input.sessionId, "step_in")) ctx.event("user_stepped_in", { t: task.title }, [task.id]);
   await handWorkerQuestions(ctx, input.sessionId);
@@ -838,9 +834,6 @@ async function markInControl(ctx: LeadCtx, sessionId: string, via: "step_in" | "
   });
 }
 
-// Any client the remote-access gate admitted may hand control back, because that
-// only resumes what the Lead could already do; stepping in stays on this machine
-// because only this machine can type to the agent.
 export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionId: string }): Promise<Result> {
   requireUser(actor, "return control");
   const w = liveWorker(ctx, input.sessionId);
@@ -862,7 +855,7 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionI
   return {};
 }
 
-/** Typing to a lead-made worker is taking control of it. The caller has already refused a phone.
+/** Typing to a lead-made worker is taking control of it.
  *  The Lead hears every prompt, since what the user told the agent may change its plans. */
 export function onUserPromptToWorker(ctx: LeadCtx, sessionId: string, text: string, commandId?: string): void {
   const w = ctx.read().workers.find((x) => x.sessionId === sessionId);

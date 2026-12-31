@@ -15,8 +15,7 @@ void main() {
   });
 
   test('leadErrorText maps the codes the app shows', () {
-    expect(leadErrorText('LEAD_ROW_LOCKED'), kLeadStepInOnComputer);
-    expect(leadErrorText('LEAD_REMOTE_PROMPT'), kLeadStepInOnComputer);
+    expect(leadErrorText('LEAD_ROW_LOCKED'), kLeadRowLocked);
     expect(leadErrorText('TASK_BUSY'), kLeadTaskBusy);
     expect(leadErrorText('LEAD_DISABLED'), kLeadDisabled);
     expect(leadErrorText('TASK_FULL'), kLeadTaskFull);

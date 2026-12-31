@@ -804,7 +804,7 @@ export class LeadService implements LeadServiceHost {
       case "answer_approval": return answerApproval(c, u, a);
       case "answer_needs_you": return answerNeedsYou(c, u, a);
       case "drop_goal": return dropGoal(c, u, a.goalId);
-      case "step_in": return stepIn(c, u, client, a);
+      case "step_in": return stepIn(c, u, a);
       case "return_to_lead": return returnToLead(c, u, a);
       case "list_branches": return listBranches(c);
       case "view": return this.view(a.visible, client);

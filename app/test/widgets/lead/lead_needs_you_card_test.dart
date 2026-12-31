@@ -938,7 +938,6 @@ void main() {
       await tester.pump();
       expect(sent.single['choice'], 'answer');
       expect(sent.single['optionIds'], ['a']);
-      expect(find.text('Step in on your computer.'), findsNothing);
       expect(find.text('Open its terminal'), findsOneWidget);
       final lone = tester.widget<CarbonButton>(
         find.widgetWithText(CarbonButton, 'Open its terminal'),

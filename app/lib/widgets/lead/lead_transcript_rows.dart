@@ -13,7 +13,7 @@ import '../../lead/lead_transcript_overlay.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
-import '../../lead/open_lead.dart' show leadEntryIsLocal, openLeadChat;
+import '../../lead/open_lead.dart' show openLeadChat;
 import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
@@ -83,7 +83,7 @@ void registerLeadTranscript() {
     if (mode == LeadChatMode.current) return LeadComposerOverride(ref, sessionId);
     if (mode != LeadChatMode.none) return null;
     final w = _leadWorker(ref, sessionId);
-    if (w == null || !leadEntryIsLocal(ref, w.entryId)) return null;
+    if (w == null) return null;
     final worker = ref
         .watch(leadStateProvider(w.entryId))
         .value
@@ -417,9 +417,6 @@ TranscriptSessionExtras? _extras(
     if (w == null) return null;
     return TranscriptSessionExtras(
       beforeComposer: LeadSessionStrip(entryId: w.entryId, session: w.session),
-      composer: leadEntryIsLocal(ref, w.entryId)
-          ? null
-          : const _OnYourComputerLine(),
     );
   }
   final raw = ref.watch(
@@ -617,22 +614,6 @@ class _PhoneNeedsYouBarState extends ConsumerState<_PhoneNeedsYouBar> {
       phone: true,
       needsYouAside: true,
       onShowNeedsYou: () => unawaited(_show()),
-    );
-  }
-}
-
-class _OnYourComputerLine extends StatelessWidget {
-  const _OnYourComputerLine();
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-      child: Text(
-        kLeadStepInOnComputer,
-        style: t.typography.body.copyWith(color: t.colors.textSecondary),
-      ),
     );
   }
 }

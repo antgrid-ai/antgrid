@@ -3,16 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setupTestEnv, type TestEnv } from "../helpers/harness";
-import type { LocalTestClient } from "../helpers/local-client";
-import {
-  connectLoopbackOwner, initDevelopmentRepo, leadRequest, localLeadRequest, readSink, waitLeadState, waitSink,
-} from "../support/lead";
+import { initDevelopmentRepo, leadRequest, readSink, waitLeadState, waitSink } from "../support/lead";
 
 /**
- * Stepping in on a lead's agent and returning it: only the computer steps in,
- * a phone can hand control back. While the user holds the agent the Lead's
- * messages are refused and never reach it, and once control is handed back
- * the Lead is told and its next message is delivered.
+ * Stepping in on a lead's agent and returning it from a phone. While the user
+ * holds the agent the Lead's messages are refused and never reach it, and once
+ * control is handed back the Lead is told and its next message is delivered.
  */
 
 function leadScript(sinkDir: string): Record<string, unknown> {
@@ -73,7 +69,6 @@ function leadScript(sinkDir: string): Record<string, unknown> {
 describe("gate: step in and return", () => {
   let env: TestEnv;
   let sink: string;
-  let local: LocalTestClient | undefined;
 
   beforeAll(async () => {
     sink = mkdtempSync(join(tmpdir(), "antgrid-lead-step-in-"));
@@ -87,12 +82,11 @@ describe("gate: step in and return", () => {
   }, 120_000);
 
   afterAll(async () => {
-    local?.close();
     await env?.teardown();
     try { rmSync(sink, { recursive: true, force: true }); } catch { /* handles on Windows */ }
   });
 
-  test("only the computer steps in; the lead's messages wait it out and flow again after a phone hands control back", async () => {
+  test("a phone steps in; the lead's messages wait it out and flow again after control is handed back", async () => {
     const { app, projectId } = env;
     expect((await leadRequest(app, projectId, { kind: "open", tool: "claude-code" })).ok).toBe(true);
     await waitLeadState(app, (s) => s.lead?.status === "running");
@@ -104,14 +98,8 @@ describe("gate: step in and return", () => {
     const sessionId = started.workers.find((w: any) => w.running === true).sessionId as string;
     const workerLog = `worker-${sessionId}.log`;
 
-    const remoteStepIn = await leadRequest(app, projectId, { kind: "step_in", sessionId });
-    expect(remoteStepIn.ok).toBe(false);
-    expect(remoteStepIn.error?.code).toBe("LEAD_ROW_LOCKED");
-    const afterRefusal = await waitLeadState(app, () => true);
-    expect(afterRefusal.workers.find((w: any) => w.sessionId === sessionId).inControl).toBe(false);
-
-    local = await connectLoopbackOwner(env.abDir, projectId);
-    expect((await localLeadRequest(local, { kind: "step_in", sessionId })).ok).toBe(true);
+    // Over the remote peer path, so it passes the same attach and remote-access checks as a phone.
+    expect((await leadRequest(app, projectId, { kind: "step_in", sessionId })).ok).toBe(true);
     await waitLeadState(app, (s) => s.workers.find((w: any) => w.sessionId === sessionId)?.inControl === true);
 
     const refused = await waitSink<any[]>(
@@ -123,7 +111,6 @@ describe("gate: step in and return", () => {
     expect(refused.some((c) => c.args?.text === "Line while you hold it.")).toBe(true);
     expect(readSink(sink, workerLog)).not.toContain("Line while you hold it.");
 
-    // Over the remote peer path, so it passes the same attach and remote-access checks as a phone.
     expect((await leadRequest(app, projectId, { kind: "return_to_lead", sessionId })).ok).toBe(true);
     await waitLeadState(app, (s) => s.workers.find((w: any) => w.sessionId === sessionId)?.inControl === false);
 

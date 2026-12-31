@@ -24,13 +24,28 @@ describe("rows the lead owns, through a real core", () => {
     expect(errorsFor(rig.sent, "w1")).toHaveLength(0);
   });
 
-  test("a phone prompt to a worker is refused with LEAD_REMOTE_PROMPT", async () => {
+  test("a phone prompt to a worker reaches the agent and notifies the lead", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }], remote: true });
+    const chat = await rig.startChat("w1");
     const notified = spyOn(rig.core.lead!, "onUserPromptToWorker");
+    rig.dispatch(createMessage("agent:prompt", { sessionId: "w1", requestId: "q1", text: "hello", commandId: "review" } as never), "relay", "phone1");
+    expect(notified).toHaveBeenCalledWith("w1", "hello", "review");
+    await rig.waitFor(() => chat.prompts.length === 1, "the prompt to reach the agent");
+    expect(errorsFor(rig.sent, "w1")).toHaveLength(0);
+  });
+
+  test("a phone prompt is dropped while remote access is off", async () => {
+    let remoteAccess = true;
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }], remote: true, remoteAccessEnabled: () => remoteAccess });
+    const chat = await rig.startChat("w1");
+    const notified = spyOn(rig.core.lead!, "onUserPromptToWorker");
+    // A core that never faced the relay answers to no switch.
+    rig.core.setPeerSessionProvider((peerId) => ({ peerId, peerPubkey: "pub-app" }));
+    remoteAccess = false;
     rig.dispatch(createMessage("agent:prompt", { sessionId: "w1", requestId: "q1", text: "hello" }), "relay", "phone1");
-    const errors = errorsFor(rig.sent, "w1");
-    expect(errors.map(codeOf)).toEqual(["LEAD_REMOTE_PROMPT"]);
+    await new Promise((r) => setTimeout(r, 50));
     expect(notified).not.toHaveBeenCalled();
+    expect(chat.prompts).toEqual([]);
   });
 
   test("session:create with role in the frame creates an ordinary row", async () => {

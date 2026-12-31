@@ -26,6 +26,7 @@ export interface SeedRow {
 
 export interface FakeChat {
   send: (m: AbMessage) => void;
+  prompts: string[];
   resolved: Array<[string, string]>;
   questions: Array<[string, string | string[]]>;
   snapshot: AbMessage[];
@@ -54,6 +55,7 @@ export async function bootCore(o: {
   env?: Record<string, string | undefined>;
   rows?: SeedRow[];
   remote?: boolean;
+  remoteAccessEnabled?: () => boolean;
   seedFiles?: (abDir: string, projectId: string) => void;
   leadPushSend?: (composed: unknown, suffix: string) => void;
 } = {}): Promise<CoreRig> {
@@ -107,11 +109,11 @@ export async function bootCore(o: {
   });
   const chats = new Map<string, FakeChat>();
   const driverSpy = spyOn(agentRuntime, "createDriver").mockImplementation(((_tool: string, ctx: { sessionId: string; send: (m: AbMessage) => void; chatAugment: FakeChat["augment"]; onExited?: FakeChat["exited"] }) => {
-    const chat: FakeChat = { send: ctx.send, resolved: [], questions: [], snapshot: [], augment: ctx.chatAugment, exited: ctx.onExited };
+    const chat: FakeChat = { send: ctx.send, prompts: [], resolved: [], questions: [], snapshot: [], augment: ctx.chatAugment, exited: ctx.onExited };
     chats.set(ctx.sessionId, chat);
     const driver: StructuredDriver = {
       start: async () => {},
-      prompt: async () => {},
+      prompt: async (text: string) => { chat.prompts.push(text); },
       cancel: async () => false,
       setConfig: () => {},
       resolvePermission: (permissionId, optionId) => { chat.resolved.push([permissionId, optionId]); },
@@ -128,7 +130,7 @@ export async function bootCore(o: {
     identity: { deviceId: "lead-core", deviceName: "lead-core", createdAt: new Date().toISOString() },
     env: o.env ?? {},
     ...(o.leadPushSend ? { leadPushSend: o.leadPushSend as never } : {}),
-    ...(o.remote ? { machineId: () => "m1", remoteAccessEnabled: () => true } : {}),
+    ...(o.remote ? { machineId: () => "m1", remoteAccessEnabled: o.remoteAccessEnabled ?? (() => true) } : {}),
   });
   const bus = new MessageBus();
   const sent: AbMessage[] = [];

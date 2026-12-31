@@ -14,7 +14,6 @@ type Refusal = { code: LeadErrorCode; message: string };
 const MESSAGES: Partial<Record<LeadErrorCode, string>> = {
   LEAD_USE_SAY: "Send it in the orchestrator chat.",
   LEAD_ROW_LOCKED: "This is the orchestrator's own session.",
-  LEAD_REMOTE_PROMPT: "Step in on your computer.",
   LEAD_WORKER_GATED: "The orchestrator manages this session.",
 };
 
@@ -37,7 +36,6 @@ export function leadVerbRefusal(
   entry: LeadRowFields & { tool?: string },
   verb: LeadGuardVerb,
   detail: LeadGuardDetail | undefined,
-  client: { local: boolean },
   ctx: LeadGuardContext,
   opts?: { internal?: boolean },
 ): Refusal | null {
@@ -50,7 +48,7 @@ export function leadVerbRefusal(
   if (verb === "bus:start") {
     return refuse(lead ? "LEAD_ROW_LOCKED" : "LEAD_WORKER_GATED");
   }
-  return lead ? leadRowVerdict(verb, detail) : workerVerdict(entry, verb, detail, client, ctx);
+  return lead ? leadRowVerdict(verb, detail) : workerVerdict(entry, verb, detail, ctx);
 }
 
 function leadRowVerdict(verb: LeadGuardVerb, detail: LeadGuardDetail | undefined): Refusal | null {
@@ -65,12 +63,9 @@ function workerVerdict(
   entry: LeadRowFields & { tool?: string },
   verb: LeadGuardVerb,
   detail: LeadGuardDetail | undefined,
-  client: { local: boolean },
   ctx: LeadGuardContext,
 ): Refusal | null {
   switch (verb) {
-    case "agent:prompt":
-      return client.local ? null : refuse("LEAD_REMOTE_PROMPT");
     case "agent:permission-resolve": {
       if (!detail?.permissionId || !detail.optionId) return null;
       // An "always" rule would persist in the agent's own settings past the task.

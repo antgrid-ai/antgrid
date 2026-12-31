@@ -1919,7 +1919,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       const row = sessions?.get(guarded.sessionId);
       if (row && (isLeadRow(row) || leadOwned(row))) {
         const refusal = leadVerbRefusal(
-          row, guarded.verb, guarded.detail, { local: client === "loopback" }, leadGuardContext(),
+          row, guarded.verb, guarded.detail, leadGuardContext(),
         );
         if (refusal) {
           log.warn({ component: "lead", verb: guarded.verb, code: refusal.code }, "lead_row_verb_refused");
@@ -6191,7 +6191,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       if (entry) {
         // The control-plane delete is a person's act, so it meets the same table
         // the app's delete does; only the lead service's own cleanup skips it.
-        const refusal = leadVerbRefusal(entry, "session:delete", undefined, { local: true }, leadGuardContext());
+        const refusal = leadVerbRefusal(entry, "session:delete", undefined, leadGuardContext());
         if (refusal) throw new LeadRefusal(refusal.code, refusal.message);
       }
       return deleteRow(id, options);
@@ -6199,7 +6199,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     startSession(id: string): boolean {
       // The bus wake path must never start a row the lead manages.
       const entry = sessions?.get(id);
-      if (entry && leadVerbRefusal(entry, "bus:start", undefined, { local: true }, leadGuardContext())) return false;
+      if (entry && leadVerbRefusal(entry, "bus:start", undefined, leadGuardContext())) return false;
       // Swallowed rather than surfaced: the caller (the session-bus wake path)
       // has already answered its own caller before this settles, matching
       // `runAgentUpdate`'s "one dead restart must not sink the rest" — a start

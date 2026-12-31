@@ -49,7 +49,8 @@ String leadGoalStateWord(LeadGoalState s) => switch (s) {
 
 const String kLeadCouldNotReach = "Couldn't reach your computer.";
 const String kLeadChatBeingRemoved = 'That orchestrator chat is being removed.';
-const String kLeadStepInOnComputer = 'Step in on your computer.';
+const String kLeadRowLocked =
+    "The orchestrator runs this session, so it can't be changed here.";
 const String kLeadStoreWriteFailing = "Couldn't save the orchestrator's tasks. Retrying.";
 const String kLeadTaskBusy =
     'Antgrid is still working on this task. Try again in a moment.';
@@ -62,7 +63,7 @@ const String kLeadRequestRefused = "The orchestrator couldn't do that.";
 /// message is never shown. ALREADY_ANSWERED never reaches here because the
 /// request helper stays silent for it.
 String leadErrorText(String? code) => switch (code) {
-  'LEAD_ROW_LOCKED' || 'LEAD_REMOTE_PROMPT' => kLeadStepInOnComputer,
+  'LEAD_ROW_LOCKED' => kLeadRowLocked,
   'TASK_BUSY' => kLeadTaskBusy,
   'LEAD_DISABLED' => kLeadDisabled,
   'TASK_FULL' => kLeadTaskFull,

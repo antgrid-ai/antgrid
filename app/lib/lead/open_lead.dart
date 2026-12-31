@@ -8,7 +8,6 @@ import '../navigation/root_navigator.dart';
 import '../providers/account_machines.dart' show machinePickProvider;
 import '../providers/lead_summary.dart';
 import '../providers/open_target_session.dart';
-import '../providers/open_checkout.dart';
 import '../providers/pending_lead_task.dart';
 import '../providers/project_index.dart' show ProjectView;
 import '../providers/providers.dart';
@@ -146,8 +145,3 @@ Future<void> openLeadOrLeadsScreen(
   }
   openLeadsScreen(container);
 }
-
-/// Whether [entryId]'s project lives on this machine. Step in and Return are
-/// local-only: a desktop driving a remote machine is not local.
-bool leadEntryIsLocal(WidgetRef ref, String entryId) =>
-    ref.watch(entryIsLocalCheckoutProvider(entryId)).value ?? false;
