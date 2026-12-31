@@ -616,17 +616,28 @@ export function renderCustomInstructions(text: string): string {
   return renderFenced({ fence: "CUSTOM INSTRUCTIONS", header: CUSTOM_INSTRUCTIONS_HEADER, body: text });
 }
 
-/** A user's line as they wrote it, without the block sent in front of it. The
- *  body cannot hold the closing line itself: `renderFenced` marks one. */
-export function withoutCustomInstructions(line: string): string {
-  if (!line.startsWith(CUSTOM_INSTRUCTIONS_HEADER[0]!)) return line;
-  const close = `\n${fenceClose("CUSTOM INSTRUCTIONS")}\n\n`;
-  const end = line.indexOf(close);
-  return end < 0 ? line : line.slice(end + close.length);
-}
-
 export const CUSTOM_INSTRUCTIONS_CLEARED =
   "Antgrid: the user removed their custom instructions. Any earlier copy no longer applies.";
+
+const LEAD_FACTS_RE = /^Antgrid (?:report|events|question) /;
+
+/** A Lead's line without what `withCustomInstructions` added: in front of the
+ *  user's words, behind a report or an event. The body cannot hold either fence
+ *  line itself, because `renderFenced` marks one; it may repeat the header. */
+export function withoutCustomInstructions(line: string): string {
+  const first = CUSTOM_INSTRUCTIONS_HEADER[0]!;
+  const close = `\n${fenceClose("CUSTOM INSTRUCTIONS")}`;
+  if (line.startsWith(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\n`)) return line.slice(CUSTOM_INSTRUCTIONS_CLEARED.length + 2);
+  if (line.startsWith(first)) {
+    const end = line.indexOf(`${close}\n\n`);
+    return end < 0 ? line : line.slice(end + close.length + 2);
+  }
+  // Only on Antgrid's own lines: a user's message may well end in such words.
+  if (!LEAD_FACTS_RE.test(line) || !line.trimEnd().endsWith(close)) return line;
+  const open = line.lastIndexOf(`\n${fenceOpen("CUSTOM INSTRUCTIONS")}\n`);
+  const start = open < 0 ? -1 : line.lastIndexOf(`\n\n${first}`, open);
+  return start < 0 ? line : line.slice(0, start);
+}
 
 // ---------------------------------------------------------------------------
 // Event lines

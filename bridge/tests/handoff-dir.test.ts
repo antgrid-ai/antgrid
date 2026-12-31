@@ -13,7 +13,7 @@ import {
 import {
   assertSessionUuid, materializeHandoff, readPredecessorTask, removeHandoff, stageHandoff, stageLegacyText, stagingDir, sweepHandoffs,
 } from "../src/handoff/handoff-dir";
-import { renderCustomInstructions } from "../src/lead/templates";
+import { CUSTOM_INSTRUCTIONS_CLEARED, renderCustomInstructions } from "../src/lead/templates";
 
 const ID = "11111111-2222-4333-8444-555555555555";
 const OTHER = "99999999-2222-4333-8444-555555555555";
@@ -169,6 +169,23 @@ describe("stageHandoff excerpt", () => {
     expect(excerpt).toContain("port the parser to rust");
     expect(excerpt).not.toContain("Ask me first.");
     expect(manifest.originalTask?.text).toBe("port the parser to rust");
+  });
+
+  it("leaves custom instructions out from behind a report too, and never cuts a user's own words", async () => {
+    const store = tmp();
+    const block = renderCustomInstructions("Ask me first.");
+    await stage(store, writingSnapshot, "scroll", ID, undefined, {
+      events: async (_dir, _manifest, sink) => {
+        sink(user(`${CUSTOM_INSTRUCTIONS_CLEARED}\n\nport the parser to rust`, "fixture.jsonl:1"));
+        sink(user(`Antgrid report for task "Parser", goal(s) G1. Lexer done.\n\n${block}`, "fixture.jsonl:2"));
+        sink(user(`what is this?\n\n${renderCustomInstructions("Pasted text.")}`, "fixture.jsonl:3"));
+      },
+    });
+    const excerpt = readFileSync(join(stagingDir(store, ID), "excerpt.md"), "utf8");
+    expect(excerpt).toContain("Lexer done.");
+    expect(excerpt).not.toContain("Ask me first.");
+    expect(excerpt).not.toContain(CUSTOM_INSTRUCTIONS_CLEARED);
+    expect(excerpt).toContain("Pasted text.");
   });
 
   it("falls back to the scrollback excerpt when the parser throws", async () => {

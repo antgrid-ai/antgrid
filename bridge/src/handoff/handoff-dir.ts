@@ -349,7 +349,7 @@ async function writeExcerpt(
   const render = async (events: HandoffEventsFn, forManifest: HandoffManifest, within: AbortSignal, withMeta: ExcerptMeta, readsOwnTranscript: boolean): Promise<string> => {
     builder = newBuilder();
     // The next Lead is given the user's custom instructions anyway, and here
-    // they would crowd out the words of the task they were sent in front of.
+    // they would crowd out the task and could outlive the user removing them.
     const sink = (event: HandoffEvent) => builder.push(event.kind === "user" ? { ...event, text: withoutCustomInstructions(event.text) } : event);
     await events(outDir, asSnapshot(forManifest), sink, within);
     // A parser that reads a drifted format returns cleanly with nothing; that is
