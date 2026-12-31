@@ -551,7 +551,7 @@ describe("the Windows ask", () => {
       ? `
 import { spawnSync } from "node:child_process";
 spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", [
-  "$c = Start-Process -PassThru -FilePath powershell",
+  "$c = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell",
   "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120';",
   ${JSON.stringify(`Set-Content -Encoding ascii -Path '${grandchildPidFile}' -Value $c.Id`)},
 ].join(" ")], { windowsHide: true });

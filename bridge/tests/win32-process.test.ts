@@ -237,14 +237,14 @@ describe.skipIf(!onWindows)("createKillOnCloseJob", () => {
 });
 
 describe.skipIf(!onWindows)("kill-on-close job", () => {
-  test("an explicit breakaway child survives closing its launching job", async () => {
+  test("an explicit breakaway child survives closing a job that allows it", async () => {
     const dir = tempDir();
     const script = join(dir, "breakaway-parent.ts");
     const go = join(dir, "go");
     const pidFile = join(dir, "child.pid");
     writeFileSync(script, BREAKAWAY_PARENT);
 
-    const job = createKillOnCloseJob() as Win32Job;
+    const job = createKillOnCloseJob({ allowBreakaway: true }) as Win32Job;
     expect(job).not.toBeNull();
     jobs.push(job);
     const parent = Bun.spawn([process.execPath, script, go, dir, pidFile], {

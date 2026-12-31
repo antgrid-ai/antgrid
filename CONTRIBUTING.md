@@ -33,8 +33,8 @@ test run will not tell you that:
   `CHECKOUT_VARIABLE_MESSAGE_TYPES` ↔ `kCheckoutVariableMessageTypes`
   (`app/lib/project/project_message_classification.dart`), and the app's hello
   capability literals in `packages/antgrid_relay_client` ↔
-  `AppReadyMessage.capabilities`. Zod strips an undeclared key rather than
-  rejecting it, so both drift in silence.
+  `AppReadyMessage.capabilities`. A bridge test compares the first pair. Nothing
+  compares the second, and Zod strips an undeclared key rather than rejecting it.
 - **`FRAME_VERSION`** (`packages/antgrid-wire/src/frame.ts`) is mirrored by hand
   in the Dart client.
 - **The command-execution gate is deliberately not redundant.**

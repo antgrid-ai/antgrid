@@ -5,7 +5,7 @@ import { open, type FileHandle } from "node:fs/promises";
  * Confirms a lone Esc/Ctrl+C keystroke actually interrupted a running turn by
  * watching the agent's own transcript for the marker record its `AgentSpec`
  * declares (`transcriptInterruptFor`, `antgrid-agents/builtins`) — see
- * bridge/AGENTS.md's interrupt entry for why the key alone is ambiguous
+ * the work-status.ts entry in docs/bridge-internals.md for why the key alone is ambiguous
  * (closes a picker, a dialog, a task view) and why the transcript is the only
  * signal left (no Codex hook and no Claude hook before 2.1.337 reports a real
  * interrupt).

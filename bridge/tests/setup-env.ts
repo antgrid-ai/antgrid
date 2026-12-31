@@ -9,6 +9,12 @@ for (const key of ["ANTGRID_RUN_ID", "ANTGRID_TERMINAL_ID", "ANTGRID_API_PORT"])
   delete process.env[key];
 }
 
+// A suite run from an agent's Bash tool inherits SHELL=bash, and every plain test
+// terminal then opens Git Bash. Killed while it draws its prompt, that leaves a
+// suspended git.exe holding a console host open for good. The desktop app starts
+// the bridge without SHELL, so this is also the shell users get.
+if (process.platform === "win32") delete process.env.SHELL;
+
 const SUITE_PREFIX = "antgrid-bridge-tests-";
 const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
 

@@ -107,7 +107,7 @@ who sent it, records it so a resend is idempotent, applies its own gates, and
 answers with a signed ack. Delivery is at-least-once, and an ack means the
 recipient's store has the frame, not that its agent has read it. The app is not
 on this path, and a phone never sees the traffic. There is no separate spec
-document: the host-side invariants are in `bridge/AGENTS.md`, and the rest is
+document: the host-side invariants are in `bridge/src/session-bus/AGENTS.md`, and the rest is
 documented at its definitions under `bridge/src/session-bus/`.
 
 `antgrid_notify` is the only session-message send operation. A new exchange
@@ -153,8 +153,8 @@ from that session's checkout rather than from the project path.
 `CHECKOUT_VARIABLE_MESSAGE_TYPES` (`bridge/src/protocol.ts`) is the authoritative set of
 message types that carry a `checkoutId`; the app mirrors it **by hand** as
 `kCheckoutVariableMessageTypes`
-(`app/lib/project/project_message_classification.dart`), so the two drifting apart is
-silent. Lead frames (`lead:*`) are not in `CHECKOUT_VARIABLE_MESSAGE_TYPES`: they name a task, and the service resolves each worker's checkout.
+(`app/lib/project/project_message_classification.dart`);
+`bridge/tests/checkout-mirror-contract.test.ts` fails when the two drift apart. Lead frames (`lead:*`) are not in `CHECKOUT_VARIABLE_MESSAGE_TYPES`: they name a task, and the service resolves each worker's checkout.
 
 Checkout lifecycle and storage live in `bridge/src/worktrees/`, and the checkout path
 itself never crosses the wire. `WORKTREE_SESSIONS_SUPPORTED`
@@ -471,6 +471,6 @@ the empty string, never an absent key. A step's own `env:` wins over that
 contract, which wins over the inherited environment.
 
 Host-side lifecycle — the one PTY the run lives in, the deferred `services`, the
-start gate and what survives a restart — is in `bridge/AGENTS.md`.
+start gate and what survives a restart — is in `bridge/src/worktrees/AGENTS.md`.
 
 Native endpoint recovery and central reconnect have separate owners. The bridge endpoint lifecycle serializes creation/retirement, retries transient listener failures with bounded backoff, and bounds concurrent admissions. Native project readiness uses host-local bindings; the central protocol has no stream registration or payload acknowledgements. On the app, `PeerRuntime` owns the enrollment endpoint and `ConnectionSupervisor` owns per-machine retry. Endpoint initialization and peer dialing have separate deadlines; neither central presence nor Iroh path transitions establishes a new session generation.

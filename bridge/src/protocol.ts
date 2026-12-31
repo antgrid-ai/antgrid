@@ -1839,7 +1839,7 @@ const SessionBusBaseWire = {
 /** The body both verbs carry, since everything after the send decision is
  *  identical for the two. No `seq`: ordering is not promised. Delivery between
  *  machines is at-least-once, with the receiver deduplicating on the message id;
- *  the contract and what each delivery rung attests to are in bridge/AGENTS.md. */
+ *  the contract and what each delivery rung attests to are in bridge/src/session-bus/AGENTS.md. */
 export const SessionBusMessageWire = z.object({
   ...SessionBusBaseWire,
   threadId: z.string().min(1).max(200).nullable(),

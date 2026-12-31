@@ -60,8 +60,7 @@ describe("checkout protocol contract", () => {
     expect(sourceBlock(protocol, "export const AbMessageSchema")).toContain("SessionSetupMessage,");
     expect(protocol).toContain("export type SessionSetup =");
 
-    // 5. the handler. AGENTS.md still calls it "the index.ts switch"; the inbound
-    // switch itself now lives in agent-core.ts.
+    // 5. the handler, in agent-core.ts.
     const core = readFileSync(join(import.meta.dir, "../src/agent-core.ts"), "utf8");
     expect(core).toContain('case "session:setup"');
 
