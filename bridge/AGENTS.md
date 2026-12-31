@@ -443,6 +443,10 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   its own sends) are the Lead's tool path and do not depend on the shell. A Lead that does not
   start in an accepted posture (no edit tools, no bus server, Lead server present, mode Auto or
   Default; a Codex thread read-only) is not started.
+- **A Lead reads no instruction files.** `CLAUDE.md` and `AGENTS.md` are written for the agents that
+  change code, and those still read them. Claude gets `claudeMdExcludes`, Codex
+  `project_doc_max_bytes: 0`. Two files have no off switch in the vendor CLIs and still load: a
+  managed `CLAUDE.md`, and Codex's own `~/.codex/AGENTS.md`.
 - **A Lead permission request is a Lead card.** A request the Lead's vendor raises (a
   command its Auto judgment or Codex's reviewer leaves to a person, or any call outside the
   allowlist in Default) becomes an approval of kind `lead_prompt`: `taskId` null, `workerId` the
