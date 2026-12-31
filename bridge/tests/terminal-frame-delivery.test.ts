@@ -734,6 +734,19 @@ async function bootWithTerminal(): Promise<{ bus: MessageBus; sent: AbMessage[];
   return { bus, sent, relaySent };
 }
 
+/** What a real viewer does. Without it the hub stops sending once its unacknowledged
+ *  frames run out, which a shell's own start-up output can do by itself. */
+function acknowledgeFrames(bus: MessageBus): void {
+  bus.subscribe({ audience: "loopback", deliver: (message) => {
+    if (message.type === "terminal:frame") {
+      bus.dispatchInbound(createMessage("terminal:ack", {
+        terminalId: message.terminalId, runId: message.runId,
+        attachmentId: message.attachmentId, sequence: message.sequence,
+      }), "control", "loopback");
+    }
+  } });
+}
+
 describe("wiring", () => {
   test("subscribe registers under TerminalManager's own run id: history for it answers, a foreign run id does not", async () => {
     const { bus, sent } = await bootWithTerminal();
@@ -932,6 +945,7 @@ describe("wiring", () => {
   test("a terminal:unsubscribe naming an attachment the connection does not hold changes nothing", async () => {
     const { bus, sent } = await bootWithTerminal();
     sent.length = 0;
+    acknowledgeFrames(bus);
 
     const requestId = crypto.randomUUID();
     bus.dispatchInbound(
@@ -964,14 +978,7 @@ describe("wiring", () => {
   test("a terminal that exits tells its frame viewer ENDED, with the exit code", async () => {
     const { bus, sent } = await bootWithTerminal();
     sent.length = 0;
-    bus.subscribe({ audience: "loopback", deliver: (message) => {
-      if (message.type === "terminal:frame") {
-        bus.dispatchInbound(createMessage("terminal:ack", {
-          terminalId: message.terminalId, runId: message.runId,
-          attachmentId: message.attachmentId, sequence: message.sequence,
-        }), "control", "loopback");
-      }
-    } });
+    acknowledgeFrames(bus);
 
     const requestId = crypto.randomUUID();
     bus.dispatchInbound(

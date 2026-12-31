@@ -10,7 +10,7 @@
 // child was spawned to lead one, so each has its own case here and neither can
 // stand in for the other.
 import { describe, test, expect } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -87,7 +87,7 @@ describe("TerminalManager.kill", () => {
         terminalId: "t1",
         command: "powershell.exe",
         args: ["-NoProfile", "-NonInteractive", "-Command", [
-          "$c = Start-Process -PassThru -FilePath powershell",
+          "$c = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell",
           "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120';",
           `Set-Content -Encoding ascii -Path '${pidFile}' -Value $c.Id;`,
           "Start-Sleep -Seconds 120",
@@ -315,7 +315,7 @@ describe("TerminalManager.killAllGracefully", () => {
         terminalId: "t1",
         command: "powershell.exe",
         args: ["-NoProfile", "-NonInteractive", "-Command", [
-          "$c = Start-Process -PassThru -FilePath powershell",
+          "$c = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell",
           "-ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120';",
           `Set-Content -Encoding ascii -Path '${pidFile}' -Value $c.Id;`,
           "Start-Sleep -Seconds 120",
@@ -390,6 +390,16 @@ spawn(process.execPath, [middle, sleeperCwd, pidFile], {
 setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
 `;
 
+  /** Git's own bash, found through git: a bare `bash` on Windows is WSL's. */
+  const gitBash = (() => {
+    const git = process.platform === "win32" ? Bun.which("git") : null;
+    if (git === null) return null;
+    // `cmd\git.exe` or, from inside Git Bash, `mingw64\bin\git.exe`.
+    const roots = [join(git, "..", ".."), join(git, "..", "..", "..")];
+    return roots.map((root) => join(root, "usr", "bin", "bash.exe")).find((bash) => existsSync(bash)) ?? null;
+  })();
+  const posix = (path: string) => path.replace(/\\/g, "/");
+
   /** Liveness read off a Toolhelp snapshot rather than `process.kill(pid, 0)`:
    *  a handle someone still holds keeps an exited pid answerable to OpenProcess,
    *  so the signal probe reports a corpse as alive. Both processes are given a
@@ -406,8 +416,14 @@ setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
     sleeperPid: number;
   }
 
-  /** Spawns the terminal and returns once its sleeper is genuinely orphaned. */
-  async function orphanUnder(manager: TerminalManager, dir: string): Promise<Orphan> {
+  /** Spawns the terminal and returns once its sleeper is genuinely orphaned.
+   *  `via` is what starts the middle process: a program Antgrid launched, the
+   *  same through Git Bash, or Git Bash typed into a plain shell. */
+  async function orphanUnder(
+    manager: TerminalManager,
+    dir: string,
+    via: "program" | "git-bash" | "typed" = "program",
+  ): Promise<Orphan> {
     const root = join(dir, "held");
     const midCwd = join(root, "middle");
     const sleeperCwd = join(root, "sleeper");
@@ -420,11 +436,26 @@ setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
     const pidFile = join(dir, "orphan.pid");
     const go = join(dir, "go");
 
-    manager.spawn({
-      terminalId: "t1",
-      command: process.execPath,
-      args: [leader, middle, midCwd, sleeperCwd, pidFile, go],
-    });
+    if (via === "program") {
+      manager.spawn({
+        terminalId: "t1",
+        command: process.execPath,
+        args: [leader, middle, midCwd, sleeperCwd, pidFile, go],
+      });
+    } else {
+      const script = join(dir, "leader.sh");
+      writeFileSync(script, [
+        `cd '${posix(midCwd)}'`,
+        `'${posix(process.execPath)}' '${posix(middle)}' '${posix(sleeperCwd)}' '${posix(pidFile)}'`,
+        `while [ ! -e '${posix(go)}' ]; do sleep 0.1; done`,
+      ].join("\n"));
+      if (via === "git-bash") {
+        manager.spawn({ terminalId: "t1", command: gitBash!, args: [posix(script)] });
+      } else {
+        manager.spawn({ terminalId: "t1" });
+        manager.write("t1", `& '${gitBash}' '${posix(script)}'\r`);
+      }
+    }
 
     const raw = await waitFor(() => readPidFile(pidFile), 30_000);
     expect(raw).toBeDefined();
@@ -502,6 +533,42 @@ setInterval(() => { if (existsSync(go)) process.exit(0); }, 100);
         ),
       ).toBe(true);
       expect(await waitFor(() => (holds(orphan.root, sleeperPid!) ? undefined : true), 10_000)).toBe(true);
+    } finally {
+      cleanUp(manager, dir, sleeperPid);
+    }
+  }, 90_000);
+
+  // Agents run their commands through Git Bash, which starts every native
+  // program outside the job whenever the job lets it.
+  test.skipIf(gitBash === null)("die with a terminal that started them through Git Bash", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "antgrid-orphan-bash-")));
+    const manager = new TerminalManager(() => {}, undefined, createConnState());
+    let sleeperPid: number | undefined;
+    try {
+      const orphan = await orphanUnder(manager, dir, "git-bash");
+      sleeperPid = orphan.sleeperPid;
+
+      await manager.killAndAwaitTree("t1");
+
+      expect(await waitFor(() => (holds(orphan.root, sleeperPid!) ? undefined : true), 10_000)).toBe(true);
+    } finally {
+      cleanUp(manager, dir, sleeperPid);
+    }
+  }, 90_000);
+
+  // The exception Codex's shared daemon relies on when the user starts codex by
+  // hand. Git Bash stands in for it: both ask the job to let the child leave.
+  test.skipIf(gitBash === null)("outlive a plain shell when they asked to leave it", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "antgrid-orphan-shell-")));
+    const manager = new TerminalManager(() => {}, undefined, createConnState());
+    let sleeperPid: number | undefined;
+    try {
+      const orphan = await orphanUnder(manager, dir, "typed");
+      sleeperPid = orphan.sleeperPid;
+
+      await manager.killAndAwaitTree("t1");
+
+      expect(await waitFor(() => (holds(orphan.root, sleeperPid!) ? undefined : true), 2_000)).toBeUndefined();
     } finally {
       cleanUp(manager, dir, sleeperPid);
     }

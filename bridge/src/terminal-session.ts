@@ -834,7 +834,11 @@ export class TerminalSession {
     // A second spawn into this session replaces the tree the old handle owns.
     this.closeJob();
     this.hadJob = false;
-    const job = createKillOnCloseJob();
+    // Only a shell the user types into may leave a daemon behind. Whatever
+    // Antgrid launches itself, agents above all, runs its commands through Git
+    // Bash often enough that allowing it there would undo the job. Codex loses
+    // nothing: its own sessions are started without the daemon.
+    const job = createKillOnCloseJob({ allowBreakaway: this.command === undefined });
     if (job === null) {
       warnGraceRefused(this.terminalId, "the kill-on-close job could not be created");
       return;
