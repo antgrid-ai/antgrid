@@ -20,6 +20,7 @@ import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/lead/lead_tasks_tab_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/fake_agent_transport.dart';
@@ -95,6 +96,7 @@ Future<LeadChatRig> pumpLeadChat(
   LeadOutcome Function(Map<String, Object?> action)? reply,
   List<AgentDescriptor> agents = const [],
   bool tasksTab = false,
+  List<Override> overrides = const [],
 }) async {
   final prefs = await openAppSettingsPrefs();
   tester.view.physicalSize = phone ? const Size(390, 1000) : const Size(1280, 1000);
@@ -137,6 +139,7 @@ Future<LeadChatRig> pumpLeadChat(
       agentSessionServiceProvider.overrideWithValue(
         AgentSessionService.fromSession(session),
       ),
+      ...overrides,
     ],
   );
   addTearDown(container.dispose);

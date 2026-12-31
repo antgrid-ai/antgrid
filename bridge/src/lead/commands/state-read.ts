@@ -21,6 +21,7 @@ import { autoCloseDueAt } from "../cleanup-rules";
 import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions } from "../decisions";
 import { LeadDoneLog, liveBranches, mergedTargets } from "../done-log";
 import { openUserWaits } from "../lead-advert";
+import { readCustomInstructions } from "../../custom-instructions";
 import type { LeadCtx } from "../service";
 import { lastReportAt, queuedCause, slotUsage } from "../slots";
 import { stopAt } from "../stops";
@@ -191,6 +192,7 @@ function decisionView(d: LeadStoreState["decisions"][number]) {
     id: d.id,
     text: d.text,
     quote: d.quote,
+    userMessageId: d.sourceMessageId,
     ...(d.why ? { why: d.why.quote } : {}),
     scopeBy: d.scopeBy,
     at: d.at,
@@ -247,7 +249,7 @@ const countDirtyFiles = (workers: Row[]): number => {
   return n;
 };
 
-const bareDecision = (d: Row): Row => ({ id: d.id, text: d.text });
+const bareDecision = (d: Row): Row => ({ id: d.id, text: d.text, userMessageId: d.userMessageId });
 
 /** Replaces entries from the end until the whole result fits; returns how many changed. */
 function shrinkFromEnd<T>(list: T[], to: (item: T) => T, result: unknown, limit = LIMIT): number {
@@ -429,8 +431,13 @@ async function overview(ctx: LeadCtx): Promise<Result> {
     recentlyDismissed,
     items: allItems,
   };
+  const read = readCustomInstructions(ctx.deps.abDir);
+  const instructions = read.ok && read.text !== "" ? read : undefined;
+  if (instructions) ctx.customInstructionsShown(instructions.revision);
   const body = {
     nowMs: ctx.now(),
+    // Never cut below: after a handover or a compaction this can be the only copy the Lead has.
+    ...(instructions ? { customInstructions: instructions.text } : {}),
     slots: {
       used: usage.used,
       limit: usage.limit,

@@ -4844,6 +4844,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             if (msg.type !== "agent:item-delta" && msg.item.kind === "plan" && msg.item.entries) {
               lead.onWorkerPlan(msg.sessionId, msg.item.entries, Date.now());
             }
+          } else if (msg.type !== "agent:item-delta" && msg.item.kind === "compaction" && lead.isCurrentLeadRow(msg.sessionId)) {
+            lead.onLeadCompacted(msg.sessionId);
           }
           return;
         case "agent:permission-request": {
@@ -5120,6 +5122,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const runId = sessions?.hookRunId(opts.sessionId);
         try {
           if (!structured) throw new Error("Chat runtime is unavailable");
+          // The same row can come back without its conversation, as when the user deleted it in the vendor's own store.
+          if (opts.resumeId === undefined && lead?.isCurrentLeadRow(opts.sessionId)) lead.onLeadConversationStarted(opts.sessionId);
           const outcome = await structured.startChat({ ...opts, runId });
           if (outcome === "cancelled") throw new Error("Agent startup cancelled");
         } catch (err) {

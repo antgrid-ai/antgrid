@@ -1,6 +1,8 @@
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/custom_instructions.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/widgets/lead/custom_instructions_editor.dart';
 import 'package:antgrid/widgets/lead/lead_decision_row.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/toast_host.dart';
 import '../../lead/lead_fixtures.dart';
+import 'custom_instructions_fake.dart';
 
 Future<void> _pump(
   WidgetTester tester,
@@ -16,13 +19,18 @@ Future<void> _pump(
   String decisionId, {
   List<Map<String, Object?>>? sent,
   bool phone = false,
+  CustomInstructionsRead? instructions,
+  double width = 700,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = phone ? const Size(390, 844) : const Size(1280, 800);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: leadTestOverrides(state: state, sentLog: sent),
+      overrides: [
+        ...leadTestOverrides(state: state, sentLog: sent),
+        if (instructions != null) ...instructionsOverrides(instructions),
+      ],
       child: MaterialApp(
         builder: appToastHostBuilder,
         home: AbCarbonScope(
@@ -31,7 +39,7 @@ Future<void> _pump(
             body: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
-                width: phone ? 360 : 700,
+                width: phone ? 360 : width,
                 child: LeadDecisionChatRow(
                   decision: state.decisionById(decisionId)!,
                   state: state,
@@ -179,6 +187,105 @@ void main() {
       expect(_link('For every task'), findsNothing);
     });
   }
+
+  group('For every project', () {
+    const kept = CustomInstructionsLoaded(
+      CustomInstructions(text: 'Ask first.', revision: 'r1'),
+    );
+    Map<String, Object?> decision({
+      String scope = 'project',
+      String state = 'live',
+      String quote = 'keep the existing tokens',
+      bool clipped = false,
+    }) => {
+      ...leadDecisionJson(
+        'd1',
+        scope: scope,
+        taskId: scope == 'task' ? 't2' : null,
+        state: state,
+        quote: quote,
+      ),
+      'quoteClipped': clipped,
+    };
+
+    for (final scope in ['project', 'lead']) {
+      testWidgets('on a $scope decision opens the instructions with the '
+          'quoted words added', (tester) async {
+        final sent = <Map<String, Object?>>[];
+        await _pump(
+          tester,
+          _state([decision(scope: scope)]),
+          'd1',
+          sent: sent,
+          instructions: kept,
+        );
+        await tester.tap(_link('For every project…'));
+        await tester.pumpAndSettle();
+        final editor = tester.widget<CustomInstructionsEditor>(
+          find.byType(CustomInstructionsEditor),
+        );
+        expect(editor.target.machineId, 'm2');
+        expect(editor.append, 'keep the existing tokens');
+        // The decision stays as it is.
+        expect(sent, isEmpty);
+      });
+    }
+
+    for (final (name, json) in [
+      ('is missing', decision(quote: '')),
+      ('was clipped', decision(clipped: true)),
+    ]) {
+      testWidgets('takes the decision itself when the quote $name', (
+        tester,
+      ) async {
+        await _pump(tester, _state([json]), 'd1', instructions: kept);
+        await tester.tap(_link('For every project…'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<CustomInstructionsEditor>(
+                find.byType(CustomInstructionsEditor),
+              )
+              .append,
+          'Use the existing token set',
+        );
+      });
+    }
+
+    for (final (name, json, read) in [
+      ('a decision for one task', decision(scope: 'task'), kept),
+      ('a decision that was undone', decision(state: 'undone'), kept),
+      (
+        'a machine that cannot keep them',
+        decision(),
+        const CustomInstructionsUnsupported(),
+      ),
+      (
+        'a machine that has not said',
+        decision(),
+        const CustomInstructionsNotConnected(),
+      ),
+    ]) {
+      testWidgets('is not offered on $name', (tester) async {
+        await _pump(tester, _state([json]), 'd1', instructions: read);
+        expect(_link('For every project…'), findsNothing);
+      });
+    }
+
+    testWidgets('leaves the text room in a narrow panel', (tester) async {
+      await _pump(
+        tester,
+        _state([decision()]),
+        'd1',
+        instructions: kept,
+        width: 340,
+      );
+      expect(tester.takeException(), isNull);
+      final text = tester.getRect(find.textContaining('Noted for every task'));
+      final link = tester.getRect(_link('For every project…'));
+      expect(link.top, greaterThanOrEqualTo(text.bottom));
+    });
+  });
 
   testWidgets('phone links sit under the text and are at least 44x44', (
     tester,

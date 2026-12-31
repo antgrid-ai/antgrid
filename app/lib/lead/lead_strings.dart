@@ -3,6 +3,8 @@
 
 import '../models/device_stats.dart' show formatBytes;
 import '../models/lead_state.dart';
+import '../widgets/carbon_diff_stat.dart' show CarbonDiffStat;
+import 'custom_instructions.dart' show kCustomInstructionsMax;
 import 'lead_status_bar_strings.dart'
     show leadStatusAnswered, leadStatusToReview;
 
@@ -735,6 +737,70 @@ const String kLeadUnavailableNotYet =
 const String kLeadUnavailableNoReadOnly =
     "Can't be the orchestrator: its read-only setup couldn't be confirmed. The orchestrator can still use it for the work.";
 
+// ---- Custom instructions ---------------------------------------------------
+
+const String kCustomInstructions = 'Custom instructions';
+const String kCustomInstructionsRowEmpty =
+    'Say once how you like to work, for every project on this machine.';
+const String kCustomInstructionsRowFailed = "Couldn't read them.";
+const String kCustomInstructionsReading = 'Reading your custom instructions';
+const String kCustomInstructionsIntro =
+    'The orchestrator reads this in every project on this machine. What you say in a chat wins over it.';
+const String kCustomInstructionsField = 'In your words';
+const String kCustomInstructionsLimits =
+    "It doesn't start work, or approve a merge, push or pull request.";
+const String kCustomInstructionsExample =
+    'For example: talk big changes through first, review after each piece, one pull request at the end.';
+String customInstructionsCount(int n) =>
+    '${CarbonDiffStat.formatCount(n)}/${CarbonDiffStat.formatCount(kCustomInstructionsMax)}';
+String customInstructionsOver(int n) => n == 1
+    ? '1 character over the limit. Shorten it to save.'
+    : '${CarbonDiffStat.formatCount(n)} characters over the limit. Shorten it to save.';
+const String kCustomInstructionsSaved = 'Custom instructions saved';
+const String kCustomInstructionsUnsupported =
+    "This machine's Antgrid can't keep custom instructions. Update it to use them.";
+const String kCustomInstructionsDiscard = 'Discard changes';
+const String kCustomInstructionsDiscardBody = "What you wrote isn't saved yet.";
+const String kCustomInstructionsKeepEditing = 'Keep editing';
+const String kCustomInstructionsChangedTitle = 'Changed somewhere else';
+const String kCustomInstructionsChangedBody =
+    'A new version was saved while you were editing. Choose the one to keep.';
+const String kCustomInstructionsTheirs = 'Saved version';
+const String kCustomInstructionsTheirsEmpty = 'The saved version is empty.';
+const String kCustomInstructionsMine = 'Your version';
+const String kCustomInstructionsUseTheirs = 'Use saved version';
+const String kCustomInstructionsKeepMine = 'Keep your version';
+
+// [machine] opens a sentence in the ones below: "Studio PC", "This computer".
+String customInstructionsOffline(String machine) =>
+    "$machine isn't connected. You can save when it's back.";
+String customInstructionsConnecting(String machine) =>
+    "$machine is still connecting. You can save once it's connected.";
+String customInstructionsNotConnected(String machine) =>
+    "$machine isn't connected. Connect it to see your custom instructions.";
+String customInstructionsNoAnswer(String machine) =>
+    "$machine didn't answer. Try again.";
+String customInstructionsSaveNoAnswer(String machine) =>
+    "$machine didn't answer, so your text may not be saved. Try again.";
+String customInstructionsUnreadable(String machine) =>
+    "$machine couldn't read its saved custom instructions. Try again.";
+String customInstructionsSaveUnreadable(String machine) =>
+    "$machine couldn't read its saved version, so yours wasn't saved over it. Try again.";
+String customInstructionsForbidden(String machine) =>
+    "Remote access is off on $machine, or this device isn't allowed there.";
+const String kCustomInstructionsReadFailed =
+    "Couldn't read your custom instructions. Try again.";
+const String kCustomInstructionsSaveFailed =
+    "Couldn't save your custom instructions. Try again.";
+
+// In the orchestrator's chat, where it was given them.
+const String kCustomInstructionsGiven = 'Read your custom instructions';
+const String kCustomInstructionsGivenChanged =
+    'Read your changed custom instructions';
+const String kCustomInstructionsNowEmpty = 'Custom instructions are now empty';
+const String kCustomInstructionsView = 'View';
+const String kCustomInstructionsViewAria = 'View custom instructions';
+
 // ---- A new Lead's chat -----------------------------------------------------
 
 const String kLeadReadyHeading = 'The orchestrator is ready';
@@ -928,6 +994,7 @@ const String kLeadDecisionUndo = 'Undo';
 const String kLeadDecisionMakeProject = 'For every task';
 const String kLeadDecisionPickTask = 'Only for a task…';
 const String kLeadDecisionMoveToTask = 'Move to a task…';
+const String kLeadDecisionEveryProject = 'For every project…';
 const String kLeadDecisionUndoneTag = 'Undone';
 const String kLeadDecisionRemovedTag = 'Removed';
 const String kLeadDecisionReplacedTag = 'Replaced';

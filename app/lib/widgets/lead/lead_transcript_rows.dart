@@ -25,9 +25,11 @@ import '../../providers/project_index.dart' show projectGroupsProvider;
 import '../../providers/sessions.dart' show freshSessionsStateProvider;
 import '../../providers/pending_lead_task.dart';
 import '../../services/app_settings_service.dart';
+import '../../util/detached.dart';
 import '../agent_transcript_view.dart';
 import '../transcript/composer_override.dart';
 import '../transcript/transcript_rows.dart';
+import 'custom_instructions_editor.dart';
 import 'lead_todo_changes_card.dart';
 import 'lead_chat_rows.dart';
 import 'lead_close_dialog.dart' show showLeadCloseFlow;
@@ -69,6 +71,7 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowStartedFresh, _startedFreshRow);
   registerTranscriptRowBuilder(kLeadRowStopped, _stoppedRow);
   registerTranscriptRowBuilder(kLeadRowCompacting, _compactingRow);
+  registerTranscriptRowBuilder(kLeadRowInstructions, _instructionsRow);
   registerTranscriptReplyMenu(
     kLeadReplyMenu,
     (target) =>
@@ -240,6 +243,43 @@ Widget _compactingRow(BuildContext context, String sessionId, Object payload) {
       style: t.typography.body.copyWith(color: t.colors.textSecondary),
     ),
   );
+}
+
+Widget _instructionsRow(
+  BuildContext context,
+  String sessionId,
+  Object payload,
+) => _band(_InstructionsLine(given: payload as LeadInstructionsGiven));
+
+/// Where the orchestrator was given the user's custom instructions. The copy
+/// itself is not shown: the text is the user's own, and View opens it.
+class _InstructionsLine extends ConsumerWidget {
+  const _InstructionsLine({required this.given});
+
+  final LeadInstructionsGiven given;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final target = given == LeadInstructionsGiven.cleared
+        ? null
+        : ref.watch(focusedInstructionsTargetProvider);
+    return LeadLinkCaption(
+      text: switch (given) {
+        LeadInstructionsGiven.read => kCustomInstructionsGiven,
+        LeadInstructionsGiven.changed => kCustomInstructionsGivenChanged,
+        LeadInstructionsGiven.cleared => kCustomInstructionsNowEmpty,
+      },
+      linkLabel: kCustomInstructionsView,
+      linkSemanticLabel: kCustomInstructionsViewAria,
+      onPressed: target == null
+          ? null
+          : () => detached(
+              'LeadTranscript',
+              'open custom instructions failed',
+              () => openCustomInstructions(context, target: target),
+            ),
+    );
+  }
 }
 
 /// Per session: the last merged rows and the same rows led by the ready card,
@@ -697,6 +737,7 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });
+    keepLeadDecisionInstructions(ref);
     return LeadViewLease(
       child: _LeadDrafts(
         drafts: ref.watch(leadDraftsProvider).answersFor(widget.sessionId),

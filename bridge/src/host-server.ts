@@ -108,6 +108,7 @@ import { SchedulerRequestSchemas } from "./scheduler/requests";
 import { SchedulerInvalidCronError, nextOccurrences, resolveRunAt, schedulerErrorCode } from "./scheduler/cron";
 import { MemoryError } from "antgrid-memory";
 import { HostMemory, memoryFailure, type SessionWithoutMemory } from "./memory";
+import { CustomInstructionsError, customInstructionsFailure, runCustomInstructionsRequest } from "./custom-instructions";
 import { GitScheduler } from "./git-scheduler";
 
 const SessionsListParams = z.object({
@@ -1840,17 +1841,36 @@ export class HostServer {
     }
   }
 
+  /** The gate on a phone's read or change of this machine's own stores. Returns
+   *  the synchronous half, to be run again at the moment of use: the lease or
+   *  the remote-access switch can change while the account check is pending. */
+  private async authorizeNativeApp(peerId: string | undefined, refuse: (message: string) => Error): Promise<() => void> {
+    const validate = () => {
+      if (!peerId || !this.controlPlaneRelay?.isPeerAuthorized?.(peerId) || !this.remoteAccessPolicy.isEnabled()) {
+        throw refuse("An authorized native machine connection with remote access enabled is required.");
+      }
+    };
+    validate();
+    if (!await this.controlPlaneRelay!.authorizeDevice?.(baseSlotDeviceId(peerId!))) {
+      throw refuse("Device account authorization is unavailable.");
+    }
+    return validate;
+  }
+
+  async handleCustomInstructionsRpc(req: RpcRequest, peerId?: string): Promise<AbMessage> {
+    try {
+      const validate = await this.authorizeNativeApp(peerId, (message) => new CustomInstructionsError("FORBIDDEN", message));
+      validate();
+      const result = runCustomInstructionsRequest(resolveAbDir(), req.params);
+      return createMessage("response", { requestId: req.requestId, ok: true, result });
+    } catch (error) {
+      return createMessage("response", { requestId: req.requestId, ok: false, error: customInstructionsFailure(error) });
+    }
+  }
+
   async handleMemoryRpc(req: RpcRequest, peerId?: string): Promise<AbMessage> {
     try {
-      const validate = () => {
-        if (!peerId || !this.controlPlaneRelay?.isPeerAuthorized?.(peerId) || !this.remoteAccessPolicy.isEnabled()) {
-          throw new MemoryError("FORBIDDEN", "An authorized native machine connection with remote access enabled is required.");
-        }
-      };
-      validate();
-      if (!await this.controlPlaneRelay!.authorizeDevice?.(baseSlotDeviceId(peerId!))) {
-        throw new MemoryError("FORBIDDEN", "Device account authorization is unavailable.");
-      }
+      const validate = await this.authorizeNativeApp(peerId, (message) => new MemoryError("FORBIDDEN", message));
       const result = await this.memory.execute(() => { validate(); return { actor: "app" }; }, req.params);
       return createMessage("response", { requestId: req.requestId, ok: true, result });
     } catch (error) {
@@ -1906,6 +1926,11 @@ export class HostServer {
     if (msg.type === "request") {
       if (msg.method === "memory.request") {
         void this.handleMemoryRpc(msg, peerId)
+          .then((res) => this.answerAsker(res, channel, bus, peerId));
+        return;
+      }
+      if (msg.method === "customInstructions.request") {
+        void this.handleCustomInstructionsRpc(msg, peerId)
           .then((res) => this.answerAsker(res, channel, bus, peerId));
         return;
       }
@@ -2714,6 +2739,13 @@ export class HostServer {
           return { id: req.id, ok: true, type: req.type, result: await this.memory.execute(() => ({ actor: "app" }), req.request) };
         } catch (error) {
           return { id: req.id, ok: false, error: memoryFailure(error) };
+        }
+      }
+      case "custom-instructions:request": {
+        try {
+          return { id: req.id, ok: true, type: req.type, result: runCustomInstructionsRequest(resolveAbDir(), req.request) };
+        } catch (error) {
+          return { id: req.id, ok: false, error: customInstructionsFailure(error) };
         }
       }
       case "scheduler:request": {

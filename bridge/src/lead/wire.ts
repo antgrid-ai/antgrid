@@ -49,6 +49,8 @@ const WIRE_LEFT_OUT_MAX = 20;
 const WIRE_CHANGE_SETS_MAX = 5;
 const WIRE_DROPPED_MAX = 20;
 const WIRE_PLAN_TITLES_MAX = 30;
+/** The task ids a message keeps when the frame is too big. */
+const ALSO_TASKS_KEPT = 5;
 
 /** The first words of a message, for the task card's anchor line. The app adds the ellipsis. */
 export function firstWords(text: string): string {
@@ -250,6 +252,9 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
       f = todos({ items });
     }
   }
+
+  // A rule cited by every task would otherwise cost the tasks their goals.
+  if (over(f)) f = { ...f, userMessages: f.userMessages.map((m) => ((m.alsoTaskIds?.length ?? 0) > ALSO_TASKS_KEPT ? { ...m, alsoTaskIds: m.alsoTaskIds!.slice(-ALSO_TASKS_KEPT) } : m)) };
 
   if (!over(f)) return f;
   let size = byteSize(f);

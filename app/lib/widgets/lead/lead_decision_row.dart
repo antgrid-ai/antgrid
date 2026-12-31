@@ -4,9 +4,66 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/custom_instructions.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/memory.dart' show MemoryTarget;
+import '../../providers/custom_instructions.dart';
+import '../../util/detached.dart';
+import 'custom_instructions_editor.dart';
+
+bool _offersEveryProject(LeadDecisionModel decision) =>
+    decision.isLive && decision.scope != LeadDecisionScope.task;
+
+/// Holds the read [leadDecisionInstructionsTarget] rests on while a chat has a
+/// decision that needs it. The chat drops the rows that scroll out of view, so
+/// each one coming back would ask the machine again.
+void keepLeadDecisionInstructions(WidgetRef ref) {
+  final wanted = ref.watch(
+    focusedLeadStateProvider.select(
+      (state) => state?.decisions.any(_offersEveryProject) ?? false,
+    ),
+  );
+  final target = wanted ? ref.watch(focusedInstructionsTargetProvider) : null;
+  if (target != null) ref.listen(customInstructionsProvider(target), (_, _) {});
+}
+
+/// Where [decision] can be said once for every project: null while it does not
+/// hold, for one about a single task, and on a machine not known to keep
+/// custom instructions.
+MemoryTarget? leadDecisionInstructionsTarget(
+  WidgetRef ref,
+  LeadDecisionModel decision,
+) {
+  if (!_offersEveryProject(decision)) return null;
+  final target = ref.watch(focusedInstructionsTargetProvider);
+  if (target == null) return null;
+  final kept = ref.watch(
+    customInstructionsProvider(
+      target,
+    ).select((read) => read.value is CustomInstructionsLoaded),
+  );
+  return kept ? target : null;
+}
+
+/// Opens the custom instructions with [decision] added in the user's own words.
+/// The decision itself stays.
+void openLeadDecisionInstructions(
+  BuildContext context,
+  MemoryTarget target,
+  LeadDecisionModel decision,
+) => detached(
+  'LeadDecision',
+  'open custom instructions failed',
+  () => openCustomInstructions(
+    context,
+    target: target,
+    append: decision.quoteClipped || decision.quote.trim().isEmpty
+        ? decision.text
+        : decision.quote,
+  ),
+);
 
 /// The tasks a decision can be pinned to: everything not yet done or
 /// cancelled.
@@ -36,6 +93,10 @@ void showLeadDecisionTaskMenu(
       ),
   ]);
 }
+
+/// Narrower than this, a third link would leave the text of a decision no room
+/// beside it.
+const double _kThreeLinksBesideMinWidth = 600;
 
 /// The one line the lead writes into its chat when a decision is recorded,
 /// with the controls to widen, narrow or undo it while it still holds.
@@ -106,6 +167,7 @@ class _LeadDecisionChatRowState extends ConsumerState<LeadDecisionChatRow> {
       style: t.typography.body.copyWith(color: c.textSecondary),
     );
     final tag = _tag();
+    final everyProject = leadDecisionInstructionsTarget(ref, d);
     final Widget actions;
     if (!d.isLive) {
       actions = tag == null
@@ -130,6 +192,16 @@ class _LeadDecisionChatRowState extends ConsumerState<LeadDecisionChatRow> {
                 onPressed: _flip,
               ),
             ),
+          if (everyProject != null)
+            _TapTarget(
+              child: CarbonLink(
+                label: kLeadDecisionEveryProject,
+                size: CarbonLinkSize.small,
+                button: true,
+                onPressed: () =>
+                    openLeadDecisionInstructions(context, everyProject, d),
+              ),
+            ),
           _TapTarget(
             child: CarbonLink(
               label: kLeadDecisionUndo,
@@ -143,20 +215,26 @@ class _LeadDecisionChatRowState extends ConsumerState<LeadDecisionChatRow> {
         ],
       );
     }
-    if (t.isTouch) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [text, actions],
-      );
-    }
-    return Row(
+    final below = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [text, actions],
+    );
+    if (t.isTouch) return below;
+    final beside = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(child: text),
         const SizedBox(width: CarbonSpacing.spacing04),
         actions,
       ],
+    );
+    if (everyProject == null || d.scope == LeadDecisionScope.lead) {
+      return beside;
+    }
+    return LayoutBuilder(
+      builder: (context, box) =>
+          box.maxWidth < _kThreeLinksBesideMinWidth ? below : beside,
     );
   }
 }

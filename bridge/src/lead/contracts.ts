@@ -415,7 +415,7 @@ export const UserMessageSchema = z.object({
   trimmed: z.boolean().optional(),
   triage: LeadMessageTriageSchema.optional(),
   /** Further tasks that cite this message; the primary stays in `taskId`. */
-  alsoTaskIds: z.array(Id).max(5).optional(),
+  alsoTaskIds: z.array(Id).max(MAX_TASKS_STORED).optional(),
   /** Display data for an answer row; never part of `text`. */
   answerTo: z.object({ needsYouId: Id, question: Str(1, 200) }).optional(),
 });
@@ -440,6 +440,31 @@ export function decisionSource(m: Pick<UserMessage, "trimmed" | "via">): boolean
 
 export function citesTask(m: Pick<UserMessage, "taskId" | "alsoTaskIds">, taskId: string): boolean {
   return m.taskId === taskId || (m.alsoTaskIds ?? []).includes(taskId);
+}
+
+/** True while a live decision for every task rests on this message. */
+export function backsProjectDecision(state: Pick<LeadStoreState, "decisions">, messageId: string): boolean {
+  return state.decisions.some((d) => d.state === "live" && d.scope === "project" && d.sourceMessageId === messageId);
+}
+
+/** Another task already holds this message by the owner's choice, so the Lead may not share it. */
+export function heldByOwnerElsewhere(state: Pick<LeadStoreState, "tasks">, m: UserMessage, taskId: string | undefined): { title: string } | undefined {
+  if (m.taskId === null || m.binding === "lead" || (taskId !== undefined && citesTask(m, taskId))) return undefined;
+  return state.tasks.find((t) => t.id === m.taskId) ?? { title: "another task" };
+}
+
+/** Joins a message to a task the Lead chose. Mutates: callers run it on a store
+ *  draft, after {@link heldByOwnerElsewhere} has let the message through. */
+export function citeMessage(state: Pick<LeadStoreState, "tasks">, m: UserMessage, taskId: string): void {
+  if (citesTask(m, taskId)) return;
+  if (m.taskId === null) {
+    m.taskId = taskId;
+    m.binding = "lead";
+    return;
+  }
+  // Without the tasks the store has dropped, the list of a rule cited for months stays inside its schema's cap.
+  const kept = (m.alsoTaskIds ?? []).filter((id) => state.tasks.some((t) => t.id === id));
+  m.alsoTaskIds = [...kept, taskId];
 }
 
 /** Mutates: callers run it on a store draft. Promoting an extra task keeps the
@@ -962,6 +987,9 @@ export const LeadDecisionSchema = z.object({
   scope: LeadDecisionScopeSchema,
   /** Null for project scope, and for a task-scope decision not on a task yet. */
   taskId: Id.nullable(),
+  /** Its message is on another task. It still moves with that message, which is not
+   *  cited for this task: a citation would lift the message's commands here too. */
+  followsMessage: z.literal(true).optional(),
   scopeQuote: z.string().min(1).max(200).optional(),
   scopeBy: z.enum(["lead", "user"]),
   state: LeadDecisionStateSchema,
@@ -1115,6 +1143,8 @@ export const LeadStoreStateSchema = z.object({
       freshFrom: Id.optional(),
       /** When the conversation now held was started fresh. Apart from `openedAt`, which a tool switch moves. */
       freshAt: Ms.optional(),
+      /** Which copy of the user's custom instructions this conversation was given: its revision, "none" once it was told they are gone, or "lost" when it may no longer hold the copy. Absent when it was given none. */
+      customInstructionsRead: z.string().max(64).optional(),
       closedAt: Ms.optional(),
       unavailable: z
         .object({
@@ -1831,7 +1861,7 @@ export const LeadUserMessageWire = z.object({
   via: z.enum(USER_MESSAGE_WIRE_VIA),
   preview: z.string().max(USER_MESSAGE_PREVIEW_MAX + 1),
   triage: LeadMessageTriageSchema.optional(),
-  alsoTaskIds: z.array(Id).max(5).optional(),
+  alsoTaskIds: z.array(Id).max(MAX_TASKS_STORED).optional(),
   answerTo: z.object({ needsYouId: Id, question: Str(1, 200) }).optional(),
 });
 export type LeadUserMessageWire = z.infer<typeof LeadUserMessageWire>;
@@ -2334,6 +2364,10 @@ export interface LeadServiceApi {
   onWorkerTurnEnd(sessionId: string, info: WorkerTurnEndInfo): void;
   /** The Lead's own turn is ending; a question held for it goes to the user if it was read and not answered. */
   onLeadTurnEnding(sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void;
+  /** The Lead's vendor rewrote its context, so what it was told once may be gone. */
+  onLeadCompacted(sessionId: string): void;
+  /** The Lead's row is starting on an empty vendor conversation, so it holds nothing it was told before. */
+  onLeadConversationStarted(sessionId: string): void;
   onWorkerItem(sessionId: string, at: number): void;
   onWorkerPlan(sessionId: string, entries: ReadonlyArray<{ text: string; status: string }>, at: number): void;
   onWorkerPermissionRequest(sessionId: string, req: WorkerPermissionInfo): "held";

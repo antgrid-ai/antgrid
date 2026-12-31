@@ -7,15 +7,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
 import '../demo/demo_identity.dart' show kDemoMachineName;
+import '../lead/custom_instructions.dart';
 import '../lead/lead_strings.dart';
 import '../lead/open_lead.dart';
 import '../models/agent_descriptor.dart';
 import '../models/lead_advert.dart';
 import '../models/lead_state.dart';
+import '../models/memory.dart' show MemoryTarget;
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
 import '../providers/account_machines.dart';
 import '../providers/agent_catalog.dart' show agentCatalogProvider;
+import '../providers/control_plane.dart' show RefreshRef;
+import '../providers/custom_instructions.dart';
 import '../providers/demo_mode.dart';
 import '../providers/lead.dart';
 import '../providers/lead_sidebar.dart' show leadMemberName;
@@ -24,8 +28,11 @@ import '../providers/link_status.dart';
 import '../providers/project_index.dart';
 import '../providers/projects.dart' show projectsProvider;
 import '../providers/ui_attention_providers.dart';
+import '../util/detached.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/carbon_machine_selector.dart';
+import '../widgets/lead/custom_instructions_editor.dart';
+import '../widgets/lead/lead_row_press.dart';
 import '../widgets/lead/lead_start_button.dart';
 import '../widgets/new_session/launch_pad_header.dart' show launchPadHeadingStyle;
 
@@ -226,6 +233,11 @@ class LeadsScreen extends ConsumerWidget {
               style: t.typography.body.copyWith(color: t.colors.textSecondary),
             ),
             const SizedBox(height: CarbonSpacing.spacing06),
+            if (!demo && machines.isNotEmpty && connected && supported)
+              CustomInstructionsRow(
+                key: ValueKey('custom-instructions:$machineKey'),
+                target: MemoryTarget.machine(machineId: target),
+              ),
             if (connecting && machines.isNotEmpty)
               CarbonInlineLoading(
                 status: CarbonInlineLoadingStatus.active,
@@ -251,6 +263,109 @@ class LeadsScreen extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// What the user wrote for every project on [target]'s machine, at a glance.
+/// Nothing until the machine has answered, or when its bridge has no such text.
+class CustomInstructionsRow extends ConsumerWidget {
+  const CustomInstructionsRow({super.key, required this.target});
+
+  final MemoryTarget target;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final read = ref.watch(customInstructionsProvider(target));
+    final label = Text(
+      kCustomInstructions,
+      style: t.typography.heading.copyWith(color: t.colors.textPrimary),
+    );
+
+    final Widget body;
+    if (read.hasError) {
+      body = Padding(
+        padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing04),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            label,
+            const SizedBox(height: CarbonSpacing.spacing02),
+            CarbonInlineLoading(
+              status: read.isLoading
+                  ? CarbonInlineLoadingStatus.active
+                  : CarbonInlineLoadingStatus.error,
+              description: read.isLoading
+                  ? kCustomInstructionsReading
+                  : kCustomInstructionsRowFailed,
+              retryLabel: kLeadTryAgain,
+              onRetry: () => detached(
+                'LeadsScreen',
+                'read custom instructions again failed',
+                () => retryCustomInstructions(RefreshRef.of(ref), target),
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (read.value case CustomInstructionsLoaded(:final current)) {
+      final preview = current.preview;
+      final line = preview.isEmpty ? kCustomInstructionsRowEmpty : preview;
+      body = CarbonInteraction(
+        onPressed: () => detached(
+          'LeadsScreen',
+          'open custom instructions failed',
+          () => openCustomInstructions(context, target: target),
+        ),
+        label: '$kCustomInstructions, $line',
+        excludeChildSemantics: true,
+        builder: (context, state, child) =>
+            LeadRowSurface(state: state, child: child!),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            vertical: CarbonSpacing.spacing04,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    label,
+                    Text(
+                      line,
+                      style: t.typography.body.copyWith(
+                        color: t.colors.textSecondary,
+                      ),
+                      maxLines: preview.isEmpty ? null : 1,
+                      overflow: preview.isEmpty ? null : TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: CarbonSpacing.spacing05),
+              CarbonIcon(
+                CarbonIcons.chevronRight,
+                color: t.colors.iconSecondary,
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      return const SizedBox.shrink();
+    }
+    final rule = BorderSide(color: t.borderSubtle(1));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing06),
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(border: Border(top: rule, bottom: rule)),
+        child: body,
+      ),
     );
   }
 }

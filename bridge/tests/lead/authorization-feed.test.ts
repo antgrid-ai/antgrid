@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { LeadTaskSchema, authorizes, type LeadTask, type UserMessage } from "../../src/lead/contracts";
 import { taskAuthorization } from "../../src/lead/task-authorization";
-import { LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
+import { LOCAL, draftTask, makeRig, openLeadRow, until, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -116,6 +116,18 @@ test("a decision whose quote looks like a command lifts nothing", async () => {
   });
   await rig.call(id, "record_decision", { taskId, text: "reset hard when needed", quote: GRANT, userMessageId: answer });
   expect(authOf(rig, taskId)).toBe(0);
+});
+
+test("a decision recorded from a message on another task lifts nothing for its own", async () => {
+  rig = makeRig();
+  const { id, taskId } = await startedTask(rig);
+  const { taskId: other } = await draftTask(rig, id, 2);
+  const said = await rig.svc.request({ kind: "say", text: `Keep the old API. ${GRANT}` } as never, LOCAL);
+  const userMessageId = String(said.messageId);
+  await rig.call(id, "triage_message", { userMessageId, outcome: "follow_up", taskIds: [taskId] });
+  expect(authOf(rig, taskId)).toBeGreaterThan(0);
+  expect((await rig.call(id, "record_decision", { taskId: other, text: "Keep the old API", quote: "Keep the old API", userMessageId })).ok).toBe(true);
+  expect(authOf(rig, other)).toBe(0);
 });
 
 test("a message the lead also cites lifts for the second task, and not after Try again", () => {

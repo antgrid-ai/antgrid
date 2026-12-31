@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MemoryRequestRecordSchema } from "antgrid-memory";
 import { LOG_LEVELS } from "./logger";
 import type { AgentDescriptor, SessionEntry } from "./protocol";
+import { CustomInstructionsRequestSchema } from "./custom-instructions";
 import type { BranchRemoteStatus } from "./git-branches";
 import type { DeviceStats } from "./device-stats";
 import type { SessionBusGrants } from "antgrid-wire";
@@ -11,6 +12,7 @@ import { MAX_CAPABILITY_CARD_PROJECTS, type OsCard, type RepoCard } from "./capa
 
 export const ControlRequestSchema = z.discriminatedUnion("type", [
   z.object({ id: z.string().min(1), type: z.literal("memory:request"), request: MemoryRequestRecordSchema }),
+  z.object({ id: z.string().min(1), type: z.literal("custom-instructions:request"), request: CustomInstructionsRequestSchema }),
   z.object({ id: z.string().min(1), type: z.literal("scheduler:request"), method: z.string().startsWith("scheduler."), params: z.unknown().optional() }),
   z.object({ id: z.string().min(1), type: z.literal("project:list") }),
   z.object({ id: z.string().min(1), type: z.literal("project:resolve"), folder: z.string().min(1) }),
@@ -271,6 +273,7 @@ export interface ConnectInfo {
 export type ControlResponse =
   | { id: string; ok: true; type: "scheduler:request"; result: unknown }
   | { id: string; ok: true; type: "memory:request"; result: unknown }
+  | { id: string; ok: true; type: "custom-instructions:request"; result: unknown }
   | { id: string; ok: true; type: "project:list"; projects: ProjectSummary[] }
   | {
       id: string; ok: true; type: "project:resolve"; projectId: string; repoPath: string;

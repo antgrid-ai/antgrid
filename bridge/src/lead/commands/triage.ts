@@ -5,7 +5,9 @@
 import {
   isFinished,
   LeadRefusal,
+  citeMessage,
   citesTask,
+  heldByOwnerElsewhere,
   uncite,
   type LeadMessageTriage,
   type LeadStoreState,
@@ -18,6 +20,7 @@ import { releaseTaskDecisions } from "./decisions";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { sendThroughGate } from "./workers";
 import {
+  draftStillAsked,
   findTask,
   heldForSignIn,
   hist,
@@ -61,23 +64,12 @@ export function setTriage(
 }
 
 /** Joins a message to a task the Lead chose, never moving one the owner placed. */
-function citeFor(m: UserMessage, task: LeadTask, taskTitle: (id: string) => string | undefined): void {
-  if (m.taskId === null) {
-    m.taskId = task.id;
-    m.binding = "lead";
-    return;
+function citeFor(d: LeadStoreState, m: UserMessage, task: LeadTask): void {
+  const held = heldByOwnerElsewhere(d, m, task.id);
+  if (held) {
+    throw new LeadRefusal("MESSAGE_NOT_BOUND", `The user put this message on task "${held.title}". Leave it there, or ask the user.`);
   }
-  if (citesTask(m, task.id)) return;
-  if (m.binding !== "lead") {
-    throw new LeadRefusal(
-      "MESSAGE_NOT_BOUND",
-      `The user put this message on task "${taskTitle(m.taskId) ?? "another task"}". Leave it there, or ask the user.`,
-    );
-  }
-  if ((m.alsoTaskIds ?? []).length >= 5) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
-  }
-  m.alsoTaskIds = [...(m.alsoTaskIds ?? []), task.id];
+  citeMessage(d, m, task.id);
 }
 
 /** Why one of a task's running agents cannot take a line from the owner right
@@ -172,7 +164,7 @@ export async function triageMessage(
       for (const t of tasks) {
         unfinishedForGoal(t);
       }
-      for (const t of tasks) citeFor(m, t, (id) => d.tasks.find((x) => x.id === id)?.title);
+      for (const t of tasks) citeFor(d, m, t);
     }
     // A discussion or new ask may name tasks for display; only a follow-up or new goal binds.
     setTriage(d, m, i.outcome, taskIds, i.assumed, ctx.now());
@@ -231,7 +223,7 @@ export async function notThis(ctx: LeadCtx, actor: Actor, a: { userMessageId: st
       for (const t of cited) {
         uncite(m, t.id);
         ctx.idleTold.delete(t.id);
-        if (t.state === "draft" && !d.userMessages.some((x) => citesTask(x, t.id))) {
+        if (t.state === "draft" && !draftStillAsked(d, t)) {
           releaseTaskDecisions(d, t.id);
           resolveLeadQuestionsFor(d, at, t.id);
           d.tasks = d.tasks.filter((x) => x.id !== t.id);

@@ -443,6 +443,21 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   its own sends) are the Lead's tool path and do not depend on the shell. A Lead that does not
   start in an accepted posture (no edit tools, no bus server, Lead server present, mode Auto or
   Default; a Codex thread read-only) is not started.
+- **A Lead reads no instruction files.** `CLAUDE.md` and `AGENTS.md` are written for the agents that
+  change code, and those still read them. Claude gets `claudeMdExcludes`, Codex
+  `project_doc_max_bytes: 0`. Two files have no off switch in the vendor CLIs and still load: a
+  managed `CLAUDE.md`, and Codex's own `~/.codex/AGENTS.md`.
+- **Custom instructions reach only the Lead, and authorize nothing.** The user's text
+  (`src/custom-instructions.ts`, one file per machine, read on every use) is added to a Lead line
+  as it is handed over. It is never stored in the outbox, a user message or `taskAuthorization`,
+  and never shown to a worker or logged. An unreadable file is not an empty text: it is neither
+  reported as removed nor written over. `lead.customInstructionsRead` records the copy this
+  conversation has read, so anything new that gives the Lead a fresh conversation must clear it.
+  The phone RPC passes the same gate as Memory's (`authorizeNativeApp`). The length limit is
+  mirrored by hand as `kCustomInstructionsMax` in `app/lib/lead/custom_instructions.dart`.
+- **A user message may back any number of tasks, except one the user put on a task.** That one
+  backs no other (`heldByOwnerElsewhere`), whichever tool asks. A message behind a live project
+  decision is never evicted or cut while the decision lives.
 - **A Lead permission request is a Lead card.** A request the Lead's vendor raises (a
   command its Auto judgment or Codex's reviewer leaves to a person, or any call outside the
   allowlist in Default) becomes an approval of kind `lead_prompt`: `taskId` null, `workerId` the

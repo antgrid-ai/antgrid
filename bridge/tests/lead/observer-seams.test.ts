@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { LeadService } from "../../src/lead/service";
 import { createLeadStateEmitter } from "../../src/lead/core-binding";
+import { createTranscriptReplay } from "../../src/protocol";
 import { bootCore, createMessage, type CoreRig } from "./core-rig";
 
 const ON = { ANTGRID_LEAD: "1" };
@@ -214,6 +215,34 @@ describe("lead observers in the core", () => {
     await rig.manager().start("p1");
     await rig.waitFor(() => rig!.chats.get("p1") !== first, "a fresh driver");
     expect(rig.manager().list(true).find((e) => e.id === "p1")?.running).toBe(true);
+  });
+
+  test("the current lead's compaction item reaches onLeadCompacted; a worker's, a replayed one and another item do not", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "L1", role: "lead" }, { id: "w1", leadTaskId: "t1" }] });
+    spyOn(rig.core.lead!, "isCurrentLeadRow").mockImplementation((id: string) => id === "L1");
+    const chat = await rig.startChat("L1");
+    const worker = await rig.startChat("w1");
+    const seen = spyOn(rig.core.lead!, "onLeadCompacted").mockImplementation(() => {});
+    const item = (sessionId: string, kind: "compaction" | "reasoning") => createMessage("agent:item-added", {
+      sessionId, turnId: "t1", itemId: "i1", item: { itemId: "i1", kind, ...(kind === "reasoning" ? { text: "hm" } : {}) },
+    });
+    worker.send(item("w1", "compaction"));
+    chat.send(createTranscriptReplay("L1", [item("L1", "compaction")])!);
+    chat.send(item("L1", "reasoning"));
+    expect(seen).not.toHaveBeenCalled();
+    chat.send(item("L1", "compaction"));
+    expect(seen.mock.calls).toEqual([["L1"]]);
+    expect(rig.sent.some((m) => m.type === "agent:item-added" && m.sessionId === "L1" && m.item.kind === "compaction")).toBe(true);
+  });
+
+  test("only the current lead starting without a conversation to resume reaches onLeadConversationStarted", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "L1", role: "lead" }, { id: "w1", leadTaskId: "t1" }] });
+    spyOn(rig.core.lead!, "isCurrentLeadRow").mockImplementation((id: string) => id === "L1");
+    const seen = spyOn(rig.core.lead!, "onLeadConversationStarted").mockImplementation(() => {});
+    await rig.startChat("w1");
+    expect(seen).not.toHaveBeenCalled();
+    await rig.startChat("L1");
+    expect(seen.mock.calls).toEqual([["L1"]]);
   });
 
   test("the lead's own agent exiting calls onLeadExited with its code", async () => {

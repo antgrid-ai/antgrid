@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import '../models/agent_event.dart';
 import '../models/lead_state.dart';
 import '../widgets/transcript/transcript_rows.dart';
+import 'custom_instructions.dart';
 import 'lead_primary.dart';
 import 'lead_reply_actions.dart';
 import 'lead_user_prefix.dart';
@@ -22,6 +23,7 @@ const kLeadRowSwitched = 'lead.switched';
 const kLeadRowStartedFresh = 'lead.started_fresh';
 const kLeadRowStopped = 'lead.stopped';
 const kLeadRowCompacting = 'lead.compacting';
+const kLeadRowInstructions = 'lead.instructions';
 
 const kLeadReplyMenu = 'lead.reply_menu';
 
@@ -43,6 +45,10 @@ typedef LeadTodosChangesPayload = ({
   LeadStateModel state,
   bool holdsPrimary,
 });
+/// What a [kLeadRowInstructions] row says about the user's custom instructions:
+/// read, read with a text unlike the one before it in the chat, or gone.
+enum LeadInstructionsGiven { read, changed, cleared }
+
 typedef LeadCancelConfirmPayload = ({
   LeadNeedsYouModel needsYou,
   LeadTaskModel task,
@@ -96,6 +102,8 @@ class LeadRowMerger {
   // across merges and the transcript's row cache can reuse its widget.
   final Expando<List<AgentItem>> _stripped = Expando();
 
+  final Expando<CustomInstructionsSplit> _split = Expando();
+
   List<TranscriptRow>? _lastBase;
   LeadStateModel? _lastState;
   bool? _lastRaw;
@@ -122,10 +130,15 @@ class LeadRowMerger {
       text.startsWith(kLeadEventPrefix) ||
       text.startsWith(kLeadQuestionPrefix);
 
+  /// A user row's text without the custom instructions sent with it. Everything
+  /// that looks at how such a row begins has to read this one.
+  CustomInstructionsSplit _ownText(AgentItem item) =>
+      _split[item] ??= splitCustomInstructions(item.text ?? '');
+
   /// Each reply's item id mapped to the user message it answers. Read from
   /// [base], where a delivery hidden from the chat still ends the message's
   /// turn.
-  static Map<String, String> _replyTargets(List<TranscriptRow> base) {
+  Map<String, String> _replyTargets(List<TranscriptRow> base) {
     final targets = <String, String>{};
     String? waiting;
     for (final row in base) {
@@ -134,7 +147,7 @@ class LeadRowMerger {
         // Several queued lines can arrive as one row; the reply is under the
         // last of them. A delivery carries no message id.
         waiting = leadUserMessageIdOf(
-          leadUserMessagesIn(row.item.text ?? '').last,
+          leadUserMessagesIn(_ownText(row.item).text).last,
         );
       } else if (row.isReply && waiting != null) {
         targets[row.item.itemId] = waiting;
@@ -144,8 +157,9 @@ class LeadRowMerger {
     return targets;
   }
 
-  /// Steps 1 and 2: the conversation filter and the prefix strip. [ids] gets
-  /// each user message id mapped to its index in the result.
+  /// Steps 1 and 2: the conversation filter and the strip of what the bridge
+  /// added to a user row, custom instructions becoming a line of their own.
+  /// [ids] gets each user message id mapped to its index in the result.
   List<TranscriptRow> _clean(
     List<TranscriptRow> base,
     bool raw,
@@ -153,12 +167,31 @@ class LeadRowMerger {
   ) {
     final out = <TranscriptRow>[];
     final seen = <String>{};
+    String? lastGiven;
+    void addGiven(AgentItem item, String given) {
+      out.add(
+        TranscriptRow.extension(
+          kLeadRowInstructions,
+          given.isEmpty
+              ? LeadInstructionsGiven.cleared
+              : (lastGiven ?? '').isEmpty || lastGiven == given
+              ? LeadInstructionsGiven.read
+              : LeadInstructionsGiven.changed,
+          key: item.itemId,
+        ),
+      );
+      lastGiven = given;
+    }
+
     for (final row in base) {
       if (!raw && !_isConversation(row)) continue;
       if (row is MessageRowData && row.isUser) {
-        final text = row.item.text ?? '';
+        final (:text, :given) = _ownText(row.item);
         final id = leadUserMessageIdOf(text);
-        if (!raw && _isDelivery(text)) continue;
+        if (!raw && _isDelivery(text)) {
+          if (given != null) addGiven(row.item, given);
+          continue;
+        }
         // The handoff prompt is the bridge's words, not the user's: it shows
         // as the line that says who the Lead took over from.
         final from = raw ? null : leadTakeoverFrom(text);
@@ -171,9 +204,17 @@ class LeadRowMerger {
           );
           continue;
         }
-        if (!raw && id != null) {
+        if (!raw && (id != null || given != null)) {
           final item = row.item;
           final messages = leadUserMessagesIn(text);
+          // A message whose turn failed is sent again with the same copy.
+          if (given != null &&
+              !(given == lastGiven &&
+                  messages.every(
+                    (m) => seen.contains(leadUserMessageIdOf(m)),
+                  ))) {
+            addGiven(item, given);
+          }
           final stripped = _stripped[item] ??= [
             for (final (i, m) in messages.indexed)
               item.copyWith(
@@ -182,10 +223,12 @@ class LeadRowMerger {
               ),
           ];
           for (final (i, m) in messages.indexed) {
-            final messageId = leadUserMessageIdOf(m)!;
-            // A requeued line is injected again under the same prefix.
-            if (!seen.add(messageId)) continue;
-            ids?.putIfAbsent(messageId, () => out.length);
+            final messageId = leadUserMessageIdOf(m);
+            if (messageId != null) {
+              // A requeued line is injected again under the same prefix.
+              if (!seen.add(messageId)) continue;
+              ids?.putIfAbsent(messageId, () => out.length);
+            }
             out.add(
               MessageRowData(
                 stripped[i],
@@ -265,14 +308,27 @@ class LeadRowMerger {
       tail--;
     }
 
-    // Where a user row's turn ends: just before the next user message, else
-    // before the tail.
-    int turnEnd(int userIndex) {
+    // The next user message after a user row, else the tail.
+    int nextUser(int userIndex) {
       for (var i = userIndex + 1; i < tail; i++) {
         final r = out[i];
         if (r is MessageRowData && r.isUser) return i;
       }
       return tail;
+    }
+
+    // Where a user row's turn ends: just before the next user message and the
+    // line that belongs to it, else before the tail.
+    int turnEnd(int userIndex) {
+      final next = nextUser(userIndex);
+      if (next == tail) return tail;
+      final (before, message) = (out[next - 1], out[next]);
+      return before is ExtensionRowData &&
+              before.kind == kLeadRowInstructions &&
+              message is MessageRowData &&
+              before.key == message.item.itemId
+          ? next - 1
+          : next;
     }
 
     final insertions = <_Insertion>[];
@@ -375,7 +431,8 @@ class LeadRowMerger {
       // A plan that replaces an earlier one keeps naming the message that
       // first asked; hanging it there would put it above everything the user
       // said since, so one made after the next user message goes by time.
-      if (end < tail && _sentAtOrBefore(out[end], plan.at)) {
+      final next = nextUser(anchorIndex);
+      if (next < tail && _sentAtOrBefore(out[next], plan.at)) {
         timedPlans.add(plan);
         continue;
       }

@@ -389,4 +389,24 @@ void main() {
     );
     expect(current, 'dev');
   });
+
+  test('customInstructionsRequest sends its params under request', () async {
+    final stub = _StubControlServer();
+    await stub.start(
+      handler: (req) => {
+        'id': req['id'],
+        'ok': true,
+        'type': 'custom-instructions:request',
+        'result': {'text': 'Ask first.', 'revision': 'r1'},
+      },
+    );
+    addTearDown(stub.close);
+
+    final client = HostControlClient(port: stub.port, token: 't');
+    addTearDown(client.close);
+    final result = await client.customInstructionsRequest({'op': 'get'});
+    expect(stub.lastBody!['type'], 'custom-instructions:request');
+    expect(stub.lastBody!['request'], {'op': 'get'});
+    expect(result, {'text': 'Ask first.', 'revision': 'r1'});
+  });
 }

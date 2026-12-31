@@ -584,16 +584,25 @@ class HostControlClient {
     return payload.cast<String, dynamic>();
   }
 
-  Future<Map<String, dynamic>> memoryRequest(
+  Future<Map<String, dynamic>> memoryRequest(Map<String, dynamic> request) =>
+      _resultOf('memory:request', request);
+
+  /// A host that predates the verb answers `BAD_REQUEST`.
+  Future<Map<String, dynamic>> customInstructionsRequest(
+    Map<String, dynamic> request,
+  ) => _resultOf('custom-instructions:request', request);
+
+  Future<Map<String, dynamic>> _resultOf(
+    String type,
     Map<String, dynamic> request,
   ) async {
     final response = await _post({
-      'type': 'memory:request',
+      'type': type,
       'request': request,
     }, timeout: const Duration(seconds: 15));
     final result = response['result'];
     if (result is! Map) {
-      throw HostControlException('BAD_RESPONSE', 'Malformed memory response');
+      throw HostControlException('BAD_RESPONSE', 'Malformed $type response');
     }
     return result.cast<String, dynamic>();
   }

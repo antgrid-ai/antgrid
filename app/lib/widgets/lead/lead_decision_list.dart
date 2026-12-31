@@ -7,8 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/memory.dart' show MemoryTarget;
 import '../carbon_disclosure_button.dart';
-import 'lead_decision_row.dart' show showLeadDecisionTaskMenu;
+import 'lead_decision_row.dart'
+    show
+        leadDecisionInstructionsTarget,
+        openLeadDecisionInstructions,
+        showLeadDecisionTaskMenu;
 
 /// What a list of decisions can do. [readOnly] shows them on a draft card,
 /// where nothing is approved or changed by the list.
@@ -113,7 +118,7 @@ class _ItemState extends ConsumerState<_Item> {
     _ => null,
   };
 
-  void _openMenu() {
+  void _openMenu(MemoryTarget? everyProject) {
     final box = _menuKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.attached) return;
     final at = box.localToGlobal(Offset(0, box.size.height));
@@ -140,6 +145,13 @@ class _ItemState extends ConsumerState<_Item> {
             }
           },
         ),
+      if (everyProject != null)
+        CarbonMenuItem(
+          label: kLeadDecisionEveryProject,
+          onPressed: () {
+            if (mounted) openLeadDecisionInstructions(context, everyProject, d);
+          },
+        ),
       CarbonMenuItem(
         label: kLeadDecisionUndo,
         onPressed: () => unawaited(actions.undoDecision(d.id)),
@@ -158,6 +170,7 @@ class _ItemState extends ConsumerState<_Item> {
     final replacement = widget.replacement;
     final reveal = widget.onReveal;
     final menu = !ended && widget.mode != LeadDecisionListMode.readOnly;
+    final everyProject = menu ? leadDecisionInstructionsTarget(ref, d) : null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing02),
@@ -214,7 +227,7 @@ class _ItemState extends ConsumerState<_Item> {
                 icon: const CarbonIcon(CarbonIcons.overflowMenuVertical),
                 semanticLabel: kLeadDecisionMenuAria,
                 kind: CarbonButtonKind.ghost,
-                onPressed: _openMenu,
+                onPressed: () => _openMenu(everyProject),
               ),
             ),
         ],

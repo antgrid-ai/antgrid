@@ -390,3 +390,14 @@ test("a frame over the limit drops the goals of finished tasks before those of r
   expect(shed.length).toBeGreaterThan(0);
   expect(new Set(shed)).toEqual(new Set(["done"]));
 });
+
+test("a message cited by every task gives up its older task ids before any task gives up its goals", () => {
+  const tasks = fullTasks();
+  const cited = Array.from({ length: 299 }, (_, i) => uuid("66666666", i));
+  const messages = Array.from({ length: 3 }, (_, i) => message({ id: uuid("11111111", i), taskId: tasks[0]!.id, binding: "lead", text: "always", alsoTaskIds: cited } as never));
+  const plain = build(store({ tasks }));
+  const w = build(store({ tasks, userMessages: messages }));
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.tasks.map((t) => (t as { goals: unknown[] }).goals.length)).toEqual(plain.tasks.map((t) => (t as { goals: unknown[] }).goals.length));
+  expect(w.userMessages[0]!.alsoTaskIds).toEqual(cited.slice(-5));
+});

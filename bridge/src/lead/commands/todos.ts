@@ -12,7 +12,9 @@ import {
   MAX_TASK_DEPS,
   USER_TEXT_MAX,
   authorizes,
+  citeMessage,
   citesTask,
+  heldByOwnerElsewhere,
   isAnswered,
   isAnswerNew,
   keepRecentImports,
@@ -553,6 +555,13 @@ export async function proposeTodos(
         }
       }
     });
+    const cited = new Set([...sources.keys(), ...i.items.flatMap((it) => it.goals.map(goalSource))]);
+    for (const id of cited) {
+      const held = id === undefined ? undefined : heldByOwnerElsewhere(d, messageById(d, id), undefined);
+      if (held) {
+        throw new LeadRefusal("MESSAGE_NOT_BOUND", `The user put message ${id} on task "${held.title}"; quote it only there, or ask the user.`);
+      }
+    }
 
     for (const id of i.questionIds ?? []) {
       const row = d.needsYou.find((n) => n.id === id);
@@ -791,13 +800,8 @@ export async function confirmPlan(
         note(task, at, "user_panel", "confirmed", "Confirmed with the plan");
         for (const mid of sources) {
           const m = d.userMessages.find((x) => x.id === mid);
-          if (!m) continue;
-          if (m.taskId === null) {
-            m.taskId = taskId;
-            m.binding = "lead";
-          } else if (!citesTask(m, taskId) && (m.alsoTaskIds ?? []).length < 5) {
-            m.alsoTaskIds = [...(m.alsoTaskIds ?? []), taskId];
-          }
+          // The user may have put it on another task while the plan waited.
+          if (m && !heldByOwnerElsewhere(d, m, taskId)) citeMessage(d, m, taskId);
         }
         adoptDecisions(d, taskId, [...sources], item.decisionIds);
         ids.push(taskId);

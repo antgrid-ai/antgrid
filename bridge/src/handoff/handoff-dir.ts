@@ -13,6 +13,7 @@ import {
   scrollbackEvents,
   writeText,
   type ExcerptMeta,
+  type HandoffEvent,
   type HandoffEventsFn,
   type HandoffOriginalTask,
   type HandoffFile,
@@ -20,6 +21,7 @@ import {
   type HandoffSnapshot,
   type HandoffSnapshotOpts,
 } from "antgrid-agents/handoff";
+import { withoutCustomInstructions } from "../lead/templates";
 import { logger } from "../logger";
 import { ensureHandoffExcluded } from "./git-exclude";
 
@@ -346,7 +348,10 @@ async function writeExcerpt(
   let builder = newBuilder();
   const render = async (events: HandoffEventsFn, forManifest: HandoffManifest, within: AbortSignal, withMeta: ExcerptMeta, readsOwnTranscript: boolean): Promise<string> => {
     builder = newBuilder();
-    await events(outDir, asSnapshot(forManifest), builder.push, within);
+    // The next Lead is given the user's custom instructions anyway, and here
+    // they would crowd out the task and could outlive the user removing them.
+    const sink = (event: HandoffEvent) => builder.push(event.kind === "user" ? { ...event, text: withoutCustomInstructions(event.text) } : event);
+    await events(outDir, asSnapshot(forManifest), sink, within);
     // A parser that reads a drifted format returns cleanly with nothing; that is
     // a failure to degrade from, not an empty conversation.
     if (readsOwnTranscript && !builder.hasConversation) throw new Error("the transcript held no conversation the parser could read");
