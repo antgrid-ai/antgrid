@@ -1829,6 +1829,12 @@ export async function say(
   return { messageId: out.id };
 }
 
+/** Whether a draft still has the owner behind it: their OK holds it without the
+ *  message that first asked, and a draft they never OK'd needs one that asks. */
+export function draftStillAsked(d: LeadStoreState, t: LeadTask): boolean {
+  return t.todos?.confirmed !== undefined || d.userMessages.some((m) => citesTask(m, t.id));
+}
+
 export async function rebindMessage(
   ctx: LeadCtx,
   actor: Actor,
@@ -1850,13 +1856,13 @@ export async function rebindMessage(
     const left = followMessageDecisions(d, m.id, before, to?.id ?? null, at);
     const touched = new Set<string>([...before, ...left]);
     if (to) touched.add(to.id);
-    // A draft nothing cites any more has nothing left to start once the
+    // A draft nobody asks for any more has nothing left to start once the
     // message leaves, so it goes in the same write: a second request from the
     // app could lose the race with another device's Start.
     for (const id of before) {
       const t = d.tasks.find((x) => x.id === id);
       if (!t || t.id === to?.id || t.state !== "draft") continue;
-      if (d.userMessages.some((x) => citesTask(x, t.id) && x.via !== "plan_ok")) continue;
+      if (draftStillAsked(d, t)) continue;
       if (t.todos) {
         t.state = "cancelled";
         t.finishedAt = at;

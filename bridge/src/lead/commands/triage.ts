@@ -20,6 +20,7 @@ import { releaseTaskDecisions } from "./decisions";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { sendThroughGate } from "./workers";
 import {
+  draftStillAsked,
   findTask,
   heldForSignIn,
   hist,
@@ -222,7 +223,7 @@ export async function notThis(ctx: LeadCtx, actor: Actor, a: { userMessageId: st
       for (const t of cited) {
         uncite(m, t.id);
         ctx.idleTold.delete(t.id);
-        if (t.state === "draft" && !d.userMessages.some((x) => citesTask(x, t.id))) {
+        if (t.state === "draft" && !draftStillAsked(d, t)) {
           releaseTaskDecisions(d, t.id);
           resolveLeadQuestionsFor(d, at, t.id);
           d.tasks = d.tasks.filter((x) => x.id !== t.id);

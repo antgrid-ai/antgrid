@@ -1285,7 +1285,7 @@ describe("a plan made from one chat message", () => {
     expect((await rig.call(id, "record_decision", { taskId: last, text: `Do thing ${N}`, quote: `do thing ${N}`, userMessageId: said })).ok).toBe(true);
   });
 
-  test("moving the message away takes every item that has not started", async () => {
+  test("moving the message away keeps every item the user confirmed", async () => {
     const id = await setup();
     const { taskId } = await draftTask(rig, id);
     const said = await ask();
@@ -1293,7 +1293,29 @@ describe("a plan made from one chat message", () => {
     const waiting = numbers.filter((n) => task(`Item ${n}`).state === "draft");
     expect(waiting.length).toBeGreaterThan(6);
     await rig.svc.request({ kind: "rebind_message", userMessageId: said, taskId } as never, LOCAL);
-    expect(waiting.filter((n) => task(`Item ${n}`).state !== "cancelled")).toEqual([]);
+    expect(waiting.filter((n) => task(`Item ${n}`).state !== "draft")).toEqual([]);
+    expect(message(said)).toMatchObject({ taskId, binding: "user_rebind" });
+  });
+
+  test("Try again on a later message keeps a part split from a confirmed item", async () => {
+    const id = await setup();
+    await confirm(await proposed(id, await ask()));
+    const whole = task(`Item ${N}`);
+    const words = await chat(`split Item ${N} into write the parser and write the printer`);
+    const part = (title: string, quote: string) => ({ title, short: title, goals: [{ title, quote, userMessageId: words, proof: { kind: "report" }, expects: "the report says it is done" }] });
+    const split = await rig.call(id, "update_todos", {
+      changes: [{ op: "split", taskId: whole.id, into: [part("Parser", "write the parser"), part("Printer", "write the printer")], why: "asked" }],
+      userMessageId: words,
+      quote: `split Item ${N}`,
+    });
+    expect(split.ok).toBe(true);
+    const printer = task("Printer");
+    expect(printer.todos!.confirmed).toBeDefined();
+    const later = await chat("and print in colour");
+    expect((await rig.call(id, "triage_message", { userMessageId: later, outcome: "follow_up", taskIds: [printer.id] })).ok).toBe(true);
+    await rig.svc.request({ kind: "not_this", userMessageId: later } as never, LOCAL);
+    expect(message(later).taskId).toBeNull();
+    expect(state().tasks.find((t) => t.id === printer.id)).toMatchObject({ state: "draft" });
   });
 
   test("a message the user put on a task is refused, and left there when they do it while the plan waits", async () => {
