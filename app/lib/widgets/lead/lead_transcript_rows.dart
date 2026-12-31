@@ -260,33 +260,24 @@ class _InstructionsLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final t = CarbonTheme.of(context);
-    final style = t.typography.body.copyWith(color: t.colors.textSecondary);
     final target = given == LeadInstructionsGiven.cleared
         ? null
-        : leadInstructionsTarget(ref);
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(switch (given) {
-          LeadInstructionsGiven.read => kCustomInstructionsGiven,
-          LeadInstructionsGiven.changed => kCustomInstructionsGivenChanged,
-          LeadInstructionsGiven.cleared => kCustomInstructionsNowEmpty,
-        }, style: style),
-        if (target != null) ...[
-          Text(' · ', style: style),
-          CarbonLink(
-            label: kCustomInstructionsView,
-            semanticLabel: kCustomInstructionsViewAria,
-            button: true,
-            onPressed: () => detached(
+        : ref.watch(focusedInstructionsTargetProvider);
+    return LeadLinkCaption(
+      text: switch (given) {
+        LeadInstructionsGiven.read => kCustomInstructionsGiven,
+        LeadInstructionsGiven.changed => kCustomInstructionsGivenChanged,
+        LeadInstructionsGiven.cleared => kCustomInstructionsNowEmpty,
+      },
+      linkLabel: kCustomInstructionsView,
+      linkSemanticLabel: kCustomInstructionsViewAria,
+      onPressed: target == null
+          ? null
+          : () => detached(
               'LeadTranscript',
               'open custom instructions failed',
               () => openCustomInstructions(context, target: target),
             ),
-          ),
-        ],
-      ],
     );
   }
 }
@@ -746,6 +737,7 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });
+    keepLeadDecisionInstructions(ref);
     return LeadViewLease(
       child: _LeadDrafts(
         drafts: ref.watch(leadDraftsProvider).answersFor(widget.sessionId),

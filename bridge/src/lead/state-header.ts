@@ -4,7 +4,7 @@
 // commands/* (they reach the service, which reaches this file).
 
 import { z } from "zod";
-import type { CustomInstructionsRead } from "../custom-instructions";
+import { NO_CUSTOM_INSTRUCTIONS, type CustomInstructionsRead } from "../custom-instructions";
 import { logger } from "../logger";
 import { MAX_DELIVERY_CHARS } from "../session-bus/delivery";
 import { todoItemView, todosSummary, firstUnfinishedDep } from "./todo-order";
@@ -185,7 +185,6 @@ export function withStateBlock(line: LeadQueuedLine, state: LeadStoreState, now:
 
 /** The conversation was given a copy and may hold it or not, as after a compaction. */
 export const CUSTOM_INSTRUCTIONS_LOST = "lost";
-const NO_CUSTOM_INSTRUCTIONS = "none";
 
 /** `seen` as in {@link withCustomInstructions}. */
 export function customInstructionsAfterCompaction(seen: string | undefined): string | undefined {

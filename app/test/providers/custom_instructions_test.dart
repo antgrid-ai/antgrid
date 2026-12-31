@@ -21,13 +21,9 @@ import '../helpers/fake_agent_transport.dart';
 const _remote = MemoryTarget.machine(machineId: 'm1');
 const _local = MemoryTarget.machine();
 
-class _Online extends Notifier<bool> {
-  @override
-  bool build() => true;
-  void set(bool value) => state = value;
-}
-
-final _online = NotifierProvider<_Online, bool>(_Online.new);
+final _online = NotifierProvider<ValueController<bool>, bool>(
+  () => ValueController(true),
+);
 
 /// A container whose machines are connected while [_online] is true, and whose
 /// requests [answer] serves.

@@ -15,6 +15,9 @@ import { atomicWriteFile } from "./discovery";
 /** Counted in UTF-16 units, the unit the app's Dart counter uses. */
 export const CUSTOM_INSTRUCTIONS_MAX = 2000;
 
+/** The revision of an empty text. */
+export const NO_CUSTOM_INSTRUCTIONS = "none";
+
 export interface CustomInstructions {
   text: string;
   /** Names one version of the text, so a save can say which copy it edited. */
@@ -45,7 +48,7 @@ function filePath(abDir: string): string {
 }
 
 function withRevision(text: string): CustomInstructions {
-  const revision = text === "" ? "none" : createHash("sha256").update(text).digest("hex").slice(0, 16);
+  const revision = text === "" ? NO_CUSTOM_INSTRUCTIONS : createHash("sha256").update(text).digest("hex").slice(0, 16);
   return { text, revision };
 }
 

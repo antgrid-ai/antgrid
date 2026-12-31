@@ -212,10 +212,11 @@ class LeadRowMerger {
           final item = row.item;
           final messages = leadUserMessagesIn(text);
           // A message whose turn failed is sent again with the same copy.
-          final repeated = messages.every(
-            (m) => seen.contains(leadUserMessageIdOf(m)),
-          );
-          if (given != null && !(repeated && given == lastGiven)) {
+          if (given != null &&
+              !(given == lastGiven &&
+                  messages.every(
+                    (m) => seen.contains(leadUserMessageIdOf(m)),
+                  ))) {
             addGiven(item, given);
           }
           final stripped = _stripped[item] ??= [

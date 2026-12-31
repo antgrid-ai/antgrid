@@ -9,26 +9,25 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/memory.dart' show MemoryTarget;
-import '../../models/session_target.dart';
-import '../../providers/agent_transport.dart' show selectedTargetProvider;
 import '../../providers/custom_instructions.dart';
 import '../../util/detached.dart';
-import '../../util/device_id.dart';
 import 'custom_instructions_editor.dart';
 
-/// The machine whose custom instructions the focused project's orchestrator
-/// reads; null when no project is focused.
-MemoryTarget? leadInstructionsTarget(WidgetRef ref) =>
-    switch (ref.watch(selectedTargetProvider)) {
-      null => null,
-      LocalProject() => const MemoryTarget.machine(),
-      RemoteProject(:final machineUuid) => MemoryTarget.machine(
-        machineId: machineUuid,
-      ),
-      RemoteTarget(:final agentDeviceId) => MemoryTarget.machine(
-        machineId: baseDeviceUuid(agentDeviceId),
-      ),
-    };
+bool _offersEveryProject(LeadDecisionModel decision) =>
+    decision.isLive && decision.scope != LeadDecisionScope.task;
+
+/// Holds the read [leadDecisionInstructionsTarget] rests on while a chat has a
+/// decision that needs it. The chat drops the rows that scroll out of view, so
+/// each one coming back would ask the machine again.
+void keepLeadDecisionInstructions(WidgetRef ref) {
+  final wanted = ref.watch(
+    focusedLeadStateProvider.select(
+      (state) => state?.decisions.any(_offersEveryProject) ?? false,
+    ),
+  );
+  final target = wanted ? ref.watch(focusedInstructionsTargetProvider) : null;
+  if (target != null) ref.listen(customInstructionsProvider(target), (_, _) {});
+}
 
 /// Where [decision] can be said once for every project: null while it does not
 /// hold, for one about a single task, and on a machine not known to keep
@@ -37,8 +36,8 @@ MemoryTarget? leadDecisionInstructionsTarget(
   WidgetRef ref,
   LeadDecisionModel decision,
 ) {
-  if (!decision.isLive || decision.scope == LeadDecisionScope.task) return null;
-  final target = leadInstructionsTarget(ref);
+  if (!_offersEveryProject(decision)) return null;
+  final target = ref.watch(focusedInstructionsTargetProvider);
   if (target == null) return null;
   final kept = ref.watch(
     customInstructionsProvider(

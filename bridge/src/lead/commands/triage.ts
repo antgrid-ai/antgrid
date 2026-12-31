@@ -5,7 +5,7 @@
 import {
   isFinished,
   LeadRefusal,
-  citeAlso,
+  citeMessage,
   citesTask,
   uncite,
   type LeadMessageTriage,
@@ -63,19 +63,13 @@ export function setTriage(
 
 /** Joins a message to a task the Lead chose, never moving one the owner placed. */
 function citeFor(d: LeadStoreState, m: UserMessage, task: LeadTask): void {
-  if (m.taskId === null) {
-    m.taskId = task.id;
-    m.binding = "lead";
-    return;
-  }
-  if (citesTask(m, task.id)) return;
-  if (m.binding !== "lead") {
+  if (m.taskId !== null && m.binding !== "lead" && !citesTask(m, task.id)) {
     throw new LeadRefusal(
       "MESSAGE_NOT_BOUND",
       `The user put this message on task "${d.tasks.find((x) => x.id === m.taskId)?.title ?? "another task"}". Leave it there, or ask the user.`,
     );
   }
-  citeAlso(d, m, task.id);
+  citeMessage(d, m, task.id);
 }
 
 /** Why one of a task's running agents cannot take a line from the owner right

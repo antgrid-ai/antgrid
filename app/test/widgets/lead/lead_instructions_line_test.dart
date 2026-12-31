@@ -55,13 +55,14 @@ Future<void> _pump(
   LeadStateModel? state,
   bool phone = false,
   SessionTarget focused = const LocalProject('p'),
+  void Function()? onRead,
 }) async {
   final rig = await pumpLeadChat(
     tester,
     transcript: transcript,
     state: state,
     phone: phone,
-    overrides: instructionsOverrides(_kept, focused: null),
+    overrides: instructionsOverrides(_kept, focused: null, onRead: onRead),
   );
   // Only once the chat is up: its loading frame asks after a focused machine's
   // link, which this harness has none of.
@@ -129,6 +130,41 @@ void main() {
     final view = tester.getSize(_view);
     expect(view.height, greaterThanOrEqualTo(44));
     expect(view.width, greaterThanOrEqualTo(44));
+    await unmountLeadChat(tester);
+  });
+
+  testWidgets('a decision scrolled away and back does not ask the machine again', (
+    tester,
+  ) async {
+    var reads = 0;
+    await _pump(
+      tester,
+      transcript: _turns([for (var i = 0; i < 40; i++) _message(i)]),
+      state: leadStateFixture(
+        decisions: [
+          leadDecisionJson(
+            'd1',
+            scope: 'project',
+            taskId: null,
+            at: DateTime(2026, 12, 12, 10, 1, 15).millisecondsSinceEpoch,
+          ),
+        ],
+      ),
+      onRead: () => reads++,
+    );
+    final everyProject = find.byWidgetPredicate(
+      (w) => w is CarbonLink && w.label == kLeadDecisionEveryProject,
+    );
+    final chat = find.byType(AgentTranscriptView);
+    for (var i = 0; i < 2; i++) {
+      expect(everyProject, findsNothing);
+      await tester.drag(chat, const Offset(0, 20000));
+      await tester.pumpAndSettle();
+      expect(everyProject, findsOneWidget);
+      await tester.drag(chat, const Offset(0, -20000));
+      await tester.pumpAndSettle();
+    }
+    expect(reads, 1);
     await unmountLeadChat(tester);
   });
 

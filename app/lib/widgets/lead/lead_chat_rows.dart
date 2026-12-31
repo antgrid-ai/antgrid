@@ -295,7 +295,6 @@ class _LeadForkCaption extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final t = CarbonTheme.of(context);
     final active = ref.watch(
       activeSessionProvider.select(
         (s) => s == null ? null : (id: s.id, from: s.forkedFromSessionId),
@@ -305,17 +304,12 @@ class _LeadForkCaption extends ConsumerWidget {
         active?.from ??
         (active == null ? null : ref.watch(leadFreshFromProvider(active.id)));
     final entryId = ref.watch(selectedRegistrationIdProvider);
-    final style = t.typography.body.copyWith(color: t.colors.textSecondary);
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(text, style: style),
-        if (earlier != null && entryId != null) ...[
-          Text(' · ', style: style),
-          CarbonLink(
-            label: linkLabel,
-            button: true,
-            onPressed: () => unawaited(
+    return LeadLinkCaption(
+      text: text,
+      linkLabel: linkLabel,
+      onPressed: earlier == null || entryId == null
+          ? null
+          : () => unawaited(
               openLeadChat(
                 context,
                 ref.container,
@@ -323,6 +317,40 @@ class _LeadForkCaption extends ConsumerWidget {
                 sessionId: earlier,
               ),
             ),
+    );
+  }
+}
+
+/// A quiet line of the chat, ending in a link while [onPressed] is set.
+class LeadLinkCaption extends StatelessWidget {
+  const LeadLinkCaption({
+    super.key,
+    required this.text,
+    required this.linkLabel,
+    this.linkSemanticLabel,
+    required this.onPressed,
+  });
+
+  final String text;
+  final String linkLabel;
+  final String? linkSemanticLabel;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final style = t.typography.body.copyWith(color: t.colors.textSecondary);
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(text, style: style),
+        if (onPressed != null) ...[
+          Text(' · ', style: style),
+          CarbonLink(
+            label: linkLabel,
+            semanticLabel: linkSemanticLabel,
+            button: true,
+            onPressed: onPressed,
           ),
         ],
       ],

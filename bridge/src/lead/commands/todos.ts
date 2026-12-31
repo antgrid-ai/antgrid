@@ -13,7 +13,7 @@ import {
   USER_TEXT_MAX,
   authorizes,
   canCiteAlso,
-  citeAlso,
+  citeMessage,
   citesTask,
   isAnswered,
   isAnswerNew,
@@ -793,13 +793,7 @@ export async function confirmPlan(
         note(task, at, "user_panel", "confirmed", "Confirmed with the plan");
         for (const mid of sources) {
           const m = d.userMessages.find((x) => x.id === mid);
-          if (!m) continue;
-          if (m.taskId === null) {
-            m.taskId = taskId;
-            m.binding = "lead";
-          } else if (!citesTask(m, taskId) && canCiteAlso(d, m)) {
-            citeAlso(d, m, taskId);
-          }
+          if (m && canCiteAlso(d, m)) citeMessage(d, m, taskId);
         }
         adoptDecisions(d, taskId, [...sources], item.decisionIds);
         ids.push(taskId);

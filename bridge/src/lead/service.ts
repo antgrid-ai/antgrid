@@ -382,7 +382,7 @@ export class LeadService implements LeadServiceHost {
   /** What the store's `customInstructionsRead` will hold once the writes under way have landed; the next line can go out before they do. */
   private instructionsRead: { sessionId: string; seen: string | undefined } | undefined;
   /** The last line handed over with custom instructions on it; `seen` until the Lead has it. */
-  private instructionsLine: { id: string; sessionId: string; seen?: string } | undefined;
+  private instructionsLine: { id: string; seen?: string } | undefined;
   private readonly ctx: LeadCtx;
 
   constructor(deps: LeadServiceDeps) {
@@ -928,7 +928,7 @@ export class LeadService implements LeadServiceHost {
     if (this.disposed || this.store.unreadable || !this.isCurrentLeadRow(sessionId)) return;
     const seen = this.instructionsSeen(sessionId);
     const left = customInstructionsAfterCompaction(seen);
-    if (left !== undefined && left !== seen) this.setInstructionsRead(sessionId, left);
+    if (left !== seen) this.setInstructionsRead(sessionId, left);
     // A line on its way in can be summarised with the rest before the Lead reads it.
     const sent = this.instructionsLine;
     if (sent?.seen !== undefined) sent.seen = customInstructionsAfterCompaction(sent.seen);
@@ -936,7 +936,7 @@ export class LeadService implements LeadServiceHost {
 
   onLeadConversationStarted(sessionId: string): void {
     if (this.disposed || this.store.unreadable || !this.isCurrentLeadRow(sessionId)) return;
-    if (this.instructionsLine?.sessionId === sessionId) this.instructionsLine = undefined;
+    this.instructionsLine = undefined;
     if (this.instructionsSeen(sessionId) !== undefined) this.setInstructionsRead(sessionId, undefined);
   }
 
@@ -967,7 +967,7 @@ export class LeadService implements LeadServiceHost {
   private withInstructions(line: LeadQueuedLine): LeadQueuedLine {
     if (line.sessionId !== this.currentLeadId()) return line;
     const added = withCustomInstructions(line, readCustomInstructions(this.deps.abDir), this.instructionsSeen(line.sessionId));
-    if (added.seen !== undefined) this.instructionsLine = { id: line.id, sessionId: line.sessionId, seen: added.seen };
+    if (added.seen !== undefined) this.instructionsLine = { id: line.id, seen: added.seen };
     else if (this.instructionsLine?.id === line.id) this.instructionsLine = undefined;
     return added.line;
   }
@@ -1259,7 +1259,7 @@ export class LeadService implements LeadServiceHost {
   private noteLeadRead(line: QueuedLine): void {
     const sent = this.instructionsLine;
     if (sent?.id === line.id && sent.seen !== undefined) {
-      this.setInstructionsRead(sent.sessionId, sent.seen);
+      this.setInstructionsRead(line.sessionId, sent.seen);
       delete sent.seen;
     }
     // Not filtered on leadSeenAt here: a failed turn's unseeing can still be waiting

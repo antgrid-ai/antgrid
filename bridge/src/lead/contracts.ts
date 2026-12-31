@@ -455,8 +455,14 @@ export function canCiteAlso(state: Pick<LeadStoreState, "decisions">, m: Pick<Us
   return (m.alsoTaskIds ?? []).length < ALSO_TASKS_MAX || backsProjectDecision(state, m.id);
 }
 
-/** Mutates: callers run it on a store draft. */
-export function citeAlso(state: Pick<LeadStoreState, "decisions" | "tasks">, m: UserMessage, taskId: string): void {
+/** Joins a message to a task the Lead chose. Mutates: callers run it on a store draft. */
+export function citeMessage(state: Pick<LeadStoreState, "decisions" | "tasks">, m: UserMessage, taskId: string): void {
+  if (citesTask(m, taskId)) return;
+  if (m.taskId === null) {
+    m.taskId = taskId;
+    m.binding = "lead";
+    return;
+  }
   if (!canCiteAlso(state, m)) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
   const also = m.alsoTaskIds ?? [];
   // Tasks the store has dropped would otherwise fill the list of a rule cited for months.

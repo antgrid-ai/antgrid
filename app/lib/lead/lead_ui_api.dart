@@ -8,6 +8,7 @@ import '../models/agent_descriptor.dart';
 import '../models/lead_open_cards.dart'
     show leadApprovalPinned, leadNeedsYouPinned;
 import '../models/lead_state.dart';
+import '../models/memory.dart' show MemoryTarget;
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/session_target.dart';
 import '../models/workspace_view.dart';
@@ -149,6 +150,14 @@ String? _focusedMachineKey(SessionTarget? target) => switch (target) {
   RemoteProject(:final machineUuid) => machineUuid,
   RemoteTarget(:final agentDeviceId) => baseDeviceUuid(agentDeviceId),
 };
+
+/// The machine whose custom instructions the focused project's orchestrator
+/// reads; null when no project is focused.
+final focusedInstructionsTargetProvider = Provider<MemoryTarget?>((ref) {
+  final key = _focusedMachineKey(ref.watch(selectedTargetProvider));
+  if (key == null) return null;
+  return MemoryTarget.machine(machineId: key == kLocalMachineKey ? null : key);
+});
 
 /// Whether the focused project's machine can run a Lead; the one app-side gate.
 final focusedLeadSupportedProvider = Provider<bool>((ref) {

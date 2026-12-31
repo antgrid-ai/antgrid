@@ -431,12 +431,13 @@ async function overview(ctx: LeadCtx): Promise<Result> {
     recentlyDismissed,
     items: allItems,
   };
-  const instructions = readCustomInstructions(ctx.deps.abDir);
-  if (instructions.ok && instructions.text !== "") ctx.customInstructionsShown(instructions.revision);
+  const read = readCustomInstructions(ctx.deps.abDir);
+  const instructions = read.ok && read.text !== "" ? read : undefined;
+  if (instructions) ctx.customInstructionsShown(instructions.revision);
   const body = {
     nowMs: ctx.now(),
     // Never cut below: after a handover or a compaction this can be the only copy the Lead has.
-    ...(instructions.ok && instructions.text !== "" ? { customInstructions: instructions.text } : {}),
+    ...(instructions ? { customInstructions: instructions.text } : {}),
     slots: {
       used: usage.used,
       limit: usage.limit,

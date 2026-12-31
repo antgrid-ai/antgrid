@@ -132,9 +132,7 @@ class _CustomInstructionsEditorState
     super.dispose();
   }
 
-  void _changed() {
-    if (mounted) setState(() {});
-  }
+  void _changed() => setState(() {});
 
   void _setText(String text) => _text.value = TextEditingValue(
     text: text,
@@ -151,7 +149,7 @@ class _CustomInstructionsEditorState
     final current = read.current;
     final first = _base == null;
     final landed = normalizeCustomInstructions(current.text) == _mine;
-    if (!first && _dirty && !landed) {
+    if (_dirty && !landed) {
       if (!_changedElsewhere) return;
       // The notice shows the saved version beside the user's, so it has to be
       // the one the machine holds now.
@@ -194,13 +192,15 @@ class _CustomInstructionsEditorState
         unawaited(Scrollable.ensureVisible(notice, alignment: 0.5));
       });
 
+  void _focusField() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) _field.requestFocus();
+  });
+
   void _close() => Navigator.of(context).pop();
 
   void _keepEditing() {
     setState(() => _asking = false);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _field.requestFocus();
-    });
+    _focusField();
   }
 
   void _useTheirs() {
@@ -213,9 +213,7 @@ class _CustomInstructionsEditorState
     _setText(base.text);
     // It may have been saved over since, and only a save would have said so.
     ref.invalidate(customInstructionsProvider(_target));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _field.requestFocus();
-    });
+    _focusField();
   }
 
   Future<void> _retry() async {
@@ -252,17 +250,14 @@ class _CustomInstructionsEditorState
       _reveal(_notice);
       return;
     }
-    if (!mounted) {
-      container.invalidate(customInstructionsProvider(_target));
-      return;
-    }
+    container.invalidate(customInstructionsProvider(_target));
+    if (!mounted) return;
     setState(() {
       _saving = false;
       _base = result.current;
       _changedElsewhere = !result.saved;
       _theirs.text = result.current.text;
     });
-    container.invalidate(customInstructionsProvider(_target));
     if (!result.saved) {
       _reveal(_changedNotice);
       return;
@@ -324,23 +319,24 @@ class _CustomInstructionsEditorState
     if (!connected && ref.watch(machineConnectingProvider(_target.machineId))) {
       return _loading(name, connectingLabel(LinkPhase.connectingMachine, name));
     }
-    if (connected && !read.isLoading) {
-      if (read.value is CustomInstructionsUnsupported && !read.hasError) {
-        return _modal(
-          name,
-          body: const [Text(kCustomInstructionsUnsupported)],
-          actions: [
-            CarbonModalAction(
-              label: 'Close',
-              // A secondary button only stands beside a primary one.
-              kind: CarbonButtonKind.tertiary,
-              onPressed: _close,
-            ),
-          ],
-        );
-      }
-    } else if (connected) {
+    if (connected && read.isLoading) {
       return _loading(name, kCustomInstructionsReading);
+    }
+    if (connected &&
+        !read.hasError &&
+        read.value is CustomInstructionsUnsupported) {
+      return _modal(
+        name,
+        body: const [Text(kCustomInstructionsUnsupported)],
+        actions: [
+          CarbonModalAction(
+            label: 'Close',
+            // A secondary button only stands beside a primary one.
+            kind: CarbonButtonKind.tertiary,
+            onPressed: _close,
+          ),
+        ],
+      );
     }
     return _modal(
       name,
@@ -521,7 +517,7 @@ class _CustomInstructionsEditorState
         (local ? kLocalMachineName : 'Remote machine');
     final machine = local ? 'This computer' : name;
     ref.listen(machineConnectedProvider(_target.machineId), (was, connected) {
-      if (was == true && !connected && _base != null && _dirty) {
+      if (was == true && !connected && _dirty) {
         _reveal(_notice);
       }
     });

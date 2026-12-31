@@ -3,6 +3,7 @@
 
 import '../models/device_stats.dart' show formatBytes;
 import '../models/lead_state.dart';
+import '../widgets/carbon_diff_stat.dart' show CarbonDiffStat;
 import 'custom_instructions.dart' show kCustomInstructionsMax;
 import 'lead_status_bar_strings.dart'
     show leadStatusAnswered, leadStatusToReview;
@@ -751,14 +752,10 @@ const String kCustomInstructionsLimits =
 const String kCustomInstructionsExample =
     'For example: talk big changes through first, review after each piece, one pull request at the end.';
 String customInstructionsCount(int n) =>
-    '${_thousands(n)}/${_thousands(kCustomInstructionsMax)}';
+    '${CarbonDiffStat.formatCount(n)}/${CarbonDiffStat.formatCount(kCustomInstructionsMax)}';
 String customInstructionsOver(int n) => n == 1
     ? '1 character over the limit. Shorten it to save.'
-    : '${_thousands(n)} characters over the limit. Shorten it to save.';
-String _thousands(int n) => '$n'.replaceAllMapped(
-  RegExp(r'(\d)(?=(\d{3})+$)'),
-  (m) => '${m[1]},',
-);
+    : '${CarbonDiffStat.formatCount(n)} characters over the limit. Shorten it to save.';
 const String kCustomInstructionsSaved = 'Custom instructions saved';
 const String kCustomInstructionsUnsupported =
     "This machine's Antgrid can't keep custom instructions. Update it to use them.";

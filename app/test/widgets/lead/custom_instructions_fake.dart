@@ -8,17 +8,21 @@ import 'package:antgrid/providers/value_controller.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 /// A focused project on machine `m2`, unless [focused] says otherwise, whose
-/// custom instructions read as [read].
+/// custom instructions read as [read]. [onRead] hears each time it is asked.
 List<Override> instructionsOverrides(
   CustomInstructionsRead read, {
   SessionTarget? focused = const RemoteProject(
     machineUuid: 'm2',
     projectId: 'p',
   ),
+  void Function()? onRead,
 }) => [
   selectedTargetProvider.overrideWith(() => ValueController(focused)),
   accountMachinesProvider.overrideWithValue(const {'m2': 'Studio PC'}),
   machineConnectedProvider.overrideWith((ref, _) => true),
   machineConnectingProvider.overrideWith((ref, _) => false),
-  customInstructionsProvider.overrideWith((ref, _) async => read),
+  customInstructionsProvider.overrideWith((ref, _) async {
+    onRead?.call();
+    return read;
+  }),
 ];
