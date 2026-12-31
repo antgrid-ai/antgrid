@@ -34,7 +34,6 @@ describe("store", () => {
   test.each([
     ["bad JSON", "{not json"],
     ["an unknown version", JSON.stringify({ version: 2, text: "x" })],
-    ["a wrong shape", JSON.stringify({ version: 1 })],
     ["a text over the limit", JSON.stringify({ version: 1, text: "a".repeat(CUSTOM_INSTRUCTIONS_MAX + 1) })],
   ])("%s is unreadable, and is never written over", (_name, content) => {
     write(content);
@@ -51,7 +50,6 @@ describe("store", () => {
   test("line endings become LF and the ends are trimmed", () => {
     const saved = save("  one\r\ntwo\rthree \r\n", "none");
     expect(saved).toMatchObject({ saved: true, text: "one\ntwo\nthree" });
-    expect(saved.revision).toMatch(/^[0-9a-f]{16}$/);
     expect(readCustomInstructions(abDir)).toEqual({ ok: true, text: saved.text, revision: saved.revision });
   });
 

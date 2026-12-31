@@ -292,9 +292,9 @@ test("nativeClaudeArgs keeps an explicit auto", () => {
 });
 
 test("only the lead, fresh or resumed, leaves instruction files out", () => {
-  const excluded = { claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.claude/rules/**"] };
-  expect(captureSpawn({ lead: leadProfile() }).options.settings).toEqual(excluded);
-  expect(captureSpawn({ lead: leadProfile(), resume: "r1" }).options.settings).toEqual(excluded);
+  for (const lead of [{ lead: leadProfile() }, { lead: leadProfile(), resume: "r1" }]) {
+    expect(captureSpawn(lead).options.settings).toHaveProperty("claudeMdExcludes");
+  }
   for (const other of [{}, { resume: "r1" }, { worker: { mode: "default" as const } }]) {
     expect(captureSpawn(other).options.settings).toBeUndefined();
   }

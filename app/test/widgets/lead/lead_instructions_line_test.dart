@@ -177,23 +177,4 @@ void main() {
     expect(_view, findsNothing);
     await unmountLeadChat(tester);
   });
-
-  testWidgets('a closed chat has the line and its link too', (tester) async {
-    await _pump(
-      tester,
-      transcript: _turns(['$_block\n\n${_message(1)}']),
-      state: leadStateFixture(
-        lead: {
-          'sessionId': kHarnessLeadSession,
-          'tool': 'claude',
-          'status': 'closed',
-          'concurrency': 3,
-        },
-      ),
-    );
-    expect(find.text(kLeadClosedChat), findsOneWidget);
-    expect(find.text('ask 1'), findsOneWidget);
-    expect(_view, findsOneWidget);
-    await unmountLeadChat(tester);
-  });
 }

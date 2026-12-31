@@ -8,7 +8,6 @@ import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/models/memory.dart' show MemoryTarget;
 import 'package:antgrid/providers/account_machines.dart';
 import 'package:antgrid/providers/custom_instructions.dart';
-import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/providers/lead.dart' show machineLeadSupportProvider;
 import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/provider_retry.dart';
@@ -86,7 +85,6 @@ Future<void> _mount(
   WidgetTester tester,
   _Machine machine, {
   Size size = _desktop,
-  bool demo = false,
   bool supported = true,
   _Link link = _Link.up,
   Widget home = const LeadsScreen(),
@@ -102,7 +100,6 @@ Future<void> _mount(
         appSettingsServiceProvider.overrideWith(
           () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
         ),
-        demoModeProvider.overrideWith(() => ValueController(demo)),
         accountMachinesProvider.overrideWithValue(const {_id: _name}),
         machineTargetProvider.overrideWithValue(_id),
         machineLeadSupportProvider.overrideWithValue({_id: supported}),
@@ -271,7 +268,6 @@ void main() {
             _Machine()..readError = RpcException('E_UNKNOWN_METHOD', 'x'),
           ),
         ),
-        ('the sample', () => _mount(tester, _Machine(), demo: true)),
         ('offline', () => _mount(tester, _Machine(), link: _Link.down)),
         ('no orchestrator', () => _mount(tester, _Machine(), supported: false)),
       ]) {
@@ -304,37 +300,35 @@ void main() {
   });
 
   group('the editor', () {
-    for (final (form, size) in [('desktop', _desktop), ('phone', _phone)]) {
-      testWidgets('saves what is written, on $form', (tester) async {
-        final machine = _Machine();
-        await _mount(tester, machine, size: size);
-        await _open(tester);
-        expect(
-          find.descendant(of: _modal, matching: find.text(_name)),
-          findsOneWidget,
-        );
-        expect(find.text(kCustomInstructionsIntro), findsOneWidget);
-        expect(find.textContaining(kCustomInstructionsExample), findsOneWidget);
-        expect(_enabled(tester, 'Save'), isFalse);
-        expect(buttonLooks(tester, {'Cancel', 'Save'}), [
-          'Cancel: secondary',
-          'Save: primary',
-        ]);
+    testWidgets('saves what is written', (tester) async {
+      final machine = _Machine();
+      await _mount(tester, machine);
+      await _open(tester);
+      expect(
+        find.descendant(of: _modal, matching: find.text(_name)),
+        findsOneWidget,
+      );
+      expect(find.text(kCustomInstructionsIntro), findsOneWidget);
+      expect(find.textContaining(kCustomInstructionsExample), findsOneWidget);
+      expect(_enabled(tester, 'Save'), isFalse);
+      expect(buttonLooks(tester, {'Cancel', 'Save'}), [
+        'Cancel: secondary',
+        'Save: primary',
+      ]);
 
-        await _write(tester, 'Ask first.\n');
-        expect(find.textContaining(kCustomInstructionsExample), findsNothing);
-        expect(find.text(kCustomInstructionsLimits), findsOneWidget);
-        await _press(tester, 'Save');
-        expect(machine.saves, [
-          {'op': 'set', 'text': 'Ask first.', 'revision': 'none'},
-        ]);
-        expect(_modal, findsNothing);
-        expect(find.text('Ask first.'), findsOneWidget);
-        expect(find.text(kCustomInstructionsSaved), findsOneWidget);
-        await tester.pump(const Duration(seconds: 3));
-        await tester.pumpAndSettle();
-      });
-    }
+      await _write(tester, 'Ask first.\n');
+      expect(find.textContaining(kCustomInstructionsExample), findsNothing);
+      expect(find.text(kCustomInstructionsLimits), findsOneWidget);
+      await _press(tester, 'Save');
+      expect(machine.saves, [
+        {'op': 'set', 'text': 'Ask first.', 'revision': 'none'},
+      ]);
+      expect(_modal, findsNothing);
+      expect(find.text('Ask first.'), findsOneWidget);
+      expect(find.text(kCustomInstructionsSaved), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+    });
 
     testWidgets('a cleared text can be saved', (tester) async {
       final machine = _Machine('Ask first.');
@@ -451,42 +445,40 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    for (final (form, size) in [('desktop', _desktop), ('phone', _phone)]) {
-      testWidgets(
-        'a version saved elsewhere is shown to choose from, on $form',
-        (tester) async {
-          final machine = _Machine('Ask first.');
-          await _mount(tester, machine, size: size);
-          await _open(tester);
-          await _write(tester, 'Mine.');
-          machine.changeTo('Theirs.');
-          await _press(tester, 'Save');
-          expect(machine.text, 'Theirs.');
-          expect(
-            find.textContaining(
-              kCustomInstructionsChangedBody,
-              findRichText: true,
-            ),
-            findsOneWidget,
-          );
-          expect(_theirs(tester).controller!.text, 'Theirs.');
-          expect(_theirs(tester).readOnly, isTrue);
-          expect(_written(tester), 'Mine.');
+    testWidgets(
+      'a version saved elsewhere is shown to choose from',
+      (tester) async {
+        final machine = _Machine('Ask first.');
+        await _mount(tester, machine, size: _phone);
+        await _open(tester);
+        await _write(tester, 'Mine.');
+        machine.changeTo('Theirs.');
+        await _press(tester, 'Save');
+        expect(machine.text, 'Theirs.');
+        expect(
+          find.textContaining(
+            kCustomInstructionsChangedBody,
+            findRichText: true,
+          ),
+          findsOneWidget,
+        );
+        expect(_theirs(tester).controller!.text, 'Theirs.');
+        expect(_theirs(tester).readOnly, isTrue);
+        expect(_written(tester), 'Mine.');
 
-          // Yet another one: the user has not seen it, so it is not saved over.
-          machine.changeTo('Theirs again.');
-          await _press(tester, kCustomInstructionsKeepMine);
-          expect(machine.text, 'Theirs again.');
-          expect(find.text('Theirs again.'), findsWidgets);
+        // Yet another one: the user has not seen it, so it is not saved over.
+        machine.changeTo('Theirs again.');
+        await _press(tester, kCustomInstructionsKeepMine);
+        expect(machine.text, 'Theirs again.');
+        expect(find.text('Theirs again.'), findsWidgets);
 
-          await _press(tester, kCustomInstructionsKeepMine);
-          expect(machine.text, 'Mine.');
-          expect(_modal, findsNothing);
-          await tester.pump(const Duration(seconds: 3));
-          await tester.pumpAndSettle();
-        },
-      );
-    }
+        await _press(tester, kCustomInstructionsKeepMine);
+        expect(machine.text, 'Mine.');
+        expect(_modal, findsNothing);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      },
+    );
 
     testWidgets('using the version saved elsewhere leaves nothing to save', (
       tester,

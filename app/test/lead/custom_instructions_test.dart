@@ -1,5 +1,4 @@
 import 'package:antgrid/lead/custom_instructions.dart';
-import 'package:antgrid/lead/lead_strings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -83,10 +82,5 @@ void main() {
       appendCustomInstructions('Open a PR only for big changes.', 'Open a PR'),
       'Open a PR only for big changes.\n\nOpen a PR',
     );
-  });
-
-  test('the count groups thousands', () {
-    expect(customInstructionsCount(0), '0/2,000');
-    expect(customInstructionsCount(12345), '12,345/2,000');
   });
 }

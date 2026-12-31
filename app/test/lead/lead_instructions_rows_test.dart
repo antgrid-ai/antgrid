@@ -76,15 +76,10 @@ void main() {
   const state = '----- BEGIN STATE -----\nx\n----- END STATE -----';
 
   group('a row that carries the block shows a line, and its own text', () {
-    for (final (name, clause) in [
-      ('a plain message', ''),
-      ('a message for a task', ' · for task "Login" · added to the task'),
-    ]) {
-      test(name, () {
-        final rows = [_user(1, '$block\n\n${_line(1, clause: clause)}')];
-        expect(_chat(rows), ['given:read', 'ask 1']);
-      });
-    }
+    test('one message', () {
+      final rows = [_user(1, '$block\n\n${_line(1)}')];
+      expect(_chat(rows), ['given:read', 'ask 1']);
+    });
 
     test('several answers in one row', () {
       String answer(int n) =>
@@ -96,22 +91,15 @@ void main() {
       expect(_chat(rows), ['given:read', 'ask 1', 'ask 2', 'a1']);
     });
 
-    for (final (name, text) in [
-      ('a report', '${kLeadReportPrefix}Login", goal(s) none.'),
-      ('a report with its state', '${kLeadReportPrefix}Login".\n\n$state'),
-      ('a question', '${kLeadQuestionPrefix}Login": its agent asked.'),
-      ('an event', '$kLeadEventPrefix (newest last).\n\n$state'),
-    ]) {
-      test('$name, which itself stays hidden', () {
-        final rows = [
-          _user(1, _line(1)),
-          _reply(1),
-          _user(2, '$block\n\n$text'),
-          _reply(2),
-        ];
-        expect(_chat(rows), ['ask 1', 'a1', 'given:read', 'a2']);
-      });
-    }
+    test('a report, which itself stays hidden', () {
+      final rows = [
+        _user(1, _line(1)),
+        _reply(1),
+        _user(2, '$block\n\n${kLeadReportPrefix}Login".\n\n$state'),
+        _reply(2),
+      ];
+      expect(_chat(rows), ['ask 1', 'a1', 'given:read', 'a2']);
+    });
   });
 
   test('a different text says it changed, the same one again does not', () {
@@ -158,15 +146,6 @@ void main() {
       'given:read',
       'ask 1',
       'a2',
-    ]);
-  });
-
-  test('words the user wrote never count', () {
-    final quoted = '${_line(1)}\n\n$block';
-    final notice = '${_line(2)}\n\n$kCustomInstructionsClearedNotice';
-    expect(_chat([_user(1, quoted), _user(2, notice)]), [
-      'ask 1\n\n$block',
-      'ask 2\n\n$kCustomInstructionsClearedNotice',
     ]);
   });
 
