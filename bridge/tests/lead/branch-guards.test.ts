@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WorktreeError } from "../../src/worktrees/worktree-manager";
-import { LOCAL, commitIn, git, makeRig, openLeadRow, provenTask, type Rig } from "./support";
+import { LOCAL, commitIn, git, handedOver, makeRig, openLeadRow, provenTask, userSession, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -94,6 +94,19 @@ describe("a branch another agent is writing, used as a base or a start point", (
     try { git(rig.repo, "branch", name); } catch { /* already there */ }
   };
   const noteOf = (r: unknown) => String((r as { result?: { note?: string } }).result?.note ?? "");
+
+  test("a session the user handed over on an agent's branch guards it only while the Lead has it", async () => {
+    rig = makeRig();
+    const mine = userSession(rig, { place: "copy" });
+    const branch = "antgrid/old-work";
+    git(mine.folder, "switch", "-q", "-c", branch);
+    const { lead } = await handedOver(rig, { ...mine, branch });
+    const msg = await say(`fix the login bug, then merge it into ${branch}`);
+    const merge = () => makeTask(lead, msg, {}, { kind: "merge", into: branch });
+    expect(code(await merge())).toBe("INVALID_ARGUMENT");
+    await rig.svc.request({ kind: "take_back", sessionId: mine.id } as never, LOCAL);
+    expect(code(await merge())).toBe("ok");
+  });
 
   test("create_task accepts it as a base and states the fact; a merge target on it is still refused", async () => {
     rig = makeRig();

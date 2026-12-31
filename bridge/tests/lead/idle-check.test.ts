@@ -45,6 +45,24 @@ describe("the idle check", () => {
     expect(told(rig)).toBe(0);
   });
 
+  test("stays quiet while the task waits to take over a session of the user's", async () => {
+    const { taskId } = await idleRig();
+    const step = (step: "planned" | "waiting") => ctxOf(rig).mutate((d) => {
+      d.tasks[0].handOver = { sessionId: "u1", name: "Mine", tool: "claude-code", step, since: 1 };
+    });
+    // The session still replies, so nothing takes it over meanwhile.
+    rig.deliverable = new Set([rig.svc.state().lead!.sessionId]);
+    rig.rows.set("u1", { id: "u1", running: true } as never);
+    await step("waiting");
+    runIdleCheck(ctxOf(rig));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(told(rig)).toBe(0);
+    await step("planned");
+    runIdleCheck(ctxOf(rig));
+    await until(() => told(rig) === 1, "the idle line");
+    expect(ctxOf(rig).idleTold.has(taskId)).toBe(true);
+  });
+
   test("stays quiet while a worker is mid-turn", async () => {
     const w = await working((rig = makeRig()));
     rig.deliverable = new Set();

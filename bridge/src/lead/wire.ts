@@ -17,6 +17,8 @@ import {
   type LeadApproval,
   type LeadApprovalWire,
   type LeadDraftWire,
+  type LeadHandOver,
+  type LeadHandOverWire,
   type LeadNeedsYou,
   type LeadStateWire,
   type LeadStoreState,
@@ -44,6 +46,7 @@ const OLD_QUESTION_PROMPT_MAX = 200;
 const WIRE_QUOTE_MAX = 200;
 const SHED_QUOTE_MAX = 80;
 const SHED_EXPECTS_MAX = 40;
+const SHED_FAILED_MAX = 80;
 const WIRE_ITEMS_MAX = 100;
 const WIRE_LEFT_OUT_MAX = 20;
 const WIRE_CHANGE_SETS_MAX = 5;
@@ -89,6 +92,12 @@ function wireState(task: LeadTask, needsYouIds: readonly string[], workers: read
   return "working";
 }
 
+function handOverWire(h: LeadHandOver | undefined): { handOver?: LeadHandOverWire } {
+  if (!h) return {};
+  const { branch: _b, instruction: _i, cancelled: _c, ...handOver } = h;
+  return { handOver };
+}
+
 function startedTaskWire(
   task: LeadTask,
   state: LeadStoreState,
@@ -125,6 +134,7 @@ function startedTaskWire(
       ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
     ...(task.noBranch ? { noBranch: true as const } : {}),
+    ...handOverWire(task.handOver),
     ...(task.answeredAt !== undefined ? { reportAt: task.answeredAt } : {}),
     ...(hasAnswer(task) ? { answeredAt: task.answeredAt } : {}),
     ...(task.changes ? { changes: task.changes } : {}),
@@ -179,7 +189,7 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
     task = { ...task, goals: task.goals.map(({ changedBecause: _c, ...g }) => g) };
     if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   }
-  const base = task;
+  let base = task;
   // A done goal whose stop is not passed may be what the task waits at, and a finished task's merge says where its work is.
   let goals = base.goals.filter((g) =>
     g.state === "open" || g.state === "active" ||
@@ -187,6 +197,10 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
   const withGoals = (): LeadTaskWire => ({ ...base, goals });
   if (byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
     goals = goals.map((g) => (g.title.length > SHORT_TITLE_MAX ? { ...g, title: `${g.title.slice(0, SHORT_TITLE_MAX - 1)}…` } : g));
+  }
+  const failed = base.handOver?.failed;
+  if (failed && byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
+    base = { ...base, handOver: { ...base.handOver!, failed: { ...failed, message: clip(failed.message, SHED_FAILED_MAX) } } };
   }
   while (goals.length > 0 && byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) goals = goals.slice(0, -1);
   return withGoals();
@@ -320,10 +334,10 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
 }
 
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
-  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, todos, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, handOver, todos, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
   const meta = todos ? (({ changes: _c, pending: _p, ...kept }) => kept)(todos) : undefined;
-  return { ...rest, ...(meta ? { todos: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
+  return { ...rest, ...handOverWire(handOver), ...(meta ? { todos: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
 }
 
 function approvalWire(a: LeadApproval): LeadApprovalWire {
@@ -371,6 +385,7 @@ function workerWire(w: LeadWorker, running: boolean, exited: LeadNeedsYou | unde
     tool: w.tool,
     branch: w.branch,
     checkoutKind: w.checkoutKind,
+    ...(w.handedOver ? { handedOver: true as const } : {}),
     running,
     wantRunning: w.wantRunning,
     inControl: w.inControl !== undefined,
@@ -392,6 +407,7 @@ function userMessageWire(m: UserMessage): LeadUserMessageWire {
     ...(m.triage ? { triage: m.triage } : {}),
     ...(m.alsoTaskIds && m.alsoTaskIds.length > 0 ? { alsoTaskIds: m.alsoTaskIds } : {}),
     ...(m.answerTo ? { answerTo: m.answerTo } : {}),
+    ...(m.handOver ? { handOver: { sessionId: m.handOver.sessionId, name: m.handOver.name } } : {}),
   };
 }
 
@@ -666,6 +682,6 @@ export function buildLeadStateWire(input: {
 export function buildLeadTaskDetail(state: LeadStoreState, taskId: string): LeadTaskDetail {
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}. Call get_state to see the current ids.`);
-  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, ...rest } = task;
-  return rest;
+  const { history: _h, historyDropped: _d, stall: _s, earlierTaskIds: _e, handOver, ...rest } = task;
+  return { ...rest, ...handOverWire(handOver) };
 }

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { LOCAL, git, makeRig, openLeadRow, type Rig } from "./support";
+import { LOCAL, git, handOverPort, makeRig, openLeadRow, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -87,7 +87,7 @@ test("dispose clears the timer", async () => {
   rig.svc.dispose();
   const again = new (rig.svc.constructor as typeof import("../../src/lead/service").LeadService)({
     projectId: "p", projectPath: rig.repo, abDir: rig.abDir,
-    sessions: { get: () => undefined, list: () => [], create: () => { throw new Error("no"); }, forkLead: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
+    sessions: { get: () => undefined, list: () => [], create: () => { throw new Error("no"); }, forkLead: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false, ...handOverPort(rig, []) },
     worktrees: { recordFor: async () => undefined, remove: async () => {} },
     delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
     leadToolStatus: () => "ok", tickIntervalMs: 10,

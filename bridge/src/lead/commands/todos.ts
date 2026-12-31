@@ -53,6 +53,7 @@ import {
   liveWriterFact,
   findTask,
   GOAL_EXPECTS_DEFAULT,
+  currentBranch,
   gitOut,
   hist,
   messageById,
@@ -237,12 +238,12 @@ function todosDraft(d: LeadStoreState, taskId: string): LeadTask {
   const t = findTask(d, taskId);
   if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has started. To-do changes only apply to items that have not.");
   if (!t.todos) throw new LeadRefusal("INVALID_ARGUMENT", "That task is not a to-do item.");
-  // A task in the user's own folder is never a to-do item: a scope change could hand
+  // A task in the user's own folder or session is never a to-do item: a scope change could hand
   // it a merge goal, and an OK would put it where keep going starts it unasked.
-  if (t.noBranch) {
+  if (t.noBranch || t.handOver) {
     throw new LeadRefusal(
-      "NO_BRANCH_TASK",
-      "This task works in the user's own project folder and is not a to-do item. Rewrite it with create_task and replaceDraftId.",
+      t.noBranch ? "NO_BRANCH_TASK" : "INVALID_ARGUMENT",
+      `This task works in the user's own ${t.noBranch ? "project folder" : "session"} and is not a to-do item. Rewrite it with create_task and replaceDraftId.`,
     );
   }
   return t;
@@ -402,7 +403,7 @@ async function localBranches(ctx: LeadCtx): Promise<string[]> {
 
 async function defaultBase(ctx: LeadCtx, branches: readonly string[]): Promise<string | null> {
   if (branches.includes("development")) return "development";
-  const head = await gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]);
+  const head = await currentBranch(ctx, ctx.projectPath);
   return head !== null && /^[^-\s][^\s]{0,199}$/.test(head) && !head.includes("..") ? head : null;
 }
 

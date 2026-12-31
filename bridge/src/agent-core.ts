@@ -1,6 +1,6 @@
 import { memoryMcpCommandForLaunch } from "./agent-host";
 import {
-  isCurrentLead, isLeadRow, leadOwned, LeadRefusal, LEAD_TOOL_SPECS,
+  isCurrentLead, isHandedOver, isLeadRow, leadOwned, LeadRefusal, LEAD_TOOL_SPECS,
   type LeadGuardContext, type LeadServiceHost, type WorkerPermissionInfo,
 } from "./lead/contracts";
 import { leadEnabled } from "./lead/enabled";
@@ -1076,6 +1076,21 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           delete: (id, options) => deleteRow(id, options),
           isRunning: (id) => sessions?.get(id)?.running === true,
           isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
+          isFlipping: (id) => sessions?.isFlipping(id) ?? false,
+          handOverRefusal: (id, folder) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.handOverRefusal(id, folder);
+          },
+          // Not added to expectedStops: these stops happen while the session is
+          // flipping, and a leftover id would swallow a later real exit.
+          handOverToLead: async (id, taskId, folder, record) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            await sessions.handOverToLead(id, taskId, folder, record);
+          },
+          releaseFromLead: async (id, options) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.releaseFromLead(id, options);
+          },
         },
         worktrees: worktreeManager,
         delivery: { busDeliverable: (id) => opts.leadCanDeliver?.(id) ?? false },
@@ -4825,7 +4840,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             let reportTail = "";
             try {
               // An errored turn wrote no report; the last assistant text belongs to an earlier turn.
-              if (info.stopReason !== "error") reportTail = lastAssistantReport((await structured?.getTranscriptSnapshot(sessionId)) ?? []);
+              if (info.stopReason !== "error") {
+                const worker = lead.state().workers.find((w) => w.sessionId === sessionId);
+                reportTail = lastAssistantReport(
+                  (await structured?.getTranscriptSnapshot(sessionId)) ?? [],
+                  worker && isHandedOver(worker) ? worker.startedAt : undefined,
+                );
+              }
             } catch (err) {
               log.warn({ component: "lead", errorName: errorName(err) }, "lead_report_unreadable");
             }
@@ -5021,6 +5042,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // Fail closed: a worker launched without its profile would run under the
         // user's own settings while taking instructions from the lead.
         if (leadOwned(e) && lead?.workerProfile(e.id) === undefined) {
+          if (e.leadHandedOver && lead?.storeUnreadable) {
+            return { code: "LEAD_STORE_UNREADABLE", message: "The orchestrator's data cannot be read, so this session cannot start." };
+          }
           return { code: "LEAD_WORKER_GATED", message: "This agent's limits are not on record, so it cannot start." };
         }
         return null;
@@ -5151,6 +5175,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         return structured?.stopChat(id);
       },
     });
+    // With the Lead off nobody would ever give these back, and they are the user's own sessions.
+    if (!lead) sessions.releaseAllFromLead();
 
     // Policy unit that turns title signals (OSC-2 + injected hook/plugin POSTs)
     // into session names, honoring manual-rename precedence via applyAutoName.

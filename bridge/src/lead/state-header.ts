@@ -78,6 +78,7 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number, slots: Slo
     ...(task.hold ? { hold: HOLD_WORD[task.hold.kind] } : {}),
     userInControl: state.workers.some((w) => w.taskId === task.id && !w.gone && w.inControl !== undefined),
     ...(task.noBranch ? { noBranch: true } : {}),
+    ...(task.handOver ? { handOver: task.handOver.step } : {}),
     ...(base !== undefined && !task.noBranch ? { base } : {}),
     ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
     ...(dep ? { waitsFor: dep.title } : {}),

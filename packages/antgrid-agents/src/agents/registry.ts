@@ -6,7 +6,6 @@
 // Adding an agent: add the key to AgentKey in ./types, then fill the record the
 // compiler now demands.
 
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readCodexVersionJson, codexHomeDir } from "./codex/home";
@@ -15,6 +14,7 @@ import { isAntigravityBinary, primeAntigravityCertCache } from "./antigravity/st
 import { prepareAntigravityTerminal } from "./antigravity/terminal";
 import { antigravityCliHome, resolveAntigravityTitle } from "./antigravity/title";
 import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES as CLAUDE_PERMISSION_MODES } from "./claude-code/permission-modes";
+import { claudeResumable } from "./claude-code/resumable";
 import { resolveClaudeTranscriptTitle } from "./claude-code/title";
 import { codexThreadExistsSync, resolveCodexThreadTitle } from "./codex/title";
 import { copilotSessionExistsSync, resolveCopilotSessionTitle } from "./github-copilot/title";
@@ -181,7 +181,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // machine-wide `leftArrowOpensAgents` global-config key, and the fleet
     // gate never reaches the REPL keymap (measured on the 2.1.247 binary).
     env: () => ({ CLAUDE_CODE_DISABLE_AGENT_VIEW: "1" }),
-    resumable: ({ transcriptPath }) => !transcriptPath || existsSync(transcriptPath),
+    resumable: claudeResumable,
     // claude reports its id at SessionStart, before it writes the transcript, so
     // a session closed before its first message leaves an id `--resume` refuses.
     isResumeRefusal: (output) => /no\s+conversation\s+found/i.test(output),

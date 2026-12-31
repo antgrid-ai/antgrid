@@ -16,6 +16,16 @@ export function claudeProjectSlug(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
+/** Claude Code cuts a longer slug here and appends a hash of the path. */
+export const CLAUDE_SLUG_MAX = 200;
+
+/** Whether a folder of the projects root is the one Claude Code keeps for `slug`. Without case, because one Windows
+ *  directory can be spelled in several. */
+export function isClaudeProjectFolder(folder: string, slug: string): boolean {
+  const cut = (s: string): string => (slug.length > CLAUDE_SLUG_MAX ? s.slice(0, CLAUDE_SLUG_MAX) : s).toLowerCase();
+  return cut(folder) === cut(slug);
+}
+
 // Bound on replayed entries, mirroring the driver's in-memory HISTORY_MAX_ENTRIES
 // so a long-lived session's backfill can't grow unbounded. Keeps the most recent.
 const MAX_ENTRIES = 500;

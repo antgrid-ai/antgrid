@@ -20,11 +20,14 @@ import {
   NOW_TEXT_MAX,
   TITLE_MAX,
   WAITING_ON_MAX,
+  attachedMessage,
   authorizes,
   citeMessage,
   citesTask,
   heldByOwnerElsewhere,
+  isHandedOver,
   shortTitle,
+  workerPlace,
   uncite,
   type ClosePreview,
   type CopyKeptReason,
@@ -64,7 +67,7 @@ import { firstUnfinishedDep, isOpenItem, keepGoingCandidates } from "../todo-ord
 import { workersToSync } from "../decisions";
 import { needsYouQuestion } from "../lead-advert";
 import { leadBranchStem, taskSlug } from "../branch-names";
-import { branchTexts, liveBranches, mergedTargets, timerCloseText } from "../done-log";
+import { branchTexts, handedOverBranch, liveBranches, mergedTargets, timerCloseText } from "../done-log";
 import { makeTaskRoom, ownsCopy, ring } from "../store";
 import { workerModeFor } from "../worker-mode";
 import { parseWorktreeList } from "../../worktrees/git-worktree-list";
@@ -93,6 +96,7 @@ import {
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { withdrawStoppedWorkerQuestions } from "./questions";
 import { removeEarlierAnswers } from "../earlier-answers";
+import { attachSession, endPromise, givenBack, releaseHandedOver, requireUnheld, sessionTool } from "./hand-over";
 import { restartWorker } from "./workers";
 import { sendToTaskWorker, sendToTaskWorkers, setTriage, type WorkerSendStatus } from "./triage";
 import { recordPlanOk, recordUserText } from "./user-text";
@@ -118,11 +122,17 @@ export function requireUser(actor: Actor, what: string): void {
 
 /** Why a closed task takes nothing more, with the branch its agent worked on. Whether that branch is still there is not known here. */
 function closedTaskText(state: LeadStoreState, t: LeadTask): string {
-  const last = state.workers.filter((w) => w.taskId === t.id && w.branch).sort((a, b) => b.startedAt - a.startedAt)[0];
+  const last = state.workers.filter((w) => w.taskId === t.id && w.branch && !isHandedOver(w)).sort((a, b) => b.startedAt - a.startedAt)[0];
   const was = t.state === "done" ? "marked Done" : "cancelled and removed from the list";
   return last
     ? `Task "${t.title}" was ${was}, so it takes no more changes. Its agent worked on the branch ${last.branch}, which is deleted only if its work was already merged. More work needs a new task.`
     : `Task "${t.title}" was ${was}, so it takes no more changes. More work needs a new task.`;
+}
+
+/** Nobody is left to run a task whose session the user has back. */
+export function refuseReleased(task: LeadTask): void {
+  if (task.handOver?.step !== "released") return;
+  throw new LeadRefusal("INVALID_ARGUMENT", "The user has this task's session back, so nothing can run the task. They can hand the session over again, which makes a new task.");
 }
 
 export function findTask(state: LeadStoreState, taskId: string): LeadTask {
@@ -247,6 +257,9 @@ export async function gitOut(ctx: LeadCtx, cwd: string, args: string[]): Promise
   return r.exitCode === 0 ? r.stdout.trim() : null;
 }
 
+/** Null on a detached HEAD. */
+export const currentBranch = (ctx: LeadCtx, cwd: string): Promise<string | null> => gitOut(ctx, cwd, ["symbolic-ref", "--short", "HEAD"]);
+
 /** Local branch names, most recently committed first; null when git fails. */
 async function localBranches(ctx: LeadCtx): Promise<string[] | null> {
   // %(refname), not :short, so a tag with the same name cannot make a name ambiguous.
@@ -282,7 +295,7 @@ export function claimedNewBranches(state: Pick<LeadStoreState, "tasks">, exceptT
 }
 
 export async function isLeadBranch(ctx: LeadCtx, state: LeadStoreState, name: string, stem?: string): Promise<boolean> {
-  if (state.workers.some((w) => w.branch === name) && !isNamedNewBranch(state, name)) return true;
+  if (state.workers.some((w) => w.branch === name && !isHandedOver(w)) && !isNamedNewBranch(state, name)) return true;
   const s = stem ?? (await leadBranchStem(ctx.git, ctx.projectPath));
   return name.startsWith(`${s}/`);
 }
@@ -299,11 +312,11 @@ export function checkGoalTargets(d: Pick<LeadStoreState, "tasks" | "workers">, g
   }
 }
 
-/** The names Antgrid's agents use, plus any branch a worker row records that the user did not name. */
+/** The names Antgrid's agents use, plus any branch a worker row records that the user did not name. A handed-over session is on a branch of the user's, which stays theirs. */
 function isAgentBranchName(d: Pick<LeadStoreState, "tasks" | "workers">, name: string): boolean {
   const lower = name.toLowerCase();
   if (lower === "orchestrator" || lower === "antgrid-orchestrator" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-orchestrator/") || lower.startsWith("orchestrator/")) return true;
-  return d.workers.some((w) => w.branch === name) && !isNamedNewBranch(d, name);
+  return d.workers.some((w) => w.branch === name && !isHandedOver(w)) && !isNamedNewBranch(d, name);
 }
 
 /** The unfinished task whose agent is still alive on this agent branch, if any. A branch the user named is theirs to stack work on, so it is not guarded. An agent still being started has no worker row yet, so the branch it was given is read from the task's claim. */
@@ -356,7 +369,7 @@ function namesBranch(quote: string, branch: string): boolean {
 /** development when it exists, else the branch the project folder is on. */
 export async function defaultBase(ctx: LeadCtx): Promise<string | null> {
   if (await localBranchExists(ctx, "development")) return "development";
-  const head = await gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]);
+  const head = await currentBranch(ctx, ctx.projectPath);
   return head !== null && branchNameOk(head) ? head : null;
 }
 
@@ -369,8 +382,8 @@ export function refuseNoBranchEnding(task: Pick<LeadTask, "noBranch">, goals: re
   if (goals.some((g) => g.proof.kind !== "report")) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
 }
 
-/** Workers that run in the user's folder have no copy of their own to inspect or remove. */
-export const inProjectFolder = (w: Pick<LeadWorker, "checkoutKind">): boolean => w.checkoutKind === "project";
+/** Workers that only read in the user's folder have no copy of their own to inspect or remove. */
+export const inProjectFolder = (w: Pick<LeadWorker, "checkoutKind" | "handedOver">): boolean => workerPlace(w) === "read_only_folder";
 
 function goalList(task: LeadTask): string {
   return task.goals
@@ -457,8 +470,8 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     for (const id of picked) {
       const t = ctx.read().tasks.find((x) => x.id === id);
       if (!t) continue;
-      // "" is "nothing to check": a task in the user's folder has no base.
-      if (t.noBranch) {
+      // "" is "nothing to check": a task in the user's folder, or in a session of theirs, has no base.
+      if (t.noBranch || t.handOver) {
         pickBases.set(id, "");
         continue;
       }
@@ -474,7 +487,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     // A paused Lead could not read a new task's reports, so the queue waits for it.
     const leadRunning = d.lead?.status === "running";
     const used = () => d.tasks.filter((t) => holdsSlot(d, t)).length;
-    const started: { id: string; title: string; goals: string; base: string; newBranch: string; noBranch: boolean; agents: number }[] = [];
+    const started: { id: string; title: string; goals: string; base: string; newBranch: string; noBranch: boolean; session: string | undefined; agents: number }[] = [];
     const promoted: { id: string; title: string }[] = [];
     const orphaned: { id: string; title: string; dep: string }[] = [];
     const resumedWaits: { id: string; title: string; on: string; agents: number }[] = [];
@@ -531,6 +544,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
           base: t.base?.branch ?? "",
           newBranch: t.newBranch?.name ?? "",
           noBranch: t.noBranch === true,
+          session: t.handOver?.name,
           // A reopened task still has its agent and its copy.
           agents: d.workers.filter((w) => w.taskId === t.id && !w.gone).length,
         });
@@ -568,6 +582,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         base: t.base,
         ...(t.newBranch ? { newBranch: t.newBranch } : {}),
         ...(t.noBranch ? { folder: 1 } : {}),
+        ...(t.session !== undefined ? { handedOver: 1, w: t.session } : {}),
         ...(t.agents > 0 ? { agents: t.agents } : {}),
       },
       [t.id],
@@ -598,6 +613,8 @@ type CreateTaskInput = {
     stop?: LeadStopKind;
   }[];
   noBranch?: true;
+  /** The user's session the task continues. */
+  sessionId?: string;
   decisionIds?: string[];
   afterTaskIds?: string[];
   replaceDraftId?: string;
@@ -649,6 +666,9 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     if (input.base || input.newBranch) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
     refuseNoBranchEnding({ noBranch: true }, input.goals);
   }
+  if (input.sessionId !== undefined && (input.base || input.newBranch || input.noBranch)) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "A session the user hands over stays in its own folder on its own branch. Leave out base, newBranch and noBranch.");
+  }
   // Git reads stay outside the store lock.
   if (input.base) {
     const planned = claimedNewBranches(ctx.read(), input.replaceDraftId).includes(input.base.branch);
@@ -661,7 +681,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
   }
   const nb = input.newBranch ? await checkNewBranch(ctx, input.newBranch, input.replaceDraftId) : undefined;
   // Best effort: a failing git must not stop the proposal.
-  const fallback = input.noBranch ? null : await defaultBase(ctx).catch(() => null);
+  const fallback = input.noBranch || input.sessionId !== undefined ? null : await defaultBase(ctx).catch(() => null);
 
   const made = await ctx.mutate((d) => {
     const at = ctx.now();
@@ -711,6 +731,19 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       }
     }
 
+    let handOver: LeadTask["handOver"];
+    if (input.sessionId !== undefined) {
+      const sessionId = input.sessionId;
+      const m = [...ids].map((id) => messageById(d, id)).find((x) => attachedMessage(x, sessionId));
+      if (!m) {
+        throw new LeadRefusal("INVALID_ARGUMENT", "sessionId must be the session the user handed over on one of userMessageIds. Once they have it back, only a new message hands it over again.");
+      }
+      requireUnheld(d, sessionId, draftId);
+      const row = ctx.deps.sessions.get(sessionId);
+      if (!row) throw new LeadRefusal("HAND_OVER_NO_SESSION", "The session the user handed over is gone. Ask them how to go on.");
+      handOver = { sessionId, name: m.handOver!.name, tool: sessionTool(row), step: "planned", since: at };
+    }
+
     for (const goal of input.goals) {
       if (!ids.has(goal.userMessageId)) {
         throw new LeadRefusal("INVALID_ARGUMENT", "A goal's userMessageId must be one of userMessageIds.");
@@ -754,12 +787,12 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       }
       if (dropped.length > 0) releaseTaskDecisions(d, draftId, dropped);
     }
-    if (input.noBranch) {
+    if (input.noBranch || handOver) {
       // The user's pick on the card outranks the Lead, so only they can trade it for their folder.
       if (oldBase?.by === "user") {
         throw new LeadRefusal(
-          "NO_BRANCH_TASK",
-          `The user picked ${oldBase.branch} on the draft card. Ask them before making this a task that works in their own folder.`,
+          handOver ? "INVALID_ARGUMENT" : "NO_BRANCH_TASK",
+          `The user picked ${oldBase.branch} on the draft card. Ask them before making this a task that works in their own ${handOver ? "session" : "folder"}.`,
         );
       }
     } else if (nb) {
@@ -810,6 +843,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       afterTaskIds,
       todos: { source: "user", handPlaced: false, changes: [] },
       ...(input.noBranch ? { noBranch: true as const } : {}),
+      ...(handOver ? { handOver } : {}),
       ...(base ? { base } : {}),
       ...(nb ? { newBranch: { name: nb.name, at } } : {}),
       stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
@@ -861,11 +895,14 @@ export async function listBranches(ctx: LeadCtx): Promise<Result> {
     for (const b of all) {
       if (!branchNameOk(b)) continue;
       branches.push(b);
+      const writer = liveWriterOn(state, b);
+      // A user's session that was handed over does not make its branch an agent's.
+      const rows = state.workers.filter((x) => x.branch === b && (writer !== undefined || !isHandedOver(x)));
       // A hand-off leaves the old row beside the live one on the same branch.
-      const w = state.workers.find((x) => x.branch === b && !x.gone) ?? state.workers.find((x) => x.branch === b);
+      const w = rows.find((x) => !x.gone) ?? rows[0];
       const owner = w ? state.tasks.find((t) => t.id === w.taskId) : undefined;
       // The same test the base and merge-target refusals use, so what reads as running is exactly what is refused.
-      if (w && owner) agentBranches.push({ branch: b, taskId: owner.id, title: owner.title.slice(0, 60), agentRunning: liveWriterOn(state, b) !== undefined });
+      if (w && owner) agentBranches.push({ branch: b, taskId: owner.id, title: owner.title.slice(0, 60), agentRunning: writer !== undefined });
       if (branches.length >= 300) break;
     }
     return { branches, ...(agentBranches.length > 0 ? { agentBranches } : {}) };
@@ -960,6 +997,9 @@ function refuseConfirmedItem(task: LeadTask): void {
 
 /** Takes back everything finishing a task recorded, with the mark of a removal that did not complete: the checks it relaxes are safe only while nobody works in the copy. */
 function unfinishTask(d: LeadStoreState, task: LeadTask, state: "working" | "queued", at: number): void {
+  refuseReleased(task);
+  // A finished task holds no session it never had, so another task can have been planned for it since.
+  if (task.handOver) requireUnheld(d, task.handOver.sessionId, task.id);
   task.state = state;
   task.reopenedAt = at;
   delete task.finishedAt;
@@ -1339,6 +1379,11 @@ export async function resumeTask(ctx: LeadCtx, actor: Actor, taskId: string): Pr
     const task = findTask(d, taskId);
     notBusy(task);
     if (task.state !== "paused") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a paused task can be resumed.");
+    refuseReleased(task);
+    if (task.handOver?.cancelled) {
+      requireUser(actor, "resume a task after they cancelled handing its session over");
+      delete task.handOver.cancelled;
+    }
     // A task that never got a slot goes back to waiting for one; a started one has its agent and copy.
     // The Lead's resume goes through the queue so it cannot take a slot past the user's limit.
     task.state = task.startedAt === undefined || actor === "lead" ? "queued" : "working";
@@ -1489,8 +1534,8 @@ export async function unmergedWork(ctx: LeadCtx, task: LeadTask): Promise<{ comm
   const branches: string[] = [];
   let commits = 0;
   let dirty = 0;
-  // A worker in the user's folder has no copy: the folder's changes are the user's own.
-  const rows = ctx.read().workers.filter((x) => x.taskId === task.id && !inProjectFolder(x));
+  // Without a copy of its own, what a worker's folder holds is the user's and stays.
+  const rows = ctx.read().workers.filter((x) => x.taskId === task.id && workerPlace(x) === "copy");
   // A fresh hand-off leaves two rows on one copy and one branch; each counts once.
   for (const branch of new Set(rows.flatMap((w) => (w.branch ? [w.branch] : [])))) {
     const n = await gitOut(ctx, ctx.projectPath, ["rev-list", "--count", `${ref}..${branch}`]);
@@ -1502,6 +1547,20 @@ export async function unmergedWork(ctx: LeadCtx, task: LeadTask): Promise<{ comm
     if (await copyDirty(ctx.git, path)) dirty += 1;
   }
   return { commits, branches, dirty };
+}
+
+/** Ends an unfinished task without its work being done. */
+export function markCancelled(ctx: LeadCtx, d: LeadStoreState, t: LeadTask, at: number, text: string): void {
+  t.state = "cancelled";
+  t.finishedAt = at;
+  delete t.hold;
+  // A session it only waited for is no longer promised to it. Once given back, a later hand over may have attached the same session again.
+  const h = t.handOver;
+  if (h && h.step !== "released") endPromise(d, h.sessionId);
+  withdrawApprovals(d, at, (a) => a.taskId === t.id);
+  resolveNeedsYou(d, at, (n) => n.taskId === t.id);
+  ctx.idleTold.delete(t.id);
+  hist(t, at, "task_cancelled", text);
 }
 
 export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: string; confirmed: boolean }): Promise<Result> {
@@ -1544,25 +1603,22 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
       unfinished(t);
       notBusy(t);
       t.busy = { op: "cancel_task", attemptId, since: ctx.now() };
-      const ids = d.workers.filter((w) => w.taskId === t.id && !w.gone);
+      const live = d.workers.filter((w) => w.taskId === t.id && !w.gone);
       for (const w of d.workers.filter((x) => x.taskId === t.id)) w.wantRunning = false;
-      return ids.map((w) => w.sessionId);
+      return live;
     },
     { durable: true },
   );
-  await stopWorkerSessions(ctx, claim);
-  await ctx.mutate((d) => {
-    const t = d.tasks.find((x) => x.id === input.taskId);
-    if (!t || t.busy?.attemptId !== attemptId) return;
-    const at = ctx.now();
-    delete t.busy;
-    t.state = "cancelled";
-    t.finishedAt = at;
-    delete t.hold;
-    withdrawApprovals(d, at, (a) => a.taskId === t.id);
-    resolveNeedsYou(d, at, (n) => n.taskId === t.id);
-    ctx.idleTold.delete(t.id);
-    hist(t, at, "task_cancelled", "Task cancelled. Copies and branches are kept.");
+  await releasingClaim(ctx, input.taskId, attemptId, async () => {
+    await stopWorkerSessions(ctx, claim.map((w) => w.sessionId));
+    await releaseHandedOver(ctx, claim, {
+      commit: (d, at) => {
+        const t = d.tasks.find((x) => x.id === input.taskId);
+        if (t?.busy?.attemptId !== attemptId) return;
+        delete t.busy;
+        markCancelled(ctx, d, t, at, "Task cancelled. Copies and branches are kept.");
+      },
+    });
   });
   ctx.event("user_changed_task", { t: before.title, verb: "cancelled" }, [before.id]);
   await assignSlots(ctx);
@@ -1578,9 +1634,11 @@ export async function stopWorkerSessions(
   // Before the stop, so the history names who stopped it rather than the bare
   // stop the session manager reports afterwards.
   for (const id of ids) await withdrawStoppedWorkerQuestions(ctx, id, why);
-  for (const id of ids) ctx.bridgeStopped.add(id);
+  // Read after the last wait: a session given back meanwhile is the user's to stop.
+  const own = ids.filter((id) => !ctx.read().workers.some((w) => w.sessionId === id && givenBack(ctx, w)));
+  for (const id of own) ctx.bridgeStopped.add(id);
   await Promise.all(
-    ids.map(async (id) => {
+    own.map(async (id) => {
       try {
         await ctx.deps.sessions.stop(id);
       } catch (err) {
@@ -1801,16 +1859,23 @@ export function requireLeadOpen(state: LeadStoreState): void {
 export async function say(
   ctx: LeadCtx,
   actor: Actor,
-  input: { text: string; targetTaskId?: string; replyToTaskId?: string },
+  input: { text: string; targetTaskId?: string; replyToTaskId?: string; handOverSessionId?: string },
 ): Promise<Result> {
   requireUser(actor, "write in the orchestrator chat");
   const target = input.targetTaskId ?? input.replyToTaskId;
+  let session: Awaited<ReturnType<typeof attachSession>> | undefined;
+  if (input.handOverSessionId !== undefined) {
+    if (target !== undefined) throw new LeadRefusal("INVALID_ARGUMENT", "A session can only be handed over with a new request, not on a message for a task.");
+    requireLeadOpen(ctx.read());
+    session = await attachSession(ctx, input.handOverSessionId);
+  }
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
     const task = target !== undefined ? findTask(d, target) : undefined;
     if (task) unfinishedForGoal(task);
     const at = ctx.now();
-    const id = recordUserText(d, at, input.text, "chat", task?.id ?? null, task ? "explicit" : null);
+    const id = recordUserText(d, at, input.text, "chat", task?.id ?? null, task ? "explicit" : null,
+      session ? { handOver: { sessionId: session.sessionId, name: session.name } } : {});
     // A message the owner types is the one thing that brings an unavailable Lead back.
     const u = d.lead?.unavailable;
     let woke = false;
@@ -1825,7 +1890,7 @@ export async function say(
     ctx.leadHeld = false;
     ctx.leadFailures = 0;
   }
-  ctx.queueUser(out.id, renderLeadUser({ messageId: out.id, text: out.text, ...(out.title ? { taskTitle: out.title } : {}) }));
+  ctx.queueUser(out.id, renderLeadUser({ messageId: out.id, text: out.text, ...(out.title ? { taskTitle: out.title } : {}), ...(session ? { handOver: session.facts } : {}) }));
   return { messageId: out.id };
 }
 
@@ -1943,7 +2008,7 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
   }
 
   // Git stays outside the store lock. A base another task will create is checked when its agent starts.
-  const pick = draft.noBranch ? null : (draft.base?.branch ?? (await defaultBase(ctx)));
+  const pick = draft.noBranch || draft.handOver ? null : (draft.base?.branch ?? (await defaultBase(ctx)));
   const planned = pick !== null && claimedNewBranches(ctx.read(), taskId).includes(pick);
   if (pick && !planned && !(await localBranchExists(ctx, pick))) {
     throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${pick} no longer exists. The user can pick another branch on the draft card.`);
@@ -2005,6 +2070,7 @@ export async function discardDraft(ctx: LeadCtx, actor: Actor, input: { taskId: 
     if (t.todos) {
       t.todos.dropped = { at, by: "user", ...(t.todos.pending?.drop ? { leadSuggested: t.todos.pending.drop.why } : {}) };
     }
+    if (t.handOver) endPromise(d, t.handOver.sessionId);
     releaseTaskDecisions(d, t.id);
     resolveLeadQuestionsFor(d, at, t.id);
     resolveNeedsYou(d, at, (n) => n.taskId === t.id);
@@ -2030,7 +2096,9 @@ export async function editDraft(
 ): Promise<Result> {
   requireUser(actor, "edit a draft");
   if (input.base !== undefined) {
-    if (ctx.read().tasks.find((t) => t.id === input.taskId)?.noBranch) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
+    const draft = ctx.read().tasks.find((t) => t.id === input.taskId);
+    if (draft?.noBranch) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
+    if (draft?.handOver) throw new LeadRefusal("INVALID_ARGUMENT", "This task continues a session of yours on the branch it is on, so it has no base branch.");
     const planned = claimedNewBranches(ctx.read(), input.taskId).includes(input.base);
     if (!branchNameOk(input.base) || !(planned || (await localBranchExists(ctx, input.base)))) {
       throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${input.base}.`);
@@ -2271,7 +2339,7 @@ interface CopyGroup {
 
 function copyGroups(ctx: LeadCtx, workers: readonly LeadWorker[]): CopyGroup[] {
   const groups = new Map<string, CopyGroup>();
-  for (const w of workers.filter((x) => !inProjectFolder(x))) {
+  for (const w of workers.filter((x) => workerPlace(x) === "copy")) {
     const checkoutId = ctx.deps.sessions.get(w.sessionId)?.checkoutId;
     const copyId = checkoutId ?? `session:${w.sessionId}`;
     const g = groups.get(copyId);
@@ -2305,6 +2373,12 @@ function branchNeeded(d: Pick<LeadStoreState, "tasks">, branch: string, exceptTa
   );
 }
 
+/** Whether a session other than the task's own agents is open on this copy, which would lose its folder with it. */
+const openedByUser = (ctx: LeadCtx, checkoutId: string, rows: readonly LeadWorker[]): boolean =>
+  ctx.deps.sessions
+    .list()
+    .some((r) => r.checkoutId === checkoutId && !rows.some((w) => w.sessionId === r.id) && (!r.archived || ctx.deps.sessions.isRunning(r.id)));
+
 async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<Copy[]> {
   const ref = task.base?.branch ?? "HEAD";
   // A merge goal can name a branch other than the base; work that landed there counts as merged too.
@@ -2329,7 +2403,7 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
         continue;
       }
     }
-    if (!checkoutId || record?.leadOwnerTaskId !== task.id) {
+    if (!checkoutId || record?.leadOwnerTaskId !== task.id || openedByUser(ctx, checkoutId, rows)) {
       keep("unowned");
       continue;
     }
@@ -2424,7 +2498,9 @@ interface CleanupOptions {
   keepOnFailure?: boolean;
 }
 
-export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[], opts: CleanupOptions): Promise<CleanupResult> {
+export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, all: readonly LeadWorker[], opts: CleanupOptions): Promise<CleanupResult> {
+  // Everything below deletes or archives, and a handed-over session is the user's.
+  const workers = all.filter((w) => !isHandedOver(w));
   const copies = opts.copies ?? (await inspectCopies(ctx, task, workers));
   let removed = 0;
   const branches = new Set<string>();
@@ -2502,6 +2578,14 @@ export async function cleanupCopies(ctx: LeadCtx, task: LeadTask, workers: reado
     const tipKept = c.mergedTip !== null && (await gitOut(ctx, ctx.projectPath, ["rev-parse", c.branch])) === c.mergedTip;
     const deleteBranch = tipKept && !branchNeeded(ctx.read(), c.branch, task.id);
     if (!deleteBranch) branches.add(c.branch);
+    // Without `stillOk` nothing has looked since the copies were inspected, and the user can open a session at any moment.
+    if (!opts.stillOk && openedByUser(ctx, c.checkoutId, c.workers)) {
+      await unmark();
+      kept.push({ branch: c.branch, reason: "unowned" });
+      branches.add(c.branch);
+      archiveAll("kept");
+      continue;
+    }
     try {
       await ctx.deps.worktrees.remove({ checkoutId: c.checkoutId, force: true, deleteBranch, evictHolders: opts.evictHolders });
     } catch (err) {
@@ -2544,7 +2628,7 @@ export function raiseCleanupHeld(d: LeadStoreState, at: number, taskId: string, 
 }
 
 /** Runs work under a task claim taken with `attemptId`, dropping the claim if the work throws. The caller's commit drops it on success. */
-async function releasingClaim<T>(ctx: LeadCtx, taskId: string, attemptId: string, work: () => Promise<T>): Promise<T> {
+export async function releasingClaim<T>(ctx: LeadCtx, taskId: string, attemptId: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
@@ -2654,6 +2738,7 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
   if (!claim) return null;
   return releasingClaim(ctx, taskId, attemptId, async () => {
     await stopWorkerSessions(ctx, claim.workers.map((w) => w.sessionId));
+    await releaseHandedOver(ctx, claim.workers);
     const result = await cleanupCopies(ctx, claim.task, claim.workers, { evictHolders: false });
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === taskId);
@@ -2662,7 +2747,7 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
       delete t.busy;
       t.closedAt = at;
       t.closedBy = by;
-      t.branchesLeft = branchTexts(result.branches);
+      t.branchesLeft = branchTexts([...result.branches, ...handedOverBranch(t)]);
       hist(t, at, "task_closed", by === "user" || claim.days === null ? "Task closed." : timerCloseText(claim.days));
       withdrawApprovals(d, at, (a) => a.taskId === t.id);
       resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind !== "cleanup_held");
@@ -2673,6 +2758,11 @@ export async function closeFinishedTask(ctx: LeadCtx, taskId: string, by: CloseB
       // The timer retries a held copy and asks only after a day; a manual Close asks at once.
       if (by === "user") raiseCleanupHeld(d, at, t.id, result.held);
     });
+    for (const w of claim.workers) {
+      if (!isHandedOver(w)) continue;
+      ctx.reports.delete(w.sessionId);
+      ctx.fullReports.delete(w.sessionId);
+    }
     // The inbox only holds what a worker saved for a citation that either was copied already or never will be.
     await removeEvidenceInbox(ctx.projectId, taskId);
     // The timer sweeps once after its whole pass.

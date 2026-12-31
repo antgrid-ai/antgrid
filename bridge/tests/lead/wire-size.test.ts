@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { AREA_MAX, CHANGED_BECAUSE_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, MAX_GOALS_PER_TASK, NOW_TEXT_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_LABEL_MAX, QUESTION_OPTION_ID_MAX, QUESTION_OPTIONS_MAX, QUESTION_PROMPT_MAX, TASK_WIRE_TARGET_BYTES, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
 import { buildLeadStateWire } from "../../src/lead/wire";
-import { goal, message, needsYou, store, task } from "./wire-fixtures";
+import { failedHandOver, goal, message, needsYou, store, task } from "./wire-fixtures";
 
 const GOALS_AT_CAP = MAX_GOALS_PER_TASK;
 
@@ -28,6 +28,7 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         evidence: Array.from({ length: 5 }, (_, e) => ({ id: `abcdef0${e}`, name: "n".repeat(200), cited: "c".repeat(1000), bytes: 1, mediaType: "m".repeat(100), at: 1 })),
       })),
       noBranch: true,
+      handOver: failedHandOver({ name: "N".repeat(60), tool: "t".repeat(64), failed: { code: "C".repeat(64), message: "M".repeat(300) }, instruction: "I".repeat(4000) }),
       todos: { source: "user", handPlaced: false, changes: [], link: { url: `https://example.test/${"l".repeat(450)}`, label: "L".repeat(120) } },
       now: { text: "N".repeat(NOW_TEXT_MAX), at: 1, by: "worker" },
       doneSummary: "D".repeat(120),
@@ -62,6 +63,23 @@ test("a task over its share gives up the reasons for its goal changes before any
   expect(shed.goals).toHaveLength(7);
   expect(shed.goals.every((g) => g.changedBecause === undefined)).toBe(true);
   expect(bytes(shed)).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
+});
+
+test("a task over its share shortens why its session was not handed over before it drops a goal", () => {
+  const failed = { code: "HAND_OVER_FAILED", message: "M".repeat(300) };
+  const shown = (goals: number) => build(store({ tasks: [task({
+    title: "T".repeat(TITLE_MAX), handOver: failedHandOver({ name: "N".repeat(60), failed }),
+    goals: Array.from({ length: goals }, (_, g) => goal({ id: uuid("22222222", g), title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX) })),
+  })] })).tasks[0] as unknown as { goals: unknown[]; handOver: { sessionId: string; step: string; failed: typeof failed } };
+  expect(shown(1).handOver.failed).toEqual(failed);
+  const counts = Array.from({ length: MAX_GOALS_PER_TASK }, (_, i) => i + 1);
+  expect(counts.some((n) => { const t = shown(n); return t.goals.length === n && t.handOver.failed.message.length < 300; })).toBe(true);
+  for (const n of counts) {
+    const t = shown(n);
+    expect(bytes(t)).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
+    expect(t.handOver).toMatchObject({ sessionId: "u1", step: "planned", failed: { code: failed.code } });
+    if (t.goals.length < n) expect(t.handOver.failed.message.length).toBeLessThan(300);
+  }
 });
 
 test("a finished task over its share keeps the goal that says it was merged", () => {

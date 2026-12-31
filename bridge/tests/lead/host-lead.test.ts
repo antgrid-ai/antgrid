@@ -114,6 +114,20 @@ test("cold delete of a worker row whose task is closed goes through", async () =
   expect(await remaining()).toEqual(["other"]);
 });
 
+test("a session handed over to the orchestrator is deleted cold only with the lead off", async () => {
+  seedSessions([{ ...baseRow, id: "u", leadTaskId: "t1", leadHandedOver: true }, { ...baseRow, id: "w", leadTaskId: "t1" }]);
+  seedStore([{ id: "t1" }]);
+  await enable();
+  expect((await del("u")).error.code).toBe("LEAD_WORKER_GATED");
+
+  await host.shutdown();
+  host = createHostPolicyFixture({ env: { ANTGRID_LEAD: "0" } });
+  await enable();
+  expect((await del("w")).error.code).toBe("LEAD_WORKER_GATED");
+  expect((await del("u")).result.deleted).toBe(true);
+  expect(await remaining()).toEqual(["w"]);
+});
+
 test("cold delete of the lead row is refused", async () => {
   seedSessions([{ ...baseRow, id: "l", role: "lead" }, { ...baseRow, id: "x", role: "garbage" }]);
   await enable();

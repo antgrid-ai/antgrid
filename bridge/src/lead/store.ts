@@ -51,6 +51,7 @@ import {
   citesTask,
   emptyLeadTodos,
   keepRecentImports,
+  workerPlace,
   type TodosChangeSet,
   type TodosPlan,
   type HistoryEvent,
@@ -462,7 +463,7 @@ const workersFull = (): LeadRefusal =>
 /** The row to drop first: gone before stopped, closed tasks before open ones; -1 when every row is needed. */
 function expendableWorker(state: LeadStoreState): number {
   const gone = (x: LeadWorker): boolean => x.gone === true;
-  const spare = (x: LeadWorker): boolean => !x.wantRunning && !ownsCopy(x);
+  const spare = (x: LeadWorker): boolean => !x.wantRunning && !mustKeep(x);
   const closed = (x: LeadWorker): boolean => !taskIsOpen(state, x.taskId);
   for (const pick of [(x: LeadWorker) => gone(x) && closed(x), gone, (x: LeadWorker) => spare(x) && closed(x), spare]) {
     const idx = state.workers.findIndex(pick);
@@ -471,10 +472,13 @@ function expendableWorker(state: LeadStoreState): number {
   return -1;
 }
 
-/** False for a row in the user's own folder, which is never the bridge's to remove. */
+/** False for a row in the user's own folder and for the user's own session, which are never the bridge's to remove. */
 export function ownsCopy(w: LeadWorker): boolean {
-  return w.gone !== true && w.checkoutKind !== "project";
+  return w.gone !== true && workerPlace(w) === "copy";
 }
+
+/** Without its row nothing would ever remove its copy, or give the user's session back. */
+const mustKeep = (w: LeadWorker): boolean => w.gone !== true && workerPlace(w) !== "read_only_folder";
 
 /** Closed tasks that can leave the store, oldest first. */
 function prunableTasks(state: LeadStoreState, keep: Iterable<string> = []): LeadTask[] {
@@ -485,8 +489,8 @@ function prunableTasks(state: LeadStoreState, keep: Iterable<string> = []): Lead
     for (const id of t.afterTaskIds) needed.add(id);
     if (t.waitingOnTaskId !== undefined) needed.add(t.waitingOnTaskId);
   }
-  // Its worker rows go with a task, and without them nothing would ever remove the copy.
-  for (const w of state.workers) if (ownsCopy(w)) needed.add(w.taskId);
+  // Its worker rows go with a task.
+  for (const w of state.workers) if (mustKeep(w)) needed.add(w.taskId);
   return state.tasks
     .filter((t) => t.closedAt !== undefined && !needed.has(t.id))
     .sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));

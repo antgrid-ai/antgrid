@@ -1116,7 +1116,8 @@ export class HostServer {
       if (load.kind !== "ok") continue;
       const { tasks, workers } = load.state;
       const resumable = tasks.some((t) => t.state === "working" && !t.hold
-        && workers.some((w) => w.taskId === t.id && w.wantRunning && !w.gone));
+        && (t.handOver?.step === "waiting" || t.handOver?.step === "restarting"
+          || workers.some((w) => w.taskId === t.id && w.wantRunning && !w.gone)));
       // A wake on a task with no agent to resume would otherwise never fire after a restart.
       const wakeDue = tasks.some((t) => t.state === "working" && t.closedAt === undefined && t.wake !== undefined);
       if (resumable || wakeDue) candidates.push([id, seen]);
@@ -3781,12 +3782,14 @@ export class HostServer {
    *  a row left by an earlier run must stay as contained as a live one.
    *  The persisted row already carries the lead fields through the fail-closed
    *  parsers (a damaged field reads as a marker, never as absent). */
-  private refuseColdLeadDelete(projectId: string, session: Pick<SessionEntry, "role" | "leadTaskId">): void {
-    const { role, leadTaskId } = session;
+  private refuseColdLeadDelete(projectId: string, session: Pick<SessionEntry, "role" | "leadTaskId" | "leadHandedOver">): void {
+    const { role, leadTaskId, leadHandedOver } = session;
     if (isLeadRow({ role })) {
       throw new LeadRefusal("LEAD_ROW_LOCKED", "The orchestrator's row cannot be deleted from here.");
     }
     if (!leadOwned({ leadTaskId })) return;
+    // With the Lead off nobody would ever give it back, and it is the user's own session.
+    if (leadHandedOver && !leadEnabled(this.opts.env)) return;
     const load = loadLeadStore(resolveAbDir(), projectId);
     const task = load.kind === "ok" && leadTaskId !== UNREADABLE_LEAD_MARKER
       ? load.state.tasks.find((t) => t.id === leadTaskId)

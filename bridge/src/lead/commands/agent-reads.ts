@@ -12,9 +12,15 @@ import {
   AGENT_HISTORY_TURNS_DEFAULT,
   AGENT_HISTORY_TURN_CHARS,
   LeadRefusal,
+  attachedMessage,
+  isHandedOver,
+  sharesProjectFolder,
+  type LeadStoreState,
+  type LeadWorker,
 } from "../contracts";
 import type { LeadCtx } from "../service";
 import { LEAD_INSTRUCTION_HEAD, USER_RELAY_HEAD, renderAgentHistory } from "../templates";
+import { givenBack, sessionFolder, sessionTool } from "./hand-over";
 import type { Result } from "./tasks";
 
 const log = logger.child({ component: "lead" });
@@ -132,12 +138,26 @@ function withoutCheckoutPath(text: string, checkoutPath: string, mark: string): 
   return out;
 }
 
+type Readable = Pick<LeadWorker, "sessionId" | "name" | "tool" | "checkoutKind" | "gone"> & { taskId?: string; checkoutPath: string };
+
+/** An agent, or a session the user put on a message. A session the user has back is theirs alone again. */
+async function readable(ctx: LeadCtx, state: LeadStoreState, id: string): Promise<Readable | undefined> {
+  const w = state.workers.find((x) => x.sessionId === id);
+  if (w && !w.gone && givenBack(ctx, w)) return undefined;
+  if (w && !(isHandedOver(w) && w.gone)) return { ...w, checkoutPath: w.profile.checkoutPath };
+  const m = state.userMessages.find((x) => attachedMessage(x, id));
+  const row = m && ctx.deps.sessions.get(id);
+  const checkoutPath = row && (await sessionFolder(ctx, id));
+  if (!checkoutPath) return undefined;
+  return { sessionId: id, name: m.handOver!.name, tool: sessionTool(row), checkoutKind: row.checkoutId === "main" ? "project" : "managed-worktree", checkoutPath };
+}
+
 export async function readAgentHistory(
   ctx: LeadCtx,
   i: { workerId: string; turns?: number; search?: string },
 ): Promise<Result> {
   const state = ctx.read();
-  const worker = state.workers.find((w) => w.sessionId === i.workerId);
+  const worker = await readable(ctx, state, i.workerId);
   if (!worker) throw new LeadRefusal("UNKNOWN_WORKER", `No worker ${i.workerId} on this project.`);
   const task = state.tasks.find((t) => t.id === worker.taskId);
   // A stopped agent is still the Lead's to look back on; only the wording of a failed read differs.
@@ -172,7 +192,7 @@ export async function readAgentHistory(
   if (read.turns.length === 0 && ctx.deps.savedTranscript) {
     let saved: AbMessage[] | undefined;
     try {
-      saved = await ctx.deps.savedTranscript(worker.sessionId, worker.profile.checkoutPath);
+      saved = await ctx.deps.savedTranscript(worker.sessionId, worker.checkoutPath);
     } catch (err) {
       log.info({ workerId: i.workerId, reason: err instanceof Error ? err.name : "unknown" }, "lead_saved_history_unreadable");
       throw unavailable;
@@ -208,7 +228,7 @@ export async function readAgentHistory(
   let truncated = false;
   for (let n = candidates.length - 1; n >= 0; n--) {
     const capped = capTurn(candidates[n]!.lines.join("\n"));
-    const text = withoutCheckoutPath(capped.text, worker.profile.checkoutPath, worker.checkoutKind === "project" ? FOLDER_MARK : COPY_MARK);
+    const text = withoutCheckoutPath(capped.text, worker.checkoutPath, sharesProjectFolder(worker) ? FOLDER_MARK : COPY_MARK);
     if (picked.length > 0 && used + text.length > AGENT_HISTORY_TOTAL_CHARS) {
       truncated = true;
       hasEarlier = true;
@@ -226,7 +246,7 @@ export async function readAgentHistory(
   );
   return {
     text: renderAgentHistory({
-      taskTitle: task?.title ?? "",
+      ...(worker.taskId !== undefined ? { taskTitle: task?.title ?? "" } : {}),
       workerName: worker.name,
       workerId: worker.sessionId,
       turnsShown: picked.length,

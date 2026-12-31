@@ -1303,6 +1303,7 @@ const SessionEntrySchema = z.object({
   // value is on the persisted entry (session-manager.ts).
   role: z.enum(["lead", "unreadable"]).optional(),
   leadTaskId: z.string().min(1).max(64).optional(),
+  leadHandedOver: z.literal(true).optional(),
 });
 
 const SessionListMessage = BaseMessage.extend({

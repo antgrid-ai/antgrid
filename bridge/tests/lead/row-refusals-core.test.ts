@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { LeadRefusal } from "../../src/lead/contracts";
 import type { AbMessage } from "../../src/protocol";
 import { bootCore, createMessage, type CoreRig } from "./core-rig";
+import { goal, store } from "./wire-fixtures";
 
 const ON = { ANTGRID_LEAD: "1" };
 let rig: CoreRig | null = null;
@@ -126,6 +127,40 @@ describe("rows the lead owns, through a real core", () => {
   test("deleting a lead-made worker whose task is not closed is refused", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
     expect(() => rig!.core.deleteSession("w1")).toThrow(LeadRefusal);
+  });
+
+  test("a session handed over to the lead refuses what the lead owns, and nothing once a phone took it back", async () => {
+    rig = await bootCore({
+      env: ON, remote: true,
+      rows: [{ id: "l1", role: "lead" }, { id: "u1", leadTaskId: "t1", leadHandedOver: true, agentSessionId: "c1" }],
+      seedStore: (s) => {
+        s.lead = { ...store().lead!, sessionId: "l1" };
+        s.tasks[0]!.goals = [goal({ state: "active" }) as never];
+      },
+    });
+    await rig.core.lead!.start();
+    rig.core.setPeerSessionProvider((peerId) => ({ peerId, peerPubkey: "pub-app" }));
+    const { dispatch, sent, waitFor } = rig;
+    const answered = async (requestId: string, message: AbMessage): Promise<Extract<AbMessage, { type: "session:result" }>> => {
+      dispatch(message);
+      const find = () => sent.find((m) => m.type === "session:result" && m.requestId === requestId);
+      await waitFor(() => find() !== undefined, requestId);
+      return find() as Extract<AbMessage, { type: "session:result" }>;
+    };
+    const verbs = (n: string): Array<[string, AbMessage]> => [
+      ["set-mode", createMessage("session:set-mode", { requestId: `set-mode${n}`, sessionId: "u1", mode: "chat" })],
+      ["start", createMessage("session:start", { requestId: `start${n}`, sessionId: "u1" })],
+      ["fork", createMessage("session:fork", { requestId: `fork${n}`, sourceSessionId: "u1", workspace: "current" })],
+      ["delete", createMessage("session:delete", { requestId: `delete${n}`, sessionId: "u1" })],
+    ];
+    for (const [verb, message] of verbs("1")) expect((await answered(`${verb}1`, message)).errorCode).toBe("LEAD_WORKER_GATED");
+    expect(rig.manager().get("u1")).toMatchObject({ running: true, leadTaskId: "t1" });
+
+    dispatch(createMessage("lead:request", { requestId: "back", action: { kind: "take_back", sessionId: "u1" } }), "relay", "phone1");
+    await waitFor(() => sent.some((m) => m.type === "lead:result" && m.requestId === "back"), "the session to come back");
+    expect(sent.find((m) => m.type === "lead:result" && m.requestId === "back")).toMatchObject({ ok: true, result: { restarted: true } });
+    for (const [verb, message] of verbs("2")) expect((await answered(`${verb}2`, message)).errorCode).not.toBe("LEAD_WORKER_GATED");
+    expect(rig.manager().get("u1")).toBeUndefined();
   });
 
   test("lead:request from a stale client generation is dropped", async () => {

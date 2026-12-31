@@ -204,8 +204,11 @@ export function runningTransitions(
 
 const ASSISTANT_PREFIX = "assistant: ";
 
-/** The text of the last assistant message in a transcript snapshot, whole; the Lead's worker handling clips it (report-clip.ts). */
-export function lastAssistantReport(frames: readonly AbMessage[]): string {
+/**
+ * The text of the last assistant message in a transcript snapshot, whole; the Lead's worker handling clips it (report-clip.ts).
+ * `since` leaves out what was said before then: a continued conversation replays the user's own part of it with the original times.
+ */
+export function lastAssistantReport(frames: readonly AbMessage[], since = 0): string {
   let last: AbMessage | undefined;
   const walk = (frame: Record<string, unknown>) => {
     if (frame.type === "agent:transcript-replay") {
@@ -214,7 +217,7 @@ export function lastAssistantReport(frames: readonly AbMessage[]): string {
     }
     if (frame.type !== "agent:item-added" && frame.type !== "agent:item-updated") return;
     const item = frame.item as Record<string, unknown> | undefined;
-    if (item?.kind === "message" && item.role === "assistant" && typeof item.text === "string" && item.text) {
+    if (item?.kind === "message" && item.role === "assistant" && typeof item.text === "string" && item.text && !((frame.timestamp as number) < since)) {
       last = frame as unknown as AbMessage;
     }
   };

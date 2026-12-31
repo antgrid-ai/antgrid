@@ -3,7 +3,7 @@ import { AbMessageSchema } from "../../src/protocol";
 import { LeadStateWireSchema, LeadStoreStateSchema, LeadTaskDetailSchema, isReportOnly, LeadRefusal, USER_MESSAGE_PREVIEW_MAX, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { buildLeadStateWire, buildLeadTaskDetail, firstWords } from "../../src/lead/wire";
 import { draftDigest } from "../../src/lead/draft-digest";
-import { approval, goal, message, needsYou, store, task } from "./wire-fixtures";
+import { approval, failedHandOver, goal, message, needsYou, store, task } from "./wire-fixtures";
 
 const H = 3_600_000;
 const draft = (over: Record<string, unknown> = {}) => task({ state: "draft", ...over });
@@ -694,6 +694,42 @@ describe("no-branch, evidence and tracker link fields", () => {
     const card = draft({ id: "d", noBranch: true, todos: meta({ link }), goals: [goal({ needsEvidence: true })] });
     const dw = wire(store({ tasks: [card] })).tasks[0] as any;
     expect(dw).toMatchObject({ noBranch: true, todos: { link }, goals: [{ needsEvidence: true }] });
+  });
+});
+
+describe("a session handed over", () => {
+  const { branch: _b, instruction: _i, cancelled: _c, ...shown } = failedHandOver();
+
+  test("each shape of its task shows how far it is, never the first message or the branch", () => {
+    const started = store({ tasks: [task({ id: "t", handOver: failedHandOver() })] });
+    const card = store({ tasks: [draft({ id: "t", handOver: failedHandOver() })] });
+    for (const w of [wire(started), wire(card)]) {
+      expect(frame(w).success).toBe(true);
+      expect((w.tasks[0] as any).handOver).toEqual(shown);
+      expect(JSON.stringify(w)).not.toContain("-BODY");
+    }
+    const detail = buildLeadTaskDetail(started, "t");
+    expect(LeadTaskDetailSchema.parse(detail).handOver).toEqual(shown as never);
+    expect(JSON.stringify(detail)).not.toContain("-BODY");
+  });
+
+  test("its message names the session, not whether it was given back since", () => {
+    const w = wire(store({ userMessages: [message({ handOver: { sessionId: "u1", name: "Login fix", ended: true } })] }));
+    expect(w.userMessages[0]!.handOver).toEqual({ sessionId: "u1", name: "Login fix" });
+  });
+
+  test("its agent is told apart from one the Orchestrator started", () => {
+    const row = { sessionId: "u1", taskId: "t", tool: "claude-code", name: "Login fix", branch: "development", checkoutKind: "project", startedAt: 1, wantRunning: true, profile: { checkoutPath: "/p" } };
+    const w = wire(store({ tasks: [task({ id: "t" })], workers: [{ ...row, handedOver: true }, { ...row, sessionId: "s1" }] }));
+    expect(frame(w).success).toBe(true);
+    expect(w.workers.map((x) => x.handedOver)).toEqual([true, undefined]);
+  });
+
+  test("Start on a card that changed session is a different authorization", () => {
+    const digest = (over: Record<string, unknown>) => draftDigest(draft({ id: "t", ...over }));
+    const mine = digest({ handOver: failedHandOver({ sessionId: "u1" }) });
+    expect(new Set([mine, digest({ handOver: failedHandOver({ sessionId: "u2" }) }), digest({})]).size).toBe(3);
+    expect(digest({ handOver: failedHandOver({ sessionId: "u1", step: "waiting", failed: undefined }) })).toBe(mine);
   });
 });
 

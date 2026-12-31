@@ -12,11 +12,14 @@ import { AGENTS } from "antgrid-agents/builtins";
 import {
   freshStartedAt,
   isFinished,
+  isHandedOver,
   LEAD_WORKER_TOOLS,
   LeadRefusal,
   DEFAULT_CLEANUP_AFTER_DAYS,
   MAX_WORKERS_PER_LEAD,
   REPORT_TAIL_CHARS,
+  sharesProjectFolder,
+  workerPlace,
   type LeadStoreState,
   type LeadTask,
   type LeadTaskChanges,
@@ -60,6 +63,7 @@ import {
   atStopNote,
   citeStopWords,
   claimedNewBranches,
+  currentBranch,
   defaultBase,
   raiseCleanupHeld,
   recleanCopies,
@@ -83,6 +87,7 @@ import {
   type Actor,
   type Result,
 } from "./tasks";
+import { adoptSession, givenBack, releaseHandedOver } from "./hand-over";
 
 /** Failed turns in a row (sign-in or unknown) that raise the failed-agent card. */
 export const WORKER_FAILED_AFTER = 2;
@@ -147,7 +152,7 @@ export async function sendThroughGate(
       text,
       auth,
       approvedLines: ctx.approvedLines,
-      inProjectFolder: worker.checkoutKind === "project",
+      place: workerPlace(worker),
       evidenceDir: evidenceInboxDir(ctx.projectId, taskId),
       ...opts,
     },
@@ -183,7 +188,7 @@ function appendSafeguards(t: LeadTask, list: readonly LeadTask["safeguards"][num
   if (t.safeguards.length > 50) t.safeguards.splice(0, t.safeguards.length - 50);
 }
 
-function gateRefusal(outcome: Extract<GateOutcome, { status: "refused" }>, extra?: Record<string, unknown>): LeadRefusal {
+export function gateRefusal(outcome: Extract<GateOutcome, { status: "refused" }>, extra?: Record<string, unknown>): LeadRefusal {
   return new LeadRefusal(outcome.code, outcome.message, extra);
 }
 
@@ -213,15 +218,15 @@ export async function profileFor(ctx: LeadCtx, checkoutPath: string, branch: str
   return leadWorkerProfile({ checkoutPath, common, worktreeId, branchFamily: family });
 }
 
-function workerOf(ctx: LeadCtx, workerId: string): LeadWorker {
-  const w = ctx.read().workers.find((x) => x.sessionId === workerId);
+function workerOf(d: LeadStoreState, workerId: string): LeadWorker {
+  const w = d.workers.find((x) => x.sessionId === workerId);
   if (!w) throw new LeadRefusal("UNKNOWN_WORKER", `There is no agent ${workerId}. Call get_state to see the current ids.`);
   return w;
 }
 
-function liveWorker(ctx: LeadCtx, workerId: string): LeadWorker {
-  const w = workerOf(ctx, workerId);
-  if (w.gone) throw new LeadRefusal("WORKER_GONE", "That agent's session is gone.");
+function liveWorker(ctx: LeadCtx, workerId: string, d: LeadStoreState = ctx.read()): LeadWorker {
+  const w = workerOf(d, workerId);
+  if (w.gone || givenBack(ctx, w)) throw new LeadRefusal("WORKER_GONE", "That agent's session is gone.");
   return w;
 }
 
@@ -248,7 +253,7 @@ const GOALS_ALL_DROPPED = "Every goal of this task was dropped while you were st
 
 /** The work a fresh agent is given, from the goals as they are now: a drop made while its
  *  session was starting had no agent to be sent to. `before` is the task as it was when the start began. */
-function freshWork(ctx: LeadCtx, before: LeadTask, instruction?: string): { text: (quoteMax: number) => string; allDropped: boolean } {
+export function freshWork(ctx: LeadCtx, before: LeadTask, instruction?: string): { text: (quoteMax: number) => string; allDropped: boolean } {
   const task = ctx.read().tasks.find((x) => x.id === before.id) ?? before;
   const goals = task.goals.filter(isUnfinishedGoal);
   if (goals.length === 0 && before.goals.some(isUnfinishedGoal)) return { text: () => GOALS_ALL_DROPPED, allDropped: true };
@@ -265,7 +270,7 @@ const GOAL_QUOTE_STEPS = [300, 120, 60, 0] as const;
  *  Without decisions it is exactly the rules and the work. The user's decisions outrank the
  *  goals' quoted words: anything left for a later message waits until the agent's first turn
  *  ends, by which time it may already have done what a decision forbids. */
-function firstMessage(
+export function firstMessage(
   ctx: LeadCtx,
   taskId: string,
   preamble: string,
@@ -313,7 +318,7 @@ async function giveEarlierAnswers(ctx: LeadCtx, taskId: string, folder: string, 
 }
 
 /** Remembers which decisions an agent was told, once the line is queued or held for approval. */
-async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly string[]): Promise<void> {
+export async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   await ctx.mutate((d) => {
     const w = d.workers.find((x) => x.sessionId === workerId);
@@ -323,7 +328,7 @@ async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly s
   });
 }
 
-function assertWorkerTool(ctx: LeadCtx, tool: string): void {
+export function assertWorkerTool(ctx: LeadCtx, tool: string): void {
   if (!LEAD_WORKER_TOOLS.includes(tool) || ctx.deps.workerToolAvailable?.(tool) === false) {
     throw new LeadRefusal("TOOL_NOT_WORKER_CAPABLE", `${tool} cannot be started as an agent here. Use one of: ${LEAD_WORKER_TOOLS.filter((id) => ctx.deps.workerToolAvailable?.(id) !== false).join(", ")}.`);
   }
@@ -335,9 +340,10 @@ export async function startWorker(
   input: { taskId: string; tool: string; name: string; instruction: string; earlierTaskIds?: string[] | undefined },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator starts agents.");
-  assertWorkerTool(ctx, input.tool);
   const state = ctx.read();
   const task = findTask(state, input.taskId);
+  if (task.handOver) return adoptSession(ctx, task, input);
+  assertWorkerTool(ctx, input.tool);
   assertCanSend(ctx, task, "start");
   if (state.workers.some((w) => w.taskId === task.id && !w.gone)) {
     throw new LeadRefusal(
@@ -467,7 +473,7 @@ export async function startWorker(
     }
     const preamble = renderWorkerPreamble({
       checkoutPath,
-      ...(branch !== null ? { branch, baseBranch: base } : { inProjectFolder: true }),
+      ...(branch !== null ? { branch, baseBranch: base } : { place: "read_only_folder" as const }),
       evidenceDir,
       earlierAnswers: earlier.file,
     });
@@ -511,7 +517,7 @@ export async function startWorker(
  *  user is on another branch or has uncommitted work, and a finding then may not hold in the copy. */
 async function folderFacts(ctx: LeadCtx): Promise<Record<string, unknown>> {
   const [branch, commit, status, base] = await Promise.all([
-    gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]),
+    currentBranch(ctx, ctx.projectPath),
     gitOut(ctx, ctx.projectPath, ["rev-parse", "--short", "HEAD"]),
     gitOut(ctx, ctx.projectPath, ["status", "--porcelain=v1", "-uall"]),
     defaultBase(ctx).catch(() => null),
@@ -552,7 +558,7 @@ function idleOnFinishedTask(ctx: LeadCtx, state: LeadStoreState, w: LeadWorker):
 }
 
 /** Frees a place for one more agent by stopping idle agents of finished tasks, oldest finished first. Their copies and rows stay, so they can be restarted. `replacing` is the row the new agent takes over, so it is not counted. */
-async function makeAgentRoom(ctx: LeadCtx, replacing?: string): Promise<void> {
+export async function makeAgentRoom(ctx: LeadCtx, replacing?: string): Promise<void> {
   const full = () => new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   const state = ctx.read();
   const wanted = state.workers.filter((w) => !w.gone && w.wantRunning && w.sessionId !== replacing);
@@ -582,7 +588,7 @@ function assertNotFailed(ctx: LeadCtx, workerId: string): void {
 }
 
 /** The refusals every delivery shares: a task that is not running, held, busy or waiting on a new plan. */
-function assertCanSend(ctx: LeadCtx, task: LeadTask, what: "start" | "send"): void {
+export function assertCanSend(ctx: LeadCtx, task: LeadTask, what: "start" | "send"): void {
   notBusy(task);
   if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
   if (task.hold) throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is on hold until the user answers.");
@@ -664,23 +670,23 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
   if (input.tool !== undefined) throw new LeadRefusal("INVALID_ARGUMENT", "A restarted agent keeps its conversation and its kind. tool goes with fresh: true.");
   if (actor === "lead" && w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly.");
   if (actor === "lead") assertNotFailed(ctx, w.sessionId);
-  const task = findTask(ctx.read(), w.taskId);
-  notBusy(task);
-  if (actor === "lead" ? task.state !== "working" : isFinished(task)) {
-    throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
-  }
+  const restartable = (d: LeadStoreState): LeadTask => {
+    const t = findTask(d, w.taskId);
+    notBusy(t);
+    if (actor === "lead" ? t.state !== "working" : isFinished(t)) throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
+    return t;
+  };
+  const task = restartable(ctx.read());
   if (actor === "lead") await makeAgentRoom(ctx, w.sessionId);
   const attemptId = randomUUID();
   await ctx.mutate(
     (d) => {
-      const t = findTask(d, task.id);
-      notBusy(t);
+      // Making room stops other agents first, and the user can end the task or take the session back meanwhile.
+      const t = restartable(d);
+      const row = liveWorker(ctx, w.sessionId, d);
       t.busy = { op: "restart_worker", attemptId, since: ctx.now() };
-      const row = d.workers.find((x) => x.sessionId === w.sessionId);
-      if (row) {
-        row.wantRunning = true;
-        delete row.stoppedAt;
-      }
+      row.wantRunning = true;
+      delete row.stoppedAt;
     },
     { durable: true },
   );
@@ -710,6 +716,9 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
 /** The old row stays, stopped; a new row continues in the same copy and branch with an empty conversation. */
 export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, tool?: string): Promise<Result> {
   const old = liveWorker(ctx, workerId);
+  if (isHandedOver(old)) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "This agent is the user's own session, so it is never replaced by a fresh one or moved to another tool. It can be restarted with its conversation.");
+  }
   if (tool !== undefined) assertWorkerTool(ctx, tool);
   const nextTool = tool ?? old.tool;
   const task = findTask(ctx.read(), old.taskId);
@@ -769,7 +778,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
     await ctx.deps.sessions.start(entry.id);
     const preamble = renderWorkerPreamble({
       checkoutPath: old.profile.checkoutPath,
-      ...(inFolder ? { inProjectFolder: true } : { branch: old.branch ?? "", baseBranch: task.base?.branch ?? "" }),
+      ...(inFolder ? { place: "read_only_folder" as const } : { branch: old.branch ?? "", baseBranch: task.base?.branch ?? "" }),
       evidenceDir,
       earlierAnswers: earlier.file,
     });
@@ -850,7 +859,7 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionI
       hist(t, ctx.now(), "user_returned", "The user gave the agent back.");
     }
   });
-  ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter, ...(w.checkoutKind === "project" ? { folder: 1 } : {}), ...waitingArg(ctx.read()) }, [task.id]);
+  ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter, ...(sharesProjectFolder(w) ? (isHandedOver(w) ? { shared: 1 } : { folder: 1 }) : {}), ...waitingArg(ctx.read()) }, [task.id]);
   ctx.outbox.drain(w.sessionId);
   return {};
 }
@@ -957,7 +966,7 @@ function taskChanges(ctx: LeadCtx, state: LeadStoreState, taskId: string, at: nu
   if (!kept) return undefined;
   const { totals } = changesView(kept);
   const unread = state.workers.some(
-    (w) => w.taskId === taskId && w.checkoutKind === "managed-worktree" && !kept.copies[w.profile.checkoutPath],
+    (w) => w.taskId === taskId && workerPlace(w) === "copy" && !kept.copies[w.profile.checkoutPath],
   );
   const outside = Object.values(kept.copies).some((c) => c.outside);
   return totals.files === 0 && (unread || outside) ? undefined : { ...totals, at };
@@ -1026,17 +1035,20 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   }
 
   const cwd = worker.profile.checkoutPath;
-  // In the user's own folder the tip, the branch counts and the dirty files are the user's, not the agent's.
-  const inFolder = worker.checkoutKind === "project";
-  const base = inFolder ? "" : task.base?.branch ?? "";
+  const place = workerPlace(worker);
+  // For an agent that only reads the user's folder the tip, the branch counts and the dirty files are the user's, not its own.
+  const inFolder = place === "read_only_folder";
+  const base = place === "copy" ? task.base?.branch ?? "" : "";
   // A copy that is gone makes git fail to start, which must not cost the report.
   const read = (args: string[]) => (inFolder ? Promise.resolve(null) : gitOut(ctx, cwd, args).catch(() => null));
   // A failed turn may have committed all the same. Saved before the report is queued, so the numbers are there when it is acted on.
-  const [tip, counts, status, changes] = await Promise.all([
+  const [tip, counts, status, liveBranch, changes] = await Promise.all([
     read(["rev-parse", "HEAD"]),
     base ? read(["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
     read(["status", "--porcelain=v1", "-uall"]),
-    inFolder ? Promise.resolve("unchanged" as const) : saveTurnChanges(ctx, worker),
+    // The user or the agent can switch the branch of a session that is the user's own.
+    place === "handed_over" ? currentBranch(ctx, cwd).catch(() => null) : Promise.resolve(worker.branch),
+    place === "copy" ? saveTurnChanges(ctx, worker) : Promise.resolve("unchanged" as const),
   ]);
   const [behindRaw, aheadRaw] = (counts ?? "0 0").split(/\s+/);
   const dirtyCount = status ? status.split("\n").filter((l) => l.length > 0).length : 0;
@@ -1049,7 +1061,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       sessionId: w.sessionId,
       checkoutPath: w.profile.checkoutPath,
       base,
-      ...(w.checkoutKind === "project" ? { projectReport: w.sessionId === sessionId ? tail : "" } : {}),
+      ...(sharesProjectFolder(w) ? { projectReport: w.sessionId === sessionId ? tail : "" } : {}),
     })), goalsDone).catch(() => "")
     : "";
 
@@ -1067,7 +1079,10 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       (n) => n.kind === "worker_question" && n.workerId === sessionId && n.since >= (w.lastReportAt ?? w.startedAt),
     );
     if (!outcome.failed) w.lastReportAt = info.at;
-    if (tip) w.lastHeadSha = tip;
+    if (tip) {
+      w.lastHeadSha = tip;
+      w.branch = liveBranch;
+    }
     const at = ctx.now();
     if (changes === "failed") {
       if (t.changes?.files === 0) delete t.changes;
@@ -1138,13 +1153,14 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       goalTitles: task.goals.filter((g) => g.state !== "dropped").map((g) => g.title),
       workerName: worker.name,
       tool: worker.tool,
-      branch: worker.branch ?? "",
+      branch: liveBranch ?? "",
       shortSha: (tip ?? "unknown").slice(0, 8),
       ahead: Number.parseInt(aheadRaw ?? "0", 10) || 0,
       behind: Number.parseInt(behindRaw ?? "0", 10) || 0,
       baseBranch: base,
       dirtyCount,
-      ...(inFolder ? { inProjectFolder: true } : {}),
+      place,
+      shared: place === "handed_over" && sharesProjectFolder(worker),
       outcome: turnOutcomeLabel(outcome, info.at),
       reportTail: outcome.failed ? "" : tail,
       ...(outcome.failed ? { failure: { ...(excerpt ? { excerpt } : {}) } } : {}),
@@ -1266,7 +1282,7 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     const u = await unmergedWork(ctx, t);
     if (u.branches.length > 0) kept.push({ taskId: t.id, title: t.title, branches: u.branches.slice(0, 10) });
   }
-  const ids = await ctx.mutate((d) => {
+  const live = await ctx.mutate((d) => {
     if (!d.lead) return [];
     const at = ctx.now();
     for (const t of d.tasks) {
@@ -1289,13 +1305,14 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     delete d.todos.replanPending;
     // The wake was a note to this Lead; a Lead opened later starts without it.
     for (const t of d.tasks) delete t.wake;
-    return running.map((w) => w.sessionId);
+    return running;
   });
   ctx.leadHeld = false;
   ctx.leadFailures = 0;
   ctx.idleTold.clear();
   ctx.bridgeStopped.add(lead.sessionId);
-  await stopWorkerSessions(ctx, ids);
+  await stopWorkerSessions(ctx, live.map((w) => w.sessionId));
+  await releaseHandedOver(ctx, live);
   try { await ctx.deps.sessions.stop(lead.sessionId); } catch (err) { ctx.deps.reportError(err, "lead:closeLead"); }
   ctx.outbox.forget(lead.sessionId);
   ctx.notice({ kind: "closed", kept: kept.slice(0, 50) });

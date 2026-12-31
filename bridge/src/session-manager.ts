@@ -57,7 +57,9 @@ import {
 } from "./handoff/handoff-dir";
 import { handoffPrompt } from "./handoff/handoff-prompt";
 import { renderLeadHandoffPrompt } from "./lead/templates";
-import { LeadRefusal, PersistedLeadRoleSchema, PersistedLeadTaskIdSchema, type LeadErrorCode } from "./lead/contracts";
+import {
+  isLeadRow, LEAD_WORKER_TOOLS, leadOwned, LeadRefusal, PersistedLeadRoleSchema, PersistedLeadTaskIdSchema, type LeadErrorCode,
+} from "./lead/contracts";
 
 export interface AgentSpec {
   command: string;
@@ -338,6 +340,8 @@ export interface PersistedEntry {
   role?: "lead" | "unreadable";
   /** Set on a row the lead started for a task; damage is kept as "unreadable". */
   leadTaskId?: string;
+  /** With `leadTaskId`: the user's own session, handed over to the lead. */
+  leadHandedOver?: true;
 }
 
 /** On-disk shape written by `flush()`; validated on read by PersistedFileSchema. */
@@ -394,6 +398,9 @@ const PersistedEntrySchema = z
     launchedByScheduleId: z.unknown().optional(),
     role: PersistedLeadRoleSchema,
     leadTaskId: PersistedLeadTaskIdSchema,
+    // No `.catch`, as above: a damaged mark must not make the user's session
+    // look like one the lead made and may delete.
+    leadHandedOver: z.unknown().optional(),
   })
   .transform((s): PersistedEntry => {
     const createdAt = s.createdAt ?? Date.now();
@@ -446,6 +453,7 @@ const PersistedEntrySchema = z
           ? s.launchedByScheduleId : UNREADABLE_SCHEDULE_MARKER,
       role: s.role,
       leadTaskId: s.leadTaskId,
+      leadHandedOver: s.leadTaskId !== undefined && s.leadHandedOver !== undefined ? true : undefined,
     };
   });
 
@@ -965,6 +973,7 @@ export class SessionManager {
         // every bus filter and the drawer read a lead or its worker as ordinary.
         ...(e.role ? { role: e.role } : {}),
         ...(e.leadTaskId ? { leadTaskId: e.leadTaskId } : {}),
+        ...(e.leadHandedOver ? { leadHandedOver: true as const } : {}),
         // Like `running` above: the flag is in-memory on the warm core that owns
         // the delete, and this peek has no core to ask.
         deleting: false,
@@ -1765,6 +1774,13 @@ export class SessionManager {
     // still reports freely, and the next turn re-reports the live thread
     // regardless, so a false refusal costs one update rather than an identity.
     const displaces = entry.agentSessionId !== undefined && entry.agentSessionId !== agentSessionId;
+    // The user's own conversation did not come back. Its id is kept, and the
+    // claim stays armed so a later report of the dying run is refused too.
+    if (displaces && entry.leadHandedOver && this.awaitingResumedIdentity.has(id)) {
+      log.warn(`session ${id}: resumed ${entry.agentSessionId} but the agent reported ${agentSessionId}; stopping it`);
+      void Promise.resolve(this.stop(id)).catch((err) => log.warn("stopping a session in the wrong conversation failed: %s", err));
+      return false;
+    }
     const reportingTool = displaces ? this.resumeToolFor(entry) : undefined;
     if (reportingTool && agentSessionGone({
       tool: reportingTool,
@@ -1856,6 +1872,8 @@ export class SessionManager {
   setSessionConfig(id: string, key: string, value: string): void {
     const entry = this.entries.get(id);
     if (!entry) return;
+    // The lead's worker mode decides while it is handed over; the user's own pick has to be there when it comes back.
+    if (entry.leadHandedOver && key === "mode") return;
     if (entry.config?.[key] === value) return; // unchanged — avoid a redundant flush
     entry.config = { ...entry.config, [key]: value };
     this.changed();
@@ -2219,6 +2237,17 @@ export class SessionManager {
     }, (this.opts.agentRuntime ?? agentRuntime).get) ? undefined : resumeId;
   }
 
+  /** Whether a chat in `folder` finds this row's conversation, asking the agent's own store. An answer of "cannot tell" counts as yes. */
+  private continuesIn(tool: string, entry: PersistedEntry, folder: string): boolean {
+    if (!entry.agentSessionId || this.launchResumeId(tool, entry) === undefined) return false;
+    return (this.opts.agentRuntime ?? agentRuntime).get(tool)?.resumable?.({
+      ...this.opts.adapterOptions?.[tool],
+      agentSessionId: entry.agentSessionId,
+      transcriptPath: entry.agentTranscriptPath,
+      cwd: folder,
+    }) !== false;
+  }
+
   start(id: string, initialPrompt?: string): void | Promise<void> {
     const entry = this.entries.get(id);
     const refusal = entry && this.opts.startGuard?.(entry);
@@ -2273,6 +2302,8 @@ export class SessionManager {
   }
 
   private async startCheckout(id: string, initialPrompt: string | undefined, checkoutId: string): Promise<void> {
+    const handedOver = this.entries.get(id)?.leadHandedOver;
+    const stopEpoch = this.stopEpochs.get(id);
     let checkout: CheckoutRecord | undefined;
     try {
       checkout = await this.opts.resolveCheckout?.(checkoutId);
@@ -2317,6 +2348,11 @@ export class SessionManager {
       throw error;
     }
     this.markCheckoutState(id, "ready");
+    // Giving a session back stops it first, but during the lookups there was
+    // nothing running for that stop to end.
+    if (handedOver && this.stopEpochs.get(id) !== stopEpoch) {
+      throw new Error(`session was stopped while it was starting: ${id}`);
+    }
     await this.startNow(id, initialPrompt, checkout.path, spec);
   }
 
@@ -2784,13 +2820,16 @@ export class SessionManager {
         return this.startNow(id, initialPrompt, checkoutPath, sessionAgentSpec);
       });
     }
+    const chatTool = entry.tool ?? DEFAULT_CHAT_AGENT;
+    if (entry.leadHandedOver && (entry.mode !== "chat" || !this.continuesIn(chatTool, entry, checkoutPath))) {
+      throw new Error(`a handed-over session starts only as a chat that continues its conversation: ${id}`);
+    }
     if (entry.mode === "chat") {
       // Chat sessions have no PTY. Delegate to the structured manager; the
       // persisted agentSessionId (claude session / codex threadId / opencode
       // sessionID) resumes the prior conversation. Tool defaults to codex — chat is offered
       // only for chat-capable tools, gated app-side and re-checked in startChat.
       const chatAlreadyRunning = this.runningChat.has(id);
-      const chatTool = entry.tool ?? DEFAULT_CHAT_AGENT;
       (this.opts.agentRuntime ?? agentRuntime).resolveApprovalPolicy(chatTool, "chat", entry.approvalPolicy);
       this.runningChat.add(id);
       if (!chatAlreadyRunning) {
@@ -2800,11 +2839,14 @@ export class SessionManager {
       const runId = this.terminalRunIds.get(id);
       const resumeId = entry.conversationStart === "fork" ? undefined : this.launchResumeId(chatTool, entry);
       this.noteConversationStart(entry, resumeId !== undefined);
+      const config = entry.config && { ...entry.config };
+      // The driver replays a saved mode over the one the lead's worker runs in.
+      if (entry.leadHandedOver) delete config?.mode;
       const startup = (async () => { await this.opts.onStartChat?.({
         sessionId: id,
         tool: chatTool,
         resumeId,
-        config: entry.config,
+        config,
         initialPrompt: this.forkInitialPrompt(entry, initialPrompt),
         approvalPolicy: entry.approvalPolicy,
       }); })().then(() => {
@@ -3281,6 +3323,7 @@ export class SessionManager {
     const entry = this.entries.get(id);
     if (!entry) throw new Error(`session not found: ${id}`);
     if (entry.archived) throw new Error(`cannot switch archived session: ${id}`);
+    if (entry.leadHandedOver) throw new Error(`cannot switch a session the orchestrator works on: ${id}`);
     if (entry.mode === mode) return;
     if (this.awaitingNativeForkIdentity(entry) || entry.forkNativeMigrationError) {
       throw new Error("Complete or recover this native fork before changing its mode.");
@@ -3304,7 +3347,11 @@ export class SessionManager {
     } finally {
       const left = (this.flipping.get(id) ?? 1) - 1;
       if (left > 0) this.flipping.set(id, left);
-      else this.flipping.delete(id);
+      else {
+        this.flipping.delete(id);
+        // Nothing else emits here, and a hand over may be waiting for the swap to end.
+        this.notifyObservers();
+      }
     }
   }
 
@@ -3312,6 +3359,134 @@ export class SessionManager {
    *  flight is a mode flip or restart and not the session going away. */
   isFlipping(id: string): boolean {
     return this.flipping.has(id);
+  }
+
+  /**
+   * Why this session of the user's cannot be continued by the lead as a chat in
+   * `folder`, or null. Synchronous, so the check and the mark can share a block.
+   * `ownFlips` is how many of the swaps in flight are the caller's own.
+   */
+  handOverRefusal(id: string, folder: string, ownFlips = 0): { code: LeadErrorCode; message: string } | null {
+    const entry = this.entries.get(id);
+    if (!entry || entry.archived) return { code: "HAND_OVER_NO_SESSION", message: "There is no such session in this project." };
+    if (isLeadRow(entry) || leadOwned(entry)) {
+      return { code: "HAND_OVER_TAKEN", message: "The orchestrator already works on this session." };
+    }
+    if (this.closed || this.deleting.has(id) || this.requestedDeletes.has(id) || this.terminalPreparing.has(id)
+      || this.setupGate(id) || this.activeScheduledRun(id) || entry.conversationStart === "fork" || entry.forkNativeMigrationError
+      || (this.flipping.get(id) ?? 0) > ownFlips) {
+      return {
+        code: "HAND_OVER_SESSION_BUSY",
+        message: "This session is starting, switching, being set up or deleted, or in a scheduled run. Try again when that is done.",
+      };
+    }
+    const runtime = this.opts.agentRuntime ?? agentRuntime;
+    const tool = entry.tool ?? this.agentSpec.name;
+    let capable = !entry.command && LEAD_WORKER_TOOLS.includes(tool) && runtime.isChatCapable(tool);
+    try {
+      runtime.resolveApprovalPolicy(tool, "chat", entry.approvalPolicy);
+    } catch {
+      capable = false;
+    }
+    if (!capable) return { code: "TOOL_NOT_WORKER_CAPABLE", message: "The orchestrator cannot work with this session's agent." };
+    if (!this.continuesIn(tool, entry, folder)) {
+      return { code: "HAND_OVER_NO_CONVERSATION", message: "This session's conversation could not be found, so it cannot be continued." };
+    }
+    return null;
+  }
+
+  /**
+   * Restart the user's session as a chat that works for the lead. `record`
+   * stores the worker: after the stop, so a stop that never lands leaves nothing
+   * recorded, and before the mark, so a marked row always has a worker.
+   */
+  async handOverToLead(id: string, taskId: string, folder: string, record: () => Promise<void>): Promise<void> {
+    const requireFree = (ownFlips: number): void => {
+      const refusal = this.handOverRefusal(id, folder, ownFlips);
+      if (refusal) throw new LeadRefusal(refusal.code, refusal.message);
+    };
+    requireFree(0);
+    const entry = this.entries.get(id)!;
+    await this.whileFlipping(id, async () => {
+      const requireStopped = (): void => {
+        requireFree(1);
+        if (this.isRunning(entry)) throw new LeadRefusal("HAND_OVER_SESSION_BUSY", "This session was started again while it was being handed over.");
+      };
+      if (!(await this.stopForLead(id))) throw new LeadRefusal("HAND_OVER_FAILED", "The session did not stop, so it was not handed over.");
+      requireStopped();
+      await record();
+      requireStopped();
+      entry.mode = "chat";
+      // A chat does not follow the project's own agent, and the conversation is that agent's.
+      entry.tool ??= this.agentSpec.name;
+      entry.leadTaskId = taskId;
+      entry.leadHandedOver = true;
+      this.flush();
+      this.changed();
+
+      const marked = (): boolean => this.entries.get(id) === entry && entry.leadHandedOver === true && entry.leadTaskId === taskId;
+      let cause: unknown = "it was stopped meanwhile";
+      try {
+        await this.start(id);
+        // A chat start whose run was stopped meanwhile resolves like one that worked.
+        if (marked() && this.isRunning(entry)) return;
+      } catch (err) {
+        cause = err;
+      }
+      if (marked()) await this.releaseFromLead(id, { restart: false });
+      // The user reads the refusal, and a driver's own error can carry anything it printed.
+      log.warn(`session ${id}: restart for the orchestrator failed: ${cause}`);
+      throw new LeadRefusal("HAND_OVER_FAILED", "The session could not be restarted for the orchestrator.");
+    });
+  }
+
+  /** Give a handed-over session back to the user. The marks go even when the
+   *  stop fails: a session left marked with nobody managing it is worse than a
+   *  late exit. */
+  async releaseFromLead(id: string, { restart }: { restart: boolean }): Promise<{ restarted: boolean }> {
+    const entry = this.entries.get(id);
+    if (!entry?.leadHandedOver) return { restarted: false };
+    return this.whileFlipping(id, async () => {
+      const stopped = await this.stopForLead(id);
+      this.clearHandOver(entry);
+      this.flush();
+      this.changed();
+      if (!restart || !stopped || entry.archived || this.launchResumeId(entry.tool ?? DEFAULT_CHAT_AGENT, entry) === undefined) {
+        return { restarted: false };
+      }
+      try {
+        await this.start(id);
+      } catch (err) {
+        log.warn(`session ${id}: restart after it was given back failed: ${err}`);
+      }
+      return { restarted: this.isRunning(entry) };
+    });
+  }
+
+  /** For a project whose lead is off: nothing else would ever give these back.
+   *  Only before anything runs, since it stops nothing. */
+  releaseAllFromLead(): void {
+    const handedOver = Array.from(this.entries.values()).filter((e) => e.leadHandedOver);
+    if (handedOver.length === 0) return;
+    for (const entry of handedOver) this.clearHandOver(entry);
+    this.flush();
+    this.changed();
+  }
+
+  private clearHandOver(entry: PersistedEntry): void {
+    entry.leadTaskId = undefined;
+    entry.leadHandedOver = undefined;
+  }
+
+  private async stopForLead(id: string): Promise<boolean> {
+    let cause: unknown = "timed out";
+    try {
+      if (await this.stopAndAwait(id)) return true;
+    } catch (err) {
+      cause = err;
+    }
+    log.warn(`session ${id}: stop for the orchestrator failed: ${cause}`);
+    return false;
   }
 
   /**
@@ -3619,6 +3794,7 @@ export class SessionManager {
       deleting: this.deleting.has(e.id),
       ...(e.role ? { role: e.role } : {}),
       ...(e.leadTaskId ? { leadTaskId: e.leadTaskId } : {}),
+      ...(e.leadHandedOver ? { leadHandedOver: true as const } : {}),
       ...(this.startedWithoutMemory(e) ? { startedWithoutMemory: true } : {}),
       tool: e.tool,
       command: e.command,

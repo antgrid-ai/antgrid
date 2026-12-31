@@ -301,6 +301,8 @@ export interface TitleArgs {
 export interface ResumableArgs {
   agentSessionId: string;
   transcriptPath?: string;
+  /** Where the resume will run, for a store that keeps conversations per directory. */
+  cwd?: string;
   codexHome?: string;
   copilotHome?: string;
 }

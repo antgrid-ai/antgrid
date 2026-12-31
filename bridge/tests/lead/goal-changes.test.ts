@@ -103,7 +103,7 @@ describe("the last unfinished goal is dropped", () => {
     expect(t.task().state).toBe("done");
     expect(t.queuedForAgent()).toHaveLength(before);
     await until(() => t.toLead().includes("is done."), "the finished-task line");
-    expect(t.toLead()).toContain("Its last unfinished goal was dropped, and its agent was not told. Its copy may hold changes made for that goal.");
+    expect(t.toLead()).toContain("Its last unfinished goal was dropped, and its agent was not told. Its folder may hold changes made for that goal.");
     expect(t.toLead()).not.toContain("still in a turn");
   });
 
@@ -122,7 +122,7 @@ describe("the last unfinished goal is dropped", () => {
     await t.drop(t.docsId);
     await until(() => t.toLead().includes("is done."), "the finished-task line");
     expect(t.toLead()).toContain("its agent was not told.");
-    expect(t.toLead()).not.toContain("Its copy may hold");
+    expect(t.toLead()).not.toContain("Its folder may hold");
   });
 
   test("a task finished by proof says nothing about a drop", async () => {
@@ -173,7 +173,7 @@ describe("the last unfinished goal is dropped", () => {
     expect(t.queuedForAgent().some((l) => l.text.includes(DROPPED))).toBe(false);
     await until(() => t.toLead().includes("is done."), "the finished-task line");
     expect(t.toLead()).toContain(
-      'Its last unfinished goal was dropped, and its agent was not told. Nor was it told that these goals were dropped: "Docs". Its copy may hold changes made for those goals. The agent is still in a turn.',
+      'Its last unfinished goal was dropped, and its agent was not told. Nor was it told that these goals were dropped: "Docs". Its folder may hold changes made for those goals. The agent is still in a turn.',
     );
   });
 
@@ -187,7 +187,7 @@ describe("the last unfinished goal is dropped", () => {
     expect(t.task().state).toBe("done");
     expect(t.queuedForAgent().some((l) => l.text.includes(DROPPED))).toBe(false);
     await until(() => t.toLead().includes("is done."), "the finished-task line");
-    expect(t.toLead()).toContain('Its agent was not told that these goals were dropped: "Docs". Its copy may hold');
+    expect(t.toLead()).toContain('Its agent was not told that these goals were dropped: "Docs". Its folder may hold');
   });
 
   test("a drop the agent already read is not reported as unheard", async () => {
@@ -207,7 +207,7 @@ describe("the last unfinished goal is dropped", () => {
     const r = result(await t.drop(t.goalId));
     expect(t.task().state).toBe("working");
     expect(r.told).toBeUndefined();
-    expect(r.note).toBe("The task has no unfinished goal left, and its agent was not told. Its copy may hold changes made for that goal. The agent is still in a turn.");
+    expect(r.note).toBe("The task has no unfinished goal left, and its agent was not told. Its folder may hold changes made for that goal. The agent is still in a turn.");
   });
 });
 
@@ -242,7 +242,7 @@ describe("the user drops a goal in the app", () => {
     await t.drop(t.docsId);
     await t.userDrop(t.goalId);
     await until(() => t.toLead().includes("dropped goal"), "the event");
-    expect(t.toLead()).toContain('The user dropped goal "Fix it" from task "Fix login". The task has no unfinished goal left, and its agent was not told. Its copy may hold changes made for that goal.');
+    expect(t.toLead()).toContain('The user dropped goal "Fix it" from task "Fix login". The task has no unfinished goal left, and its agent was not told. Its folder may hold changes made for that goal.');
   });
 });
 

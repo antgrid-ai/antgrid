@@ -135,7 +135,7 @@ describe("a declared wait frees the slot and comes back through the queue", () =
     await finish(ids[1]!);
     expect(task(ids[0]!).state).toBe("working");
     expect(rig.svc.state().workers.filter((w) => w.taskId === ids[0]!)).toHaveLength(1);
-    expect(lines("Its agent and copy were kept")).toHaveLength(1);
+    expect(lines("Its agent and its folder were kept")).toHaveLength(1);
     const startedLine = lines(`Task "Fix bug 1" started`);
     expect(startedLine).toHaveLength(1);
     expect(startedLine[0]!.text).toContain("Its agent is still in its copy");

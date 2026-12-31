@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { LeadTaskSchema, authorizes, type LeadTask, type UserMessage } from "../../src/lead/contracts";
 import { taskAuthorization } from "../../src/lead/task-authorization";
-import { LOCAL, draftTask, makeRig, openLeadRow, until, type Rig } from "./support";
+import { LOCAL, draftTask, makeRig, openLeadRow, until, userSession, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -105,6 +105,22 @@ test("an answer and a plan OK never authorize, and a Lead-card answer does", () 
 
 test("a plan OK holding a force-push grant lifts nothing", () => {
   expect(lifts(task(), [message({ via: "plan_ok", text: "you may run git push --force" })])).toBe(0);
+});
+
+test("a session the user hands over brings no permission with it, whatever it is called", async () => {
+  rig = makeRig();
+  const id = await openLeadRow(rig);
+  const s = userSession(rig, { place: "folder" });
+  rig.rows.get(s.id)!.name = GRANT;
+  const said = await rig.svc.request({ kind: "say", text: "fix the login bug", handOverSessionId: s.id } as never, LOCAL);
+  const userMessageId = String(said.messageId);
+  const made = await rig.call(id, "create_task", {
+    title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [userMessageId], sessionId: s.id,
+    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId, proof: { kind: "report" }, expects: "the commit" }],
+  });
+  expect(made).toMatchObject({ ok: true });
+  expect(rig.svc.state().userMessages.map((m) => m.text)).toEqual(["fix the login bug"]);
+  expect(authOf(rig, rig.svc.state().tasks[0]!.id)).toBe(0);
 });
 
 test("a decision whose quote looks like a command lifts nothing", async () => {
