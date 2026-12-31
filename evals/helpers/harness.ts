@@ -763,7 +763,7 @@ interface SetupTestEnvOptions {
   /** Runs against the project dir BEFORE the agent boots. The agent resolves
    *  repository identity and Git-ness once at startup, so a row that needs a
    *  real repository (isolated sessions) has to create it here, not after. */
-  prepareProject?: (dir: string) => void | Promise<void>;
+  prepareProject?: (dir: string, abDir: string) => void | Promise<void>;
 }
 
 async function buildTestEnv(opts: SetupTestEnvOptions, cleanup: CleanupStack): Promise<TestEnv> {
@@ -800,7 +800,7 @@ async function buildTestEnv(opts: SetupTestEnvOptions, cleanup: CleanupStack): P
     ...opts.replacements,
   });
   cleanup.add(() => project.cleanup());
-  await opts.prepareProject?.(project.dir);
+  await opts.prepareProject?.(project.dir, abDir);
 
   const agent = await spawnAgent({
     relayUrl: relay.url,

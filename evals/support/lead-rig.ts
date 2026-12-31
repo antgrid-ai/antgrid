@@ -59,7 +59,7 @@ export function leadRigs(prefix: string) {
   return {
     async boot(
       script: (sink: string) => Record<string, unknown>,
-      prepare: (dir: string) => Promise<void> = initDevelopmentRepo,
+      prepare: (dir: string, abDir: string) => Promise<void> = initDevelopmentRepo,
       extraEnv: Record<string, string> = {},
     ): Promise<LeadRig> {
       const sink = mkdtempSync(join(tmpdir(), `antgrid-${prefix}-`));
