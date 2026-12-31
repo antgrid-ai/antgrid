@@ -3,9 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerLeadQuestion } from "../../src/lead/commands/ask-user";
 import { confirmPlan, keepGoingPicks, namesItem, onTaskFinishedForTodos, renderOkText } from "../../src/lead/commands/todos";
-import { LeadStoreStateSchema, authorizes, taskBaseBranch, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
+import { LeadStoreStateSchema, authorizes, citesTask, taskBaseBranch, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { draftDigest } from "../../src/lead/draft-digest";
-import { LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
+import { LOCAL, draftTask, makeRig, openLeadRow, until, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -1248,5 +1248,65 @@ describe("an item the Lead added that the owner has not OK'd yet", () => {
     expect(after.todos!.changes.at(-1)).toMatchObject({ actor: "lead" });
     expect(after.todos!.changes.at(-1)!.userMessageId).toBeUndefined();
     expect(after.goals.map((g) => g.sourceMessageId)).toEqual([extra.firstMessageId]);
+  });
+});
+
+describe("a plan made from one chat message", () => {
+  const N = 30;
+  const numbers = Array.from({ length: N }, (_, i) => i + 1);
+  const chatPlan = (said: string) => ({
+    source: { kind: "chat", userMessageIds: [said] },
+    intro: "Here is the plan.",
+    leftOut: [],
+    items: numbers.map((n) => item(n, { goals: [{ title: `Do ${n}`, quote: `do thing ${n},`, userMessageId: said, proof: { kind: "report" }, expects: "the report says it is done" }] })),
+  });
+  const ask = () => chat(`Please ${numbers.map((n) => `do thing ${n},`).join(" ")} thanks.`);
+  const message = (id: string) => state().userMessages.find((m) => m.id === id)!;
+  async function proposed(id: string, said: string): Promise<string> {
+    const r = await rig.call(id, "propose_todos", chatPlan(said));
+    if (!r.ok) throw new Error(JSON.stringify(r.error));
+    return String((r as unknown as { result: { planId: string } }).result.planId);
+  }
+
+  test("links every item to it, so the last one can be worked on like the first", async () => {
+    const id = await setup();
+    const said = await ask();
+    await confirm(await proposed(id, said));
+    expect(numbers.filter((n) => !citesTask(message(said), task(`Item ${n}`).id))).toEqual([]);
+
+    const last = task(`Item ${N}`).id;
+    const more = await chat("Add a changelog line to every one of them.");
+    for (const n of [1, 2, 3, 4, 5, 6, 7, N]) {
+      const r = await rig.call(id, "add_goal", {
+        taskId: task(`Item ${n}`).id, title: "Changelog", quote: "Add a changelog line", userMessageId: more, proof: { kind: "report" }, expects: "the line",
+      });
+      expect(r.ok).toBe(true);
+    }
+    expect((await rig.call(id, "record_decision", { taskId: last, text: `Do thing ${N}`, quote: `do thing ${N}`, userMessageId: said })).ok).toBe(true);
+  });
+
+  test("moving the message away takes every item that has not started", async () => {
+    const id = await setup();
+    const { taskId } = await draftTask(rig, id);
+    const said = await ask();
+    await confirm(await proposed(id, said));
+    const waiting = numbers.filter((n) => task(`Item ${n}`).state === "draft");
+    expect(waiting.length).toBeGreaterThan(6);
+    await rig.svc.request({ kind: "rebind_message", userMessageId: said, taskId } as never, LOCAL);
+    expect(waiting.filter((n) => task(`Item ${n}`).state !== "cancelled")).toEqual([]);
+  });
+
+  test("a message the user put on a task is refused, and left there when they do it while the plan waits", async () => {
+    const id = await setup();
+    const { taskId } = await draftTask(rig, id);
+    const said = await ask();
+    const planId = await proposed(id, said);
+    await rig.svc.request({ kind: "rebind_message", userMessageId: said, taskId } as never, LOCAL);
+    const again = await rig.call(id, "propose_todos", chatPlan(said));
+    expect(again).toMatchObject({ ok: false, error: { code: "MESSAGE_NOT_BOUND" } });
+    await confirm(planId);
+    expect(task("Item 1")).toBeDefined();
+    expect(message(said)).toMatchObject({ taskId, binding: "user_rebind" });
+    expect(message(said).alsoTaskIds).toBeUndefined();
   });
 });

@@ -389,21 +389,29 @@ test("after Start fresh a new Lead conversation finds the message behind a rule 
   expect(await tasksCiting(id, overview.result.projectDecisions[0]!.userMessageId, "always open a pull request", [1])).toEqual([undefined]);
 });
 
-test("the message behind a live rule for every task backs any number of tasks, and only while the rule is live", async () => {
+test("one message backs any number of tasks", async () => {
   rig = makeRig();
   const id = await openLeadRow(rig);
-  const rule = await say("In this project always open a pull request when work is done.");
-  const made = (await record(id, {
-    taskId: null, scope: "project", text: "Open a pull request when work is done", quote: "always open a pull request",
-    scopeQuote: "In this project always", userMessageId: rule,
-  })) as unknown as { result: { decisionId: string } };
-  expect(await tasksCiting(id, rule, "always open a pull request", [1, 2, 3, 4, 5, 6, 7, 8])).toEqual(Array(8).fill(undefined));
-
   const once = await say("Open a pull request for each of these.");
-  expect(await tasksCiting(id, once, "Open a pull request", [11, 12, 13, 14, 15, 16, 17])).toEqual([...Array(6).fill(undefined), "INVALID_ARGUMENT"]);
+  expect(await tasksCiting(id, once, "Open a pull request", [1, 2, 3, 4, 5, 6, 7, 8])).toEqual(Array(8).fill(undefined));
+  expect(rig.svc.state().userMessages.find((m) => m.id === once)!.alsoTaskIds).toHaveLength(7);
+});
 
-  await rig.svc.request({ kind: "undo_decision", decisionId: made.result.decisionId } as never, LOCAL);
-  expect(await tasksCiting(id, rule, "always open a pull request", [9])).toEqual(["INVALID_ARGUMENT"]);
-  // The tasks it already backs stay as they were.
-  expect(rig.svc.state().userMessages.find((m) => m.id === rule)!.alsoTaskIds).toHaveLength(7);
+test("a decision takes a message the Lead put on another task and goes with it, but not one the user put there", async () => {
+  rig = makeRig();
+  const id = await openLeadRow(rig);
+  const { taskId: first } = await draftTask(rig, id, 1);
+  const { taskId: second } = await draftTask(rig, id, 2);
+  const shared = await say("Keep the old API.");
+  await rig.call(id, "triage_message", { userMessageId: shared, outcome: "follow_up", taskIds: [first] });
+  const body = { taskId: second, text: "Keep the old API", quote: "Keep the old API" };
+  expect((await record(id, { ...body, userMessageId: shared })).ok).toBe(true);
+  expect(rig.svc.state().userMessages.find((m) => m.id === shared)).toMatchObject({ taskId: first });
+  expect(live().map((d) => d.taskId)).toEqual([second]);
+  await rig.svc.request({ kind: "rebind_message", userMessageId: shared, taskId: first } as never, LOCAL);
+  expect(live().map((d) => d.taskId)).toEqual([first]);
+
+  const refused = await record(id, { ...body, userMessageId: shared });
+  expect(errorCode(refused as never)).toBe("MESSAGE_NOT_BOUND");
+  expect(JSON.stringify(refused)).toContain("The user put this message on task");
 });

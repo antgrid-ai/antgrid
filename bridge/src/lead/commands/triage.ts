@@ -7,6 +7,7 @@ import {
   LeadRefusal,
   citeMessage,
   citesTask,
+  heldByOwnerElsewhere,
   uncite,
   type LeadMessageTriage,
   type LeadStoreState,
@@ -63,11 +64,9 @@ export function setTriage(
 
 /** Joins a message to a task the Lead chose, never moving one the owner placed. */
 function citeFor(d: LeadStoreState, m: UserMessage, task: LeadTask): void {
-  if (m.taskId !== null && m.binding !== "lead" && !citesTask(m, task.id)) {
-    throw new LeadRefusal(
-      "MESSAGE_NOT_BOUND",
-      `The user put this message on task "${d.tasks.find((x) => x.id === m.taskId)?.title ?? "another task"}". Leave it there, or ask the user.`,
-    );
+  const held = heldByOwnerElsewhere(d, m, task.id);
+  if (held) {
+    throw new LeadRefusal("MESSAGE_NOT_BOUND", `The user put this message on task "${held.title}". Leave it there, or ask the user.`);
   }
   citeMessage(d, m, task.id);
 }

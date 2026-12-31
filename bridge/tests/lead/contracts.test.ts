@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   AUTHORIZING_VIA,
   authorizes,
+  citeMessage,
   citesTask,
   DECISION_SOURCE_VIA,
   decisionSource,
@@ -29,6 +30,7 @@ import {
   LeadStoreStateSchema,
   LeadTaskSchema,
   LeadWorkerSchema,
+  MAX_TASKS_STORED,
   UserMessageSchema,
   emptyLeadTodos,
   taskBaseBranch,
@@ -363,6 +365,14 @@ test("uncite promotes an extra task when the primary goes, and unbinds when none
   const lone = message({ taskId: null, binding: null, alsoTaskIds: ["t9"] });
   uncite(lone, "t9");
   expect(lone.alsoTaskIds).toBeUndefined();
+});
+
+test("citeMessage leaves out the tasks the store has dropped, so the list never outgrows its schema", () => {
+  const tasks = [{ id: "t1" }, { id: "kept" }, { id: "new" }] as never;
+  const m = message({ alsoTaskIds: ["kept", ...Array.from({ length: MAX_TASKS_STORED - 1 }, (_, i) => `gone${i}`)] });
+  citeMessage({ tasks }, m, "new");
+  expect(m).toMatchObject({ taskId: "t1", alsoTaskIds: ["kept", "new"] });
+  expect(UserMessageSchema.safeParse(m).success).toBe(true);
 });
 
 test("the wire never carries a plan_ok message", () => {

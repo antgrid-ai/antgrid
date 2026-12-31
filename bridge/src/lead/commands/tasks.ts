@@ -23,6 +23,7 @@ import {
   authorizes,
   citeMessage,
   citesTask,
+  heldByOwnerElsewhere,
   shortTitle,
   uncite,
   type ClosePreview,
@@ -607,13 +608,6 @@ type CreateTaskInput = {
 const DRAFT_CHANGED_TEXT = "This changed since you looked. Review it again.";
 const ANSWER_SOURCE_TEXT = "An answer to an agent's question can be a decision, not a goal or a task.";
 
-/** Another task already holds this message by the owner's choice, so the Lead may not share it. */
-function heldByOwnerElsewhere(d: LeadStoreState, m: UserMessage, taskId: string | undefined): LeadTask | undefined {
-  if (m.taskId === null || m.taskId === taskId || (taskId !== undefined && citesTask(m, taskId))) return undefined;
-  if (m.binding === "lead") return undefined;
-  return d.tasks.find((t) => t.id === m.taskId) ?? ({ title: "another task" } as LeadTask);
-}
-
 /** Every refusal that needs git, run before the store lock is taken. */
 async function checkNewBranch(
   ctx: LeadCtx,
@@ -881,6 +875,16 @@ export async function listBranches(ctx: LeadCtx): Promise<Result> {
 }
 
 
+export function refuseHeldElsewhere(d: LeadStoreState, m: UserMessage, taskId: string): void {
+  const held = heldByOwnerElsewhere(d, m, taskId);
+  if (held) {
+    throw new LeadRefusal(
+      "MESSAGE_NOT_BOUND",
+      `The user put this message on task "${held.title}". Quote a message from this task, or ask the user.`,
+    );
+  }
+}
+
 /** Where a Lead-quoted message may be used for a task: one that cites it, or one nobody placed by choice.
  *  `whole` also takes a quote too short to tell one message from another when it is all the user said. */
 function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: string, whole = false): UserMessage {
@@ -889,15 +893,7 @@ function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: strin
   if (m.trimmed || m.via === "hint" || m.via === "add_goal" || m.via === "plan_ok") {
     throw new LeadRefusal("MESSAGE_NOT_BOUND", "Quote a message the user typed in the chat.");
   }
-  if (!citesTask(m, task.id)) {
-    const held = heldByOwnerElsewhere(d, m, task.id);
-    if (held) {
-      throw new LeadRefusal(
-        "MESSAGE_NOT_BOUND",
-        `The user put this message on task "${held.title}". Quote a message from this task, or ask the user.`,
-      );
-    }
-  }
+  refuseHeldElsewhere(d, m, task.id);
   if (!quoteIn(quote, m.text) && !(whole && normalizeForCitation(quote) === normalizeForCitation(m.text))) {
     throw new LeadRefusal("QUOTE_NOT_FOUND", "The quote is not a verbatim part of the user's message.");
   }
@@ -908,14 +904,12 @@ const USER_STOP_TEXT =
   "This stop is the user's, so passing, changing or dropping it needs their words from after it was set. Ask them with ask_user, then call this again citing their answer: its userMessageId and quote, or its id in userMessageIds for create_task.";
 
 /** The words that let the Lead act on a stop only the user can end. A message from before the stop was set cannot
- *  count: it may be the very one that asked for the stop. Checked so that citing it afterwards cannot fail. */
+ *  count: it may be the very one that asked for the stop. */
 export function userStopWords(d: LeadStoreState, task: LeadTask, goal: LeadGoal, words: { userMessageId?: string; quote?: string }): UserMessage {
   if (words.userMessageId === undefined || words.quote === undefined || messageById(d, words.userMessageId).at <= goal.stop!.setAt) {
     throw new LeadRefusal("NOT_ASKED", USER_STOP_TEXT);
   }
-  const m = quoteSource(d, task, words.userMessageId, words.quote, true);
-  citeMessage(d, { ...m }, task.id);
-  return m;
+  return quoteSource(d, task, words.userMessageId, words.quote, true);
 }
 
 /** Puts the words that ended a stop on its task, so they are not handed to the Lead again as unhandled. */
@@ -1853,8 +1847,8 @@ export async function rebindMessage(
     m.taskId = to?.id ?? null;
     m.binding = "user_rebind";
     delete m.alsoTaskIds;
-    followMessageDecisions(d, m.id, before, to?.id ?? null, at);
-    const touched = new Set<string>(before);
+    const left = followMessageDecisions(d, m.id, before, to?.id ?? null, at);
+    const touched = new Set<string>([...before, ...left]);
     if (to) touched.add(to.id);
     // A draft nothing cites any more has nothing left to start once the
     // message leaves, so it goes in the same write: a second request from the

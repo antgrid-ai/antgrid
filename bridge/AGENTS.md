@@ -455,8 +455,9 @@ Users see it as the Orchestrator: every user- and agent-visible word says orches
   conversation has read, so anything new that gives the Lead a fresh conversation must clear it.
   The phone RPC passes the same gate as Memory's (`authorizeNativeApp`). The length limit is
   mirrored by hand as `kCustomInstructionsMax` in `app/lib/lead/custom_instructions.dart`.
-- **A message behind a live project decision backs any number of tasks.** It is never evicted or
-  cut while the decision lives; every other message keeps the limit on extra tasks.
+- **A user message may back any number of tasks, except one the user put on a task.** That one
+  backs no other (`heldByOwnerElsewhere`), whichever tool asks. A message behind a live project
+  decision is never evicted or cut while the decision lives.
 - **A Lead permission request is a Lead card.** A request the Lead's vendor raises (a
   command its Auto judgment or Codex's reviewer leaves to a person, or any call outside the
   allowlist in Default) becomes an approval of kind `lead_prompt`: `taskId` null, `workerId` the

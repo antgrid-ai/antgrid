@@ -191,8 +191,6 @@ export const LEAD_LINE_MAX = MAX_LINE_CHARS;
 export const MAX_EARLIER_TASKS = 5;
 export const STOP_PASSED_MAX = 200;
 export const MAX_TASKS_STORED = 300;
-/** Tasks one message can back besides its first; the source of a live decision for every task has no such limit. */
-export const ALSO_TASKS_MAX = 5;
 export const MAX_WORKERS_STORED = 200;
 export const MAX_FINISHED_TASKS_KEPT = 100;
 export const MAX_GOALS_PER_TASK = 30;
@@ -449,24 +447,23 @@ export function backsProjectDecision(state: Pick<LeadStoreState, "decisions">, m
   return state.decisions.some((d) => d.state === "live" && d.scope === "project" && d.sourceMessageId === messageId);
 }
 
-/** Whether one more task may cite a message that already has a task. A rule for
- *  every task is cited again for each one, so only its source has no limit. */
-export function canCiteAlso(state: Pick<LeadStoreState, "decisions">, m: Pick<UserMessage, "id" | "alsoTaskIds">): boolean {
-  return (m.alsoTaskIds ?? []).length < ALSO_TASKS_MAX || backsProjectDecision(state, m.id);
+/** Another task already holds this message by the owner's choice, so the Lead may not share it. */
+export function heldByOwnerElsewhere(state: Pick<LeadStoreState, "tasks">, m: UserMessage, taskId: string | undefined): { title: string } | undefined {
+  if (m.taskId === null || m.binding === "lead" || (taskId !== undefined && citesTask(m, taskId))) return undefined;
+  return state.tasks.find((t) => t.id === m.taskId) ?? { title: "another task" };
 }
 
-/** Joins a message to a task the Lead chose. Mutates: callers run it on a store draft. */
-export function citeMessage(state: Pick<LeadStoreState, "decisions" | "tasks">, m: UserMessage, taskId: string): void {
+/** Joins a message to a task the Lead chose. Mutates: callers run it on a store
+ *  draft, after {@link heldByOwnerElsewhere} has let the message through. */
+export function citeMessage(state: Pick<LeadStoreState, "tasks">, m: UserMessage, taskId: string): void {
   if (citesTask(m, taskId)) return;
   if (m.taskId === null) {
     m.taskId = taskId;
     m.binding = "lead";
     return;
   }
-  if (!canCiteAlso(state, m)) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
-  const also = m.alsoTaskIds ?? [];
-  // Tasks the store has dropped would otherwise fill the list of a rule cited for months.
-  const kept = also.length < ALSO_TASKS_MAX ? also : also.filter((id) => state.tasks.some((t) => t.id === id));
+  // Without the tasks the store has dropped, the list of a rule cited for months stays inside its schema's cap.
+  const kept = (m.alsoTaskIds ?? []).filter((id) => state.tasks.some((t) => t.id === id));
   m.alsoTaskIds = [...kept, taskId];
 }
 
@@ -990,6 +987,9 @@ export const LeadDecisionSchema = z.object({
   scope: LeadDecisionScopeSchema,
   /** Null for project scope, and for a task-scope decision not on a task yet. */
   taskId: Id.nullable(),
+  /** Its message is on another task. It still moves with that message, which is not
+   *  cited for this task: a citation would lift the message's commands here too. */
+  followsMessage: z.literal(true).optional(),
   scopeQuote: z.string().min(1).max(200).optional(),
   scopeBy: z.enum(["lead", "user"]),
   state: LeadDecisionStateSchema,
