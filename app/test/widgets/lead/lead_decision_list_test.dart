@@ -1,5 +1,7 @@
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/custom_instructions.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/widgets/lead/custom_instructions_editor.dart';
 import 'package:antgrid/widgets/lead/lead_decision_list.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/toast_host.dart';
 import '../../lead/lead_fixtures.dart';
+import 'custom_instructions_fake.dart';
 
 List<LeadDecisionModel> _models(List<Map<String, Object?>> json) => [
   for (final j in json) LeadDecisionModel.fromJson(Map<String, dynamic>.from(j))!,
@@ -21,13 +24,22 @@ Future<void> _pump(
   List<Map<String, Object?>>? sent,
   bool phone = false,
   double height = 600,
+  bool instructions = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = phone ? const Size(390, 844) : const Size(1280, 800);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: leadTestOverrides(state: leadStateFixture(), sentLog: sent),
+      overrides: [
+        ...leadTestOverrides(state: leadStateFixture(), sentLog: sent),
+        if (instructions)
+          ...instructionsOverrides(
+            const CustomInstructionsLoaded(
+              CustomInstructions(text: '', revision: 'none'),
+            ),
+          ),
+      ],
       child: MaterialApp(
         builder: appToastHostBuilder,
         home: AbCarbonScope(
@@ -100,6 +112,44 @@ void main() {
       mode: LeadDecisionListMode.readOnly,
     );
     expect(_menuButton(), findsNothing);
+  });
+
+  for (final (mode, scope) in [
+    (LeadDecisionListMode.project, 'project'),
+    (LeadDecisionListMode.lead, 'lead'),
+  ]) {
+    testWidgets('${mode.name} mode: the menu says it once for every project', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        live: [leadDecisionJson('d1', scope: scope, taskId: null)],
+        mode: mode,
+        instructions: true,
+      );
+      await tester.tap(_menuButton());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('For every project…'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CustomInstructionsEditor>(
+              find.byType(CustomInstructionsEditor),
+            )
+            .append,
+        'keep the existing tokens',
+      );
+    });
+  }
+
+  testWidgets("a task's own decision cannot be said for every project", (
+    tester,
+  ) async {
+    await _pump(tester, live: [leadDecisionJson('d1')], instructions: true);
+    await tester.tap(_menuButton());
+    await tester.pumpAndSettle();
+    expect(find.text('Undo'), findsOneWidget);
+    expect(find.text('For every project…'), findsNothing);
   });
 
   testWidgets('task mode: the menu offers For every task and Undo', (

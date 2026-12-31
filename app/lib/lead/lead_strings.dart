@@ -796,6 +796,14 @@ const String kCustomInstructionsReadFailed =
 const String kCustomInstructionsSaveFailed =
     "Couldn't save your custom instructions. Try again.";
 
+// In the orchestrator's chat, where it was given them.
+const String kCustomInstructionsGiven = 'Read your custom instructions';
+const String kCustomInstructionsGivenChanged =
+    'Read your changed custom instructions';
+const String kCustomInstructionsNowEmpty = 'Custom instructions are now empty';
+const String kCustomInstructionsView = 'View';
+const String kCustomInstructionsViewAria = 'View custom instructions';
+
 // ---- A new Lead's chat -----------------------------------------------------
 
 const String kLeadReadyHeading = 'The orchestrator is ready';
@@ -989,6 +997,7 @@ const String kLeadDecisionUndo = 'Undo';
 const String kLeadDecisionMakeProject = 'For every task';
 const String kLeadDecisionPickTask = 'Only for a task…';
 const String kLeadDecisionMoveToTask = 'Move to a task…';
+const String kLeadDecisionEveryProject = 'For every project…';
 const String kLeadDecisionUndoneTag = 'Undone';
 const String kLeadDecisionRemovedTag = 'Removed';
 const String kLeadDecisionReplacedTag = 'Replaced';
