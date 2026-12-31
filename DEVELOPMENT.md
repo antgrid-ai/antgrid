@@ -15,8 +15,7 @@ for.
 This guide is for building and changing the code, whether you are working in a
 fork or on the project itself. [CONTRIBUTING.md](CONTRIBUTING.md) covers what to
 do with a change once you have one — briefly: docs and small corrections can go
-straight to a pull request, anything deeper wants an issue first, and `relay/`,
-`web/` and `packages/antgrid-wire` are closed to outside patches.
+straight to a pull request, and anything deeper wants an issue first.
 
 ---
 
