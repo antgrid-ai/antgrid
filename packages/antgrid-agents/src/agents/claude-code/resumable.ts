@@ -15,8 +15,8 @@ function slugsOf(cwd: string): string[] {
   return [...new Set([claudeProjectSlug(path), claudeProjectSlug(real)])];
 }
 
-/** Claude Code looks for a conversation only in the folder named after the directory it runs in, and starts an empty
- *  one without an error when it is not there. */
+/** With a `cwd`, a conversation counts only when it is kept in the folder Claude Code names after that directory.
+ *  Claude Code 2.1.358 also resumes one kept under another folder; that is not known of every version, so it is not relied on. */
 export function claudeResumable({ agentSessionId, transcriptPath, cwd }: ResumableArgs): boolean | null {
   if (transcriptPath && !existsSync(transcriptPath)) return false;
   if (cwd === undefined) return true;
