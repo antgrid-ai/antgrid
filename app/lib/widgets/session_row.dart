@@ -42,6 +42,7 @@ import 'carbon_status_dot.dart';
 import 'drawer/close_open_drawer.dart';
 import 'drawer/drawer_metrics.dart' show kDrawerPanelWidth;
 import 'drawer_entry_row.dart' show activateDrawerEntryById, ensureRemoteOnline;
+import 'lead/lead_session_menu.dart';
 import 'session_action_notice.dart';
 import 'session_delete_flow.dart';
 import 'session_fork_dialog.dart';
@@ -622,7 +623,9 @@ class _SessionRowState extends ConsumerState<SessionRow> {
             ref.read(sessionSetupProvider(session.id)) ?? session.setup,
           ) ||
           ref.read(sessionStartHoldProvider).contains(session.id);
-      if (!session.running && !queued) {
+      // The bridge refuses a start on a session the orchestrator holds, and
+      // the tap must still open it.
+      if (!session.running && !queued && !session.leadOwned) {
         // A refusal is the bridge's answer that this session did NOT start,
         // while a missing answer is not one. A refusal returns (focusing the
         // workspace onto a session that never spawned reads as the app having
@@ -884,15 +887,18 @@ class _SessionMenu extends ConsumerWidget {
       size: CarbonButtonSize.extraSmall,
       onOpenChanged: onOpenChanged,
       entries: [
-        CarbonMenuItem(
-          label: session.running ? 'Stop' : 'Start',
-          onPressed: pick(
-            _RowAction(
-              session.running ? _SessionAction.stop : _SessionAction.start,
+        // A session handed over to the orchestrator can be stopped and renamed;
+        // the bridge refuses the rest until it is given back.
+        if (session.running || !session.leadHandedOver)
+          CarbonMenuItem(
+            label: session.running ? 'Stop' : 'Start',
+            onPressed: pick(
+              _RowAction(
+                session.running ? _SessionAction.stop : _SessionAction.start,
+              ),
             ),
           ),
-        ),
-        if (session.forkSupported)
+        if (session.forkSupported && !session.leadHandedOver)
           CarbonMenuItem(
             label: 'Fork session',
             // Disabled rather than dropped: `forkSupported` answers whether the
@@ -914,10 +920,17 @@ class _SessionMenu extends ConsumerWidget {
           label: 'Rename',
           onPressed: pick(const _RowAction(_SessionAction.rename)),
         ),
-        CarbonMenuItem(
-          label: 'Archive',
-          onPressed: pick(const _RowAction(_SessionAction.archive)),
+        ...leadSessionMenuEntries(
+          rowContext,
+          ref,
+          entryId: entryId,
+          session: session,
         ),
+        if (!session.leadHandedOver)
+          CarbonMenuItem(
+            label: 'Archive',
+            onPressed: pick(const _RowAction(_SessionAction.archive)),
+          ),
         if (targets.isNotEmpty) ...[
           const CarbonMenuDivider(),
           for (final target in targets)
@@ -930,12 +943,14 @@ class _SessionMenu extends ConsumerWidget {
             onPressed: pick(const _CopyPath()),
           ),
         ],
-        const CarbonMenuDivider(),
-        CarbonMenuItem(
-          label: 'Delete',
-          kind: CarbonMenuItemKind.danger,
-          onPressed: pick(const _RowAction(_SessionAction.delete)),
-        ),
+        if (!session.leadHandedOver) ...[
+          const CarbonMenuDivider(),
+          CarbonMenuItem(
+            label: 'Delete',
+            kind: CarbonMenuItemKind.danger,
+            onPressed: pick(const _RowAction(_SessionAction.delete)),
+          ),
+        ],
       ],
     );
   }

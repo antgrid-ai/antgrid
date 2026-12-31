@@ -1,3 +1,4 @@
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
@@ -26,6 +27,7 @@ Future<LeadTaskModel> _pump(
   Map<String, Object?>? base,
   String? digest,
   Map<String, Object?>? lead,
+  Map<String, Object?>? handOver,
   List<Map<String, Object?>> otherTasks = const [],
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -50,6 +52,7 @@ Future<LeadTaskModel> _pump(
     ];
   }
   if (base != null) json['base'] = base;
+  if (handOver != null) json['handOver'] = handOver;
   if (newBranch != null) {
     json['newBranch'] = {'name': newBranch, 'at': leadAt(11, 40)};
   }
@@ -103,6 +106,31 @@ const _leadWithMode = {
 };
 
 void main() {
+  testWidgets('a draft that continues a session needs no branch', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(
+      tester,
+      withBase: false,
+      sent: sent,
+      handOver: {
+        'sessionId': 's1',
+        'name': 'Login fix',
+        'tool': 'claude',
+        'step': 'planned',
+        'since': 1,
+      },
+    );
+    expect(find.text(leadHandOverDraft('Login fix')), findsOneWidget);
+    expect(find.text(kLeadBaseRequired), findsNothing);
+    expect(_link(kLeadChangeBase), findsNothing);
+    final start = tester
+        .widgetList<CarbonButton>(find.byType(CarbonButton))
+        .firstWhere((b) => b.label != null && b.label!.startsWith('Start'));
+    expect(start.onPressed, isNotNull);
+  });
+
   group('worker settings', () {
     final mode = find.byKey(const ValueKey('lead-worker-mode'));
 

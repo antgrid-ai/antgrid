@@ -10,11 +10,15 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
+import '../../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
+import '../../providers/lead_hand_over.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_diff_stat.dart';
 import 'lead_done_rows.dart' show LeadClosedRow;
 import 'lead_glyph.dart';
+import 'lead_hand_over_status.dart';
 import 'lead_row_press.dart';
 
 /// "Lead · HH:mm": the byline of a row the lead writes into its own chat.
@@ -64,7 +68,11 @@ class LeadTaskCardRow extends ConsumerWidget {
     return LeadClosedRow(
       title: task.title,
       cancelled: true,
-      label: at == null
+      label: task.handOver?.takenBack ?? false
+          ? (at == null
+                ? kLeadHandOverTakenBack
+                : leadTakenBackOn(leadInlineDay(at, now)))
+          : at == null
           ? kLeadStateCancelled
           : leadCancelledOn(leadInlineDay(at, now)),
       day: at == null ? '' : leadDayLabel(at, now),
@@ -157,7 +165,17 @@ class _CardTile extends ConsumerWidget {
     final c = t.colors;
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
     final note = _laterMessage(task, state);
-    final status = _statusLine(task, state, now);
+    final entryId = ref.watch(selectedRegistrationIdProvider);
+    final handOver =
+        leadHandOverShown(task) && task.state == LeadTaskState.working
+        ? task.handOver
+        : null;
+    final phase = entryId == null || handOver == null
+        ? null
+        : leadHandOverPhase(ref, entryId, handOver);
+    final status = entryId == null || handOver == null
+        ? _statusLine(task, state, now)
+        : leadHandOverLine(ref, entryId, handOver);
     final wake = _wakeLine(task, now);
 
     return LeadLinkRow(
@@ -179,7 +197,16 @@ class _CardTile extends ConsumerWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                LeadGlyph.task(task),
+                switch (phase) {
+                  LeadHandOverPhase.failed => const LeadFailedGlyph(),
+                  LeadHandOverPhase.answer => const LeadGlyph(
+                    state: LeadTaskState.needsYou,
+                  ),
+                  LeadHandOverPhase.paused => const LeadGlyph(
+                    state: LeadTaskState.queued,
+                  ),
+                  _ => LeadGlyph.task(task),
+                },
                 const SizedBox(width: CarbonSpacing.spacing03),
                 Expanded(
                   child: Align(
@@ -227,7 +254,8 @@ class _CardTile extends ConsumerWidget {
                     ),
                   ),
                 ),
-                if (task.state != LeadTaskState.queued) ...[
+                if (task.state != LeadTaskState.queued &&
+                    leadTaskTakesMessages(task)) ...[
                   const SizedBox(width: CarbonSpacing.spacing03),
                   LeadRowLink(
                     child: CarbonLink(

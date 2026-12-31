@@ -61,6 +61,7 @@ void registerLeadTranscript() {
   );
   registerTranscriptRowBuilder(kLeadRowLeadAnswered, _leadAnsweredRow);
   registerTranscriptRowBuilder(kLeadRowAnswerTo, _answerToRow);
+  registerTranscriptRowBuilder(kLeadRowHandOver, _handOverRow);
   registerTranscriptRowBuilder(kLeadRowDecision, _decisionRow);
   registerTranscriptRowBuilder(kLeadRowPlan, _planRow);
   registerTranscriptRowBuilder(kLeadRowTodosChanges, _todosChangesRow);
@@ -91,7 +92,8 @@ void registerLeadTranscript() {
     final id = worker?.tool ?? w.session.tool ?? '';
     return LeadWorkerComposerOverride(
       tool: ref.watch(agentCatalogProvider)[id]?.label ?? id,
-      inProjectFolder: worker?.checkoutKind == 'project',
+      inProjectFolder: worker?.inProjectFolder ?? false,
+      handedOver: worker?.handedOver ?? false,
     );
   });
 }
@@ -157,6 +159,11 @@ Widget _leadAnsweredRow(BuildContext context, String sessionId, Object payload) 
 Widget _answerToRow(BuildContext context, String sessionId, Object payload) {
   final p = payload as ({String question});
   return _band(LeadAnswerCaption(question: p.question));
+}
+
+Widget _handOverRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({String name});
+  return _band(LeadHandOverCaption(name: p.name));
 }
 
 Widget _decisionRow(BuildContext context, String sessionId, Object payload) {

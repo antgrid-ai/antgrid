@@ -6,6 +6,7 @@ import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/lead_advert.dart';
 import 'package:antgrid/models/lead_state.dart' show LeadRunStatus;
 import 'package:antgrid/providers/lead.dart' show machineAgentDescriptorsProvider;
+import 'package:antgrid/providers/lead_hand_over.dart';
 import 'package:antgrid/providers/lead_summary.dart';
 import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/screens/leads_screen.dart';
@@ -211,5 +212,28 @@ void main() {
     expect(find.text(leadsStartWith('Claude')), findsOneWidget);
     expect(find.byType(CarbonOverflowMenu), findsNothing);
     expect(find.bySemanticsLabel(kLeadsMoreStartOptions), findsNothing);
+  });
+
+  testWidgets('a project a session waits for comes first and can let it go', (
+    tester,
+  ) async {
+    final container = await _container(
+      summaries: {'alpha': _summary(needsYou: 1)},
+    );
+    final attached = leadAttachedSessionProvider('gamma');
+    container.read(attached.notifier).attach('s1', 'Login fix');
+    Iterable<String> order() => container
+        .read(leadsScreenRowsProvider(_machine))
+        .map((r) => r.entryId);
+    expect(order(), ['gamma', 'alpha', 'beta']);
+
+    await _pumpRow(tester, container, 'gamma');
+    expect(find.text(leadHandOverStartFirst('Login fix')), findsOneWidget);
+    expect(find.text(leadsStartWith('Claude')), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel(kLeadHandOverRemoveAria));
+    await tester.pump();
+    expect(find.text(leadHandOverStartFirst('Login fix')), findsNothing);
+    expect(container.read(attached), isNull);
+    expect(order(), ['alpha', 'beta', 'gamma']);
   });
 }

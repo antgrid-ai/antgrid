@@ -130,6 +130,25 @@ void main() {
     expect(_buttons(tester), ['Restart', 'Hand to a fresh agent', 'Open its terminal']);
   });
 
+  testWidgets('a handed-over agent can only be restarted', (tester) async {
+    final state = leadStateFixture(
+      needsYou: [_ny('worker_exited')],
+      workers: [
+        {...leadWorkerJson(), 'handedOver': true},
+      ],
+    );
+    await _mount(
+      tester,
+      state,
+      (s) => SingleChildScrollView(
+        child: LeadNeedsYouCard(item: s.needsYou.single, state: s),
+      ),
+      sent: null,
+      size: const Size(1000, 800),
+    );
+    expect(_buttons(tester), ['Restart', 'Open its terminal']);
+  });
+
   testWidgets('worker exited with null code uses the plain sentence', (tester) async {
     await _card(tester, _ny('worker_exited'));
     expect(find.textContaining('Its work is kept.', findRichText: true), findsOneWidget);

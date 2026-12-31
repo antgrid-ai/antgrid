@@ -97,6 +97,7 @@ Future<LeadChatRig> pumpLeadChat(
   List<AgentDescriptor> agents = const [],
   bool tasksTab = false,
   List<Override> overrides = const [],
+  List<SessionEntry> otherSessions = const [],
 }) async {
   final prefs = await openAppSettingsPrefs();
   tester.view.physicalSize = phone ? const Size(390, 1000) : const Size(1280, 1000);
@@ -130,6 +131,7 @@ Future<LeadChatRig> pumpLeadChat(
           projectId: 'p',
           sessions: [
             harnessEntry(sessionId, role: role, forkedFrom: forkedFrom),
+            ...otherSessions,
           ],
         ),
       ),

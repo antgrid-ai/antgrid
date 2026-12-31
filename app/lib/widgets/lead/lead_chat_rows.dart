@@ -258,6 +258,22 @@ class LeadAnswerCaption extends StatelessWidget {
   }
 }
 
+/// Above a sent message that handed a session over.
+class LeadHandOverCaption extends StatelessWidget {
+  const LeadHandOverCaption({super.key, required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return Text(
+      leadHandOverNote(name),
+      style: t.typography.body.copyWith(color: t.colors.textSecondary),
+    );
+  }
+}
+
 /// Opens a chat that took over from another tool's Lead. The earlier chat is
 /// the session this one was forked from; it is offered only while the app
 /// knows that session.

@@ -166,7 +166,14 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
 
   /// Merging tasks cannot start until the owner has picked where they merge.
   bool _needsBase(LeadTaskDetailModel draft) =>
-      !_inFolder(draft) && !widget.task.reportOnly && draft.base == null;
+      !_inFolder(draft) &&
+      _handOver(draft) == null &&
+      !widget.task.reportOnly &&
+      draft.base == null;
+
+  /// A task that continues a session stays wherever that session is.
+  LeadHandOverModel? _handOver(LeadTaskDetailModel draft) =>
+      draft.handOver ?? widget.task.handOver;
 
   /// A task in the project folder has no branch to pick or merge into.
   bool _inFolder(LeadTaskDetailModel draft) =>
@@ -175,9 +182,12 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   Widget _baseLine(BuildContext context, LeadTaskDetailModel draft) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    if (_inFolder(draft)) {
+    final handOver = _handOver(draft);
+    if (handOver != null || _inFolder(draft)) {
       return Text(
-        kLeadNoBranchDraft,
+        handOver != null
+            ? leadHandOverDraft(handOver.name)
+            : kLeadNoBranchDraft,
         style: t.typography.body.copyWith(color: c.textSecondary),
       );
     }
@@ -256,7 +266,9 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   }
 
   Widget _baseRow(BuildContext context, LeadTaskDetailModel draft) {
-    if (_inFolder(draft)) return _baseLine(context, draft);
+    if (_inFolder(draft) || _handOver(draft) != null) {
+      return _baseLine(context, draft);
+    }
     if (_pickingBase) return _basePicker(context, draft);
     return Row(
       children: [

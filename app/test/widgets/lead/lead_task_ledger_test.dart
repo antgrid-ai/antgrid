@@ -183,4 +183,43 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final (name, workers, intro) in [
+    ('only sessions the user handed over', [true], findsNothing),
+    ('an agent of its own too', [true, false], findsOneWidget),
+  ]) {
+    testWidgets('how it is done with $name', (tester) async {
+      final state = leadStateFixture(
+        workers: [
+          for (final (i, handedOver) in workers.indexed)
+            {
+              ...leadWorkerJson(sessionId: 'w$i'),
+              if (handedOver) 'handedOver': true,
+            },
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: leadTestOverrides(state: state),
+          child: MaterialApp(
+            theme: buildAbTheme(),
+            home: AbCarbonScope(
+              child: Builder(
+                builder: (context) => CarbonButton(
+                  label: 'open',
+                  onPressed: () =>
+                      showLeadHowItsDone(context, taskIds: const []),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text(kLeadOpenItsTerminal), findsNWidgets(workers.length));
+      expect(find.text(kLeadHowItsDoneIntro), intro);
+      expect(find.text(kLeadHowItsDoneHidden), intro);
+    });
+  }
 }

@@ -11,6 +11,7 @@ import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/lead.dart';
+import 'package:antgrid/providers/lead_hand_over.dart';
 import 'package:antgrid/providers/lead_sidebar.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/project_index.dart';
@@ -63,22 +64,32 @@ class _Rig {
   final FakeAgentTransport transport;
 }
 
-LeadStateModel _stateFor({required bool inControl, String? inControlVia}) =>
-    leadStateFixture(
-      workers: [
-        leadWorkerJson(
-          sessionId: _worker,
-          taskId: 't1',
-          inControl: inControl,
-          inControlVia: inControlVia,
-        ),
-      ],
-    );
+LeadStateModel _stateFor({
+  required bool inControl,
+  String? inControlVia,
+  String? handedOverIn,
+}) => leadStateFixture(
+  workers: [
+    {
+      ...leadWorkerJson(
+        sessionId: _worker,
+        taskId: 't1',
+        inControl: inControl,
+        inControlVia: inControlVia,
+      ),
+      if (handedOverIn != null) ...{
+        'handedOver': true,
+        'checkoutKind': handedOverIn,
+      },
+    },
+  ],
+);
 
 Future<_Rig> _pump(
   WidgetTester tester, {
   bool inControl = false,
   String? inControlVia,
+  String? handedOverIn,
   bool known = true,
   bool phone = false,
   double textScale = 1,
@@ -101,7 +112,11 @@ Future<_Rig> _pump(
     onClose: () async => await transport.dispose(),
   );
   final sent = <Map<String, Object?>>[];
-  final state = _stateFor(inControl: inControl, inControlVia: inControlVia);
+  final state = _stateFor(
+    inControl: inControl,
+    inControlVia: inControlVia,
+    handedOverIn: handedOverIn,
+  );
   final container = ProviderContainer(
     overrides: [
       appSettingsServiceProvider.overrideWith(
@@ -343,4 +358,37 @@ void main() {
       );
     }
   });
+
+  testWidgets('a session being taken back says so and offers no step in', (
+    tester,
+  ) async {
+    await _pump(tester, handedOverIn: 'worktree');
+    final busy = ProviderScope.containerOf(
+      tester.element(find.byType(LeadSessionStrip)),
+    ).read(leadTakingBackProvider.notifier);
+    const key = (entryId: _entryId, sessionId: _worker);
+    busy.add(key);
+    await tester.pump();
+    expect(find.text(kLeadTakingBack), findsOneWidget);
+    expect(_stepIn, findsNothing);
+    busy.remove(key);
+    await tester.pump();
+    expect(_stepIn, findsOneWidget);
+    await _unmount(tester);
+  });
+
+  for (final (where, line) in [
+    ('project', 'Claude Code · $kLeadNoBranchStepIn'),
+    ('worktree', 'Claude Code · orchestrator/rate-limit'),
+  ]) {
+    testWidgets('a handed-over session in a $where is not called a copy', (
+      tester,
+    ) async {
+      await _pump(tester, handedOverIn: where, phone: true);
+      expect(find.text(line), findsOneWidget);
+      expect(find.text(leadStepInOwnCopy('Claude Code')), findsNothing);
+      expect(_stepIn, findsOneWidget);
+      await _unmount(tester);
+    });
+  }
 }

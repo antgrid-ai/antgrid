@@ -118,6 +118,26 @@ void main() {
     expect(sent.single.keys.toSet(), {'kind', 'text'});
   });
 
+  testWidgets('the hand over actions carry what they act on', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.say('finish it', handOverSessionId: 's1');
+      await a.takeBack('s1');
+      await a.handOverNow('t1');
+      await a.cancelHandOver('t1');
+    });
+    expect(sent, [
+      {
+        'kind': LeadActionKind.say,
+        'text': 'finish it',
+        'handOverSessionId': 's1',
+      },
+      {'kind': LeadActionKind.takeBack, 'sessionId': 's1'},
+      {'kind': LeadActionKind.handOverNow, 'taskId': 't1'},
+      {'kind': LeadActionKind.cancelHandOver, 'taskId': 't1'},
+    ]);
+  });
+
   testWidgets('compactLead and startFresh send their kind alone', (
     tester,
   ) async {

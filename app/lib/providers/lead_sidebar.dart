@@ -31,6 +31,7 @@ bool isListedSession({
   required bool projectWarm,
 }) {
   if (!leadRowsHidden) return true;
+  if (session.leadHandedOver && !session.isLeadRow) return true;
   if (session.leadOwned) return showLeadSessions;
   if (session.isLeadRow) {
     if (!showLeadSessions) return false;
@@ -54,7 +55,8 @@ final listedRecentSessionsProvider = Provider<List<RecentSessionRow>>((ref) {
   final rows = ref.watch(recentSessionsProvider);
   final support = ref.watch(machineLeadSupportProvider);
   bool leadMade(RecentSessionRow r) =>
-      (r.session.isLeadRow || r.session.leadOwned) &&
+      (r.session.isLeadRow ||
+          (r.session.leadOwned && !r.session.leadHandedOver)) &&
       leadRowsHiddenOn(support, machineKeyOfRow(r));
   // Nothing to hide for most users, so the settings and summaries stay unread
   // and an ordinary list never rebuilds on them.
@@ -112,7 +114,8 @@ final leadSupportedForEntryProvider = Provider.family<bool, String>((
 
 typedef SessionLeadTagKey = ({String entryId, SessionEntry session});
 
-/// "· for {task}" for a listed lead-made worker; null otherwise.
+/// "· for {task}" for a listed session that works for a Lead task; null
+/// otherwise.
 ///
 /// Auto-disposed because every new version of a session is a new key.
 final sessionLeadTagProvider = Provider.autoDispose

@@ -70,6 +70,8 @@ const _migrated = <String>[
   'lib/widgets/lead/lead_glyph.dart',
   'lib/widgets/lead/custom_instructions_editor.dart',
   'lib/widgets/lead/lead_selectable.dart',
+  'lib/widgets/lead/lead_session_menu.dart',
+  'lib/widgets/lead/lead_hand_over_status.dart',
   'lib/widgets/lead/lead_answer_section.dart',
   'lib/widgets/lead/lead_done_page.dart',
   'lib/widgets/lead/lead_done_rows.dart',

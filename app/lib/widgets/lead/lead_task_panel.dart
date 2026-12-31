@@ -14,8 +14,11 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/lead_tasks_view.dart';
+import '../../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
 import '../../providers/lead_answer.dart';
 import '../../providers/lead_done.dart';
+import '../../providers/lead_hand_over.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_confirm.dart';
@@ -28,6 +31,7 @@ import 'lead_decision_list.dart';
 import 'lead_done_page.dart';
 import 'lead_evidence_rows.dart';
 import 'lead_glyph.dart';
+import 'lead_hand_over_status.dart';
 import 'lead_issue_link.dart';
 import 'lead_mark_done_dialog.dart';
 import 'lead_pause_task_dialog.dart';
@@ -407,7 +411,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
 
     final bar = _TopBar(
       menuKey: _menuKey,
-      reopens: done,
+      reopens: done && !leadTaskReleased(task),
       onReopen: doneGoals.isEmpty ? null : () => _reopen(doneGoals),
       task: task,
       state: state,
@@ -721,19 +725,35 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               Padding(
                 padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
                 child: Text(
-                  leadCancelledOn(leadDayAt(leadTime(at), now)),
+                  task.handOver?.takenBack ?? false
+                      ? leadTakenBackOn(leadDayAt(leadTime(at), now))
+                      : leadCancelledOn(leadDayAt(leadTime(at), now)),
                   style: _body(t, color: c.textSecondary),
                 ),
               ),
           ] else if (task.state != LeadTaskState.working)
             Text(statusLine, style: _body(t)),
           if (done) ...header,
+          if (ref.watch(selectedRegistrationIdProvider) case final entryId?
+              when leadHandOverShown(task)) ...[
+            const SizedBox(height: CarbonSpacing.spacing03),
+            LeadHandOverStatus(
+              key: ValueKey(task.id),
+              entryId: entryId,
+              task: task,
+              onOpenSession: () =>
+                  openLeadWorkerSession(ref, task.handOver!.sessionId),
+              onCancelTask: () => _cancelTask(task),
+            ),
+            const SizedBox(height: CarbonSpacing.spacing03),
+          ],
           if (waitReason != null && waitReason is! LeadWaitPaused)
             Text(
               leadWaitLine(waitReason),
               style: _body(t, color: c.textSecondary),
             ),
-          if (!done) ?openSession,
+          // The hand over's own line already links to the session.
+          if (!done && !leadHandOverShown(task)) ?openSession,
           if (!finished && task.now != null)
             Text(
               leadNowLine(
@@ -826,7 +846,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ),
             ),
           ],
-          if (done)
+          if (done && task.handOver == null)
             if (task.changes case final changes? when changes.files > 0) ...[
               const SizedBox(height: CarbonSpacing.spacing06),
               LeadChangedFiles(
@@ -1330,7 +1350,7 @@ class _TopBar extends StatelessWidget {
             )
           : _PanelTitle(task.title),
       actions: [
-        if (!finished) ...[
+        if (!finished && !leadTaskReleased(task)) ...[
           const SizedBox(width: CarbonSpacing.spacing03),
           CarbonButton(
             label: paused ? kLeadResume : kLeadPause,

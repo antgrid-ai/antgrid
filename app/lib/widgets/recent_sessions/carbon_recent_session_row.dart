@@ -129,7 +129,7 @@ class CarbonRecentSessionRow extends ConsumerWidget {
         // Kept in the tree while deleting so the row does not shift when
         // deletion starts, but offered to nobody.
         Visibility(
-          visible: !deleting,
+          visible: !deleting && !row.session.leadHandedOver,
           maintainSize: true,
           maintainState: true,
           maintainAnimation: true,

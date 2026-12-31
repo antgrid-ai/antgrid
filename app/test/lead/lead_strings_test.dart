@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/lead/lead_strings.dart';
@@ -21,6 +23,26 @@ void main() {
     expect(leadErrorText('TASK_FULL'), kLeadTaskFull);
     expect(leadErrorText(null), kLeadRequestRefused);
     expect(leadErrorText('SOMETHING_NEW'), kLeadRequestRefused);
+  });
+
+  test('every hand over refusal has its own words', () {
+    final contracts = File('../bridge/src/lead/contracts.ts').readAsStringSync();
+    final codes = [
+      for (final m in RegExp(r'(HAND_OVER_[A-Z_]+):').allMatches(contracts))
+        m.group(1)!,
+    ];
+    expect(codes, isNotEmpty);
+    for (final code in [...codes, 'TOOL_NOT_WORKER_CAPABLE']) {
+      expect(leadErrorText(code), isNot(kLeadRequestRefused), reason: code);
+    }
+  });
+
+  test('the attached line names the worker mode only when it is known', () {
+    expect(
+      leadHandOverAttached(LeadWorkerMode.auto),
+      contains(kLeadWorkerModeAuto),
+    );
+    expect(leadHandOverAttached(null), isNot(contains(kLeadWorkerModeAuto)));
   });
 
   test('an answered task says so', () {
@@ -304,6 +326,29 @@ void main() {
       );
     }
     expect(leadMergedInto(['main']), 'Merged into main');
+  });
+
+  test('a session of the user\'s own is never called a deleted copy', () {
+    for (final (flag, state) in [
+      ('handedOver', 'done'),
+      ('takenBack', 'cancelled'),
+    ]) {
+      final record = LeadDoneRecord.fromJson({
+        ...leadDoneRecordJson('x', state: state, branches: const ['fix/a']),
+        flag: true,
+      })!;
+      expect(leadDoneCarryOn(record), leadDoneAsk(record), reason: flag);
+      expect(
+        leadDoneCarryOn(record.withCopiesKept(1)),
+        isNot(leadDoneAsk(record)),
+        reason: flag,
+      );
+      expect(
+        leadDoneCarryOn(record.withCopiesKept(1), copiesKept: 0),
+        leadDoneAsk(record),
+        reason: flag,
+      );
+    }
   });
 
   test('a done record never says a copy that was kept is gone', () {

@@ -4,6 +4,11 @@ import 'package:flutter/widgets.dart';
 import '../../lead/lead_strings.dart';
 import '../../models/lead_state.dart';
 
+double _dotSize(CarbonThemeData t) => t.typography.body.fontSize! * 0.6;
+
+/// A status icon holds a sign inside, so it is drawn larger than a dot.
+const double _kStatusScale = 1.6;
+
 /// The state mark of a Lead task: a dot or ring for the live states, an icon
 /// for the finished ones. An unknown state draws as working so a newer
 /// bridge's task still reads as live.
@@ -36,7 +41,7 @@ class LeadGlyph extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    final d = size ?? t.typography.body.fontSize! * 0.6;
+    final d = size ?? _dotSize(t);
 
     Widget dot(Color color) => SizedBox.square(
       dimension: d,
@@ -61,7 +66,7 @@ class LeadGlyph extends StatelessWidget {
       // user most needs to spot.
       LeadTaskState.needsYou => CarbonStatusIcon(
         CarbonStatusKind.warning,
-        size: d * 1.6,
+        size: d * _kStatusScale,
       ),
       LeadTaskState.done => CarbonIcon(
         CarbonIcons.checkmarkFilled,
@@ -81,6 +86,18 @@ class LeadGlyph extends StatelessWidget {
       child: mark,
     );
   }
+}
+
+/// The mark of a task whose hand over failed, which no task state says.
+class LeadFailedGlyph extends StatelessWidget {
+  const LeadFailedGlyph({super.key});
+
+  @override
+  Widget build(BuildContext context) => CarbonStatusIcon(
+    CarbonStatusKind.error,
+    size: _dotSize(CarbonTheme.of(context)) * _kStatusScale,
+    semanticLabel: kLeadStateFailed,
+  );
 }
 
 /// The mark of a closed task. A plain grey check, so finished work the user

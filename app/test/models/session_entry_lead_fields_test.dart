@@ -63,4 +63,18 @@ void main() {
     expect(c.role, 'lead');
     expect(c.leadTaskId, 't1');
   });
+
+  test('a handed-over session round-trips and is told apart', () {
+    final e = SessionEntry.fromJson(
+      _json(extra: {'leadTaskId': 't1', 'leadHandedOver': true}),
+    );
+    final made = SessionEntry.fromJson(_json(extra: {'leadTaskId': 't1'}));
+    expect(e.leadHandedOver, isTrue);
+    expect(made.leadHandedOver, isFalse);
+    expect(made.toJson().containsKey('leadHandedOver'), isFalse);
+    expect(SessionEntry.fromJson(e.toJson()), e);
+    expect(e, isNot(made));
+    expect(e.hashCode, isNot(made.hashCode));
+    expect(e.copyWith(name: 'renamed').leadHandedOver, isTrue);
+  });
 }
