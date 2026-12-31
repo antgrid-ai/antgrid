@@ -41,7 +41,7 @@ export const PairBudgetRecordSchema = z.object({
 export type PairBudgetState = z.infer<typeof PairBudgetRecordSchema>;
 
 /** One end of a pair, as bare identity — machine + session, never a project id:
- *  a bus address is matched on machine + session (`bridge/AGENTS.md`), and the
+ *  a bus address is matched on machine + session (this directory's `AGENTS.md`), and the
  *  same two agents can legitimately hold different project ids for the same
  *  checkout. */
 export interface PairEnd {

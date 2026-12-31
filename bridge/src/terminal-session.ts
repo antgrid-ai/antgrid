@@ -341,7 +341,7 @@ export const AGENT_GRACE_MS = 4000;
  * anything added here whose VALUE depends on completing before `process.exit`
  * has to be bounded at its own site. Raising this without raising that poll
  * buys nothing: the extra time is spent inside a window the caller has already
- * given up on. It also stays inside the up-to-5s drain root AGENTS.md sizes the
+ * given up on. It also stays inside the up-to-5s drain app/AGENTS.md sizes the
  * MSIX destage risk against, so the documented figure there still holds.
  *
  * POSIX keeps the caller's own budget: shutdown there already polled for the
@@ -834,7 +834,11 @@ export class TerminalSession {
     // A second spawn into this session replaces the tree the old handle owns.
     this.closeJob();
     this.hadJob = false;
-    const job = createKillOnCloseJob();
+    // Only a shell the user types into may leave a daemon behind. Whatever
+    // Antgrid launches itself, agents above all, runs its commands through Git
+    // Bash often enough that allowing it there would undo the job. Codex loses
+    // nothing: its own sessions are started without the daemon.
+    const job = createKillOnCloseJob({ allowBreakaway: this.command === undefined });
     if (job === null) {
       warnGraceRefused(this.terminalId, "the kill-on-close job could not be created");
       return;

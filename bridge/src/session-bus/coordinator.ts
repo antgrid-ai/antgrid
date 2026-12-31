@@ -469,7 +469,7 @@ export class SessionBusCoordinator {
    * outbox from the moment it is logged and offered again until the recipient's
    * signed ack settles it or it expires, and the receiving bridge deduplicates
    * on the message id. What each rung reported here attests to is in
-   * bridge/AGENTS.md. Anything that must outlive the exchange is an Artifact.
+   * this directory's AGENTS.md. Anything that must outlive the exchange is an Artifact.
    *
    * Logged before it is dispatched, so a receipt that comes back inside this
    * very call finds an entry to stamp.
