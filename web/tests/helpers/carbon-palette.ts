@@ -3,8 +3,8 @@ import { dirname, resolve } from "node:path";
 import { compileString } from "sass";
 import type { Theme } from "../../src/ui/theme.js";
 
-export type Scheme = Theme;
-export const HEX = "#[0-9a-fA-F]{6}";
+type Scheme = Theme;
+const HEX = "#[0-9a-fA-F]{6}";
 
 /** Carbon's two themes, compiled the way _carbon-components.scss emits them. */
 const styles = resolve(import.meta.dir, "../../node_modules/@carbon/styles");

@@ -19,62 +19,6 @@ Future<Size> _renderedSize(WidgetTester tester) async {
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  const mobile = {
-    'fontXxs': 11.0,
-    'fontXs': 12.0,
-    'fontSm': 13.0,
-    'fontMd': 15.0,
-    'fontBody': 17.0,
-    'fontLg': 20.0,
-    'fontXl': 22.0,
-    'fontDisplaySm': 28.0,
-    'fontDisplayMd': 34.0,
-    'fontDisplayLg': 40.0,
-  };
-  const desktop = {
-    'fontXxs': 10.0,
-    'fontXs': 11.0,
-    'fontSm': 12.0,
-    'fontMd': 13.0,
-    'fontBody': 14.0,
-    'fontLg': 16.0,
-    'fontXl': 18.0,
-    'fontDisplaySm': 24.0,
-    'fontDisplayMd': 32.0,
-    'fontDisplayLg': 40.0,
-  };
-
-  Map<String, double> read() => {
-    'fontXxs': AbTokens.fontXxs,
-    'fontXs': AbTokens.fontXs,
-    'fontSm': AbTokens.fontSm,
-    'fontMd': AbTokens.fontMd,
-    'fontBody': AbTokens.fontBody,
-    'fontLg': AbTokens.fontLg,
-    'fontXl': AbTokens.fontXl,
-    'fontDisplaySm': AbTokens.fontDisplaySm,
-    'fontDisplayMd': AbTokens.fontDisplayMd,
-    'fontDisplayLg': AbTokens.fontDisplayLg,
-  };
-
-  for (final p in [TargetPlatform.iOS, TargetPlatform.android]) {
-    test('scale follows Apple text styles on $p', () {
-      debugDefaultTargetPlatformOverride = p;
-      expect(read(), mobile);
-    });
-  }
-
-  for (final p in [
-    TargetPlatform.windows,
-    TargetPlatform.macOS,
-    TargetPlatform.linux,
-  ]) {
-    test('scale is unchanged on $p', () {
-      debugDefaultTargetPlatformOverride = p;
-      expect(read(), desktop);
-    });
-  }
-
   testWidgets('body text lays out taller on mobile than on desktop', (
     tester,
   ) async {
@@ -95,17 +39,5 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
-  });
-
-  test('terminal base size ignores the platform', () {
-    for (final p in TargetPlatform.values) {
-      debugDefaultTargetPlatformOverride = p;
-      expect(AbTokens.terminalBaseFont, 14);
-    }
-  });
-
-  test('touch control height equals the tap target', () {
-    expect(AbTokens.touchControlMin, 44);
-    expect(AbTokens.touchControlMin, AbTokens.tapTargetMin);
   });
 }

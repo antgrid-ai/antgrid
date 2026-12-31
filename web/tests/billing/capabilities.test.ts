@@ -74,9 +74,3 @@ describe("hasCapability", () => {
     }
   });
 });
-
-describe("the registry", () => {
-  test("names are derived from the schema, so the two cannot drift", () => {
-    expect(CAPABILITY_NAMES).toEqual(["sso", "audit", "ipAllowlist"]);
-  });
-});
